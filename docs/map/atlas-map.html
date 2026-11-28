@@ -568,7 +568,7 @@ const DETAIL = {
 code: {sum:'目标仓库的产品代码,Atlas 一切「实然」事实的唯一来源。',
   points:['Atlas 对业务代码只做只读抽取(适配器/图谱),从不回写业务代码','实现由 执行层 Execute 承担;实现后实然事实经 after_finish hook 回写结构事实区(D38)','所有机器门对账的「实然侧」最终都指向这里的代码'],files:[],blind:null},
 req: {sum:'需求落点 requirements/<slug>/ 是需求层唯一住址;执行层任务卡(.atlas/tasks/<ID>/prd.md)从落点领取,apply 只读不产。',
-  points:['需求落点每需求一目录:requirement.md 确认稿(需求 PRD+状态行)+items.md 条目正文唯一住址+work/ 原文转换稿;状态机 候选→已确认→已拆→已收口,收口移 archive/<YYYY-MM>/(RFC-20261122-03)','plan --requirement 领取模式:卡条目表=领取引用表(来源=路径#ID,不复制正文);确认门软校验(候选/缺失 WARN 不拦停)','权威源五层:需求原文(转换稿)>需求 PRD(确认稿)>任务 PRD>设计文档>代码惯例;正式名与用户可见文案必须引用来源章节,矛盾登记上报不许就地二选一(single-source.md §4)','第 4 种形态(应然资产自身修订、无需求卡)不经 apply,直接逐环跑受影响集合,防「把资产修订塑造成需求」的任务树滥用','需求卡由 apply 只读;apply 的痕迹只落 atlas-apply.md'],
+  points:['需求落点每需求一目录:requirement.md 确认稿(需求 PRD+状态行)+items.md 条目正文唯一住址+work/ 原文转换稿;状态机 候选→已确认→已拆→已收口,收口移 archive/<YYYY-MM>/(RFC-20261122-03)','plan --requirement 领取模式:卡条目表=领取引用表(来源=路径#ID,不复制正文);确认门软校验(候选/缺失 WARN 不拦停)','权威源五层:需求原文(转换稿)>需求 PRD(确认稿)>任务 PRD>设计文档>代码惯例;确认稿=已确认范围内行为规范(RFC-20261128-01),冲突登记重确认不静默二选一;正式名与用户可见文案必须引用来源章节(single-source.md §4)','第 4 种形态(应然资产自身修订、无需求卡)不经 apply,直接逐环跑受影响集合,防「把资产修订塑造成需求」的任务树滥用','需求卡由 apply 只读;apply 的痕迹只落 atlas-apply.md'],
   files:[['.atlas/tasks/<ID>/prd.md','任务卡本体:plan 从落点领取生成,apply 只读它'],
          ['shared/layout.md','需求落点登记:<assets_root>/requirements/ 目录形态与状态机'],
          ['shared/single-source.md §4','权威源五层排序与条目覆盖纪律']],blind:null},
