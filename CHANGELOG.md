@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- docs(contracts): RFC-20261128-01（需求作为完整变更包，域产品事实=当前应然视图）第一批契约与模板——`shared/single-source.md` / `shared/layout.md` / `rings/prd/reference.md` 三面：需求与域产品事实=多对多「影响」关系、落点保持扁平不按域物理嵌套；需求元数据（`primary_domain`/`affected_domains`/`affects_global_fact`/`fact_snapshot`）+ 按域变更 delta（操作闭集 `add/modify/retire` × 目标类型闭集 `FN/RULE/AC/COPY`）+ 每条 AC 唯一 `owner_requirement` + 父子切片（`parent_requirement`/`children`/`slice_order`/`slice_disposition`）+ 收口时序（`已拆` 且实现验证后按事实面应用 delta、全部受影响事实面成功才置 `已收口`，多域部分失败保持 `已拆`；本批只立契约面不设新机器门，机器面归第二/三批）；规范权威改判（维护者拍板）：原文=证据与逐字转录真源，确认稿=已确认范围内目标行为规范，确认稿与原文冲突登记重确认不静默二选一（旧「冲突时原文优先」退役）；存量落点需求字段可缺省、直填模式不受影响。
+
 ## [v0.4.0-beta.16] - 2026-11-27
 
 - fix(workflow): 需求落点判据改按台账事实 + 报告路径扁平等价（issues #79，`D217`）——`validate_bug_ledger` 不再因 `requirements/<slug>/bugs/` 非空判 FAIL，`bugs/`、`changes/` 作来源材料放行；落点内任意嵌套（含 `work/bugs/`、大小写、symlink）第二份 `record.json` 新增 `canonical_ledger` FAIL（同名但不像台账的证据 JSON 不误伤）；报告路径允许 `work/` 与落点根扁平二选一（同类型并存判歧义，默认写路径仍 `work/`），`record.schema.json` 四路径与 dedupe 条件同步；`requirements/archive` 降为可选镜像，任务归档仍以 `.atlas/tasks/archive/` 为准。
