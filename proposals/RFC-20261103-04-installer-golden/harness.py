@@ -80,6 +80,10 @@ class Ctx:
             "GIT_CONFIG_SYSTEM": os.devnull,
             "GIT_AUTHOR_NAME": "golden",
             "GIT_AUTHOR_EMAIL": "golden@example.invalid",
+            # 消毒 PATH 里 /usr/bin/python3（3.9.6）会挡住 install.sh 的新解释器探测
+            # （portability 批起要求 ≥3.10，按名首中失败不重试其他路径），机器相关红。
+            # 钉 ATLAS_PYTHON = harness 自身解释器：走 install.sh 显式覆盖档，确定性恢复。
+            "ATLAS_PYTHON": sys.executable,
             "GIT_COMMITTER_NAME": "golden",
             "GIT_COMMITTER_EMAIL": "golden@example.invalid",
         }

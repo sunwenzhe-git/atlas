@@ -1,7 +1,7 @@
 {
   "installer": [
-    "python3.12",
-    "<PKG>/install.py"
+    "bash",
+    "<PKG>/install.sh"
   ],
   "runs": [
     {
@@ -210,6 +210,7 @@
         "  [dry-run] check 写面 claim 仲裁",
         "  [dry-run] check Guarded Continuation CLI",
         "  [dry-run] check 共享内核（Guarded Continuation）",
+        "  [dry-run] check 共享内核（跨平台兼容）",
         "  [dry-run] check 共享内核（模块加载器）",
         "  [dry-run] check 共享内核（profile 解析）",
         "  [dry-run] check 共享内核（用例块解析）",
