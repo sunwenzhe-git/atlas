@@ -3,7 +3,7 @@
 > 评审编号：REVIEW-20261128-01-B2  
 > 被评审提案：`proposals/RFC-20261128-01-batch2-machine-metadata-readonly.md`（子案，挂 `RFC-20261128-01`）  
 > 评审方式：并行双评（互不可见、只读）+ 修订 + 聚焦复评  
-> 当前状态：初稿双评 PASS WITH FINDINGS，findings 全部处置进修订稿；聚焦复评待跑
+> 当前状态：初稿双评 PASS WITH FINDINGS，findings 全部处置进修订稿；聚焦复评已完成（A/B 侧全 CLOSED），终稿 SHA 49acffe1…d7ca
 
 ---
 
