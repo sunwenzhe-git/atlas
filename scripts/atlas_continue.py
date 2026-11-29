@@ -14,6 +14,7 @@
     write-deferred   INTENT → 登记 deferred.md / staged 拓扑 / enforce receipt
     write-commit     INTENT → task.json=completed + 条件 git commit + 提交后指纹/非授权树复核
     write-archive    INTENT → pre_archive_files 登记 + archive_task + dir_fsync + 守恒复核
+    write-fact-writeback INTENT → 收口写回门（B3 宽车道）+ COMMIT 携带 fact_writeback_files
     wal-commit       三方校验通过后追加 WAL COMMITTED
     wal-mark-unknown 写启动后异常/不确定 ⇒ 追加 WAL UNKNOWN
 
@@ -678,6 +679,82 @@ def cmd_write_commit(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
+    """B3（RFC-20261128-01-B3 D8）：Pi 治理链第五阶段——收口写回门。
+
+    INTENT → run_closeout_gate（宽车道，幂等补域）→ COMMIT（meta 携带
+    fact_writeback_files，authorized_write_set 透传授权）。"""
+    root = Path(args.root).resolve()
+    run = run_dir(root, args.run_dir)
+    try:
+        token = _read_lock_token_stdin()
+        verify_write_lock_lease(root, args.run_dir, args.unit, token)
+    except WriteLockError as exc:
+        return _fail_json("write_lock_invalid", str(exc))
+    ok_wal, why_wal = _wal_precheck_no_replay(run, args.action_index)
+    if not ok_wal:
+        return _fail_json("wal_replay_forbidden", why_wal)
+    try:
+        load_plan(root, args.unit)
+        task = _load_active_task(root, args.unit)
+    except (PlanError, FinishError) as exc:
+        return _fail_json(getattr(exc, "cause", None) or "fact_writeback_precheck_failed", str(exc))
+
+    req_rel = task.get("requirement_root")
+    if not isinstance(req_rel, str) or not req_rel.strip():
+        return _fail_json("fact_writeback_skipped", "无 requirement_root（直填卡无写回面）")
+
+    from _support.fact_writeback import fact_writeback_allowed_files, run_closeout_gate
+    pre_allowed = sorted(fact_writeback_allowed_files(root, req_rel))
+    ok_h, h_out = _git_out(root, "rev-parse", "HEAD")
+    head_before = h_out.strip().splitlines()[0] if ok_h and h_out else ""
+    append_wal(run, {
+        "phase": "INTENT",
+        "action_index": args.action_index,
+        "action_id": args.action_id,
+        "tool": "atlas_workflow_fact_writeback",
+        "head_before": head_before,
+        "target_paths": pre_allowed,
+    })
+
+    def _abort_unknown(reason: str) -> int:
+        append_wal(run, {
+            "phase": "UNKNOWN",
+            "action_index": args.action_index,
+            "action_id": args.action_id,
+            "tool": "atlas_workflow_fact_writeback",
+            "reason": reason,
+        })
+        return _fail_json("fact_writeback_unknown", reason)
+
+    gate = {}
+    try:
+        gate = run_closeout_gate(root, req_rel)
+    except Exception as exc:  # noqa: BLE001
+        return _abort_unknown(str(exc))
+    meta = {
+        "fact_writeback_files": sorted(gate.get("written_files") or []),
+        "fact_writeback_status": gate.get("status"),
+        "fact_writeback_skipped": gate.get("skipped_reason"),
+    }
+    append_wal(run, {
+        "phase": "COMMIT",
+        "action_index": args.action_index,
+        "action_id": args.action_id,
+        "tool": "atlas_workflow_fact_writeback",
+        "head_after": head_before,
+        "target_paths": sorted(gate.get("written_files") or []),
+        "meta": meta,
+    })
+    print(json.dumps({"ok": True, "status": "ok", "unit": args.unit,
+                      "wal_commit_payload": {"meta": meta},
+                      "gate": {"status": gate.get("status"),
+                               "domains": gate.get("domains"),
+                               "status_advanced": gate.get("status_advanced")}},
+                     ensure_ascii=False))
+    return EXIT_OK
+
+
 def cmd_write_archive(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     run = run_dir(root, args.run_dir)
@@ -1055,7 +1132,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--host-record", required=True)
             p.add_argument("--atlas-version", default="poc")
 
-    for name in ("write-deferred", "write-commit", "write-archive"):
+    for name in ("write-deferred", "write-commit", "write-archive", "write-fact-writeback"):
         p = sub.add_parser(name)
         p.add_argument("--root", required=True)
         p.add_argument("--unit", required=True)
@@ -1093,6 +1170,7 @@ def main(argv: list[str] | None = None) -> int:
         "write-deferred": cmd_write_deferred,
         "write-commit": cmd_write_commit,
         "write-archive": cmd_write_archive,
+        "write-fact-writeback": cmd_write_fact_writeback,
         "wal-commit": cmd_wal_commit,
         "wal-mark-unknown": cmd_wal_mark_unknown,
     }[args.cmd]

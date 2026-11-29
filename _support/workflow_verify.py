@@ -344,6 +344,31 @@ def requirement_root_findings(root: Path) -> list[str]:
                     and not relation_findings and req_root_rel not in duplicate_roots
                     and bool(cards) and all(
                         c["archived"] and c["status"] == "completed" for c in cards))
+        # B3（RFC-20261128-01-B3 D6 ⑦）人工假收口软校验：状态已是「已收口」
+        # 而机器无 all-applied 写回 attempt ⇒ 疑似人工手推——WARN 可见化，不新增硬门。
+        if status == "已收口" and valid_type and kind != "缺陷":
+            try:
+                from _support.workflow_plan import read_requirement_fields as _rrf
+                _fields = _rrf(req_dir)
+                _meta_ok = ("affected_domains" in _fields
+                            and "fact_snapshot" in _fields)
+                from _support.fact_writeback import attempts_load
+                _rows = attempts_load(req_dir)
+                # 豁免基（复评 B-2 NF-A）：非 skipped 域全部 applied ⇒ 不告警
+                # （skipped 域 = 已列人工义务清单的面，人工补齐后合法收口不误报）
+                _machine_seen = any(
+                    (r.get("domains") or {})
+                    and all((d or {}).get("status") == "applied"
+                            for d in (r.get("domains") or {}).values()
+                            if (d or {}).get("status") != "skipped")
+                    for r in _rows)
+                if _meta_ok and not _machine_seen:
+                    findings.append(
+                        f"需求落点 {req_root_rel} 状态 = 已收口 但无机器写回 attempt "
+                        "（RFC-20261128-01-B3）：疑似人工假收口——按域应用无机器见证，"
+                        "请核对域产品事实是否已按 delta 沉淀")
+            except Exception:  # noqa: BLE001 —— 软校验失败静默（不咬主判据）
+                pass
         if all_done and status != "已收口":
             if kind == "缺陷":
                 findings.append(

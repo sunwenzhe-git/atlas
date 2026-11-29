@@ -920,10 +920,22 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
         raise FinishError(f"任务 {t_id} 无法收口：{'；'.join(bug_check['findings'])}",
                           cause=bug_check["cause"])
     bug_artifacts = set(bug_check.get("artifacts") or {})
+    # B3 NB1（RFC-20261128-01-B3）：重试路径的写回暂存物并入 allowed_extra——
+    # attempt 台账 written_files 与 bug_artifacts 同构；无落点/无 attempt ⇒ 空集零影响。
+    # fw_artifacts 非空时沿 bug_artifacts 既有契约要求 v4 review_scope（legacy 报告
+    # 重试 ⇒ 指引重新 verify，同缺陷收口口径）。
+    fw_artifacts: set[str] = set()
+    _fw_req_rel = task.get("requirement_root")
+    if isinstance(_fw_req_rel, str) and _fw_req_rel.strip():
+        try:
+            from _support.fact_writeback import attempt_written_files
+            fw_artifacts = attempt_written_files(root, _fw_req_rel)
+        except Exception:  # noqa: BLE001 —— 台账不可得视为无写回暂存物
+            fw_artifacts = set()
     review_dir: str | None = None
     if bug_check["applicable"]:
         passed, reason, cause = check_task_review_passed(
-            root, t_id, bug_artifacts=bug_artifacts)
+            root, t_id, bug_artifacts=bug_artifacts | fw_artifacts)
         if not passed:
             raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
         review_dir = reason
@@ -936,7 +948,8 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
             raise FinishError(f"任务 {t_id} 无法收口：{'；'.join(anchored['findings'])}",
                               cause=anchored["cause"])
     elif not force:
-        passed, reason, cause = check_task_review_passed(root, t_id)
+        passed, reason, cause = check_task_review_passed(
+            root, t_id, bug_artifacts=fw_artifacts or None)
         if not passed:
             raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
         review_dir = reason

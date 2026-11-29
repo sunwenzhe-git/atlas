@@ -752,6 +752,19 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         change = res.get("change_backflow") or {}
         if change.get("applicable"):
             print(f"  变更/缺陷回推：{len(change.get('artifacts') or [])} 个封印产物；审查锚 {change.get('review')}")
+        # B3 收口门（RFC-20261128-01-B3 D6 宽车道）：finish_task 成功返回后过门——
+        # 主路径与 already 重跑路径都到这里（幂等补域；NB1：attempt written_files
+        # 已在 finish_task 侧并入新鲜度门 allowed_extra，重跑过得了 scope 门）。
+        gate_req_root = target_task.get("requirement_root")
+        gate_closeout = res.get("requirement_closeout")
+        if gate_req_root and gate_closeout and \
+                gate_closeout.get("product_fact_writeback") == "required":
+            try:
+                from _support.fact_writeback import run_closeout_gate
+                gate_result = run_closeout_gate(root, str(gate_req_root))
+            except Exception as exc:  # noqa: BLE001 —— 门本体异常不吞 finish 成果
+                gate_result = {"status": "error", "findings": [f"收口门异常：{exc}"]}
+            res["writeback_gate"] = gate_result
         req_root = target_task.get("requirement_root")
         closeout = res.get("requirement_closeout")
         if req_root and closeout:
@@ -775,9 +788,88 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                     print(f"    - 域 {row['domain']} / 全局={row['affects_global_fact']}"
                           f" / 切片={row['slice_disposition']}")
                 print(f"    fact_snapshot：{writeback_plan.get('fact_snapshot', '未声明')}")
+        if gate_req_root and gate_closeout and \
+                gate_closeout.get("product_fact_writeback") == "required":
+            gate = res.get("writeback_gate") or {}
+            reason = gate.get("skipped_reason")
+            if reason:
+                print(f"  收口门（B3 宽车道）：跳过——{reason}")
+                for finding in gate.get("findings") or []:
+                    print(f"    - {finding}")
+            else:
+                print(f"  收口门（RFC-20261128-01-B3）：attempt {gate.get('attempt_id', '-')}")
+                for slug, r in (gate.get("domains") or {}).items():
+                    line = f"    - 域 {slug}：{r['status']}"
+                    if r.get("skipped_reason") or r.get("reason"):
+                        line += f"（{r.get('skipped_reason') or r.get('reason')}）"
+                    if r.get("conflicts"):
+                        line += "；冲突：" + "；".join(r["conflicts"][:2])
+                    print(line)
+                if gate.get("status_advanced"):
+                    print("  ★ 全部域应用成功，落点状态行已推进为「已收口」")
+                elif any(r.get("status") == "applied"
+                         for r in (gate.get("domains") or {}).values()):
+                    print("  部分域未成功：保持已拆，重跑 finish 只补未完成域（attempt 复用）")
+                for finding in gate.get("findings") or []:
+                    print(f"    - {finding}")
         print(f"  进度：{res['completed_tasks']}/{res['total_tasks']} 已完成")
         if res.get("all_done"):
             print("  ★ 全部工作单元已顺利完成收口！")
+    return 0
+
+
+def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
+    """B3 D1：登记/刷新 fact_snapshot（状态门 + 脏树前置校验 + 块替换幂等）。"""
+    from _support.fact_writeback import register_fact_snapshot
+    from _support.workflow_plan import (
+        detect_requirement_root, resolve_requirement_root, logical_requirement_root_ref)
+    p = Path(args.requirement)
+    if not p.is_absolute():
+        p = root / p
+    req_root = detect_requirement_root(p, root)
+    if req_root is None or resolve_requirement_root(root, req_root) is None:
+        return die(f"需求落点引用无法解析：{args.requirement}")
+    result = register_fact_snapshot(root, req_root, force=bool(args.force),
+                                    check_only=bool(args.check))
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("status") in ("registered", "check") else 1
+    for finding in result.get("findings") or []:
+        print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+    status = result.get("status")
+    if status == "registered":
+        print(f"fact_snapshot 已登记（{result.get('diff') or '原地刷新'}）")
+        return 0
+    if status == "check":
+        print(f"fact_snapshot 预演（{result.get('diff')}）")
+        return 0
+    return die(f"fact_snapshot 未登记（{status}）", code=1)
+
+
+def cmd_preview(args: argparse.Namespace, root: Path) -> int:
+    """B3 D7：目标态预览（只读；先对账漂移警示；--out 落落点来源材料区）。"""
+    from _support.fact_writeback import render_preview
+    from _support.workflow_plan import (
+        detect_requirement_root, resolve_requirement_root, REQUIREMENT_DOC_FILE)
+    p = Path(args.requirement)
+    if not p.is_absolute():
+        p = root / p
+    req_root = detect_requirement_root(p, root)
+    if req_root is None or resolve_requirement_root(root, req_root) is None:
+        return die(f"需求落点引用无法解析：{args.requirement}")
+    text, findings = render_preview(root, req_root)
+    for finding in findings:
+        print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+    if not text:
+        return die("预览不可用（见上方 WARN）", code=1)
+    if args.out:
+        out_path = req_root / args.out
+        if out_path.resolve().parent != req_root.resolve():
+            return die(f"--out 必须落在落点内（来源材料区）：{args.out}")
+        out_path.write_text(text + "\n", encoding="utf-8")
+        print(f"预览已落盘：{out_path.relative_to(root).as_posix()}")
+        return 0
+    print(text)
     return 0
 
 
@@ -1038,6 +1130,17 @@ def main() -> int:
     p_run.add_argument("--resolves", help="跨轮关闭声明文件")
     p_run.add_argument("--force", action="store_true", help="允许无报告强制收口（测试用）")
 
+    # fact-snapshot（RFC-20261128-01-B3 D1：变更包事实快照登记，mutating 写落点元数据块）
+    p_snap = sub.add_parser("fact-snapshot", help="登记/刷新需求变更包 fact_snapshot（要求工作树已提交）", parents=[common])
+    p_snap.add_argument("--requirement", required=True, help="需求落点路径或逻辑 slug")
+    p_snap.add_argument("--force", action="store_true", help="已拆态刷新须显式（防静默再基线化漂移内容）")
+    p_snap.add_argument("--check", action="store_true", help="预演：只重算报告差异，不写")
+
+    # preview（B3 D7：目标态预览，只读）
+    p_prev = sub.add_parser("preview", help="目标态预览：快照基线 + delta 投影（只读，先对账）", parents=[common])
+    p_prev.add_argument("--requirement", required=True, help="需求落点路径或逻辑 slug")
+    p_prev.add_argument("--out", help="落盘到落点来源材料区（缺省 stdout）")
+
     args = ap.parse_args()
     root = Path(args.root).resolve()
 
@@ -1051,12 +1154,15 @@ def main() -> int:
         "progress": cmd_progress,
         "archive": cmd_archive,
         "run": cmd_run,
+        "fact-snapshot": cmd_fact_snapshot,
+        "preview": cmd_preview,
     }
     handler = dispatch_map.get(args.subcommand)
     if not handler:
         return die(f"未知子命令：{args.subcommand}")
     try:
-        mutating = args.subcommand in ("plan", "dispatch", "verify", "finish", "archive", "run")
+        mutating = args.subcommand in ("plan", "dispatch", "verify", "finish", "archive", "run",
+                                       "fact-snapshot")
         if mutating and not getattr(args, "dry_run", False):
             with WriteLock(root, holder=f"workflow-{args.subcommand}", unit=getattr(args, "unit", None) or ""):
                 args._lock_held = True

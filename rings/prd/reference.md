@@ -513,6 +513,7 @@ product/prd/
 | `items.md` | **落点条目表** `ID \| 页码 \| 章节 \| 原文（逐字）` | **条目正文唯一住址**（#71 口径：逐字不改写、限定语保留、表行数 = 声明总数） |
 | `work/`（可选） | 初始需求 `需求PDF-全文.md`；需求变更 `变更请求.md`；缺陷 `缺陷报告.md` | 来源材料住址；需求变更/缺陷可改用落点根扁平报告（`变更请求.md` / `缺陷报告.md`）等价替代，二者并存判歧义。缺陷报告存现象、期望、实际、复现与环境证据，不复制进 `items.md` |
 | `archive/<YYYY-MM>/` | 可选归档镜像（搬入后仍可解析） | 不强制；任务归档以 `.atlas/tasks/archive/` 为准 |
+| `work/目标态预览.md` | 可选派生件（`atlas workflow preview --out`） | **派生投影非真相源、不进 prd/**（2026-11-28 `RFC-20261128-01-B3` D7）；不撞报告路径分型门 |
 | `record.json`（仅缺陷） | 回推状态、影响面、文档前后哈希、签字决策、append-only 历史、diff 来源与 commit/PR | 机器台账；schema 见 `templates/bug/record.schema.json`，不复制需求/证据正文。**只允许落点根一份**，任意嵌套（含 `bugs/`、`changes/`、`work/bugs/`）即 FAIL |
 
 来源材料可再分子目录（如 `bugs/`、`changes/`）；**目录名不构成第二落点判据**——只按机器台账事实判（`.atlas/bugs/`、资产根 `bugs/` 仍是并行落点，见 §12.5 第 7 条）。
@@ -566,7 +567,7 @@ product/prd/
 | `**parent_requirement**` | 父需求引用（子需求必填） | 形态 `<slug>#R-NN`；父需求维护 `children` 与 `slice_order`（§12.9） |
 | `**slice_disposition**` | 切片处置（仅子需求） | `active / cancelled / superseded`；取消/替代须写原因、证据、确认无未关闭任务（§12.9 第 4 条） |
 
-**按域变更 delta**（正文节，已确认态必填）：每受影响域一小节，表列 `操作 | 目标类型 | 目标 ID | 变更前 | 变更后`；`操作` 闭集 `add / modify / retire`，`目标类型` 闭集 `FN / RULE / AC / COPY`（COPY = 文案规范），目标 ID 全产品唯一；纯文案变更锚 `COPY`，不被迫伪造 FN/Rule/AC。
+**按域变更 delta**（正文节，已确认态必填）：每受影响域一小节，表列 `操作 | 目标类型 | 目标 ID | 变更前 | 变更后`；`操作` 闭集 `add / modify / retire`，`目标类型` 闭集 `FN / RULE / AC / COPY`（COPY = 文案规范），目标 ID 全产品唯一；纯文案变更锚 `COPY`，不被迫伪造 FN/Rule/AC——**COPY 目标 ID = 复合锚 `<FN-ID>#<场景名>`**（文案规范表每功能一张、场景名结构性重复，`RFC-20261128-01-B3`）。
 
 **AC 唯一责任方**：每条 AC 恰有一个 `owner_requirement`；切片场景下其他子需求只能引用、不重复拥有；父需求维护跨切片验收地图保证总体方案完整。
 
@@ -599,7 +600,7 @@ product/prd/
 1. **域级文件职责收敛为当前应然视图**：只保留长期生效的能力、规则、AC 与文案规范；记 `source_requirement_ids[]`（来源需求 ID 追溯）与 `revision_history[]`，**不复制需求正文**（§0 分界注同源）。**机器行格式**（2026-11-29，`RFC-20261128-01-B2`）：`**source_requirement_ids**：<slug>#R-NN、<slug>、…`（顿号分隔单行）；行缺省/值空 = 存量正常态不追溯，机器校验（`validators/validate_prd.py` 追溯行，全 WARN）只在行存在时核引用 slug 可解析（活跃优先、唯一归档回落）。
 2. **收口时序**：候选 / 已确认阶段不修改产品事实；`已拆` 且实现验证完成后按事实面应用 delta；**全部受影响事实面应用成功后才置 `已收口`**；随后追加修订记录与来源需求 ID，域产品事实进入新版本（vN+1 成为新的当前应然）。
 3. **快照漂移**：收口时按域检查事实快照是否漂移——目标 ID 与操作可证明非重叠才自动 rebase；存在重叠或无法证明 ⇒ 生成冲突摘要并要求确认；语义冲突拒绝静默覆盖，退回需求变更流程（`RFC-20261128-01` §2.4）。
-4. **多域部分失败**：部分域成功、部分域失败时需求保持 `已拆`，不得置 `已收口`；幂等应用、application attempt、补偿 delta 的机器面归第三批，本批只立契约语义。
+4. **多域部分失败**：部分域成功、部分域失败时需求保持 `已拆`，不得置 `已收口`。**机器面（2026-11-29 落地，`RFC-20261128-01-B3`）**：`_support/fact_writeback.py` 写回引擎——收口门挂 `cmd_finish`（finish_task 返回后，主路径与 already 重跑路径都过门，幂等补域）；**宽车道**：元数据齐全（affected_domains/fact_snapshot 键 + delta 节可解析 + 三方闭包）走机器写回，不齐 ⇒ `skipped_reason` 走现有人工提示（不新增硬门，B2 WARN 不退役）；漂移裁决 = 逐 delta 行 before 匹配（全匹配 ⇒ 可证明非重叠 ⇒ 自动 rebase：新 attempt + 快照块刷新 + 旧 attempt superseded；任一失配 ⇒ 冲突摘要拦下）；按域行编辑（目标 ID 列锚定 + before 单元格序列比对 + add 列数 pre-check）+ **四联动**（version bump〔到期预检〕/ §七 变更记录 5 列行 / `**source_requirement_ids**` 幂等追加 / README 追溯总表计数行）+ retire 依赖闭包预检（候选文档基面；AC 结构类/不可验清单行 = 窄例外顺带删行）；先内存成文 → 差分校验（基线树物化 + 候选覆盖，仅新增 FAIL 记红、WARN 容忍）→ 过才 tmp+`os.replace` 落盘 + `git add`；**全部域 applied 才机器单行推进状态行**（现值 ∈ {已拆,已确认} → `已收口`；机器只推进不回退）；attempt 台账 = 落点根 `apply-attempts.jsonl`（幂等键 = attempt_id+requirement+domain+target_fact_hash+delta_hash；查表序台账先行）；重试路径写回暂存物并入新鲜度门 allowed_extra（NB1，与 bug_artifacts 同构）；**COPY 目标 ID = 复合锚 `<FN-ID>#<场景名>`**（文案表每功能一张，场景名结构性重复）；批内 (类型, ID) 重复 ⇒ fail-closed；**`__global__` 全局写回降范围**（登记快照 + 解析校验，写回 skipped: global_writeback_manual 留人工，下批按真实需求定义全局目标类型）；治理链（GDR P2）注册 `atlas_workflow_fact_writeback` 工具 + 授权集动态推导（`fact_writeback_allowed_files`）；verify 侧人工假收口 WARN（状态=已收口 ∧ 无 all-applied attempt）。
 
 ### 12.9 大需求切片（2026-11-28，`RFC-20261128-01`）
 

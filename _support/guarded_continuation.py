@@ -843,6 +843,12 @@ def authorized_write_set(root: Path, unit: str, committed_tools: list[str], *,
         allowed.add(f"{active_rel}/task.json")
         allowed.add(f"{archived_task_dir}/deferred.md")
         allowed.add(f"{archived_task_dir}/task.json")
+    if "atlas_workflow_fact_writeback" in committed_tools:
+        # B3（RFC-20261128-01-B3 D8）：写回授权集由 meta 显式携带（affected 域文件
+        # + README 计数行 + requirement.md + 落点根 apply-attempts.jsonl）——
+        # 动态推导在 fact_writeback.fact_writeback_allowed_files，WAL 侧只透传。
+        for p in meta.get("fact_writeback_files") or []:
+            allowed.add(str(p))
     return allowed
 
 

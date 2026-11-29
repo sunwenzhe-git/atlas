@@ -55,11 +55,13 @@ const GC_WRITE_TOOLS = new Set([
   "atlas_workflow_finish_deferred",
   "atlas_workflow_finish_commit",
   "atlas_workflow_finish_archive",
+  "atlas_workflow_fact_writeback",
 ]);
 const GC_MUTATING_WRITE_TOOLS = new Set([
   "atlas_workflow_finish_deferred",
   "atlas_workflow_finish_commit",
   "atlas_workflow_finish_archive",
+  "atlas_workflow_fact_writeback",
 ]);
 const GC_ALLOWED_TOOLS = new Set([
   "atlas_workflow_progress",
@@ -71,6 +73,7 @@ const GC_WRITE_RANK: Record<string, number> = {
   atlas_workflow_finish_deferred: 1,
   atlas_workflow_finish_commit: 2,
   atlas_workflow_finish_archive: 3,
+  atlas_workflow_fact_writeback: 4,
 };
 
 type GcTicket = {
@@ -1495,6 +1498,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool(gcMakeP2Child("atlas_workflow_finish_deferred", "write-deferred", { mutating: true, destructive: false, timeoutMs: 60_000 }));
   pi.registerTool(gcMakeP2Child("atlas_workflow_finish_commit", "write-commit", { mutating: true, destructive: true, timeoutMs: 60_000 }));
   pi.registerTool(gcMakeP2Child("atlas_workflow_finish_archive", "write-archive", { mutating: true, destructive: true, timeoutMs: 60_000 }));
+  pi.registerTool(gcMakeP2Child("atlas_workflow_fact_writeback", "write-fact-writeback", { mutating: true, destructive: false, timeoutMs: 120_000 }));
 
   // — 父工具：模型只见它；execute 先前检查 + P2 抢锁 → 原子 claim 票据 —
   pi.registerTool({
