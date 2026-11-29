@@ -5766,3 +5766,81 @@ def test_page_table_full_form_route_warns_under_hash_style() -> None:
         mk_index(root, idx)
         rows = {c["check"]: c for c in ve.validate(root).checks}
         assert rows["页面表合法"]["level"] == "PASS", rows["页面表合法"]
+
+
+# ── 需求变更包追溯行（RFC-20261128-01-B2：独立行，全 WARN 零 FAIL）────────────
+
+def _mk_requirement(root: Path, slug: str, body: str) -> None:
+    req = root / "product" / "requirements" / slug
+    req.mkdir(parents=True)
+    (req / "requirement.md").write_text(body, encoding="utf-8")
+    (req / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | p1 | §1 | 原文 |\n",
+        encoding="utf-8")
+
+
+def _trace_row(root: Path) -> dict:
+    return next(c for c in vpr.validate(root).checks
+                if c["check"] == "需求变更包追溯")
+
+
+def test_prd_change_package_trace_row_na_without_requirements() -> None:
+    """无 requirements/ 需求落点 ⇒ 本行 NA（空态）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_prototype(root)
+        mk_prd(root)
+        assert _trace_row(root)["status"] == "NA"
+
+
+def test_prd_change_package_trace_row_warns_and_passes() -> None:
+    """未知域 slug / __global__ 域 slug ⇒ WARN；合法声明（域清单 slug）⇒ PASS；
+    本行永不 FAIL（零 FAIL 红线）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_prototype(root)
+        mk_prd(root)
+        _mk_requirement(root, "r-1",
+                        "# r\n**状态**：已确认\n**primary_domain**：no-such-domain\n")
+        row = _trace_row(root)
+        assert row["status"] == "WARN" and "no-such-domain" in row["detail"], row
+
+        (root / "product" / "requirements" / "r-1" / "requirement.md").write_text(
+            "# r\n**状态**：已确认\n**primary_domain**：demo\n"
+            "**affected_domains**：__global__\n", encoding="utf-8")
+        row = _trace_row(root)
+        assert row["status"] == "WARN" and "__global__" in row["detail"], row
+
+        (root / "product" / "requirements" / "r-1" / "requirement.md").write_text(
+            "# r\n**状态**：已确认\n**primary_domain**：demo\n"
+            "**affected_domains**：demo\n", encoding="utf-8")
+        row = _trace_row(root)
+        assert row["status"] == "PASS", row
+        assert row["status"] in ("PASS", "WARN", "NA")  # 零 FAIL 红线
+
+
+def test_prd_change_package_trace_source_ids() -> None:
+    """域级文件 `**source_requirement_ids**` 行存在才核引用：解析失败 ⇒ WARN、
+    可解析 ⇒ PASS；行缺省 ⇒ 零输出（存量域文件正常态）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_prototype(root)
+        mk_prd(root)
+        _mk_requirement(root, "r-1", "# r\n**状态**：已确认\n")
+        demo = root / "product" / "prd" / "demo-prd.md"
+        demo.write_text(
+            demo.read_text(encoding="utf-8")
+            + "\n**source_requirement_ids**：ghost-req#R-01\n", encoding="utf-8")
+        row = _trace_row(root)
+        assert row["status"] == "WARN" and "ghost-req" in row["detail"], row
+
+        demo.write_text(
+            demo.read_text(encoding="utf-8").replace(
+                "**source_requirement_ids**：ghost-req#R-01",
+                "**source_requirement_ids**：r-1#R-01"), encoding="utf-8")
+        assert _trace_row(root)["status"] == "PASS"
+
+        demo.write_text(
+            re.sub(r"\n\*\*source_requirement_ids\*\*：r-1#R-01", "",
+                   demo.read_text(encoding="utf-8")), encoding="utf-8")
+        assert _trace_row(root)["status"] == "PASS"  # 行缺省 ⇒ 零输出

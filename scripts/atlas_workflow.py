@@ -48,7 +48,9 @@ from _support.workflow_plan import (  # noqa: E402
     decompose_requirement, write_task_card, load_tasks, PlanError,
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_DOC_FILE, detect_requirement_root,
     requirement_pointer_text, requirement_relation_findings,
-    logical_requirement_root_ref, resolve_requirement_root
+    logical_requirement_root_ref, resolve_requirement_root,
+    requirement_change_package_findings, requirement_change_package_summary,
+    format_requirement_change_package_summary, write_requirements_index
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
@@ -139,6 +141,10 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
                       file=sys.stderr)
             for finding in relation_findings:
                 print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+            # 变更包字段完整性 + 值面一致性 WARN（RFC-20261128-01-B2，状态门控；
+            # 缺陷豁免仅键缺两条，值面照常；WARN 不入记账、不改退出码）
+            for finding in requirement_change_package_findings(root, req_root, "plan"):
+                print(f"WARN（需求落点）: {finding}", file=sys.stderr)
         elif p.is_file():
             req_text = p.read_text(encoding="utf-8")
         else:
@@ -205,10 +211,18 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
 
     if not args.dry_run:
         _prune_orphan_cards(tasks_dir, args.unit, {t["id"] for t in created})
+        if req_root is not None:
+            # 按域派生索引刷新（RFC-20261128-01-B2；失败 ⇒ WARN 不阻断；dry-run 不写）
+            index_warn = write_requirements_index(root)
+            if index_warn:
+                print(f"WARN（需求落点）: {index_warn}", file=sys.stderr)
 
     if args.json:
-        print(json.dumps({"status": "ok", "unit": args.unit, "tasks": created},
-                         ensure_ascii=False, indent=2))
+        payload: dict = {"status": "ok", "unit": args.unit, "tasks": created}
+        if req_root is not None:
+            # 直填模式该键恒缺（不是 null 值）——落点模式才透传变更包摘要
+            payload["requirement"] = requirement_change_package_summary(root, req_root)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"atlas workflow plan @ {args.unit}   生成 {len(created)} 个工作单元：")
         for item in created:
@@ -216,6 +230,7 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
         if req_root is not None:
             print(f"  落点模式：条目正文唯一住址 = {req_rel}/items.md；"
                   "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
+            print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return 0
 
 
@@ -383,6 +398,14 @@ def _change_task(root: Path, unit: str) -> dict | None:
     except PlanError:
         return None
     return next((item for item in tasks if item.get("id") == unit), None)
+
+
+def _verify_target_requirement_root(root: Path, unit: str) -> Path | None:
+    """verify 本卡落点解析：无落点/直填卡 ⇒ None（requirement 键恒缺，与 plan 直填同律）。"""
+    task = _change_task(root, unit)
+    if not task or not task.get("requirement_root"):
+        return None
+    return resolve_defect_root(root, Path(str(task["requirement_root"])).name)
 
 
 def _change_kind(root: Path, task: dict | None) -> str | None:
@@ -601,6 +624,13 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             print(f"WARN（需求条目覆盖）: {finding}", file=sys.stderr)
         for finding in requirement_root_findings(root):
             print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+        # 变更包字段 WARN 作用域 = 本卡落点（RFC-20261128-01-B2 门控：verify 对
+        # 已拆；非全仓扫描——全仓面留给上方覆盖性对账）。归档回落 ⇒ 零 WARN。
+        verify_req_root = _verify_target_requirement_root(root, args.unit)
+        if verify_req_root is not None:
+            for finding in requirement_change_package_findings(root, verify_req_root,
+                                                               "verify"):
+                print(f"WARN（需求落点）: {finding}", file=sys.stderr)
         # 机制文档提示族残部（RFC-20261122-04 + RFC-20261123-01）：触及已升格
         # 申报判决门（前置判定带）；此处只剩死 paths / 词表点名 / 死测试锚 /
         # 申报死行 WARN，不改退出码。
@@ -620,7 +650,17 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
                               "paused_reason": cause}, ensure_ascii=False, indent=2))
         return rc
     # 本命令的退出码契约 = 0/1/2/3；子步的原生码（如 7）归一到 1。
-    return pr.returncode if pr.returncode in (0, 1, 2, 3) else 1
+    rc = pr.returncode if pr.returncode in (0, 1, 2, 3) else 1
+    if args.json and pr.returncode == 0:
+        # 成功路径 JSON 行（RFC-20261128-01-B2 新增面）：--json 显式启用才输出，
+        # paused/gate_fail 既有 payload 不变。无落点/直填卡 ⇒ requirement 键恒缺。
+        payload: dict = {"unit": args.unit, "status": "ok"}
+        json_req_root = _verify_target_requirement_root(root, args.unit)
+        if json_req_root is not None:
+            payload["requirement"] = requirement_change_package_summary(
+                root, json_req_root)
+        print(json.dumps(payload, ensure_ascii=False))
+    return rc
 
 
 def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str) -> int:
@@ -727,6 +767,14 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                 if not closeout.get("findings"):
                     print(f"  回写提醒：需求落点 {req_root} 仍有未归档或未 completed 关联卡，"
                           "暂不推进落点状态。")
+            writeback_plan = closeout.get("writeback_plan") or {}
+            if writeback_plan.get("domains"):
+                print("  待写回计划（RFC-20261128-01-B2，仅输出不执行；"
+                      "按域应用与幂等写回归第三批）：")
+                for row in writeback_plan["domains"]:
+                    print(f"    - 域 {row['domain']} / 全局={row['affects_global_fact']}"
+                          f" / 切片={row['slice_disposition']}")
+                print(f"    fact_snapshot：{writeback_plan.get('fact_snapshot', '未声明')}")
         print(f"  进度：{res['completed_tasks']}/{res['total_tasks']} 已完成")
         if res.get("all_done"):
             print("  ★ 全部工作单元已顺利完成收口！")

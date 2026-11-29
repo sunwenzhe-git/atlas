@@ -904,6 +904,81 @@ def validate(root: Path) -> Result:
             if TRACE_ROW.search(tr_text):
                 res.add("参数4 追溯总表计数", "PASS" if not mism else "FAIL", "；".join(mism))
 
+    # ---- 需求变更包追溯（`RFC-20261128-01-B2`；**独立行，全 WARN 零 FAIL**——
+    #      不并入参数 4 聚合，否则 WARN 会被升成 FAIL（本文件 :474/:559 自注释同款地雷）。
+    #      需求侧元数据一律复用 `_support.workflow_plan.read_requirement_fields`
+    #      （已扩键集），严禁第四份 requirement.md 解析器；`source_requirement_ids`
+    #      是 PRD 环文件行、允许独立小解析。布局异常 catch ⇒ 本行降级 WARN 不 crash。）
+    trace_findings: list[str] = []
+    if gate:
+        res.add("需求变更包追溯", "NA", "门控态：待决策非空，域清单未产出，追溯判据挂起")
+    else:
+        from _support.workflow_plan import (  # noqa: E402  延迟导入：无需求落点的仓不付解析器代价
+            _parse_domain_list, _requirements_base, _valid_requirement_dir,
+            read_requirement_fields, resolve_requirement_root_by_slug,
+        )
+        try:
+            reqs_base = _requirements_base(root)  # 单源路径规则（含 resolve 与越界守卫）
+        except (LayoutError, OSError) as exc:
+            res.add("需求变更包追溯", "WARN", f"需求落点布局异常，追溯判据降级：{exc}")
+        else:
+            if not reqs_base.is_dir():
+                res.add("需求变更包追溯", "NA", "无 requirements/ 需求落点（空态）")
+            else:
+                legal_domains = set(DOMAIN_SLUG.findall(sec5)) | {
+                    p.name[: -len("-prd.md")] for p in domains}
+                for d in sorted(prd_dir.glob("*-prd.md")):
+                    try:
+                        dtext = d.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    m = re.search(r"^\*\*source_requirement_ids\*\*[：:][ \t]*(.*?)[ \t]*$",
+                                  dtext, re.M)
+                    if not m or not m.group(1).strip():
+                        continue  # 行缺省/值空 ⇒ 零输出（存量域文件没有此行是正常态，不追溯）
+                    for ref in (r.strip() for r in re.split(r"[、,，]", m.group(1))):
+                        if not ref:
+                            continue
+                        slug = ref.split("#", 1)[0]
+                        try:
+                            resolved = resolve_requirement_root_by_slug(root, slug)
+                        except LayoutError as exc:
+                            trace_findings.append(f"需求落点布局异常，追溯判据降级：{exc}")
+                            break
+                        if resolved is None:
+                            trace_findings.append(
+                                f"{d.name} source_requirement_ids 引用无法解析：{ref}")
+                for child in sorted(reqs_base.iterdir()):
+                    if child.name.startswith((".", "_")) or child.name == "archive":
+                        continue  # 归档落点不扫（只读不迁移）
+                    if not child.is_dir() or child.is_symlink():
+                        continue
+                    if not _valid_requirement_dir(child, reqs_base, child.name):
+                        continue
+                    try:
+                        fields = read_requirement_fields(child)
+                    except OSError:
+                        trace_findings.append(f"需求 {child.name} 元数据不可读")
+                        continue
+                    for slug in ([fields.get("primary_domain") or ""]
+                                 + _parse_domain_list(fields.get("affected_domains"))):
+                        slug = (slug or "").strip()
+                        if not slug:
+                            continue
+                        if slug == "__global__":
+                            trace_findings.append(
+                                f"需求 {child.name} 域 slug __global__ 非法"
+                                "（保留键仅限 fact_snapshot/affects_global_fact 语境）")
+                        elif slug not in legal_domains:
+                            trace_findings.append(
+                                f"需求 {child.name} 引用未知域 slug：{slug}"
+                                "（须 ∈ 域清单或存在 <slug>-prd.md）")
+                if trace_findings:
+                    res.add("需求变更包追溯", "WARN",
+                            "；".join(trace_findings[:8])
+                            + ("（其余略）" if len(trace_findings) > 8 else ""))
+                else:
+                    res.add("需求变更包追溯", "PASS", "引用与域 slug 合法（或无变更包元数据声明）")
 
     # ---- 域间依赖（`depends_on` ⇔ 全局 §五 mermaid 实线边集；2026-10-04 补，`3509 §B186-1`）
     # 真相源 = 域级 frontmatter `depends_on`（`shared/single-source.md`）；语义 = **实现前置依赖**，

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from _support.layout import LayoutError, load_layout
@@ -226,14 +226,23 @@ def strip_fences(text: str) -> str:
 
 
 def read_requirement_fields(req_root: Path) -> dict[str, str]:
-    """读取需求落点首部元数据；围栏示例不参与。"""
+    """读取需求落点首部元数据；围栏示例不参与。
+
+    键集 = 首部元数据全 11 键（RFC-20261128-01 第一批契约 + B2 机器面扩展）。
+    对旧键消费方是零破坏超集（全部 `.get()` 旧键）；新键重复行取首现、不判重复；
+    `fact_snapshot` 是多行映射，单行正则天然只抓首行——本层对它的全部机器语义
+    = 键存在与否（值取首行余文、永不结构化，结构校验归第三批，坑三红线）。
+    """
     doc = Path(req_root) / REQUIREMENT_DOC_FILE
     if not doc.is_file() or doc.is_symlink():
         return {}
     text = strip_fences(doc.read_text(encoding="utf-8", errors="replace"))
     fields: dict[str, str] = {}
-    for key in ("类型", "关联需求", "状态", "结论", "证据"):
-        match = re.search(rf"^\*\*{re.escape(key)}\*\*[：:]\s*(.*?)\s*$", text, re.MULTILINE)
+    for key in REQUIREMENT_FIELD_KEYS:
+        # `[ \t]` 不跨行：`\s*` 会吞掉换行、让空值行捕获到下一行内容（坑三
+        # 「键在值空容忍」被毒值破坏——B2 修复；旧五键非空值行为逐字节不变）。
+        match = re.search(rf"^\*\*{re.escape(key)}\*\*[：:][ \t]*(.*?)[ \t]*$",
+                          text, re.MULTILINE)
         if match:
             fields[key] = match.group(1).strip()
     return fields
@@ -242,6 +251,274 @@ def read_requirement_fields(req_root: Path) -> dict[str, str]:
 def requirement_type(req_root: Path) -> str:
     """缺省类型为初始需求；显式非法值原样返回，不得静默默认。"""
     return read_requirement_fields(req_root).get("类型") or "初始需求"
+
+
+# ── 需求变更包机器面（RFC-20261128-01-B2：只读软校验，WARN 不写回）──
+
+REQUIREMENT_FIELD_KEYS = (
+    "类型", "关联需求", "状态", "结论", "证据",
+    "primary_domain", "affected_domains", "affects_global_fact",
+    "fact_snapshot", "parent_requirement", "slice_disposition",
+)
+GLOBAL_FACT_KEY = "__global__"
+GLOBAL_FACT_FLAG_VALUES = ("是", "否")
+SLICE_DISPOSITIONS = ("active", "cancelled", "superseded")
+# 状态门控（坑一：存量/新建机器不可区分 ⇒ 判据只能状态门控）。
+# plan 含已拆 = 有意加严（已拆态重拆卡是常见路径），超出矩阵存量行字面处如实声明。
+PLAN_GATE_STATUSES = ("已确认", "已拆")
+VERIFY_GATE_STATUSES = ("已拆",)
+
+
+def _global_fact_snapshot_segment(text: str) -> str:
+    """`fact_snapshot` 有界段落：自键行起，终止于三者最先出现——
+    ①下一个键行（键 = REQUIREMENT_FIELD_KEYS 全 11 键，映射行任何书写风格
+    不参与终止，防加粗域键行截断段落产生假 WARN）②首个 ATX 标题行 ③EOF。
+    判定基面 = strip_fences 后文本（与 read_requirement_fields 同基）。
+    这是子键存在判据（`__global__` 在不在段内），不是结构校验，不越坑三。
+    """
+    key_line_re = re.compile(r"^\*\*([^*]+)\*\*[：:]")
+    heading_re = re.compile(r"^#{1,6}\s")
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        match = key_line_re.match(line)
+        if match and match.group(1).strip() == "fact_snapshot":
+            start = i
+            break
+    if start is None:
+        return ""
+    segment: list[str] = [lines[start]]
+    for line in lines[start + 1:]:
+        match = key_line_re.match(line)
+        if match and match.group(1).strip() in REQUIREMENT_FIELD_KEYS:
+            break
+        if heading_re.match(line):
+            break
+        segment.append(line)
+    return "\n".join(segment)
+
+
+def requirement_change_package_findings(root: Path, req_root: Path,
+                                        phase: str) -> list[str]:
+    """变更包字段完整性 + 值面一致性 WARN 判据（RFC-20261128-01-B2）。
+
+    门控总则：字段与值面 WARN 同面同门控——plan 对 {已确认,已拆}、verify 对
+    {已拆} 且作用域=本卡落点（非全仓）；状态行缺失/非法/候选/已收口 ⇒ 零输出；
+    归档回落实体（位于 requirements/archive/）优先于状态 ⇒ 一律零输出
+    （归档不可变，不催人编辑归档文件补字段）。
+    缺陷豁免仅限两条键缺 WARN（矩阵：缺陷可缺省、需回写时必填，回写判据归
+    第三批收口门）；值面一致性 WARN 对缺陷照常生效。WARN 不入记账、不改退出码。
+    """
+    root = Path(root)
+    req_root = Path(req_root)
+    doc = req_root / REQUIREMENT_DOC_FILE
+    if not doc.is_file() or doc.is_symlink():
+        return []
+    try:
+        base = _requirements_base(root)
+        if "archive" in req_root.resolve().relative_to(base).parts:
+            return []
+    except (LayoutError, ValueError, OSError):
+        return []
+    fields = read_requirement_fields(req_root)
+    status = fields.get("状态")
+    if status not in ("已确认", "已拆", "已收口"):
+        return []
+    gate = PLAN_GATE_STATUSES if phase == "plan" else VERIFY_GATE_STATUSES
+    if status not in gate:
+        return []
+    defect = fields.get("类型") == "缺陷"
+    findings: list[str] = []
+    if "affected_domains" not in fields and not defect:
+        findings.append("变更包元数据缺「**affected_domains**：」——已确认态必填"
+                        "（RFC-20261128-01 生效矩阵），请补字段")
+    if "fact_snapshot" not in fields and not defect:
+        findings.append("变更包元数据缺「**fact_snapshot**：」——已确认态必填"
+                        "（RFC-20261128-01 生效矩阵），请补字段")
+    flag = fields.get("affects_global_fact")
+    if flag is not None and flag not in GLOBAL_FACT_FLAG_VALUES:
+        findings.append(f"「**affects_global_fact**」值非法：{flag!r}"
+                        "（闭集 是/否；显式非法值不得静默默认）")
+    if flag == "是":
+        segment = _global_fact_snapshot_segment(strip_fences(doc.read_text(
+            encoding="utf-8", errors="replace")))
+        if GLOBAL_FACT_KEY not in segment:
+            findings.append("「**affects_global_fact**：是」但 fact_snapshot 未登记 "
+                            "__global__ 快照（§12.6：是 ⇒ 必须同时提供 __global__ "
+                            "快照与全局 delta）")
+    disposition = fields.get("slice_disposition")
+    if disposition is not None and disposition not in SLICE_DISPOSITIONS:
+        findings.append(f"「**slice_disposition**」值非法：{disposition!r}"
+                        "（闭集 active/cancelled/superseded）")
+    if disposition is not None and "parent_requirement" not in fields:
+        findings.append("声明了「**slice_disposition**」但缺「**parent_requirement**：」"
+                        "——子需求必须声明父需求（§12.9）")
+    parent = fields.get("parent_requirement")
+    if parent is not None and REQUIREMENT_RELATED_RE.fullmatch(parent) is None:
+        findings.append(f"「**parent_requirement**」格式非法：{parent!r}"
+                        "（须为 <slug>#R-NN）")
+    return findings
+
+
+def requirement_change_package_summary(root: Path, req_root: Path) -> dict:
+    """变更包元数据摘要（plan/verify JSON 透传；形态钉死）。
+
+    `affected_domains`：键缺 ⇒ null；键在值空 ⇒ []（已声明空）；有值 ⇒ 顿号/
+    逗号切分的 slug 列表。归档回落实体带 `archived: true`；其余键缺省 ⇒ null。
+    直填模式无落点，调用面不构造本对象（键恒缺）。
+    """
+    fields = read_requirement_fields(req_root)
+    raw_domains = fields.get("affected_domains")
+    if raw_domains is None:
+        domains: list[str] | None = None
+    else:
+        domains = [d.strip() for d in re.split(r"[、,，]", raw_domains) if d.strip()]
+    archived = False
+    try:
+        base = _requirements_base(Path(root))
+        archived = "archive" in Path(req_root).resolve().relative_to(base).parts
+    except (LayoutError, ValueError, OSError):
+        archived = False
+    return {
+        "slug": Path(req_root).resolve().name,
+        "status": fields.get("状态"),
+        "primary_domain": fields.get("primary_domain"),
+        "affected_domains": domains,
+        "affects_global_fact": fields.get("affects_global_fact"),
+        "has_fact_snapshot": "fact_snapshot" in fields,
+        "parent_requirement": fields.get("parent_requirement"),
+        "slice_disposition": fields.get("slice_disposition"),
+        "archived": archived,
+    }
+
+
+def format_requirement_change_package_summary(summary: dict) -> str:
+    """人读汇总行：键缺省的项不打印，不写「未知」。"""
+    parts = []
+    if summary.get("primary_domain"):
+        parts.append(f"主域 {summary['primary_domain']}")
+    domains = summary.get("affected_domains") or []
+    if domains:
+        parts.append("影响域 " + "、".join(domains))
+    if summary.get("affects_global_fact"):
+        parts.append(f"全局={summary['affects_global_fact']}")
+    if summary.get("parent_requirement"):
+        parts.append(f"父需求 {summary['parent_requirement']}")
+    if summary.get("slice_disposition"):
+        parts.append(f"切片 {summary['slice_disposition']}")
+    return "需求变更包：" + (" / ".join(parts) if parts else "元数据未登记")
+
+
+REQUIREMENTS_INDEX_FILE = "_index.md"
+REQUIREMENTS_INDEX_BEGIN = "<!-- atlas:requirements-index begin -->"
+REQUIREMENTS_INDEX_END = "<!-- atlas:requirements-index end -->"
+
+
+def _parse_domain_list(raw: str | None) -> list[str]:
+    """`affected_domains` 机器行取值：顿号/逗号分隔单行；键在值空 ⇒ []。"""
+    if not raw:
+        return []
+    return [d.strip() for d in re.split(r"[、,，]", raw) if d.strip()]
+
+
+def write_requirements_index(root: Path) -> str | None:
+    """刷新 `requirements/_index.md` 按域派生索引（RFC-20261128-01-B2）。
+
+    派生导航视图，非真相源、不作判据输入（权威 = requirement.md）；状态列
+    可能滞后——刷新只在 plan 落点模式触发，不声明自动保鲜。标记对三态：
+    段存在 ⇒ 原地替换；无标记 ⇒ 追加末尾（手工登记内容原样保留）；文件不存在
+    ⇒ 新建标题行+标记对。begin/end 各恰一次且 begin 在前才写，否则 WARN 跳过
+    （撕裂写坏不自愈，靠 WARN 可见 + 人工修复）。写入走 tmp + os.replace
+    原子写（防并行 plan 撕裂标记对）。返回 None = 成功；字符串 = WARN 文案
+    （调用面打印，不阻断）。反目标：不创建/不修改任何 requirement.md、
+    不创建落点、不动 items.md——机器只写 _index.md 标记对内内容。
+    """
+    try:
+        base = _requirements_base(Path(root))
+    except (LayoutError, OSError) as exc:
+        return f"需求索引刷新跳过：布局不可读（{exc}）"
+    index_path = base / REQUIREMENTS_INDEX_FILE
+    if index_path.is_symlink():
+        return (f"需求索引刷新跳过：{REQUIREMENTS_INDEX_FILE} 是 symlink"
+                "（symlink 纪律，防越出 requirements/ 写入）")
+    rows: list[dict] = []
+    domain_map: dict[str, list[str]] = {}
+    if base.is_dir():
+        for child in sorted(base.iterdir()):
+            if child.name.startswith((".", "_")) or child.name == "archive":
+                continue
+            if not child.is_dir() or child.is_symlink():
+                continue
+            if not _valid_requirement_dir(child, base, child.name):
+                continue
+            fields = read_requirement_fields(child)
+            domains = _parse_domain_list(fields.get("affected_domains"))
+            rows.append({
+                "slug": child.name,
+                "type": fields.get("类型") or "—",
+                "status": fields.get("状态") or "—",
+                "primary": fields.get("primary_domain") or "—",
+                "domains": "、".join(domains) if domains else "—",
+                "global": fields.get("affects_global_fact") or "—",
+                "slice": fields.get("slice_disposition") or "—",
+            })
+            listed: set[str] = set()
+            if fields.get("primary_domain"):
+                listed.add(fields["primary_domain"].strip())
+            listed.update(domains)
+            for slug in sorted(listed):
+                if not slug or slug == GLOBAL_FACT_KEY:
+                    continue  # __global__ 不得成为域节（合法性 WARN 由 validate_prd 面）
+                domain_map.setdefault(slug, []).append(child.name)
+    stamp = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    lines = [
+        f"> 派生导航视图（机器生成 {stamp}，RFC-20261128-01-B2），非真相源、"
+        "不作判据输入；权威 = requirement.md。",
+        "> 状态列可能滞后：刷新只在 plan 落点模式触发，状态以 requirement.md 为准。",
+        "",
+        "| slug | 类型 | 状态 | 主域 | 影响域 | 全局 | 切片态 |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['slug']} | {row['type']} | {row['status']} | {row['primary']} "
+            f"| {row['domains']} | {row['global']} | {row['slice']} |")
+    for slug in sorted(domain_map):
+        lines.append("")
+        lines.append(f"## 域：{slug}")
+        for slug_ref in domain_map[slug]:
+            lines.append(f"- {slug_ref}")
+    machine_block = (f"{REQUIREMENTS_INDEX_BEGIN}\n" + "\n".join(lines)
+                     + f"\n{REQUIREMENTS_INDEX_END}\n")
+    try:
+        if not index_path.exists():
+            content = "# 需求索引（requirements）\n\n" + machine_block
+        else:
+            current = index_path.read_text(encoding="utf-8", errors="replace")
+            begin_count = current.count(REQUIREMENTS_INDEX_BEGIN)
+            end_count = current.count(REQUIREMENTS_INDEX_END)
+            begin_at = current.find(REQUIREMENTS_INDEX_BEGIN)
+            end_at = current.find(REQUIREMENTS_INDEX_END)
+            if (begin_count, end_count) == (1, 1) and 0 <= begin_at < end_at:
+                head = current[:begin_at]
+                tail = current[end_at + len(REQUIREMENTS_INDEX_END):]
+                if not head.endswith("\n"):
+                    head += "\n"
+                tail = tail.lstrip("\n")
+                content = head + machine_block + (tail if tail else "")
+            elif (begin_count, end_count) == (0, 0):
+                content = current.rstrip("\n") + "\n\n" + machine_block
+            else:
+                return ("需求索引刷新跳过：_index.md 标记对计数≠1 或顺序倒置"
+                        "（修复 <!-- atlas:requirements-index begin/end --> 标记对"
+                        "后重跑 plan 刷新）")
+        tmp_path = index_path.with_name(index_path.name + ".tmp")
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, index_path)
+    except OSError as exc:
+        return f"需求索引刷新失败（不阻断 plan）：{exc}"
+    return None
+    return "需求变更包：" + (" / ".join(parts) if parts else "元数据未登记")
 
 
 def _requirement_item_exists(req_root: Path, item_id: str) -> bool:
@@ -475,14 +752,24 @@ def requirement_relation_findings(root: Path, req_root: Path, *,
 
 
 def requirement_pointer_text(requirement_root_rel: str) -> str:
-    """落点模式卡的 §1 正文指针：需求正文唯一住址在落点，本卡不复制正文。"""
+    """落点模式卡的 §1 正文指针：需求正文唯一住址在落点，本卡不复制正文。
+
+    权威语义句逐字取 `shared/single-source.md` §4（RFC-20261128-01 规范权威
+    改判：原文 = 证据与逐字转录来源；确认稿 = 已确认范围内目标行为的规范；
+    冲突不得静默二选一）。连接标点与句前缀属压缩适配，钉串逐字。
+    """
     return (
         f"> 需求正文唯一住址：`{requirement_root_rel}`"
         "（requirement.md 确认稿 + 来源材料（`work/` 或落点根报告）；"
         "RFC-20261122-03，本卡不复制正文）。\n"
         f"> 本卡领取条目见本卡 `requirement-items.md` 领取引用表"
-        "（来源 = `<落点路径>#<落点ID>`）；按权威源排序"
-        "（需求原文 > 需求 PRD > 任务 PRD > 设计文档 > 代码惯例）回查落点。")
+        "（来源 = `<落点路径>#<落点ID>`）。\n"
+        "> 权威源排序 = 需求原文（转换稿） > 需求 PRD（确认稿） > 任务 PRD"
+        " > 设计文档 > 代码惯例；原文 = 证据与逐字转录来源；确认稿 = "
+        "已确认范围内目标行为的规范（未变化行为以当前域产品事实为准，"
+        "变化行为以已确认需求 delta 为准）；确认稿与原文冲突时不得静默二选一"
+        "——登记冲突并重新确认，只有纯转录错误可直接回原文裁决"
+        "（RFC-20261128-01）。")
 
 
 def write_claim_items(task_dir: Path, task: dict,

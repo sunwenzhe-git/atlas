@@ -852,8 +852,12 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
                           status: str | None = "已确认",
                           item_ids: tuple[str, ...] = ("R-01", "R-02"),
                           kind: str | None = None,
-                          related: str | None = None) -> Path:
-    """需求落点夹具：<assets_root>/requirements/<slug>/（确认稿 + 条目表 + 转换稿）。"""
+                          related: str | None = None,
+                          metadata: dict[str, str] | None = None) -> Path:
+    """需求落点夹具：<assets_root>/requirements/<slug>/（确认稿 + 条目表 + 转换稿）。
+
+    `metadata`（RFC-20261128-01-B2）：变更包元数据行，插在状态行之后。
+    """
     req_dir = root / "product" / "requirements" / slug
     (req_dir / "work").mkdir(parents=True, exist_ok=True)
     lines = ["# 演示需求", ""]
@@ -863,6 +867,8 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
         lines.append(f"**关联需求**：{related}")
     if status is not None:
         lines.append(f"**状态**：{status}")
+    for key, value in (metadata or {}).items():
+        lines.append(f"**{key}**：{value}")
     lines += ["", "## Scope", "", "- 事项甲", "- 事项乙", ""]
     (req_dir / REQUIREMENT_DOC_FILE).write_text("\n".join(lines), encoding="utf-8")
     table = ["# 落点条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
@@ -940,7 +946,12 @@ def test_plan_requirement_root_unconfirmed_warns_not_blocks(tmp_path: Path) -> N
     assert "状态行" in p2.stderr
 
     root3 = make_clean_project(tmp_path / "s3")
-    make_requirement_root(root3, status="已确认")
+    # B2 起已确认缺变更包字段会有字段 WARN（test_plan_change_package_warns_and_json_summary 钉）；
+    # 本段钉「补齐后零 WARN」：字段齐 + 无其他落点问题 ⇒ stderr 无任何需求落点 WARN
+    make_requirement_root(root3, status="已确认",
+                          metadata={"primary_domain": "billing",
+                                    "affected_domains": "billing",
+                                    "fact_snapshot": "billing → p1"})
     p3 = run(root3, "plan", "--unit", "T-11", "--requirement",
              "product/requirements/demo-req")
     assert p3.returncode == 0 and "WARN（需求落点）" not in p3.stderr
@@ -1993,9 +2004,11 @@ def test_relation_findings_block_requirement_closeout(tmp_path: Path) -> None:
 
 
 def test_requirement_pointer_text_mentions_authority_order() -> None:
+    """指针串对齐规范权威改判（RFC-20261128-01-B2 同批，提案 §2.1.5）：钉串逐字。"""
     text = requirement_pointer_text("product/requirements/x")
     assert "唯一住址" in text
-    assert "需求原文 > 需求 PRD > 任务 PRD" in text
+    assert "确认稿 = 已确认范围内目标行为的规范" in text
+    assert "登记冲突并重新确认" in text
 
 
 # ── 机制文档机器面（RFC-20261122-04 提示族残部 + RFC-20261123-01 申报判决门）──
@@ -2853,3 +2866,458 @@ def test_mechanism_doc_anchor_free_lines_stay_silent(tmp_path) -> None:
     _mech_doc(root, "docs/architecture/plain.md", ["backend/**"])
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
     assert mechanism_doc_findings(root) == []
+
+
+# ── 需求变更包机器面（RFC-20261128-01-B2：只读软校验，WARN 不写回）────────────
+
+import re  # noqa: E402
+
+from _support.workflow_plan import (  # noqa: E402
+    REQUIREMENTS_INDEX_BEGIN, REQUIREMENTS_INDEX_END, REQUIREMENT_FIELD_KEYS,
+    _global_fact_snapshot_segment, format_requirement_change_package_summary,
+    read_requirement_fields, requirement_change_package_findings,
+    requirement_change_package_summary, write_requirements_index,
+)
+from _support.workflow_plan import requirement_relation_findings  # noqa: E402,F811
+from _support.bug_backflow import strict_requirement_fields  # noqa: E402
+from _support.workflow_finish import requirement_closeout  # noqa: E402
+
+
+def _strip_index_stamp(text: str) -> str:
+    return re.sub(r"机器生成 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}", "机器生成 <stamp>", text)
+
+
+def test_requirement_fields_superset_backward_compatible(tmp_path: Path) -> None:
+    """键集超集（B2 坑二）：旧式落点解析逐键不变；新六键可读。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root)  # 旧式：只状态行
+    assert read_requirement_fields(req) == {"状态": "已确认"}
+    rich = make_requirement_root(
+        root, slug="rich", metadata={
+            "primary_domain": "billing", "affected_domains": "billing、console",
+            "affects_global_fact": "否", "fact_snapshot": "billing → p1",
+            "parent_requirement": "base-req#R-01", "slice_disposition": "active"})
+    fields = read_requirement_fields(rich)
+    assert fields["primary_domain"] == "billing"
+    assert fields["affected_domains"] == "billing、console"
+    assert fields["fact_snapshot"] == "billing → p1"  # 仅键存在语义，值=首行余文
+    assert set(fields) <= set(REQUIREMENT_FIELD_KEYS)
+    assert len(REQUIREMENT_FIELD_KEYS) == 11
+
+
+def test_requirement_fields_duplicate_takes_first(tmp_path: Path) -> None:
+    """新键重复行取首现、不判重复（与既有 re.search 行为一致，零新增 WARN 面）。"""
+    req = tmp_path / "req"
+    req.mkdir()
+    (req / REQUIREMENT_DOC_FILE).write_text(
+        "# t\n**状态**：已确认\n**affected_domains**：a、b\n**affected_domains**：c\n",
+        encoding="utf-8")
+    assert read_requirement_fields(req)["affected_domains"] == "a、b"
+
+
+def test_change_package_plan_gating_table(tmp_path: Path) -> None:
+    """状态门控全表（B2 坑一）：plan={已确认,已拆}；verify={已拆} 且本卡作用域；
+    候选/已收口/状态行缺失/状态非法 ⇒ 零字段零值面 WARN。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root)  # 已确认，无变更包字段
+    findings = requirement_change_package_findings
+    assert len(findings(root, req, "plan")) == 2  # affected_domains + fact_snapshot 键缺
+    assert findings(root, req, "verify") == []  # verify 只对已拆
+    doc = req / REQUIREMENT_DOC_FILE
+    doc.write_text("# t\n**状态**：已拆\n## Scope\n", encoding="utf-8")
+    assert len(findings(root, req, "plan")) == 2
+    assert len(findings(root, req, "verify")) == 2
+    for status_line in ("**状态**：候选", "**状态**：已收口", "", "**状态**：乱写的"):
+        doc.write_text(f"# t\n{status_line}\n## Scope\n", encoding="utf-8")
+        assert findings(root, req, "plan") == []
+        assert findings(root, req, "verify") == []
+
+
+def test_change_package_candidate_gate_M265(tmp_path: Path) -> None:
+    """M265：摘状态门控（候选态点火字段 WARN）⇒ 本钉变红。候选保持旧行为。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root, status="候选")
+    assert requirement_change_package_findings(root, req, "plan") == []
+
+
+def test_change_package_closed_gate_M266(tmp_path: Path) -> None:
+    """M266：摘已收口豁免 ⇒ 本钉变红。已收口只读不迁移。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root, status="已收口")
+    assert requirement_change_package_findings(root, req, "plan") == []
+
+
+def test_change_package_archive_fallback_silent_M269(tmp_path: Path) -> None:
+    """M269：摘「归档优先于状态」⇒ 本钉变红。归档回落实体（状态=已拆）一律零 WARN；
+    JSON 摘要带 archived: true。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root, slug="arch-req", status="已拆")
+    month = root / "product" / "requirements" / "archive" / "2026-11"
+    month.mkdir(parents=True)
+    req.rename(month / "arch-req")
+    assert requirement_change_package_findings(root, month / "arch-req", "plan") == []
+    summary = requirement_change_package_summary(root, month / "arch-req")
+    assert summary["archived"] is True and summary["status"] == "已拆"
+
+
+def test_defect_key_exemption_M267_value_face_M268(tmp_path: Path) -> None:
+    """M267：摘缺陷键缺豁免 ⇒ 本钉首段变红（缺陷缺两键仍静默）。
+    M268：豁免吞值面 ⇒ 次段变红——缺陷 + 是 + 快照键缺 / 键在段内无 __global__
+    两支都归值面点火（复评 A 盲区修补：豁免仅限键缺 WARN，值面对缺陷照常）。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root, kind="缺陷", status="已确认")
+    assert requirement_change_package_findings(root, req, "plan") == []  # M267
+    doc = req / REQUIREMENT_DOC_FILE
+    doc.write_text("# t\n**类型**：缺陷\n**状态**：已确认\n"
+                   "**affects_global_fact**：是\n## Scope\n", encoding="utf-8")
+    findings = requirement_change_package_findings(root, req, "plan")
+    assert len(findings) == 1 and "__global__" in findings[0]  # M268：键缺支
+    doc.write_text("# t\n**类型**：缺陷\n**状态**：已确认\n"
+                   "**affects_global_fact**：是\n**fact_snapshot**：billing → p1\n"
+                   "## Scope\n", encoding="utf-8")
+    findings = requirement_change_package_findings(root, req, "plan")
+    assert len(findings) == 1 and "__global__" in findings[0]  # 段内无保留键支
+
+
+def test_change_package_value_face_table(tmp_path: Path) -> None:
+    """值面一致性（单行可判）：非法 affects_global_fact / =是∧快照缺 __global__
+    （键缺∨段内无两形态）/ slice_disposition 闭集 / 缺父 / parent 形态。"""
+    root = make_clean_project(tmp_path)
+    req = make_requirement_root(root)
+    doc = req / REQUIREMENT_DOC_FILE
+
+    def findings(text: str) -> list[str]:
+        doc.write_text(text, encoding="utf-8")
+        return requirement_change_package_findings(root, req, "plan")
+
+    base = ("# t\n**状态**：已确认\n**affected_domains**：billing\n"
+            "**fact_snapshot**：x\n")
+    assert findings(base + "**affects_global_fact**：乱值\n## Scope\n")
+    # =是 ∧ 快照键整缺 ⇒ 两条（键缺 WARN + 值面 __global__，同根因双提示可接受）
+    assert len(findings("# t\n**状态**：已确认\n**affected_domains**：b\n"
+                        "**affects_global_fact**：是\n## Scope\n")) == 2
+    assert len(findings(base + "**affects_global_fact**：是\n## Scope\n")) == 1  # 段内无保留键
+    assert findings(base + "**slice_disposition**：乱值\n## Scope\n")
+    assert findings(base + "**slice_disposition**：active\n## Scope\n")  # 缺父
+    assert findings(base + "**parent_requirement**：bad-format\n## Scope\n")
+    assert findings(base + "**slice_disposition**：active\n"
+                    "**parent_requirement**：base-req#R-01\n"
+                    "**affects_global_fact**：否\n## Scope\n") == []
+
+
+def test_global_fact_segment_termination() -> None:
+    """`__global__` 有界段落：键闭集行/ATX 标题/EOF 三者最先终止；映射行任何
+    书写风格（含加粗域键行）不参与终止。"""
+    text = ("**状态**：已确认\n"
+            "**fact_snapshot**：如下\n"
+            "**billing**：p1\n"                       # 加粗域键映射行——不终止
+            "- **__global__**：g1\n"                  # 列表风格映射行——命中保留键
+            "## 一、背景\n"
+            "**parent_requirement**：x#R-01\n")       # ATX 标题之后——不在段内
+    seg = _global_fact_snapshot_segment(text)
+    assert "__global__" in seg
+    assert "parent_requirement" not in seg
+    assert _global_fact_snapshot_segment("# t\n**状态**：已确认\n") == ""
+
+
+def test_plan_change_package_warns_and_json_summary(tmp_path: Path) -> None:
+    """plan 接线：缺字段 ⇒ stderr WARN、rc0、attempts 零新增（坑四：WARN 不入记账）；
+    --json 透传 requirement 摘要；补齐字段后零 WARN。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, status="已确认")
+    p = run(root, "plan", "--unit", "T-P1", "--requirement",
+            "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "affected_domains" in p.stderr and "fact_snapshot" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-P1" / "attempts.jsonl").exists()
+    (root / "product/requirements/demo-req" / REQUIREMENT_DOC_FILE).write_text(
+        "# 演示需求\n**状态**：已确认\n**primary_domain**：billing\n"
+        "**affected_domains**：billing、console\n**affects_global_fact**：否\n"
+        "**fact_snapshot**：billing → 事实路径\n## Scope\n\n- 事项甲\n- 事项乙\n",
+        encoding="utf-8")
+    p2 = run(root, "plan", "--unit", "T-P1", "--requirement",
+             "product/requirements/demo-req", "--json")
+    assert p2.returncode == 0 and "变更包元数据缺" not in p2.stderr
+    summary = json.loads(p2.stdout)["requirement"]
+    assert summary["primary_domain"] == "billing"
+    assert summary["affected_domains"] == ["billing", "console"]
+    assert summary["affects_global_fact"] == "否"
+    assert summary["has_fact_snapshot"] is True
+    assert summary["archived"] is False and summary["slug"] == "demo-req"
+
+
+def test_plan_json_summary_value_empty_is_list(tmp_path: Path) -> None:
+    """JSON 形态钉：键在值空 ⇒ []（已声明空）；键缺 ⇒ null；直填 ⇒ 键恒缺。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, status="已确认", metadata={"affected_domains": ""})
+    p = run(root, "plan", "--unit", "T-P2", "--requirement",
+            "product/requirements/demo-req", "--json")
+    assert json.loads(p.stdout)["requirement"]["affected_domains"] == []
+    root2 = make_clean_project(tmp_path / "s2")
+    make_requirement_root(root2, status="已确认")
+    p2 = run(root2, "plan", "--unit", "T-P2", "--requirement",
+             "product/requirements/demo-req", "--json")
+    assert json.loads(p2.stdout)["requirement"]["affected_domains"] is None
+    root3 = make_clean_project(tmp_path / "s3")
+    p3 = run(root3, "plan", "--unit", "T-P2", "--requirement", "落实 AC-HOME-003",
+             "--json")
+    assert "requirement" not in json.loads(p3.stdout)
+
+
+def test_direct_fill_untouched_by_b2(tmp_path: Path) -> None:
+    """直填豁免（坑四）：普通文本引用 ⇒ 零新 WARN、不触 requirements/、
+    人读输出无变更包汇总行——旧行为逐字节不变。"""
+    root = make_clean_project(tmp_path)
+    p = run(root, "plan", "--unit", "T-D1", "--requirement", "落实 AC-HOME-004")
+    assert p.returncode == 0
+    assert "WARN（需求落点）" not in p.stderr
+    assert "需求变更包：" not in p.stdout
+    assert not (root / "product" / "requirements").exists()
+
+
+def test_requirements_index_lifecycle(tmp_path: Path) -> None:
+    """_index.md 按域派生索引：三态幂等 + 手工内容保留 + 计数≠1 WARN 跳过 +
+    symlink 设防 + __global__ 不成域节。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="r-a", status="已确认",
+                          metadata={"primary_domain": "billing",
+                                    "affected_domains": "billing、console"})
+    make_requirement_root(root, slug="r-b", status="候选")
+    idx = root / "product" / "requirements" / "_index.md"
+    assert write_requirements_index(root) is None
+    text = idx.read_text(encoding="utf-8")
+    assert text.count(REQUIREMENTS_INDEX_BEGIN) == 1
+    assert text.count(REQUIREMENTS_INDEX_END) == 1
+    assert "| r-a |" in text and "| r-b |" in text
+    assert "## 域：billing" in text and "## 域：console" in text
+    assert "- r-a" in text and "滞后" in text and "非真相源" in text
+    first = text
+    assert write_requirements_index(root) is None  # 重跑幂等
+    assert _strip_index_stamp(first) == _strip_index_stamp(idx.read_text(encoding="utf-8"))
+    # 存量手工文件无标记对 ⇒ 追加末尾、手工内容保留
+    idx.write_text("# 手工登记\n\n| 旧 | 表 |\n|---|---|\n| x | y |\n", encoding="utf-8")
+    assert write_requirements_index(root) is None
+    text3 = idx.read_text(encoding="utf-8")
+    assert text3.startswith("# 手工登记") and "| x | y |" in text3
+    assert REQUIREMENTS_INDEX_BEGIN in text3
+    # 标记对计数≠1 ⇒ WARN 跳过、文件不动（撕裂写坏靠 WARN 可见 + 人工修复）
+    broken = REQUIREMENTS_INDEX_BEGIN + "\nbroken\n"
+    idx.write_text(broken, encoding="utf-8")
+    warn = write_requirements_index(root)
+    assert warn is not None and "计数≠1" in warn
+    assert idx.read_text(encoding="utf-8") == broken
+    # symlink ⇒ WARN 跳过（防越出 requirements/ 写入）
+    idx.unlink()
+    outside = root / "outside.md"
+    outside.write_text("t\n", encoding="utf-8")
+    idx.symlink_to(outside)
+    warn2 = write_requirements_index(root)
+    assert warn2 is not None and "symlink" in warn2
+    assert outside.read_text(encoding="utf-8") == "t\n"
+    # __global__ 不得成为域节（合法性 WARN 由 validate_prd 追溯行负责）
+    idx.unlink()
+    make_requirement_root(root, slug="r-g", status="已确认",
+                          metadata={"affected_domains": "__global__"})
+    assert write_requirements_index(root) is None
+    assert "## 域：__global__" not in idx.read_text(encoding="utf-8")
+
+
+def test_change_package_summary_formatter() -> None:
+    """人读汇总行：键缺省项不打印，不写「未知」。"""
+    assert format_requirement_change_package_summary({
+        "slug": "s", "status": "已确认", "primary_domain": "billing",
+        "affected_domains": ["billing", "console"], "affects_global_fact": "否",
+        "has_fact_snapshot": True, "parent_requirement": None,
+        "slice_disposition": None, "archived": False,
+    }) == "需求变更包：主域 billing / 影响域 billing、console / 全局=否"
+    assert format_requirement_change_package_summary({
+        "slug": "s", "status": "已确认", "primary_domain": None,
+        "affected_domains": None, "affects_global_fact": None,
+        "has_fact_snapshot": False, "parent_requirement": None,
+        "slice_disposition": None, "archived": False,
+    }) == "需求变更包：元数据未登记"
+
+
+def test_verify_target_requirement_root_resolution(tmp_path: Path) -> None:
+    """verify 本卡落点解析：有落点 ⇒ 路径；无落点/直填卡 ⇒ None（键恒缺同律）。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, status="已拆")
+    task_dir = root / ".atlas" / "tasks" / "T-V1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-V1", "title": "T-V1", "status": "in_progress", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01",
+        "requirement_root": "product/requirements/demo-req"}), encoding="utf-8")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "atlas_workflow_b2_mod", Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._verify_target_requirement_root(root, "T-V1") == (
+        root / "product" / "requirements" / "demo-req")
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-V1", "title": "T-V1", "status": "in_progress", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01"}), encoding="utf-8")
+    assert mod._verify_target_requirement_root(root, "T-V1") is None
+    # verify 相位门控：已拆 ⇒ 字段 WARN；已确认 ⇒ verify 相位静默（plan 相位管）
+    findings = requirement_change_package_findings
+    assert len(findings(root, root / "product/requirements/demo-req", "verify")) == 2
+
+
+def test_verify_json_success_line_requirement_key(tmp_path: Path, monkeypatch,
+                                                  capsys) -> None:
+    """verify --json 成功路径行（B2 新增面）：requirement 摘要进 payload；
+    无落点卡 ⇒ requirement 键恒缺。"""
+    import importlib.util
+    root = make_clean_project(_git_repo(tmp_path))
+    make_requirement_root(root, status="已拆",
+                          metadata={"primary_domain": "billing",
+                                    "affected_domains": "billing",
+                                    "fact_snapshot": "billing → p1"})
+    run(root, "plan", "--unit", "T-J1", "--requirement",
+        "product/requirements/demo-req")
+    run(root, "dispatch", "--unit", "T-J1")
+    _staged_impl(root)
+    spec = importlib.util.spec_from_file_location(
+        "atlas_workflow_b2_verify", Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    real_run = subprocess.run
+    fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
+        else real_run(argv, *a, **k))
+    monkeypatch.setattr(mod, "check_task_review_passed",
+                        lambda root, unit, **k: (True, str(root / "review"), None))
+    monkeypatch.setattr(mod, "create_workflow_origin", lambda *a, **k: None)
+    ns = argparse.Namespace(unit="T-J1", dry_run=False, json=True, check_cmd=None,
+                            resolves=None, round=None, staged=True)
+    assert mod.cmd_verify(ns, root) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok"
+    assert payload["requirement"]["primary_domain"] == "billing"
+    assert payload["requirement"]["has_fact_snapshot"] is True
+
+
+def test_verify_json_success_line_without_requirement(tmp_path: Path, monkeypatch,
+                                                      capsys) -> None:
+    """无落点卡：verify --json 成功行 requirement 键恒缺（与 plan 直填同律）。"""
+    import importlib.util
+    root = make_clean_project(_git_repo(tmp_path))
+    _plan_and_dispatch(root, "T-J2")
+    _staged_impl(root)
+    spec = importlib.util.spec_from_file_location(
+        "atlas_workflow_b2_verify2", Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    real_run = subprocess.run
+    fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
+        else real_run(argv, *a, **k))
+    monkeypatch.setattr(mod, "check_task_review_passed",
+                        lambda root, unit, **k: (True, str(root / "review"), None))
+    monkeypatch.setattr(mod, "create_workflow_origin", lambda *a, **k: None)
+    ns = argparse.Namespace(unit="T-J2", dry_run=False, json=True, check_cmd=None,
+                            resolves=None, round=None, staged=True)
+    assert mod.cmd_verify(ns, root) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok" and "requirement" not in payload
+
+
+def test_finish_closeout_change_package_report(tmp_path: Path) -> None:
+    """finish 待写回计划（纯报告）：legacy 落点 fact_snapshot=未声明、domains=[]；
+    判定三键（writeback/requirement_status_target/findings）与改动前逐键相等。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="demo-req", status="已拆")  # legacy：无变更包字段
+    task_dir = root / ".atlas" / "tasks" / "T-F1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-F1", "title": "T-F1", "status": "completed", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01",
+        "requirement_root": "product/requirements/demo-req"}), encoding="utf-8")
+    closeout = requirement_closeout(root, "product/requirements/demo-req")
+    assert closeout["product_fact_writeback"] == "pending"
+    assert closeout["requirement_status_target"] is None
+    plan = closeout["writeback_plan"]
+    assert plan["product_fact_writeback"] == "pending"
+    assert plan["fact_snapshot"] == "未声明"
+    assert plan["domains"] == []
+    assert "第三批" in plan["note"]
+    assert closeout["change_package"]["affected_domains"] is None
+    assert closeout["change_package"]["has_fact_snapshot"] is False
+
+
+def test_finish_closeout_writeback_plan_domains(tmp_path: Path) -> None:
+    """元数据齐全的已拆落点：writeback_plan 逐域行（无逐域快照列——坑三红线内
+    的键级表达）+ fact_snapshot=已声明。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="rich", status="已拆",
+                          metadata={"primary_domain": "billing",
+                                    "affected_domains": "billing、console",
+                                    "affects_global_fact": "否",
+                                    "fact_snapshot": "billing → p1",
+                                    "slice_disposition": "active",
+                                    "parent_requirement": "base#R-01"})
+    archived = root / ".atlas" / "tasks" / "archive" / "2026-11" / "T-F2"
+    archived.mkdir(parents=True)
+    (archived / "task.json").write_text(json.dumps({
+        "id": "T-F2", "title": "T-F2", "status": "completed", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01",
+        "requirement_root": "product/requirements/rich"}), encoding="utf-8")
+    _write_claims(archived, ["R-01", "R-02"], root_rel="product/requirements/rich")
+    closeout = requirement_closeout(root, "product/requirements/rich")
+    assert closeout["all_cards_closed"] is True
+    assert closeout["requirement_status_target"] == "已收口"
+    plan = closeout["writeback_plan"]
+    assert plan["fact_snapshot"] == "已声明"
+    assert [row["domain"] for row in plan["domains"]] == ["billing", "console"]
+    assert all("fact_snapshot" not in row for row in plan["domains"])
+
+
+def test_finish_closeout_ignores_missing_change_fields_M270(tmp_path: Path) -> None:
+    """M270：把变更包字段 findings 接进收口门 ⇒ 本钉变红（存量零阻断硬边界）。
+    存量已拆（缺全部新字段）+ 关联卡全归档 ⇒ all_closed 照旧 True、
+    writeback=required、findings 空——判定输入零变化（G7 负断言）。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="legacy", status="已拆")
+    archived = root / ".atlas" / "tasks" / "archive" / "2026-11" / "T-F3"
+    archived.mkdir(parents=True)
+    (archived / "task.json").write_text(json.dumps({
+        "id": "T-F3", "title": "T-F3", "status": "completed", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01",
+        "requirement_root": "product/requirements/legacy"}), encoding="utf-8")
+    _write_claims(archived, ["R-01", "R-02"], root_rel="product/requirements/legacy")
+    closeout = requirement_closeout(root, "product/requirements/legacy")
+    assert closeout["all_cards_closed"] is True
+    assert closeout["product_fact_writeback"] == "required"
+    assert closeout["requirement_status_target"] == "已收口"
+    assert closeout["findings"] == []
+
+
+def test_regression_strict_fields_ignores_new_keys(tmp_path: Path) -> None:
+    """回归（G6）：bug_backflow.strict_requirement_fields 仍只读 AUTHORITY_FIELDS
+    五键——扩键集不得让另一份解析器面漂移。"""
+    req = tmp_path / "req"
+    req.mkdir()
+    (req / REQUIREMENT_DOC_FILE).write_text(
+        "# t\n**类型**：缺陷\n**状态**：已确认\n**primary_domain**：billing\n"
+        "**affected_domains**：billing\n**fact_snapshot**：x\n", encoding="utf-8")
+    fields, findings = strict_requirement_fields(req)
+    assert set(fields) == {"类型", "状态"} and findings == []
+
+
+def test_regression_relation_findings_with_new_keys(tmp_path: Path) -> None:
+    """回归（G6）：relation findings 在新键在场时照旧工作（缺报告 finding 仍在）。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="demo-req")
+    make_requirement_root(root, slug="chg", status="已确认", kind="需求变更",
+                          related="demo-req#R-01",
+                          metadata={"primary_domain": "billing",
+                                    "affected_domains": "billing"})
+    findings = requirement_relation_findings(
+        root, root / "product" / "requirements" / "chg")
+    # 夹具已带 work/变更请求.md、关联与基线均合法 ⇒ findings 空（新键在场零扰动）
+    assert findings == []

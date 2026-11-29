@@ -44,6 +44,7 @@ from _support.workflow_plan import (
     load_tasks,
     atomic_write_json, normalize_requirement_ref, requirement_relation_findings,
     requirement_type, resolve_requirement_root, strip_fences, UNIT_RE,
+    read_requirement_fields, _parse_domain_list,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
 from _support.workflow_verify import SOURCE_REF_RE, first_table
@@ -792,6 +793,33 @@ def requirement_closeout(root: Path, req_root_rel: str) -> dict:
         findings.append("需求落点无法解析为唯一合法目录")
     elif not valid_type:
         findings.append(f"需求类型非法：{declared_type!r}")
+    # 变更包纯报告字段（RFC-20261128-01-B2）：判定输入零变化——all_closed /
+    # writeback / findings 三个键与改动前逐键相等（负断言钉住，防存量已拆
+    # 缺字段 ⇒ 收口提示永不出现踩「存量零阻断」硬边界）。
+    change_fields = read_requirement_fields(req_dir) if req_dir is not None else {}
+    raw_domains = change_fields.get("affected_domains")
+    domains = None if raw_domains is None else _parse_domain_list(raw_domains)
+    change_package = {
+        "primary_domain": change_fields.get("primary_domain"),
+        "affected_domains": domains,
+        "affects_global_fact": change_fields.get("affects_global_fact"),
+        "has_fact_snapshot": "fact_snapshot" in change_fields,
+        "parent_requirement": change_fields.get("parent_requirement"),
+        "slice_disposition": change_fields.get("slice_disposition"),
+    }
+    writeback_plan = {
+        "product_fact_writeback": writeback,
+        # 键级表达（坑三红线内）：逐域 fact_snapshot 登记核对归第三批
+        "fact_snapshot": "已声明" if "fact_snapshot" in change_fields else "未声明",
+        "domains": [
+            {"domain": domain,
+             "affects_global_fact": change_fields.get("affects_global_fact") or "—",
+             "slice_disposition": change_fields.get("slice_disposition") or "—"}
+            for domain in (domains or [])
+        ],
+        "note": ("按域应用与幂等写回归第三批（RFC-20261128-01）；本计划为人读提示，"
+                 "第三批机器面以 closeout 门重算为准，不以本字段为输入"),
+    }
     return {
         "requirement_root": req_root_rel,
         "type": kind,
@@ -799,6 +827,8 @@ def requirement_closeout(root: Path, req_root_rel: str) -> dict:
         "product_fact_writeback": writeback,
         "requirement_status_target": "已收口" if all_closed else None,
         "findings": findings,
+        "change_package": change_package,
+        "writeback_plan": writeback_plan,
     }
 
 
