@@ -1,0 +1,946 @@
+[
+  {
+    "name": "architect",
+    "path": "pstack/skills/architect",
+    "sha": "c251a8599b9d9bb90d366eae92f542ba3fe5c773",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/architect?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/architect",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/c251a8599b9d9bb90d366eae92f542ba3fe5c773",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/architect?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/c251a8599b9d9bb90d366eae92f542ba3fe5c773",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/architect"
+    }
+  },
+  {
+    "name": "arena",
+    "path": "pstack/skills/arena",
+    "sha": "817d869a7b0080e9c13871da8fa7166a70ff496a",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/arena?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/arena",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/817d869a7b0080e9c13871da8fa7166a70ff496a",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/arena?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/817d869a7b0080e9c13871da8fa7166a70ff496a",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/arena"
+    }
+  },
+  {
+    "name": "automate-me",
+    "path": "pstack/skills/automate-me",
+    "sha": "de8885f352a7d778a560ea34d203fc3ab5b7055a",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/automate-me?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/automate-me",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/de8885f352a7d778a560ea34d203fc3ab5b7055a",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/automate-me?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/de8885f352a7d778a560ea34d203fc3ab5b7055a",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/automate-me"
+    }
+  },
+  {
+    "name": "benchmark-checklist",
+    "path": "pstack/skills/benchmark-checklist",
+    "sha": "95621ebe5e1571f3689186adc741c2de2ab96552",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/benchmark-checklist?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/benchmark-checklist",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/95621ebe5e1571f3689186adc741c2de2ab96552",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/benchmark-checklist?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/95621ebe5e1571f3689186adc741c2de2ab96552",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/benchmark-checklist"
+    }
+  },
+  {
+    "name": "blast-radius",
+    "path": "pstack/skills/blast-radius",
+    "sha": "88d9b57545971959dd93878d6c6ac7f3a84737b8",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/blast-radius?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/blast-radius",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/88d9b57545971959dd93878d6c6ac7f3a84737b8",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/blast-radius?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/88d9b57545971959dd93878d6c6ac7f3a84737b8",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/blast-radius"
+    }
+  },
+  {
+    "name": "bro",
+    "path": "pstack/skills/bro",
+    "sha": "53c3b2c5dc11fe0ee4156468da27505df9239dc6",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/bro?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/bro",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/53c3b2c5dc11fe0ee4156468da27505df9239dc6",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/bro?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/53c3b2c5dc11fe0ee4156468da27505df9239dc6",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/bro"
+    }
+  },
+  {
+    "name": "correct",
+    "path": "pstack/skills/correct",
+    "sha": "5ebee6f7fe9cd7f97b1c698dbbf4f19ed8c4c5f4",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/correct?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/correct",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/5ebee6f7fe9cd7f97b1c698dbbf4f19ed8c4c5f4",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/correct?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/5ebee6f7fe9cd7f97b1c698dbbf4f19ed8c4c5f4",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/correct"
+    }
+  },
+  {
+    "name": "create-formal-verification-skill",
+    "path": "pstack/skills/create-formal-verification-skill",
+    "sha": "091f2a26d46f7bed511d0532a1329532a45899e0",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/create-formal-verification-skill?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/create-formal-verification-skill",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/091f2a26d46f7bed511d0532a1329532a45899e0",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/create-formal-verification-skill?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/091f2a26d46f7bed511d0532a1329532a45899e0",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/create-formal-verification-skill"
+    }
+  },
+  {
+    "name": "create-verification-skill",
+    "path": "pstack/skills/create-verification-skill",
+    "sha": "5aa2dae2726d09d219397fbbedc1e9500a239d28",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/create-verification-skill?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/create-verification-skill",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/5aa2dae2726d09d219397fbbedc1e9500a239d28",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/create-verification-skill?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/5aa2dae2726d09d219397fbbedc1e9500a239d28",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/create-verification-skill"
+    }
+  },
+  {
+    "name": "figure-it-out",
+    "path": "pstack/skills/figure-it-out",
+    "sha": "cf79a57fddc5869cda3cf8a4e18e2d0fd041a447",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/figure-it-out?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/figure-it-out",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/cf79a57fddc5869cda3cf8a4e18e2d0fd041a447",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/figure-it-out?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/cf79a57fddc5869cda3cf8a4e18e2d0fd041a447",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/figure-it-out"
+    }
+  },
+  {
+    "name": "how",
+    "path": "pstack/skills/how",
+    "sha": "9c370cd686f570877a24997e9ccfba0f49096f00",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/how?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/how",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/9c370cd686f570877a24997e9ccfba0f49096f00",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/how?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/9c370cd686f570877a24997e9ccfba0f49096f00",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/how"
+    }
+  },
+  {
+    "name": "in-your-own-words",
+    "path": "pstack/skills/in-your-own-words",
+    "sha": "e5ff93020dd4ed33b80d9df9a235d1945c676a0d",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/in-your-own-words?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/e5ff93020dd4ed33b80d9df9a235d1945c676a0d",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/in-your-own-words?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/e5ff93020dd4ed33b80d9df9a235d1945c676a0d",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words"
+    }
+  },
+  {
+    "name": "interrogate",
+    "path": "pstack/skills/interrogate",
+    "sha": "3a49e73a4ffd56f682288dd145be9345bfec7434",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/interrogate?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/interrogate",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/3a49e73a4ffd56f682288dd145be9345bfec7434",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/interrogate?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/3a49e73a4ffd56f682288dd145be9345bfec7434",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/interrogate"
+    }
+  },
+  {
+    "name": "ketchup-video",
+    "path": "pstack/skills/ketchup-video",
+    "sha": "73f013af52a35306c4bb5b484dae72bf1c8f9edd",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/ketchup-video?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup-video",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/73f013af52a35306c4bb5b484dae72bf1c8f9edd",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/ketchup-video?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/73f013af52a35306c4bb5b484dae72bf1c8f9edd",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup-video"
+    }
+  },
+  {
+    "name": "ketchup",
+    "path": "pstack/skills/ketchup",
+    "sha": "01c36585506764e9b40b2bfb165a9943b403b158",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/ketchup?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/01c36585506764e9b40b2bfb165a9943b403b158",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/ketchup?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/01c36585506764e9b40b2bfb165a9943b403b158",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/ketchup"
+    }
+  },
+  {
+    "name": "maintain-formal-verification-skill",
+    "path": "pstack/skills/maintain-formal-verification-skill",
+    "sha": "0b843c90b8b04a639dbd86fec9795610374715f2",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/maintain-formal-verification-skill?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/maintain-formal-verification-skill",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/0b843c90b8b04a639dbd86fec9795610374715f2",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/maintain-formal-verification-skill?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/0b843c90b8b04a639dbd86fec9795610374715f2",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/maintain-formal-verification-skill"
+    }
+  },
+  {
+    "name": "maintain-verification-skill",
+    "path": "pstack/skills/maintain-verification-skill",
+    "sha": "b6ce4dcdc378492f9acd55a4e56ae111204b4f11",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/maintain-verification-skill?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/maintain-verification-skill",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/b6ce4dcdc378492f9acd55a4e56ae111204b4f11",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/maintain-verification-skill?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/b6ce4dcdc378492f9acd55a4e56ae111204b4f11",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/maintain-verification-skill"
+    }
+  },
+  {
+    "name": "make-bot-ui",
+    "path": "pstack/skills/make-bot-ui",
+    "sha": "1645159d827f9adea7a9270082368eb1599927b8",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/make-bot-ui?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/make-bot-ui",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/1645159d827f9adea7a9270082368eb1599927b8",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/make-bot-ui?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/1645159d827f9adea7a9270082368eb1599927b8",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/make-bot-ui"
+    }
+  },
+  {
+    "name": "no-comments",
+    "path": "pstack/skills/no-comments",
+    "sha": "6708dc37f8e2695b0063a60e06dcdc451eed5355",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/no-comments?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/no-comments",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/6708dc37f8e2695b0063a60e06dcdc451eed5355",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/no-comments?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/6708dc37f8e2695b0063a60e06dcdc451eed5355",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/no-comments"
+    }
+  },
+  {
+    "name": "poteto-help",
+    "path": "pstack/skills/poteto-help",
+    "sha": "6470fbd6a81d14128c40bd8c43cda7c435ccfa2e",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/poteto-help?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/poteto-help",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/6470fbd6a81d14128c40bd8c43cda7c435ccfa2e",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/poteto-help?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/6470fbd6a81d14128c40bd8c43cda7c435ccfa2e",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/poteto-help"
+    }
+  },
+  {
+    "name": "poteto-mode",
+    "path": "pstack/skills/poteto-mode",
+    "sha": "959f29ba207dac9e9f733499a9cd88a9aa4dbae1",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/poteto-mode?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/poteto-mode",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/959f29ba207dac9e9f733499a9cd88a9aa4dbae1",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/poteto-mode?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/959f29ba207dac9e9f733499a9cd88a9aa4dbae1",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/poteto-mode"
+    }
+  },
+  {
+    "name": "principle-attack-the-premise",
+    "path": "pstack/skills/principle-attack-the-premise",
+    "sha": "c82bc65197a802bce740f4a65d39e9c600c79013",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-attack-the-premise?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-attack-the-premise",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/c82bc65197a802bce740f4a65d39e9c600c79013",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-attack-the-premise?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/c82bc65197a802bce740f4a65d39e9c600c79013",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-attack-the-premise"
+    }
+  },
+  {
+    "name": "principle-boundary-discipline",
+    "path": "pstack/skills/principle-boundary-discipline",
+    "sha": "d7c9f885052de6177eb888c51c22285f4d225278",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-boundary-discipline?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-boundary-discipline",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/d7c9f885052de6177eb888c51c22285f4d225278",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-boundary-discipline?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/d7c9f885052de6177eb888c51c22285f4d225278",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-boundary-discipline"
+    }
+  },
+  {
+    "name": "principle-build-the-lever",
+    "path": "pstack/skills/principle-build-the-lever",
+    "sha": "12058cceb18fcc376d4d4769f4f6712f1ed28b62",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-build-the-lever?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-build-the-lever",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/12058cceb18fcc376d4d4769f4f6712f1ed28b62",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-build-the-lever?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/12058cceb18fcc376d4d4769f4f6712f1ed28b62",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-build-the-lever"
+    }
+  },
+  {
+    "name": "principle-encode-lessons-in-structure",
+    "path": "pstack/skills/principle-encode-lessons-in-structure",
+    "sha": "1e42cd4db78cc95d0297dc0264c1a74439c90be9",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-encode-lessons-in-structure?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-encode-lessons-in-structure",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/1e42cd4db78cc95d0297dc0264c1a74439c90be9",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-encode-lessons-in-structure?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/1e42cd4db78cc95d0297dc0264c1a74439c90be9",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-encode-lessons-in-structure"
+    }
+  },
+  {
+    "name": "principle-exhaust-the-design-space",
+    "path": "pstack/skills/principle-exhaust-the-design-space",
+    "sha": "3d93455dc2b3c0d9954e20384ed8569138bd1eb0",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-exhaust-the-design-space?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-exhaust-the-design-space",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/3d93455dc2b3c0d9954e20384ed8569138bd1eb0",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-exhaust-the-design-space?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/3d93455dc2b3c0d9954e20384ed8569138bd1eb0",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-exhaust-the-design-space"
+    }
+  },
+  {
+    "name": "principle-experience-first",
+    "path": "pstack/skills/principle-experience-first",
+    "sha": "2dbcf0d0d4473ca3a93d17e2167b587cfec7f6da",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-experience-first?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-experience-first",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/2dbcf0d0d4473ca3a93d17e2167b587cfec7f6da",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-experience-first?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/2dbcf0d0d4473ca3a93d17e2167b587cfec7f6da",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-experience-first"
+    }
+  },
+  {
+    "name": "principle-explain-the-number",
+    "path": "pstack/skills/principle-explain-the-number",
+    "sha": "8461455edc3b13feef93aba9a600b3af16f4a2f9",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-explain-the-number?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-explain-the-number",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/8461455edc3b13feef93aba9a600b3af16f4a2f9",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-explain-the-number?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/8461455edc3b13feef93aba9a600b3af16f4a2f9",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-explain-the-number"
+    }
+  },
+  {
+    "name": "principle-fix-root-causes",
+    "path": "pstack/skills/principle-fix-root-causes",
+    "sha": "6edd70a10872c757a49aac1d0b7a34e696901ac3",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-fix-root-causes?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-fix-root-causes",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/6edd70a10872c757a49aac1d0b7a34e696901ac3",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-fix-root-causes?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/6edd70a10872c757a49aac1d0b7a34e696901ac3",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-fix-root-causes"
+    }
+  },
+  {
+    "name": "principle-foundational-thinking",
+    "path": "pstack/skills/principle-foundational-thinking",
+    "sha": "49fc29c7f64b8f1e0ed56d2359c53243cc4e37d6",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-foundational-thinking?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-foundational-thinking",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/49fc29c7f64b8f1e0ed56d2359c53243cc4e37d6",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-foundational-thinking?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/49fc29c7f64b8f1e0ed56d2359c53243cc4e37d6",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-foundational-thinking"
+    }
+  },
+  {
+    "name": "principle-guard-the-context-window",
+    "path": "pstack/skills/principle-guard-the-context-window",
+    "sha": "bf09c18e975ded9dc137631c6529db941dda24a2",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-guard-the-context-window?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-guard-the-context-window",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/bf09c18e975ded9dc137631c6529db941dda24a2",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-guard-the-context-window?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/bf09c18e975ded9dc137631c6529db941dda24a2",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-guard-the-context-window"
+    }
+  },
+  {
+    "name": "principle-laziness-protocol",
+    "path": "pstack/skills/principle-laziness-protocol",
+    "sha": "cb8aa817489838fe615d0dfe321d263e8a3f1faa",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-laziness-protocol?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-laziness-protocol",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/cb8aa817489838fe615d0dfe321d263e8a3f1faa",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-laziness-protocol?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/cb8aa817489838fe615d0dfe321d263e8a3f1faa",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-laziness-protocol"
+    }
+  },
+  {
+    "name": "principle-make-operations-idempotent",
+    "path": "pstack/skills/principle-make-operations-idempotent",
+    "sha": "8fe8816c3620993245104a14bd83536b4362fda8",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-make-operations-idempotent?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-make-operations-idempotent",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/8fe8816c3620993245104a14bd83536b4362fda8",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-make-operations-idempotent?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/8fe8816c3620993245104a14bd83536b4362fda8",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-make-operations-idempotent"
+    }
+  },
+  {
+    "name": "principle-migrate-callers-then-delete-legacy-apis",
+    "path": "pstack/skills/principle-migrate-callers-then-delete-legacy-apis",
+    "sha": "cf45195158110569ac6a97d0e8dbed04531373ed",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-migrate-callers-then-delete-legacy-apis?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-migrate-callers-then-delete-legacy-apis",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/cf45195158110569ac6a97d0e8dbed04531373ed",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-migrate-callers-then-delete-legacy-apis?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/cf45195158110569ac6a97d0e8dbed04531373ed",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-migrate-callers-then-delete-legacy-apis"
+    }
+  },
+  {
+    "name": "principle-minimize-reader-load",
+    "path": "pstack/skills/principle-minimize-reader-load",
+    "sha": "83722d6d8707f842217b7e1e611b77933c1eb4a8",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-minimize-reader-load?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-minimize-reader-load",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/83722d6d8707f842217b7e1e611b77933c1eb4a8",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-minimize-reader-load?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/83722d6d8707f842217b7e1e611b77933c1eb4a8",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-minimize-reader-load"
+    }
+  },
+  {
+    "name": "principle-model-the-domain",
+    "path": "pstack/skills/principle-model-the-domain",
+    "sha": "90e1d94729175ce6899cc57e5b0250dbf73de8b4",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-model-the-domain?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-model-the-domain",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/90e1d94729175ce6899cc57e5b0250dbf73de8b4",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-model-the-domain?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/90e1d94729175ce6899cc57e5b0250dbf73de8b4",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-model-the-domain"
+    }
+  },
+  {
+    "name": "principle-never-block-on-the-human",
+    "path": "pstack/skills/principle-never-block-on-the-human",
+    "sha": "d2578043c77706411c48c5b7cfe03dc3d45e3b15",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-never-block-on-the-human?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-never-block-on-the-human",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/d2578043c77706411c48c5b7cfe03dc3d45e3b15",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-never-block-on-the-human?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/d2578043c77706411c48c5b7cfe03dc3d45e3b15",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-never-block-on-the-human"
+    }
+  },
+  {
+    "name": "principle-outcome-oriented-execution",
+    "path": "pstack/skills/principle-outcome-oriented-execution",
+    "sha": "8d87411f36c74111e5e54a804dda727e2c034914",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-outcome-oriented-execution?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-outcome-oriented-execution",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/8d87411f36c74111e5e54a804dda727e2c034914",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-outcome-oriented-execution?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/8d87411f36c74111e5e54a804dda727e2c034914",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-outcome-oriented-execution"
+    }
+  },
+  {
+    "name": "principle-prove-it-works",
+    "path": "pstack/skills/principle-prove-it-works",
+    "sha": "71f6ab944f3fc9d5bb9b1b261edfa80ded54b96c",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-prove-it-works?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-prove-it-works",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/71f6ab944f3fc9d5bb9b1b261edfa80ded54b96c",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-prove-it-works?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/71f6ab944f3fc9d5bb9b1b261edfa80ded54b96c",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-prove-it-works"
+    }
+  },
+  {
+    "name": "principle-redesign-from-first-principles",
+    "path": "pstack/skills/principle-redesign-from-first-principles",
+    "sha": "20822072ed14c75eed7f527f734c5d347c43845e",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-redesign-from-first-principles?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-redesign-from-first-principles",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/20822072ed14c75eed7f527f734c5d347c43845e",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-redesign-from-first-principles?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/20822072ed14c75eed7f527f734c5d347c43845e",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-redesign-from-first-principles"
+    }
+  },
+  {
+    "name": "principle-separate-before-serializing-shared-state",
+    "path": "pstack/skills/principle-separate-before-serializing-shared-state",
+    "sha": "15bc5fb33e9b5848d3400857ebeac175044dc6c8",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-separate-before-serializing-shared-state?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-separate-before-serializing-shared-state",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/15bc5fb33e9b5848d3400857ebeac175044dc6c8",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-separate-before-serializing-shared-state?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/15bc5fb33e9b5848d3400857ebeac175044dc6c8",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-separate-before-serializing-shared-state"
+    }
+  },
+  {
+    "name": "principle-sequence-verifiable-units",
+    "path": "pstack/skills/principle-sequence-verifiable-units",
+    "sha": "af35037d5f04bacc0654b6e05732d7ca37ff3023",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-sequence-verifiable-units?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-sequence-verifiable-units",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/af35037d5f04bacc0654b6e05732d7ca37ff3023",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-sequence-verifiable-units?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/af35037d5f04bacc0654b6e05732d7ca37ff3023",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-sequence-verifiable-units"
+    }
+  },
+  {
+    "name": "principle-subtract-before-you-add",
+    "path": "pstack/skills/principle-subtract-before-you-add",
+    "sha": "760f5b131e920c0e9914a0ef8cb4b875918af31a",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-subtract-before-you-add?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-subtract-before-you-add",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/760f5b131e920c0e9914a0ef8cb4b875918af31a",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-subtract-before-you-add?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/760f5b131e920c0e9914a0ef8cb4b875918af31a",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-subtract-before-you-add"
+    }
+  },
+  {
+    "name": "principle-test-behavior-not-implementation",
+    "path": "pstack/skills/principle-test-behavior-not-implementation",
+    "sha": "76d920dd320db21e8e8bc2a316554acfb1d23263",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-test-behavior-not-implementation?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-test-behavior-not-implementation",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/76d920dd320db21e8e8bc2a316554acfb1d23263",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-test-behavior-not-implementation?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/76d920dd320db21e8e8bc2a316554acfb1d23263",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-test-behavior-not-implementation"
+    }
+  },
+  {
+    "name": "principle-type-system-discipline",
+    "path": "pstack/skills/principle-type-system-discipline",
+    "sha": "5847636501d4a92dc1173a30fc09475fe22fbbca",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-type-system-discipline?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-type-system-discipline",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/5847636501d4a92dc1173a30fc09475fe22fbbca",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/principle-type-system-discipline?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/5847636501d4a92dc1173a30fc09475fe22fbbca",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/principle-type-system-discipline"
+    }
+  },
+  {
+    "name": "recall",
+    "path": "pstack/skills/recall",
+    "sha": "77a2d24005b6faec04b0e3f3ec88aff401366da0",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/recall?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/recall",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/77a2d24005b6faec04b0e3f3ec88aff401366da0",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/recall?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/77a2d24005b6faec04b0e3f3ec88aff401366da0",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/recall"
+    }
+  },
+  {
+    "name": "reflect",
+    "path": "pstack/skills/reflect",
+    "sha": "e55de8143f337465bbbe2a7320065c4c9e7f14fe",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/reflect?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/reflect",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/e55de8143f337465bbbe2a7320065c4c9e7f14fe",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/reflect?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/e55de8143f337465bbbe2a7320065c4c9e7f14fe",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/reflect"
+    }
+  },
+  {
+    "name": "reframe",
+    "path": "pstack/skills/reframe",
+    "sha": "69c91262372cacf9182c0434077c4b8c844a9ebf",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/reframe?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/reframe",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/69c91262372cacf9182c0434077c4b8c844a9ebf",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/reframe?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/69c91262372cacf9182c0434077c4b8c844a9ebf",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/reframe"
+    }
+  },
+  {
+    "name": "setup-pstack",
+    "path": "pstack/skills/setup-pstack",
+    "sha": "cf3e8c659fce501f1ca6a442080bf0aebef5a4bd",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/setup-pstack?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/setup-pstack",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/cf3e8c659fce501f1ca6a442080bf0aebef5a4bd",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/setup-pstack?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/cf3e8c659fce501f1ca6a442080bf0aebef5a4bd",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/setup-pstack"
+    }
+  },
+  {
+    "name": "sharpen",
+    "path": "pstack/skills/sharpen",
+    "sha": "672ef555c7b4c24b4a5bd016647c5d836a1d6aa6",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/sharpen?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/672ef555c7b4c24b4a5bd016647c5d836a1d6aa6",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/sharpen?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/672ef555c7b4c24b4a5bd016647c5d836a1d6aa6",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen"
+    }
+  },
+  {
+    "name": "show-me-your-work",
+    "path": "pstack/skills/show-me-your-work",
+    "sha": "80bcb3fb2a32b128b802ba77b6a67134f7070568",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/show-me-your-work?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/show-me-your-work",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/80bcb3fb2a32b128b802ba77b6a67134f7070568",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/show-me-your-work?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/80bcb3fb2a32b128b802ba77b6a67134f7070568",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/show-me-your-work"
+    }
+  },
+  {
+    "name": "statechart",
+    "path": "pstack/skills/statechart",
+    "sha": "77c6ef9ac36e8ae5dc922bc538973cec92ccf901",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/statechart?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/statechart",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/77c6ef9ac36e8ae5dc922bc538973cec92ccf901",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/statechart?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/77c6ef9ac36e8ae5dc922bc538973cec92ccf901",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/statechart"
+    }
+  },
+  {
+    "name": "swarm",
+    "path": "pstack/skills/swarm",
+    "sha": "926ab8108eab72c37e2e841eaf137a7430146910",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/swarm?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/swarm",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/926ab8108eab72c37e2e841eaf137a7430146910",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/swarm?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/926ab8108eab72c37e2e841eaf137a7430146910",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/swarm"
+    }
+  },
+  {
+    "name": "tdd",
+    "path": "pstack/skills/tdd",
+    "sha": "1064da72ceca07bf7f36bddebada585bb59da7bc",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/tdd?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/tdd",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/1064da72ceca07bf7f36bddebada585bb59da7bc",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/tdd?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/1064da72ceca07bf7f36bddebada585bb59da7bc",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/tdd"
+    }
+  },
+  {
+    "name": "teach",
+    "path": "pstack/skills/teach",
+    "sha": "f8530de72921e487b8b1e5d53a0f7867d31d6053",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/teach?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/teach",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/f8530de72921e487b8b1e5d53a0f7867d31d6053",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/teach?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/f8530de72921e487b8b1e5d53a0f7867d31d6053",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/teach"
+    }
+  },
+  {
+    "name": "technical-writing",
+    "path": "pstack/skills/technical-writing",
+    "sha": "545f2339fc1812c1b8343dec8937054a0dc29155",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/technical-writing?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/technical-writing",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/545f2339fc1812c1b8343dec8937054a0dc29155",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/technical-writing?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/545f2339fc1812c1b8343dec8937054a0dc29155",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/technical-writing"
+    }
+  },
+  {
+    "name": "typescript-best-practices",
+    "path": "pstack/skills/typescript-best-practices",
+    "sha": "1ccca3c7c0d358c0cd5edd313cd03a31fc75ee5f",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/typescript-best-practices?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/typescript-best-practices",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/1ccca3c7c0d358c0cd5edd313cd03a31fc75ee5f",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/typescript-best-practices?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/1ccca3c7c0d358c0cd5edd313cd03a31fc75ee5f",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/typescript-best-practices"
+    }
+  },
+  {
+    "name": "unslop",
+    "path": "pstack/skills/unslop",
+    "sha": "3319d5baa095167501a128703a008446dd099d0c",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/unslop?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/unslop",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/3319d5baa095167501a128703a008446dd099d0c",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/unslop?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/3319d5baa095167501a128703a008446dd099d0c",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/unslop"
+    }
+  },
+  {
+    "name": "why",
+    "path": "pstack/skills/why",
+    "sha": "2608dc2d93794dd7060b826b81b6da0be6bc673c",
+    "size": 0,
+    "url": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/why?ref=main",
+    "html_url": "https://github.com/cursor/plugins/tree/main/pstack/skills/why",
+    "git_url": "https://api.github.com/repos/cursor/plugins/git/trees/2608dc2d93794dd7060b826b81b6da0be6bc673c",
+    "download_url": null,
+    "type": "dir",
+    "_links": {
+      "self": "https://api.github.com/repos/cursor/plugins/contents/pstack/skills/why?ref=main",
+      "git": "https://api.github.com/repos/cursor/plugins/git/trees/2608dc2d93794dd7060b826b81b6da0be6bc673c",
+      "html": "https://github.com/cursor/plugins/tree/main/pstack/skills/why"
+    }
+  }
+]
