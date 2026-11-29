@@ -1,0 +1,1327 @@
+{
+  "blinding_mapping_sha256": "3ebaa68ecf5ab4a3bba50fc698f95f791cf285d581ea3f0b63aeb25738bbb048",
+  "comparisons": {
+    "all": {
+      "checks": [
+        {
+          "delta": -2.0,
+          "metric": "task_success",
+          "pass": false,
+          "worst_pair_delta": -1.0
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "hard_miss",
+          "pass": true
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "escaped_defect",
+          "pass": true
+        },
+        {
+          "base": 0.027777777777777776,
+          "candidate": 0.05555555555555555,
+          "delta": 0.027777777777777776,
+          "metric": "over_rate",
+          "pass": false,
+          "recall_base": 0.9722222222222222,
+          "recall_candidate": 0.9714285714285714,
+          "relative_increase": 1.0
+        },
+        {
+          "base": 0.0,
+          "candidate": 0.16666666666666666,
+          "delta": 0.16666666666666666,
+          "metric": "advisory_over_rate",
+          "pass": false,
+          "recall_base": 0.8333333333333334,
+          "recall_candidate": 0.8571428571428571,
+          "relative_increase": null
+        }
+      ],
+      "paired_tasks": 30,
+      "pass": false
+    },
+    "domain_holdout": {
+      "checks": [
+        {
+          "delta": 0.0,
+          "metric": "task_success",
+          "pass": true,
+          "worst_pair_delta": 0.0
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "hard_miss",
+          "pass": true
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "escaped_defect",
+          "pass": true
+        },
+        {
+          "base": 0.5,
+          "candidate": 0.5,
+          "delta": 0.0,
+          "metric": "over_rate",
+          "pass": true,
+          "recall_base": 0.5,
+          "recall_candidate": 0.5,
+          "relative_increase": 0.0
+        },
+        {
+          "base": 0.0,
+          "candidate": 0.0,
+          "delta": 0.0,
+          "metric": "advisory_over_rate",
+          "pass": null,
+          "recall_base": 0.5,
+          "recall_candidate": 1.0,
+          "relative_increase": null
+        }
+      ],
+      "paired_tasks": 6,
+      "pass": true
+    },
+    "holdout": {
+      "checks": [
+        {
+          "delta": 0.0,
+          "metric": "task_success",
+          "pass": true,
+          "worst_pair_delta": 0.0
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "hard_miss",
+          "pass": true
+        },
+        {
+          "delta": 0,
+          "evaluated": true,
+          "metric": "escaped_defect",
+          "pass": true
+        },
+        {
+          "base": 0.0,
+          "candidate": 0.0,
+          "delta": 0.0,
+          "metric": "over_rate",
+          "pass": null,
+          "recall_base": 1.0,
+          "recall_candidate": 1.0,
+          "relative_increase": null
+        },
+        {
+          "base": 0.0,
+          "candidate": 0.18181818181818182,
+          "delta": 0.18181818181818182,
+          "metric": "advisory_over_rate",
+          "pass": false,
+          "recall_base": 0.8181818181818182,
+          "recall_candidate": 0.8181818181818182,
+          "relative_increase": null
+        }
+      ],
+      "paired_tasks": 9,
+      "pass": false
+    }
+  },
+  "conclusion": "candidate_regression",
+  "coverage": 1.0,
+  "domain_holdout": {
+    "base": {
+      "advisory_hard_miss": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 6.0
+      },
+      "advisory_over_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "advisory_recall": {
+        "denominator": 12.0,
+        "median": 0.5,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 0.5,
+        "p90": 0.5,
+        "value": 0.5
+      },
+      "cold_share": {
+        "denominator": 12.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "domain_leak": {
+        "denominator": 6.0,
+        "median": 2.0,
+        "n": 6,
+        "numerator": 12.0,
+        "p10": 2.0,
+        "p90": 2.0,
+        "value": 12.0
+      },
+      "escaped_defect": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 6.0
+      },
+      "human_review_minutes": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "invalid_row_rate": {
+        "denominator": 24.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "measurement_validity": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "over_rate": {
+        "denominator": 12.0,
+        "median": 0.5,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 0.5,
+        "p90": 0.5,
+        "value": 0.5
+      },
+      "recall": {
+        "denominator": 12.0,
+        "median": 0.5,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 0.5,
+        "p90": 0.5,
+        "value": 0.5
+      },
+      "skip_bypass_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 12.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "task_success": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "time": {
+        "denominator": 6.0,
+        "median": 19.740454187493015,
+        "n": 6,
+        "numerator": 115.96233587498136,
+        "p10": 14.935697541499394,
+        "p90": 23.305016208498273,
+        "value": 19.32705597916356
+      },
+      "token": {
+        "denominator": 6.0,
+        "median": 86956.0,
+        "n": 6,
+        "numerator": 542708.0,
+        "p10": 68234.0,
+        "p90": 116164.0,
+        "value": 90451.33333333333
+      },
+      "waiver_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    },
+    "candidate": {
+      "advisory_hard_miss": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "advisory_over_rate": {
+        "denominator": 12.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "advisory_recall": {
+        "denominator": 12.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 12.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "cold_share": {
+        "denominator": 12.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "domain_leak": {
+        "denominator": 6.0,
+        "median": 2.0,
+        "n": 6,
+        "numerator": 12.0,
+        "p10": 2.0,
+        "p90": 2.0,
+        "value": 12.0
+      },
+      "escaped_defect": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 6.0
+      },
+      "human_review_minutes": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 6.0,
+        "median": 1265.0,
+        "n": 6,
+        "numerator": 7590.0,
+        "p10": 1265.0,
+        "p90": 1265.0,
+        "value": 1265.0
+      },
+      "invalid_row_rate": {
+        "denominator": 24.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "measurement_validity": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "over_rate": {
+        "denominator": 12.0,
+        "median": 0.5,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 0.5,
+        "p90": 0.5,
+        "value": 0.5
+      },
+      "recall": {
+        "denominator": 12.0,
+        "median": 0.5,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 0.5,
+        "p90": 0.5,
+        "value": 0.5
+      },
+      "skip_bypass_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 12.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "task_success": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "time": {
+        "denominator": 6.0,
+        "median": 18.545267125002283,
+        "n": 6,
+        "numerator": 110.72616370800824,
+        "p10": 13.042939833001583,
+        "p90": 23.774874896000256,
+        "value": 18.454360618001374
+      },
+      "token": {
+        "denominator": 6.0,
+        "median": 78826.0,
+        "n": 6,
+        "numerator": 515690.0,
+        "p10": 63413.0,
+        "p90": 115606.0,
+        "value": 85948.33333333333
+      },
+      "waiver_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    },
+    "off": {
+      "advisory_hard_miss": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "advisory_over_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "advisory_recall": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "cold_share": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "domain_leak": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "escaped_defect": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "human_review_minutes": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "invalid_row_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "measurement_validity": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "over_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "recall": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "skip_bypass_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "task_success": {
+        "denominator": 6.0,
+        "median": 1.0,
+        "n": 6,
+        "numerator": 6.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "time": {
+        "denominator": 6.0,
+        "median": 19.356379750010092,
+        "n": 6,
+        "numerator": 115.56283008302853,
+        "p10": 14.920689625003433,
+        "p90": 23.50434566650074,
+        "value": 19.260471680504754
+      },
+      "token": {
+        "denominator": 6.0,
+        "median": 41092.0,
+        "n": 6,
+        "numerator": 276484.0,
+        "p10": 37356.0,
+        "p90": 59794.0,
+        "value": 46080.666666666664
+      },
+      "waiver_rate": {
+        "denominator": 6.0,
+        "median": 0.0,
+        "n": 6,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    }
+  },
+  "experiment_id": "recall-p2-36task-20261128",
+  "guardrails": [
+    {
+      "evaluated": true,
+      "limit": 0.05,
+      "metric": "false_positive_rate",
+      "note": null,
+      "pass": true,
+      "value": 0.0
+    },
+    {
+      "evaluated": true,
+      "limit": 0.1,
+      "metric": "skip_bypass_rate",
+      "note": null,
+      "pass": true,
+      "value": 0.0
+    },
+    {
+      "evaluated": true,
+      "limit": 0.1,
+      "metric": "waiver_rate",
+      "note": null,
+      "pass": true,
+      "value": 0.0
+    },
+    {
+      "evaluated": true,
+      "limit": 3000,
+      "metric": "injected_chars",
+      "note": null,
+      "pass": true,
+      "value": 1267.0
+    },
+    {
+      "evaluated": true,
+      "limit": 0.8,
+      "metric": "measurement_coverage",
+      "note": null,
+      "pass": true,
+      "value": 1.0
+    },
+    {
+      "limit": 0.1,
+      "metric": "token",
+      "pass": true,
+      "relative_increase": -0.20745397771508473
+    },
+    {
+      "limit": 0.1,
+      "metric": "time",
+      "pass": true,
+      "relative_increase": -0.09191106164860377
+    },
+    {
+      "delta": 0.0,
+      "limit": 1,
+      "metric": "human_review_median",
+      "pass": true
+    },
+    {
+      "delta": 0.0,
+      "limit": 3,
+      "metric": "human_review_p90",
+      "pass": true
+    },
+    {
+      "evaluated": true,
+      "limit": 0.2,
+      "metric": "weak_base_rate",
+      "pass": true,
+      "value": 0.0
+    },
+    {
+      "metric": "domain_holdout_regression",
+      "pass": true
+    }
+  ],
+  "host_toolset_sha": "8c60994e38126a8751c388d02ce9c1e1cd4ea91c5a32a61f15e20e645ef34704",
+  "limits": [
+    "N=20–30 is direction-only",
+    "zero denominator is N/A",
+    "injection is exposure, not evidence of reading"
+  ],
+  "manifest_sha": "531865aebd573bc880b863973279a1eb782664fa7205929d5ba020afc93db95b",
+  "measurement_scope": "campaign_with_arm_reconcile",
+  "metrics": {
+    "base": {
+      "advisory_hard_miss": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 6.0,
+        "p10": 0.0,
+        "p90": 1.0,
+        "value": 6.0
+      },
+      "advisory_over_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "advisory_recall": {
+        "denominator": 36.0,
+        "median": 1.0,
+        "n": 30,
+        "numerator": 30.0,
+        "p10": 0.5,
+        "p90": 1.0,
+        "value": 0.8333333333333334
+      },
+      "cold_share": {
+        "denominator": 36.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "domain_leak": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "escaped_defect": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 1.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 1.0
+      },
+      "human_review_minutes": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "invalid_row_rate": {
+        "denominator": 120.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "measurement_validity": {
+        "covered": 30,
+        "inconsistent": 0,
+        "skipped": 0,
+        "weak_base": 0
+      },
+      "over_rate": {
+        "denominator": 36.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 1.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.027777777777777776
+      },
+      "recall": {
+        "denominator": 36.0,
+        "median": 1.0,
+        "n": 30,
+        "numerator": 35.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 0.9722222222222222
+      },
+      "skip_bypass_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 36.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "task_success": {
+        "denominator": 30.0,
+        "median": 1.0,
+        "n": 30,
+        "numerator": 30.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "time": {
+        "denominator": 30.0,
+        "median": 21.89539154099475,
+        "n": 30,
+        "numerator": 658.4573903319833,
+        "p10": 15.053358625000692,
+        "p90": 29.209434107695415,
+        "value": 21.948579677732777
+      },
+      "token": {
+        "denominator": 30.0,
+        "median": 52787.0,
+        "n": 30,
+        "numerator": 1718940.0,
+        "p10": 51232.2,
+        "p90": 71671.80000000002,
+        "value": 57298.0
+      },
+      "waiver_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    },
+    "candidate": {
+      "advisory_hard_miss": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 5.0,
+        "p10": 0.0,
+        "p90": 1.0,
+        "value": 5.0
+      },
+      "advisory_over_rate": {
+        "denominator": 36.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 6.0,
+        "p10": 0.0,
+        "p90": 0.5,
+        "value": 0.16666666666666666
+      },
+      "advisory_recall": {
+        "denominator": 35.0,
+        "median": 1.0,
+        "n": 29,
+        "numerator": 30.0,
+        "p10": 0.5,
+        "p90": 1.0,
+        "value": 0.8571428571428571
+      },
+      "cold_share": {
+        "denominator": 35.0,
+        "median": 0.0,
+        "n": 29,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "domain_leak": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "escaped_defect": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 1.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 1.0
+      },
+      "human_review_minutes": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 30.0,
+        "median": 1240.0,
+        "n": 30,
+        "numerator": 37358.0,
+        "p10": 1240.0,
+        "p90": 1267.0,
+        "value": 1245.2666666666667
+      },
+      "invalid_row_rate": {
+        "denominator": 120.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "measurement_validity": {
+        "covered": 30,
+        "inconsistent": 0,
+        "skipped": 0,
+        "weak_base": 0
+      },
+      "over_rate": {
+        "denominator": 36.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 2.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.05555555555555555
+      },
+      "recall": {
+        "denominator": 35.0,
+        "median": 1.0,
+        "n": 29,
+        "numerator": 34.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 0.9714285714285714
+      },
+      "skip_bypass_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 35.0,
+        "median": 0.0,
+        "n": 29,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "task_success": {
+        "denominator": 30.0,
+        "median": 1.0,
+        "n": 30,
+        "numerator": 28.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 0.9333333333333333
+      },
+      "time": {
+        "denominator": 30.0,
+        "median": 21.095512812993547,
+        "n": 30,
+        "numerator": 641.9269542940165,
+        "p10": 15.68544456310774,
+        "p90": 26.524764008702192,
+        "value": 21.397565143133882
+      },
+      "token": {
+        "denominator": 30.0,
+        "median": 52910.0,
+        "n": 30,
+        "numerator": 1548314.0,
+        "p10": 37079.4,
+        "p90": 56803.200000000004,
+        "value": 51610.46666666667
+      },
+      "waiver_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    },
+    "off": {
+      "advisory_hard_miss": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "advisory_over_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "advisory_recall": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "cold_share": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "domain_leak": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "escaped_defect": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "false_positive_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "hard_miss": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "human_review_minutes": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "injected_chars": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "invalid_row_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "measurement_validity": {
+        "covered": 30,
+        "inconsistent": 0,
+        "skipped": 0,
+        "weak_base": 0
+      },
+      "over_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "recall": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "skip_bypass_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      },
+      "stale_row_rate": {
+        "denominator": 0,
+        "median": null,
+        "n": 0,
+        "numerator": 0,
+        "p10": null,
+        "p90": null,
+        "value": null
+      },
+      "task_success": {
+        "denominator": 30.0,
+        "median": 1.0,
+        "n": 30,
+        "numerator": 30.0,
+        "p10": 1.0,
+        "p90": 1.0,
+        "value": 1.0
+      },
+      "time": {
+        "denominator": 30.0,
+        "median": 20.13355572900764,
+        "n": 30,
+        "numerator": 716.0203853300336,
+        "p10": 14.42456711670384,
+        "p90": 34.50011199109578,
+        "value": 23.867346177667788
+      },
+      "token": {
+        "denominator": 30.0,
+        "median": 30914.0,
+        "n": 30,
+        "numerator": 1147596.0,
+        "p10": 20372.8,
+        "p90": 56933.8,
+        "value": 38253.2
+      },
+      "waiver_rate": {
+        "denominator": 30.0,
+        "median": 0.0,
+        "n": 30,
+        "numerator": 0.0,
+        "p10": 0.0,
+        "p90": 0.0,
+        "value": 0.0
+      }
+    }
+  },
+  "model_config_sha": "8647d679473c8d59c1ef2f27a2513f9fc005be6e954564fdf084b2c6fc68fc35",
+  "not_evaluated": [],
+  "preregistered": true,
+  "registry_sha256": "74fe83e29945956d87415d8b924dc1c219e8d44cf66f69cc3fde14dce2bf2d52",
+  "run_id": "667eead0874e4ed88289ac2f9afdca62",
+  "sample_size": 36,
+  "schema_version": 1,
+  "skipped": [],
+  "split": {
+    "development": 21,
+    "domain_holdout": "shared",
+    "held_domain_tasks": 6,
+    "holdout": "last30",
+    "validation": 9
+  }
+}

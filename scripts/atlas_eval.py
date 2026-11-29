@@ -674,6 +674,11 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return 1 if fails else 0
 
 
+def cmd_campaign(args: argparse.Namespace) -> int:
+    from recall_campaign import run_campaign
+    return run_campaign(args)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     # `--root` 放顶层：`bin/atlas.js` 的转发形态是 `atlas_eval.py --root <dir> <sub> ...`
@@ -721,6 +726,16 @@ def main() -> int:
     g.add_argument("--ledger", required=True, help="atlas eval run 产出的 ledger.json")
     g.add_argument("--out", help="判定结果 JSON 输出路径（相对 ledger.root 解析）")
     g.set_defaults(func=cmd_gate)
+
+    c = sub.add_parser("campaign", help="off/base/candidate 三臂召回评测 campaign")
+    c.add_argument("--manifest", required=True, help="预注册 manifest JSON")
+    c.add_argument("--arms", default="off,base,candidate", help="逗号分隔臂名，默认三臂全跑")
+    c.add_argument("--out", help="输出目录（默认系统临时目录）")
+    c.add_argument("--timeout", type=int, default=300, help="每步超时秒数")
+    c.add_argument("--worktree-root", dest="worktree_root", help="worktree 根目录")
+    c.add_argument("--keep-worktrees", dest="keep_worktrees", action="store_true",
+                   help="保留 worktree 现场（调试）")
+    c.set_defaults(func=cmd_campaign)
 
     args = ap.parse_args()
     return args.func(args)

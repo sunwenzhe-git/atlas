@@ -32,6 +32,14 @@ python3 "$(git rev-parse --show-toplevel)/duty-review/families.py"
 echo; echo "== bugs.md 族 JSON (机器段,供脚本取数) =="
 python3 "$(git rev-parse --show-toplevel)/duty-review/families.py" --json
 
+echo; echo "== 升档就绪台账 (只读评估,供脚本取数) =="
+ROOT=$(git rev-parse --show-toplevel)
+if [ -f "$ROOT/scripts/promotion_readiness.py" ] && [ -d "$ROOT/duty-review/promotions" ]; then
+  python3 "$ROOT/scripts/promotion_readiness.py" --root "$ROOT" --json
+else
+  echo "(无 promotion_readiness.py 或 promotions 注册表，跳过)"
+fi
+
 echo; echo "== 运行态轨迹摘要 (check-events.jsonl; 只读观测面) =="
 COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null || echo ".git")
 MAIN_ROOT=$(cd "$COMMON_DIR/.." 2>/dev/null && pwd || pwd)

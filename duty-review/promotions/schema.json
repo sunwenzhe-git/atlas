@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Atlas promotion readiness registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "title", "target_level", "authority_ref", "default", "lane", "evidence", "rules", "freshness"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+    "title": {"type": "string", "minLength": 1},
+    "target_level": {"type": "string", "minLength": 1},
+    "authority_ref": {"type": "string", "minLength": 1},
+    "default": {"const": "hold"},
+    "lane": {"enum": ["fast", "slow"]},
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "adapter", "path", "sha256"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+          "adapter": {"enum": ["json_file", "recall_report", "campaign_ledger", "promotion_summary"]},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/rule"}
+    },
+    "freshness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fact", "max_age_days"],
+      "properties": {
+        "fact": {"type": "string", "minLength": 1},
+        "max_age_days": {"type": "integer", "minimum": 1}
+      }
+    }
+  },
+  "$defs": {
+    "rule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "all"],
+          "properties": {
+            "id": {"type": "string"},
+            "all": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/rule"}}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "any"],
+          "properties": {
+            "id": {"type": "string"},
+            "any": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/rule"}}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "not"],
+          "properties": {
+            "id": {"type": "string"},
+            "not": {"$ref": "#/$defs/rule"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "fact", "op"],
+          "properties": {
+            "id": {"type": "string"},
+            "fact": {"type": "string", "minLength": 1},
+            "op": {"enum": ["eq", "ne", "gt", "gte", "lt", "lte", "in", "not_in", "contains"]},
+            "value": {},
+            "value_from": {"type": "string", "minLength": 1}
+          },
+          "oneOf": [{"required": ["value"]}, {"required": ["value_from"]}]
+        }
+      ]
+    }
+  }
+}

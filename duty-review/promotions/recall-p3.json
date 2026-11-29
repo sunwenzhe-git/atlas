@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "recall-p3",
+  "title": "召回增强从 shadow 升硬门",
+  "target_level": "hard_gate",
+  "authority_ref": "proposals/RFC-20261127-03-merged-recall-and-sandbox-evaluation.md:532",
+  "default": "hold",
+  "lane": "slow",
+  "evidence": [
+    {
+      "id": "report",
+      "adapter": "recall_report",
+      "path": "specs/rfc-20261127-03/playground-36/recall-report.json",
+      "sha256": "b5b4146caaca3f835e9c598355a9acf5492be49d264359bb9072b6e6141902ca"
+    },
+    {
+      "id": "ledger",
+      "adapter": "campaign_ledger",
+      "path": "specs/rfc-20261127-03/playground-36/ledger.json",
+      "sha256": "9c78c483ee0ffc399dccb2f058c9d4e9fc2ac99777db45f36bc50a4efbbb8f34"
+    },
+    {
+      "id": "summary",
+      "adapter": "promotion_summary",
+      "path": "specs/rfc-20261127-03/playground-36/summary.json",
+      "sha256": "7770dbff95367267f59f9153988946ce6d32bf64aba8a8ab9a1d456b2e0f61c3"
+    }
+  ],
+  "rules": [
+    {
+      "id": "evidence-binding",
+      "all": [
+        {"id": "run-id", "fact": "report.run_id", "op": "eq", "value_from": "ledger.run_id"},
+        {"id": "manifest-sha", "fact": "report.manifest_sha", "op": "eq", "value_from": "ledger.manifest_sha"},
+        {"id": "summary-run-id", "fact": "summary.run_id", "op": "eq", "value_from": "ledger.run_id"},
+        {"id": "summary-manifest-sha", "fact": "summary.manifest_sha", "op": "eq", "value_from": "ledger.manifest_sha"}
+      ]
+    },
+    {
+      "id": "preregistered-sample",
+      "all": [
+        {"id": "preregistered", "fact": "report.preregistered", "op": "eq", "value": true},
+        {"id": "sample-size", "fact": "report.sample_size", "op": "gt", "value": 30},
+        {"id": "scope", "fact": "report.measurement_scope", "op": "eq", "value": "campaign_with_arm_reconcile"},
+        {"id": "no-unevaluated", "fact": "report.not_evaluated", "op": "eq", "value": []}
+      ]
+    },
+    {
+      "id": "campaign-green",
+      "all": [
+        {"id": "exit-code", "fact": "ledger.exit_code", "op": "eq", "value": 0},
+        {"id": "gate-failures", "fact": "ledger.gate_failures", "op": "eq", "value": []},
+        {"id": "all-pairs", "fact": "report.comparisons.all.pass", "op": "eq", "value": true},
+        {"id": "time-holdout", "fact": "report.comparisons.holdout.pass", "op": "eq", "value": true},
+        {"id": "domain-holdout", "fact": "report.comparisons.domain_holdout.pass", "op": "eq", "value": true},
+        {"id": "coverage", "fact": "report.guardrails.measurement_coverage.pass", "op": "eq", "value": true}
+      ]
+    },
+    {
+      "id": "independent-review",
+      "all": [
+        {"id": "reviewers", "fact": "summary.blind_review.reviewers", "op": "gte", "value": 2},
+        {"id": "escaped-defect-valid", "fact": "summary.blind_review.escaped_defect_metric_valid", "op": "eq", "value": true},
+        {"id": "no-missing-preconditions", "fact": "summary.p3_missing", "op": "eq", "value": []}
+      ]
+    }
+  ],
+  "freshness": {
+    "fact": "summary.experiment_date",
+    "max_age_days": 30
+  }
+}
