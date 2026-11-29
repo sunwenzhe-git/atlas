@@ -102,3 +102,5 @@
 ## 6. 维护者拍板
 
 拍板记录：2026-11-29 维护者拍板 **A「B3 落刀」**（QUEUE 案 14，三取舍全按推荐 = 宽车道不升 FAIL / `__global__` 诚实降范围 skipped 一等状态 / 表锚新单源 `_support/prd_tables.py`+validate_prd 待迁移债）。按终稿四版（SHA `b35a27a75e918103429f0cba5331d3bcd2991b7bf3445576bedcaa7f9a774585`）落刀：worktree 隔离（`tmp/rfc-20261128-01-b3` @ origin/main `1670001`，主树并行窗口在飞改动零触碰）。落刀记录与验收数字落刀完成后回写本节。
+
+**落刀回写（2026-11-29，本会话执行实现批）**：实现批 `b8020f3`（19 文件 +2405 行：`_support/fact_writeback.py` + `_support/prd_tables.py` 两新模块、收口门挂 cmd_finish、NB1 allowed_extra、fact-snapshot/preview 命令、治理链三文件、契约增量、测试 26 条 M271–M275、提案/台账入库）。NF-A/NF-D 已按四版文本对齐实现（引擎测试咬出两处偏差并修复：rebase 全量重验改单域行级重锚、skip 键名对齐 schema）。验收：pytest 全量 **2583 passed**（+4 bun 环境病——fresh worktree 无 node_modules，记忆在案；恢复后 41/41 文件级全绿）+ 锚门/一致性 **34/34** + `atlas_check --fast` OK + `git diff --check` 干净。golden 重录随批（对已提交树）。尾巴：proposals/README 登记；发版与 B2 同车积压；本地 main 落后 origin/main（在飞挡 ff），收口时 ff 合入。
