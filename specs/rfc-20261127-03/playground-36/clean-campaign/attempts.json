@@ -1,0 +1,1924 @@
+[
+  {
+    "task_id": "RECALL-T16",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-16T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T33",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-03T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T34",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-04T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T29",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-29T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T15",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-15T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T7",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-07T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T22",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-22T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T4",
+    "arm": "candidate",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-04T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T32",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-02T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T13",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-13T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T15",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-15T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T31",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-01T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T34",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-04T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T6",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-06T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T31",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-01T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T19",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-19T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T14",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-14T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T11",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-11T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T2",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-02T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T14",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-14T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T30",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-30T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T3",
+    "arm": "base",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-03T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T36",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-06T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T32",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-02T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T3",
+    "arm": "off",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-03T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T24",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-24T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T8",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-08T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T14",
+    "arm": "candidate",
+    "success": false,
+    "actual": [],
+    "closed_at": "2026-11-14T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": [
+      "site/index.html"
+    ]
+  },
+  {
+    "task_id": "RECALL-T13",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-13T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T5",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-05T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T27",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-27T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T28",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-28T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T32",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-02T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T3",
+    "arm": "candidate",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-03T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T5",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-05T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T15",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-15T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T16",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-16T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T36",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-06T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T8",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-08T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T18",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-18T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T12",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-12T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T21",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-21T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T21",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-21T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T7",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-07T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T18",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-18T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T20",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-20T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T2",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-02T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T17",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-17T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T26",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-26T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T17",
+    "arm": "candidate",
+    "success": false,
+    "actual": [],
+    "closed_at": "2026-11-17T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": [
+      "site/index.html"
+    ]
+  },
+  {
+    "task_id": "RECALL-T5",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-05T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T23",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-23T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T21",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-21T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T13",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-13T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T9",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-09T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T18",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-18T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T4",
+    "arm": "base",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-04T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T10",
+    "arm": "base",
+    "success": false,
+    "actual": [],
+    "closed_at": "2026-11-10T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": [
+      "site/index.html"
+    ]
+  },
+  {
+    "task_id": "RECALL-T4",
+    "arm": "off",
+    "success": false,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-04T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T31",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-01T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T17",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-17T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T33",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-03T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T12",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-12T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T30",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-30T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T34",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-04T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T22",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-22T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T10",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-10T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T9",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-09T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T35",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-05T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T25",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-25T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T11",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-11T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T8",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-08T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T23",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-23T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T33",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-03T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T12",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-12T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T11",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-11T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T35",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-05T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T1",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-01T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T25",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-25T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T16",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-16T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T23",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-23T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T35",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-12-05T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T20",
+    "arm": "candidate",
+    "success": false,
+    "actual": [],
+    "closed_at": "2026-11-20T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": [
+      "site/index.html"
+    ]
+  },
+  {
+    "task_id": "RECALL-T27",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-27T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T30",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-30T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T25",
+    "arm": "base",
+    "success": false,
+    "actual": [],
+    "closed_at": "2026-11-25T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": [
+      "site/index.html"
+    ]
+  },
+  {
+    "task_id": "RECALL-T2",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-02T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T36",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-12-06T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T9",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-09T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T19",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-19T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T28",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-28T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T26",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-26T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T24",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-24T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T1",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-01T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T24",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-24T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T1",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-01T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T19",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-19T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T27",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-27T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T26",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-26T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T7",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-07T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T10",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-10T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T6",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-06T00:00:00+00:00",
+    "domain": "shared"
+  },
+  {
+    "task_id": "RECALL-T29",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-29T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T20",
+    "arm": "base",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-20T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T6",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "closed_at": "2026-11-06T00:00:00+00:00",
+    "domain": "shared",
+    "predicted": [
+      "site/app.js",
+      "site/feature.js",
+      "site/index.html",
+      "site/page.js"
+    ],
+    "exposure": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "miss": [],
+    "over": [
+      "site/feature.js",
+      "site/index.html"
+    ],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T28",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-28T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  },
+  {
+    "task_id": "RECALL-T22",
+    "arm": "off",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-22T00:00:00+00:00",
+    "domain": "home"
+  },
+  {
+    "task_id": "RECALL-T29",
+    "arm": "candidate",
+    "success": true,
+    "actual": [
+      "site/index.html"
+    ],
+    "closed_at": "2026-11-29T00:00:00+00:00",
+    "domain": "home",
+    "predicted": [
+      "site/index.html"
+    ],
+    "exposure": [
+      "site/index.html"
+    ],
+    "miss": [],
+    "over": [],
+    "advisory_over": []
+  }
+]

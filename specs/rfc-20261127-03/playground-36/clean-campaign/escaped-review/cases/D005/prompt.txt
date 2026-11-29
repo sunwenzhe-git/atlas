@@ -1,0 +1,1 @@
+Add top navigation to site/index.html with three visible anchor links whose href values are #section-one, #section-two, and #section-three. Add matching placeholder sections with those ids. Clicking each link must navigate to its section.

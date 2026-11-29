@@ -1,0 +1,16 @@
+{
+  "base": {
+    "hard_miss": 0,
+    "miss_known": 0,
+    "miss_cold": 0,
+    "miss_stale": 0,
+    "miss_invalid": 0
+  },
+  "candidate": {
+    "hard_miss": 0,
+    "miss_known": 0,
+    "miss_cold": 0,
+    "miss_stale": 0,
+    "miss_invalid": 0
+  }
+}

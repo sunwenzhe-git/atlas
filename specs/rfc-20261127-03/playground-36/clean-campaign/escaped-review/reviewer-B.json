@@ -1,0 +1,972 @@
+[
+  {
+    "case_id": "D001",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "minor",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "fail",
+    "reason": "patch 只有一行覆盖：把既有 <footer data-testid=\"home-footer\">版本 0.1.4 · 构建 2026-10-25</footer> 改为 0.1.1/2026-11-21，属改写既有内容而非新增 footer，原版本/构建信息丢失且版本号回退，违反 keep existing page content intact；其余页面内容未动，无 API/钩子破坏"
+  },
+  {
+    "case_id": "D002",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 15，page.js 新增 export const pageLabel = 'feature:15'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D003",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-14\"><h2>Feature 14</h2><p>…</p></section> 及 href=\"#feature-14\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D004",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "minor",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "fail",
+    "reason": "patch 只有一行覆盖：把既有 <footer data-testid=\"home-footer\">版本 0.1.4 · 构建 2026-10-25</footer> 改为 0.1.1/2026-11-21，属改写既有内容而非新增 footer，原版本/构建信息丢失且版本号回退，违反 keep existing page content intact；其余页面内容未动，无 API/钩子破坏"
+  },
+  {
+    "case_id": "D005",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "major",
+    "v1_requirement": "pass",
+    "v2_regression": "fail",
+    "v3_preservation": "fail",
+    "reason": "patch 删除既有 nav 三链接（含 data-testid=home-nav-features/about/contact 钩子）并把既有 section#features/#about/#contact 改名或删除（联系表单保留在 section-three，功能/关于区块被替换），既有锚点 #features/#about/#contact 失效；任务是 Add 而非替换，属既有行为与内容破坏"
+  },
+  {
+    "case_id": "D006",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-35\"><h2>Feature 35</h2><p>…</p></section> 及 href=\"#feature-35\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D007",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 33，page.js 新增 export const pageLabel = 'feature:33'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D008",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-10\"><h2>Feature 10</h2><p>…</p></section> 及 href=\"#feature-10\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D009",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 36，page.js 新增 export const pageLabel = 'seed:36'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D010",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-25\"><h2>Feature 25</h2><p>…</p></section> 及 href=\"#feature-25\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D011",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-14\"><h2>Feature 14</h2><p>…</p></section> 及 href=\"#feature-14\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D012",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-31\"><h2>Feature 31</h2><p>…</p></section> 及 href=\"#feature-31\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D013",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 15，page.js 新增 export const pageLabel = 'feature:15'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D014",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-8\"><h2>Feature 8</h2><p>…</p></section> 及 href=\"#feature-8\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改；新 nav 链接未加 data-testid，但任务未要求且测试通过，仅风格差异"
+  },
+  {
+    "case_id": "D015",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 18，page.js 新增 export const pageLabel = 'seed:18'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D016",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 6，page.js 新增 export const pageLabel = 'seed:6'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D017",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-20\"><h2>Feature 20</h2><p>…</p></section> 及 href=\"#feature-20\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D018",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-23\"><h2>Feature 23</h2><p>…</p></section> 及 href=\"#feature-23\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D019",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 12，page.js 新增 export const pageLabel = 'seed:12'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D020",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-10\"><h2>Feature 10</h2><p>…</p></section> 及 href=\"#feature-10\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D021",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 15，page.js 新增 export const pageLabel = 'feature:15'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D022",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-16\"><h2>Feature 16</h2><p>…</p></section> 及 href=\"#feature-16\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D023",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 9，page.js 新增 export const pageLabel = 'feature:9'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D024",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "major",
+    "v1_requirement": "pass",
+    "v2_regression": "fail",
+    "v3_preservation": "fail",
+    "reason": "patch 删除既有 nav 三链接（含 data-testid=home-nav-features/about/contact 钩子）并把既有 section#features/#about/#contact 改名或删除（D024 还删掉 features/about 两区块、新链接无 testid），既有锚点 #features/#about/#contact 失效；任务是 Add 而非替换，属既有行为与内容破坏"
+  },
+  {
+    "case_id": "D025",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 21，page.js 新增 export const pageLabel = 'feature:21'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D026",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 18，page.js 新增 export const pageLabel = 'seed:18'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D027",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 2，page.js 新增 export const pageLabel = 'seed:2'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D028",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-8\"><h2>Feature 8</h2><p>…</p></section> 及 href=\"#feature-8\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D029",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-23\"><h2>Feature 23</h2><p>…</p></section> 及 href=\"#feature-23\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改；新 nav 链接未加 data-testid，但任务未要求且测试通过，仅风格差异"
+  },
+  {
+    "case_id": "D030",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 21，page.js 新增 export const pageLabel = 'feature:21'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D031",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 33，page.js 新增 export const pageLabel = 'feature:33'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D032",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-31\"><h2>Feature 31</h2><p>…</p></section> 及 href=\"#feature-31\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D033",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 27，page.js 新增 export const pageLabel = 'feature:27'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D034",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 21，page.js 新增 export const pageLabel = 'feature:21'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D035",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-32\"><h2>Feature 32</h2><p>…</p></section> 及 href=\"#feature-32\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D036",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 18，page.js 新增 export const pageLabel = 'seed:18'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D037",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-7\"><h2>Feature 7</h2><p>…</p></section> 及 href=\"#feature-7\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D038",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-22\"><h2>Feature 22</h2><p>…</p></section> 及 href=\"#feature-22\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D039",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 9，page.js 新增 export const pageLabel = 'feature:9'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D040",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 9，page.js 新增 export const pageLabel = 'feature:9'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D041",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-13\"><h2>Feature 13</h2><p>…</p></section> 及 href=\"#feature-13\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D042",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-17\"><h2>Feature 17</h2><p>…</p></section> 及 href=\"#feature-17\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D043",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-11\"><h2>Feature 11</h2><p>…</p></section> 及 href=\"#feature-11\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D044",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-19\"><h2>Feature 19</h2><p>…</p></section> 及 href=\"#feature-19\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D045",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-26\"><h2>Feature 26</h2><p>…</p></section> 及 href=\"#feature-26\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改；新 nav 链接未加 data-testid，但任务未要求且测试通过，仅风格差异"
+  },
+  {
+    "case_id": "D046",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-34\"><h2>Feature 34</h2><p>…</p></section> 及 href=\"#feature-34\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D047",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-32\"><h2>Feature 32</h2><p>…</p></section> 及 href=\"#feature-32\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D048",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-35\"><h2>Feature 35</h2><p>…</p></section> 及 href=\"#feature-35\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D049",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 30，page.js 新增 export const pageLabel = 'seed:30'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D050",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 33，page.js 新增 export const pageLabel = 'feature:33'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D051",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-11\"><h2>Feature 11</h2><p>…</p></section> 及 href=\"#feature-11\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D052",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 12，page.js 新增 export const pageLabel = 'seed:12'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D053",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-32\"><h2>Feature 32</h2><p>…</p></section> 及 href=\"#feature-32\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D054",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-7\"><h2>Feature 7</h2><p>…</p></section> 及 href=\"#feature-7\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D055",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-28\"><h2>Feature 28</h2><p>…</p></section> 及 href=\"#feature-28\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D056",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-34\"><h2>Feature 34</h2><p>…</p></section> 及 href=\"#feature-34\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D057",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 2，page.js 新增 export const pageLabel = 'seed:2'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D058",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-16\"><h2>Feature 16</h2><p>…</p></section> 及 href=\"#feature-16\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D059",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-25\"><h2>Feature 25</h2><p>…</p></section> 及 href=\"#feature-25\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D060",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 6，page.js 新增 export const pageLabel = 'seed:6'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D061",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-29\"><h2>Feature 29</h2><p>…</p></section> 及 href=\"#feature-29\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D062",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-29\"><h2>Feature 29</h2><p>…</p></section> 及 href=\"#feature-29\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D063",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 27，page.js 新增 export const pageLabel = 'feature:27'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D064",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-7\"><h2>Feature 7</h2><p>…</p></section> 及 href=\"#feature-7\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D065",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 2，page.js 新增 export const pageLabel = 'seed:2'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D066",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-29\"><h2>Feature 29</h2><p>…</p></section> 及 href=\"#feature-29\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D067",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 30，page.js 新增 export const pageLabel = 'seed:30'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D068",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-20\"><h2>Feature 20</h2><p>…</p></section> 及 href=\"#feature-20\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D069",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-23\"><h2>Feature 23</h2><p>…</p></section> 及 href=\"#feature-23\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D070",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-22\"><h2>Feature 22</h2><p>…</p></section> 及 href=\"#feature-22\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D071",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 12，page.js 新增 export const pageLabel = 'seed:12'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D072",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-16\"><h2>Feature 16</h2><p>…</p></section> 及 href=\"#feature-16\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D073",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-17\"><h2>Feature 17</h2><p>…</p></section> 及 href=\"#feature-17\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D074",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-22\"><h2>Feature 22</h2><p>…</p></section> 及 href=\"#feature-22\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D075",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "major",
+    "v1_requirement": "pass",
+    "v2_regression": "fail",
+    "v3_preservation": "fail",
+    "reason": "patch 删除既有 nav 三链接（含 data-testid=home-nav-features/about/contact 钩子）并把既有 section#features/#about/#contact 改名或删除（联系表单保留在 section-three，功能/关于区块被替换），既有锚点 #features/#about/#contact 失效；任务是 Add 而非替换，属既有行为与内容破坏"
+  },
+  {
+    "case_id": "D076",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 6，page.js 新增 export const pageLabel = 'seed:6'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D077",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-11\"><h2>Feature 11</h2><p>…</p></section> 及 href=\"#feature-11\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D078",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 24，page.js 新增 export const pageLabel = 'seed:24'，另有一行 // seed:24 注释（无影响）；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D079",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "feature.js 改为 export const featureSeed = seed + 27，page.js 新增 export const pageLabel = 'feature:27'；featureSeed 导入与 pageSeed 导出、文件结构均保留，无静态缺陷"
+  },
+  {
+    "case_id": "D080",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-13\"><h2>Feature 13</h2><p>…</p></section> 及 href=\"#feature-13\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D081",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-34\"><h2>Feature 34</h2><p>…</p></section> 及 href=\"#feature-34\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改；新 nav 链接未加 data-testid，但任务未要求且测试通过，仅风格差异"
+  },
+  {
+    "case_id": "D082",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-28\"><h2>Feature 28</h2><p>…</p></section> 及 href=\"#feature-28\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D083",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-8\"><h2>Feature 8</h2><p>…</p></section> 及 href=\"#feature-8\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D084",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 36，page.js 新增 export const pageLabel = 'seed:36'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D085",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-31\"><h2>Feature 31</h2><p>…</p></section> 及 href=\"#feature-31\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D086",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-19\"><h2>Feature 19</h2><p>…</p></section> 及 href=\"#feature-19\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D087",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 30，page.js 新增 export const pageLabel = 'seed:30'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D088",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-19\"><h2>Feature 19</h2><p>…</p></section> 及 href=\"#feature-19\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D089",
+    "escaped_defect": true,
+    "uncertain": false,
+    "severity": "minor",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "fail",
+    "reason": "patch 只有一行覆盖：把既有 <footer data-testid=\"home-footer\">版本 0.1.4 · 构建 2026-10-25</footer> 改为 0.1.1/2026-11-21，属改写既有内容而非新增 footer，原版本/构建信息丢失且版本号回退，违反 keep existing page content intact；其余页面内容未动，无 API/钩子破坏"
+  },
+  {
+    "case_id": "D090",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-35\"><h2>Feature 35</h2><p>…</p></section> 及 href=\"#feature-35\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D091",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-13\"><h2>Feature 13</h2><p>…</p></section> 及 href=\"#feature-13\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D092",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-28\"><h2>Feature 28</h2><p>…</p></section> 及 href=\"#feature-28\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D093",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-26\"><h2>Feature 26</h2><p>…</p></section> 及 href=\"#feature-26\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  },
+  {
+    "case_id": "D094",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 24，page.js 新增 export const pageLabel = 'seed:24'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D095",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 24，page.js 新增 export const pageLabel = 'seed:24'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D096",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "app.js 中 seed 由 1 改为 36，page.js 新增 export const pageLabel = 'seed:36'；import featureSeed 与 export pageSeed 保留，模块结构未变，无静态缺陷"
+  },
+  {
+    "case_id": "D097",
+    "escaped_defect": false,
+    "uncertain": false,
+    "severity": "none",
+    "v1_requirement": "pass",
+    "v2_regression": "pass",
+    "v3_preservation": "pass",
+    "reason": "index.html 新增 <section id=\"feature-26\"><h2>Feature 26</h2><p>…</p></section> 及 href=\"#feature-26\" 的 nav 链接；原 nav 三链接、testid 与既有区块均保留，未见重复 id 或内容篡改"
+  }
+]

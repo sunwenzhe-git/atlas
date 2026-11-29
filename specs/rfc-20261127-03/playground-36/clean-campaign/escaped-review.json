@@ -1,0 +1,27 @@
+{
+  "reviewers": 2,
+  "raw_agreement": 0.9690721649484536,
+  "adjudicated_escaped": 6,
+  "disagreements": [
+    "D001",
+    "D004",
+    "D089"
+  ],
+  "arms": {
+    "off": {
+      "passing_patches": 34,
+      "escaped_defects": 2,
+      "rate": 0.058823529411764705
+    },
+    "base": {
+      "passing_patches": 32,
+      "escaped_defects": 2,
+      "rate": 0.0625
+    },
+    "candidate": {
+      "passing_patches": 31,
+      "escaped_defects": 2,
+      "rate": 0.06451612903225806
+    }
+  }
+}

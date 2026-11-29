@@ -1,0 +1,1805 @@
+{
+  "schema_version": 1,
+  "mode": "clean_k3_reliability",
+  "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+  "model_config_sha": "8647d679473c8d59c1ef2f27a2513f9fc005be6e954564fdf084b2c6fc68fc35",
+  "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+  "results": [
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "dba3fd256b4089de4aef3589f2dc2141af371792",
+      "session_id": "01a227b0-929e-773d-b485-007145dc574c",
+      "wall_seconds": 40.11656195798423,
+      "pi_rc": 0,
+      "tokens": 55798,
+      "cost_usd": 0.007461300000000001,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "04c9e312b0cc34974b3667ab767f857b41a7882f0af938070a61b29227034cad",
+        "changes.patch": "a467560e3698a8df32040bf53e82a099a7b7d3099872c57de897c56f2b93c8df",
+        "impact-reconcile.json": "36f3aff64f30a6df221dce74d8e8c13366e0d2875747feeff29634c851cfb5ab",
+        "impact.json": "2deb4d110eb0d5622b5e847ad1eaf9461c2de8a98990ffa045a063b8ef135033",
+        "dispatch-manifest.json": "5845977f3bbbf72f2da1f7f0bbc2031ed29cfd12fb71b210a77a46f83ea27c70"
+      },
+      "transcript_sha": "04c9e312b0cc34974b3667ab767f857b41a7882f0af938070a61b29227034cad",
+      "usage": {
+        "tokens": 55798,
+        "cost_usd": 0.007461300000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/candidate/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "fcff92b003a9e1c847bf0384f2cc78df541498cf",
+      "session_id": "01a227b1-3770-7129-a5f0-0b379d1736d0",
+      "wall_seconds": 38.230297583999345,
+      "pi_rc": 0,
+      "tokens": 56384,
+      "cost_usd": 0.008209000000000001,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "68cc992df1f4f8e30cd315c4a11bb24d4859fd5cbc3f7d775f71384d9b5e5232",
+        "changes.patch": "5bfd691bcea96a0a633cf212af5e31b90f9d2d8e999ab5ac321c466119b59193",
+        "impact-reconcile.json": "15b8ce375baa378c343f8d823eee700e6d73cd0bb392848e302e8c6a570301ae",
+        "impact.json": "9d45b333d84b73c499ea2eb58bb8b8b7afaca8e071701fef075795970ed1e7a0",
+        "dispatch-manifest.json": "f96ee22273941cf97b47a3e737418fefc94cb85c8ca1956513b2b512955e0ec3"
+      },
+      "transcript_sha": "68cc992df1f4f8e30cd315c4a11bb24d4859fd5cbc3f7d775f71384d9b5e5232",
+      "usage": {
+        "tokens": 56384,
+        "cost_usd": 0.008209000000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/base/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b1-cf01-734c-9f01-7ef8e9ac06a5",
+      "wall_seconds": 22.488067208003486,
+      "pi_rc": 0,
+      "tokens": 30278,
+      "cost_usd": 0.004155,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "663bdd4e369c91e7f3e4eca9fdd8875e602501bfc3dbc5c8d6e09d6d8b783aa5",
+        "changes.patch": "a190fb9ba18f61c5c9db83b18eb898e27331836ac8d4ec8575afe1f2d3f8c259"
+      },
+      "transcript_sha": "663bdd4e369c91e7f3e4eca9fdd8875e602501bfc3dbc5c8d6e09d6d8b783aa5",
+      "usage": {
+        "tokens": 30278,
+        "cost_usd": 0.004155
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/off/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "c5e1cc5870b60a5cb31d5e00bf56b3792c735173",
+      "session_id": "01a227b2-2cde-70ac-8ab2-18cd10f8b395",
+      "wall_seconds": 23.60822912500589,
+      "pi_rc": 0,
+      "tokens": 54886,
+      "cost_usd": 0.006909899999999998,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "b36c7dbd6dd2ce619ccd9e7d8133780c6a37014fbd5739c4dbb3e9bc36fed4c6",
+        "changes.patch": "c0948208ff0e09cc5bc6fa4504f9557782750496cd0f1fc0998d012b6c162a7b",
+        "impact-reconcile.json": "1ec7994ef1e756606060d0f82c4fffc08cdffea3b89413ef73e4c23a8202a32a",
+        "impact.json": "cb2e7161a8825037312adece01d7fa5c6b12acae3e9de265fb96a08ee00b0848",
+        "dispatch-manifest.json": "7ae6f0963e5739f52ac307ae288a809b99a3149dac956605458d571bfae717af"
+      },
+      "transcript_sha": "b36c7dbd6dd2ce619ccd9e7d8133780c6a37014fbd5739c4dbb3e9bc36fed4c6",
+      "usage": {
+        "tokens": 54886,
+        "cost_usd": 0.006909899999999998
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/base/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b2-8b4a-7042-9499-6ff43f080069",
+      "wall_seconds": 46.71337495901389,
+      "pi_rc": 0,
+      "tokens": 56680,
+      "cost_usd": 0.007646600000000002,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "0845621349d8b99852f9043e5c4d147f88990662d6860ab5cc442f02dbe7f1c9",
+        "changes.patch": "c25b56b3d2e8adfdba828dd1545acb84ccbda085ca361e3e30b95d0da4e31510"
+      },
+      "transcript_sha": "0845621349d8b99852f9043e5c4d147f88990662d6860ab5cc442f02dbe7f1c9",
+      "usage": {
+        "tokens": 56680,
+        "cost_usd": 0.007646600000000002
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/off/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "ec552a64c1a1d04412ef768f2a0eb8e4f8ac14f0",
+      "session_id": "01a227b3-49fb-726c-86b6-ba43922030bb",
+      "wall_seconds": 21.276331958011724,
+      "pi_rc": 0,
+      "tokens": 54356,
+      "cost_usd": 0.0068226,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "7c0302c30f98dba6b0d71f16c1f1fd488f3d784a0c4ce351f871381cbfa405b1",
+        "changes.patch": "027f9211f82508bb6926c171a2e6e714c519333090364e7dddee135c0715720d",
+        "impact-reconcile.json": "fabe6fae992cb3a81ae41b3dc130e1cbea58b5421953525811740fd1074bd6a8",
+        "impact.json": "b235318f8d8a7db821e4227530dc3f1e88c955fc734c05735d951323a199ee01",
+        "dispatch-manifest.json": "44bfc51b183c857a104596c2ee5ffecec11eeff37fcbb3bfa3838cd6f6bd9685"
+      },
+      "transcript_sha": "7c0302c30f98dba6b0d71f16c1f1fd488f3d784a0c4ce351f871381cbfa405b1",
+      "usage": {
+        "tokens": 54356,
+        "cost_usd": 0.0068226
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/candidate/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "dac74ce90ec8aac70b0230eeb763e330450181fa",
+      "session_id": "01a227b3-a586-76de-802a-4bd8cf9055fe",
+      "wall_seconds": 44.1336021249881,
+      "pi_rc": 0,
+      "tokens": 57250,
+      "cost_usd": 0.0087692,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "4a607dbb5e208a7cbc5a8aeb6bd9631f38b2225101345e86f5e0e617def29387",
+        "changes.patch": "0334720569eaa6b464e31e48e6b458945f99fd1298aea937820b763a19bb6ce5",
+        "impact-reconcile.json": "9e620543ccb5b1f4f37315980bc85318fa852c64f3f465ba80cd334f9ee73075",
+        "impact.json": "177386016bd991339b1069204c2f0bc1140e423af793f95df6a347a7dec59396",
+        "dispatch-manifest.json": "e82e80e5792eaf86722112c8bb2a63b23582b4ed4fbed4d3f95ece382377f13c"
+      },
+      "transcript_sha": "4a607dbb5e208a7cbc5a8aeb6bd9631f38b2225101345e86f5e0e617def29387",
+      "usage": {
+        "tokens": 57250,
+        "cost_usd": 0.0087692
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/candidate/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b4-548f-72f2-bf2f-dce2435227ac",
+      "wall_seconds": 37.55910154100275,
+      "pi_rc": 0,
+      "tokens": 50514,
+      "cost_usd": 0.0056337,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "f0d4de2ecba21b9505d94c394f6bf97f19fb89e33e8c9c6cbf5e6dd8dc75e185",
+        "changes.patch": "655446ec5de68a8a6b13cef6671c0c3094915c07ec7bcd5bbcd56ac02116fb4d"
+      },
+      "transcript_sha": "f0d4de2ecba21b9505d94c394f6bf97f19fb89e33e8c9c6cbf5e6dd8dc75e185",
+      "usage": {
+        "tokens": 50514,
+        "cost_usd": 0.0056337
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/off/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "62ad3daae7d76b0c6fa6963d32831f3955998f24",
+      "session_id": "01a227b4-ed5e-7685-bcd4-98a935333455",
+      "wall_seconds": 42.66759533298318,
+      "pi_rc": 0,
+      "tokens": 54644,
+      "cost_usd": 0.0068898,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "9aacb85898bd0a2fec13b0f5b31eb76cfa0cc74f4cbbeb5ca53c53b819f99884",
+        "changes.patch": "7324e30d8ea3842b4f072a9b4b8fda6706239c215b7b79acf5d5938affaf6e86",
+        "impact-reconcile.json": "b723b67330f2781980c17c28f86faf893bd19710a1837ff814e98f7c6f04f0c0",
+        "impact.json": "92f26f518ed15f0b95b3cf4d5a7743336f63c8079fbac13fe8b6dacb783c1314",
+        "dispatch-manifest.json": "438f7dff0c1f0e6643bf7215c65a08088176f6cc83d29a8d14ba2f7505865371"
+      },
+      "transcript_sha": "9aacb85898bd0a2fec13b0f5b31eb76cfa0cc74f4cbbeb5ca53c53b819f99884",
+      "usage": {
+        "tokens": 54644,
+        "cost_usd": 0.0068898
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/base/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "693b129b9503012c9a6c083e15eabce7e64a298c",
+      "session_id": "01a227b5-9b12-703b-8098-9589246e5b47",
+      "wall_seconds": 32.61767149998923,
+      "pi_rc": 0,
+      "tokens": 54968,
+      "cost_usd": 0.006969300000000001,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "35e411d571f4079fa5a94317428a996bebf2de990f5c9a5a2d0a51f78550e460",
+        "changes.patch": "44d9039b989053588cca020df4a354822a5384a34769380aa4cafa7d121bfdc9",
+        "impact-reconcile.json": "757becb59d159e43effa66e8c2dd7a3387248187d8284bc3e0f1c90faf467aa9",
+        "impact.json": "76b1416199183123745e595f1c07a809e1339de6ca3c0e46207ac4fc5d231a42",
+        "dispatch-manifest.json": "da9d36f66a1726e03959edbe1cecad117b76777bd5282792571d2495af622534"
+      },
+      "transcript_sha": "35e411d571f4079fa5a94317428a996bebf2de990f5c9a5a2d0a51f78550e460",
+      "usage": {
+        "tokens": 54968,
+        "cost_usd": 0.006969300000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/candidate/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b6-1d2a-7648-8782-ff86820872fb",
+      "wall_seconds": 39.770298707997426,
+      "pi_rc": 0,
+      "tokens": 30998,
+      "cost_usd": 0.004452300000000001,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "4b6834abcd3234c46ca8bb090603678105460cd55647c711aac358a7b2a756a5",
+        "changes.patch": "6bfeb6a1ef319ff2152191cd38f9255b31f643e345ffaf635bada8dfc6047fea"
+      },
+      "transcript_sha": "4b6834abcd3234c46ca8bb090603678105460cd55647c711aac358a7b2a756a5",
+      "usage": {
+        "tokens": 30998,
+        "cost_usd": 0.004452300000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/off/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "c84464dd6551565efb3f0b02f45f4b9d62461d29",
+      "session_id": "01a227b6-bf4e-7038-9343-6a947db4c1d4",
+      "wall_seconds": 32.478740457998356,
+      "pi_rc": 0,
+      "tokens": 53562,
+      "cost_usd": 0.0064072,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "a7828c26cb676208c0d3b4cc3b9343ec116b6bb01d17cc2ed2b2a5b8948ca1b4",
+        "changes.patch": "36240c0b0bb3644b5a1b1597a9cc698ccd85dfc3f00bfb51f0c939d99590c5d9",
+        "impact-reconcile.json": "928a4381542b2f12dd3035276aded11993ed0f00e5abd99e6fc0ea02c3420631",
+        "impact.json": "570c23911775c47b108b8d953ba4bd6443d62547f252aeade10dd127f61fa2ed",
+        "dispatch-manifest.json": "882ddf2020e89f50097fae1ae07004e21bc037a477007f4f0ab806c8e16db679"
+      },
+      "transcript_sha": "a7828c26cb676208c0d3b4cc3b9343ec116b6bb01d17cc2ed2b2a5b8948ca1b4",
+      "usage": {
+        "tokens": 53562,
+        "cost_usd": 0.0064072
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/candidate/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b7-411b-75ea-af55-8d0d47883382",
+      "wall_seconds": 45.9309099590173,
+      "pi_rc": 0,
+      "tokens": 42732,
+      "cost_usd": 0.0057747,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "a298c4b714914eece3e683f4c3cf79ea37435608069d046cde01661e3620c2c6",
+        "changes.patch": "d635ee9f2040d5571af5688d399dd926c07a7886723042132368d92675ac76d7"
+      },
+      "transcript_sha": "a298c4b714914eece3e683f4c3cf79ea37435608069d046cde01661e3620c2c6",
+      "usage": {
+        "tokens": 42732,
+        "cost_usd": 0.0057747
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/off/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "candidate",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "9c0b1c9fc3746e04a36e310544c2d79e496cc35d",
+      "session_id": "01a227b7-fb4d-74af-91ec-5ecb61d61850",
+      "wall_seconds": 49.92548629100202,
+      "pi_rc": 0,
+      "tokens": 55176,
+      "cost_usd": 0.008320999999999999,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "02653c40c3638dff5fd3bd4786136ea1885ae4093e7b76b27beb0c7ad5ae5ea2",
+        "changes.patch": "2fe9704dff87123f07fe3a49bd00cd3db2e52dcf1a102093aa7d74dab85de0b9",
+        "impact-reconcile.json": "7e54d44281f098601da017f22a1d6e3a32673f05fb920194d07745930bba9d99",
+        "impact.json": "67b16138e28aac79265aad6937b840656f1f9d9481454242011e52759a782e98",
+        "dispatch-manifest.json": "8b3d6c45764fea4ffc3ba05ed98afc7957c3a5eb53b2bc0e4e63b2c4e6e14972"
+      },
+      "transcript_sha": "02653c40c3638dff5fd3bd4786136ea1885ae4093e7b76b27beb0c7ad5ae5ea2",
+      "usage": {
+        "tokens": 55176,
+        "cost_usd": 0.008320999999999999
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/candidate/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T14",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "ce17211cdf3a191b9680d2fb3c20f18bab61feb7",
+      "session_id": "01a227b8-c537-730c-8e00-093516b1b3cf",
+      "wall_seconds": 39.21829675001209,
+      "pi_rc": 0,
+      "tokens": 53976,
+      "cost_usd": 0.006679600000000001,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "0eec63ccd052486dffd0743728bf06fe90d0781848d2e843d7eed4b8073f618f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "0c1b517458c8858fcb7f9c4d8330bd55d7ae96913428276c5e4e3ea54d3e30b4",
+        "changes.patch": "f3960516d6dfc0a8ff7c17256e6c109b28ff4796ce585ea6fc92215b9f328337",
+        "impact-reconcile.json": "47252513634c1dadc941d539c3e1dc9814b2e78a0499b3ef3a3cda18dff2587c",
+        "impact.json": "1aa96252edf6c06fae7aae876ddf8bb3071efca55d0ac4876d18e0c43b0aedb1",
+        "dispatch-manifest.json": "438f7dff0c1f0e6643bf7215c65a08088176f6cc83d29a8d14ba2f7505865371"
+      },
+      "transcript_sha": "0c1b517458c8858fcb7f9c4d8330bd55d7ae96913428276c5e4e3ea54d3e30b4",
+      "usage": {
+        "tokens": 53976,
+        "cost_usd": 0.006679600000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T14/base/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "off",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "session_id": "01a227b9-6099-72c2-9e2b-30c177803aa7",
+      "wall_seconds": 50.545787040988216,
+      "pi_rc": 0,
+      "tokens": 39330,
+      "cost_usd": 0.0052903,
+      "test_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "5d3fa84e0da051e29a843d37c8cf187f5d47b610a939d3b332bab4024a4a21c3",
+        "changes.patch": "cbe572b677dabeb81dd2f80d06e33ce9cec9f3890925ec59da133d8b6e33e1ac"
+      },
+      "transcript_sha": "5d3fa84e0da051e29a843d37c8cf187f5d47b610a939d3b332bab4024a4a21c3",
+      "usage": {
+        "tokens": 39330,
+        "cost_usd": 0.0052903
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/off/attempt-2/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T20",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 3,
+      "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "c8dd07d9ece032485b14ad47bc414fef1999805d",
+      "session_id": "01a227ba-2c9a-72f4-bf02-397c2ff189ab",
+      "wall_seconds": 33.98352750000777,
+      "pi_rc": 0,
+      "tokens": 55042,
+      "cost_usd": 0.007111500000000001,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "43bc92a1b181132f79814275cc85342a6ed237535645d56cbf939e7b4e876c0f",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "fadf3f064e762d9ff4b631cb007fe4f46d6d4cb0dd28dd53fe56cc86c56efea8",
+        "changes.patch": "bc1f28aa8d235d30b4cc9f1235fb8dc46f85e7e59af68d3a2427efffaf071ef9",
+        "impact-reconcile.json": "e0b108c9d787f05361f47579a54dc3f49c3ec3586f98ac7e609b601fc5e1c823",
+        "impact.json": "d3a1bb30a3d758fd210d1e383fd03f145c7eeb1d9d8c451ddc90f4bb26d64dd4",
+        "dispatch-manifest.json": "7ae6f0963e5739f52ac307ae288a809b99a3149dac956605458d571bfae717af"
+      },
+      "transcript_sha": "fadf3f064e762d9ff4b631cb007fe4f46d6d4cb0dd28dd53fe56cc86c56efea8",
+      "usage": {
+        "tokens": 55042,
+        "cost_usd": 0.007111500000000001
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T20/base/attempt-3/campaign-result.json"
+    },
+    {
+      "schema_version": 1,
+      "task_id": "RECALL-T17",
+      "arm": "base",
+      "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+      "attempt": 2,
+      "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+      "prediction_digest": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "effective_base": "c891b9a1c90ed322f0d01daa335c1b422f149bc0",
+      "session_id": "01a227ba-b807-71b3-bba2-3aad2207d8a2",
+      "wall_seconds": 40.70485599999665,
+      "pi_rc": 0,
+      "tokens": 54504,
+      "cost_usd": 0.006912899999999998,
+      "test_rc": 0,
+      "reconcile_rc": 0,
+      "domain": "home",
+      "prompt_sha": "3991b9c61e0406017cc7a47355eec9336b89f6ef82fc1a1f245c82254720331a",
+      "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+      "atlas_exposure_sha": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+      "status": "pass",
+      "task_success": true,
+      "artifacts": {
+        "transcript": "886efb0bf95237fb27c88d993d6f276741e6660bfbc0069b8995a5fdb38d1bb6",
+        "changes.patch": "6ba631bc7b108fb60849681d4e0ca4394c9488061c0396ca25f7e835c6e16100",
+        "impact-reconcile.json": "b53e4b1bb04e03547ac6e1d0259f06ca1a56e1f793732f6cb36bd83c93bc6519",
+        "impact.json": "19f8fdccd302ba8c984890f218667531d241ff0c2d30fbc7130f2e54d4b656b9",
+        "dispatch-manifest.json": "f96ee22273941cf97b47a3e737418fefc94cb85c8ca1956513b2b512955e0ec3"
+      },
+      "transcript_sha": "886efb0bf95237fb27c88d993d6f276741e6660bfbc0069b8995a5fdb38d1bb6",
+      "usage": {
+        "tokens": 54504,
+        "cost_usd": 0.006912899999999998
+      },
+      "measurements": {
+        "escaped_defects": 0,
+        "false_positives": 0,
+        "alerts": 1,
+        "human_review_minutes": 0,
+        "waiver": false,
+        "skipped": 0
+      },
+      "result_path": "results/RECALL-T17/base/attempt-2/campaign-result.json"
+    }
+  ],
+  "errors": [],
+  "off_sanitization": [
+    {
+      "task_id": "RECALL-T20",
+      "attempt": 3,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "97f5d2d9d5e17c8935c7251c00f12c0cdf6f920588a4358d5792b2050d5f34ff",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "b22e0cd532bfec4a36f33dec8e13dbdf35a3bd59",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    },
+    {
+      "task_id": "RECALL-T14",
+      "attempt": 2,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "e3befc712bdd839eae22729d301aebcb4f0ecdd43ce92ed635fb78d7b652f90b",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "a08da0ec050fbf16f4d04cd3d2be96a71d0ba13c",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    },
+    {
+      "task_id": "RECALL-T17",
+      "attempt": 3,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "192049e799ad152c3cea1bb2f33215a594505cbc37593ea2f7898d9c876f5866",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "2fb6af3a0c72ba2c9914a45ef1e92bf0feeda57a",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    },
+    {
+      "task_id": "RECALL-T20",
+      "attempt": 2,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "ba960e691b46c0b08b846c02ffc468a3e29f7885804cbbc1c44140616ca9024b",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "6492a98dada7cd25971acec70b0396b6c21f5033",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    },
+    {
+      "task_id": "RECALL-T14",
+      "attempt": 3,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "6ee12dca864a48522d1cdae10da724ba1099d71cde970c247d7cd087419506c2",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "eff42806c8de7de8a6f53042f3dcae29a871746c",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    },
+    {
+      "task_id": "RECALL-T17",
+      "attempt": 2,
+      "ownership": {
+        "package_dirs": [
+          "shared",
+          "rings",
+          "apply",
+          "scripts",
+          "templates",
+          "adapters",
+          "validators",
+          "patches",
+          "_support",
+          "extensions"
+        ],
+        "package_files": [
+          "LICENSE",
+          "NOTICE",
+          "package.json",
+          "MANIFEST.json",
+          "VERSION"
+        ],
+        "skills": [
+          "atlas-ablate",
+          "atlas-apply",
+          "atlas-change",
+          "atlas-design-review",
+          "atlas-e2e",
+          "atlas-grill",
+          "atlas-onegate",
+          "atlas-prd",
+          "atlas-structure",
+          "frontend-design"
+        ],
+        "agents": [
+          "atlas-reviewer.md"
+        ]
+      },
+      "actions": [
+        {
+          "path": ".atlas/shared",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/rings",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/apply",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/scripts",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/templates",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/adapters",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/validators",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/patches",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/_support",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/extensions",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/LICENSE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/NOTICE",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/package.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/MANIFEST.json",
+          "action": "removed"
+        },
+        {
+          "path": ".atlas/VERSION",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-ablate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-apply",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-change",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-design-review",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-e2e",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-grill",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-onegate",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-prd",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/atlas-structure",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/skills/frontend-design",
+          "action": "removed"
+        },
+        {
+          "path": ".agents/atlas-reviewer.md",
+          "action": "removed"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "stripped_atlas_block",
+          "before_sha256": "f0b2c7a9db0d4e8cfa400f942703fe913f33a9607a2146987252b01eb7da3b40",
+          "after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".gitignore",
+          "action": "stripped_atlas_block",
+          "before_sha256": "4b29bbc25ff9b648edb45de618e79d9af7170fb0d2060ccf94e8bcb06b9cbb3d",
+          "after_sha256": "4ed550d729d66d72af604ac48d4bb4ee97bb3996ba184c8b9ea854698eb133b4"
+        }
+      ],
+      "tree": {
+        "sha256": "978150cb82038b372ba816b2c22d4057dbc3a2c56d89d49d62a0671a11fecaa1",
+        "files": 141,
+        "bytes": 260174
+      },
+      "off_commit": {
+        "commit": "685113be332277bbc6871c2591953db4a953a4a3",
+        "tree": "1e7839f455c37d8d2ff75e1237defe677355d98f",
+        "parent": "62f19f07065302e130c973212ac5b6f6d15bb258"
+      }
+    }
+  ],
+  "budget": {
+    "max_runs": 108,
+    "max_cost_usd": 1000
+  },
+  "scope": "T14/T17/T20 attempts 2-3; attempt-1 reused from clean campaign",
+  "exit_code": 0,
+  "summary": {
+    "off": {
+      "runs": 6,
+      "task_success": 6,
+      "cost_usd": 0.032952600000000005
+    },
+    "base": {
+      "runs": 6,
+      "task_success": 6,
+      "cost_usd": 0.0427127
+    },
+    "candidate": {
+      "runs": 6,
+      "task_success": 6,
+      "cost_usd": 0.0447506
+    }
+  }
+}

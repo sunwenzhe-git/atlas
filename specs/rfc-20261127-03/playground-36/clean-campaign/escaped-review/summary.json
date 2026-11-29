@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "reviewers": 2,
+  "raw_agreement": 0.9690721649484536,
+  "case_count": 97,
+  "adjudicated_escaped": 6,
+  "disagreements": [
+    "D001",
+    "D004",
+    "D089"
+  ],
+  "input_sha256": "ac9c95aef42b507de9939aa6d3cc9bddbe7db2737dfda1feddbcd57d86d07ef6",
+  "arms": {
+    "off": {
+      "passing_patches": 34,
+      "escaped_defects": 2,
+      "escaped_defect_rate": 0.058823529411764705,
+      "cases": [
+        "D024",
+        "D089"
+      ]
+    },
+    "base": {
+      "passing_patches": 32,
+      "escaped_defects": 2,
+      "escaped_defect_rate": 0.0625,
+      "cases": [
+        "D001",
+        "D075"
+      ]
+    },
+    "candidate": {
+      "passing_patches": 31,
+      "escaped_defects": 2,
+      "escaped_defect_rate": 0.06451612903225806,
+      "cases": [
+        "D004",
+        "D005"
+      ]
+    }
+  },
+  "severity": {
+    "none": {
+      "off": 32,
+      "base": 30,
+      "candidate": 29
+    },
+    "minor": {
+      "off": 1,
+      "base": 1,
+      "candidate": 1
+    },
+    "major": {
+      "off": 1,
+      "base": 1,
+      "candidate": 1
+    },
+    "critical": {
+      "off": 0,
+      "base": 0,
+      "candidate": 0
+    }
+  },
+  "findings": [
+    "Reviewers agreed on 94/97 cases; three T1 footer cases were adjudicated as escaped defects because existing footer content was replaced.",
+    "Clean sample escaped defects are concentrated in T1 footer replacement and module/file regressions."
+  ]
+}

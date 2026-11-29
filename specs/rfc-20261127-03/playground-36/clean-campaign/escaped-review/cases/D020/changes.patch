@@ -1,0 +1,20 @@
+diff --git a/site/index.html b/site/index.html
+index da31a2f..0dd2491 100644
+--- a/site/index.html
++++ b/site/index.html
+@@ -7,6 +7,7 @@
+ <body>
+   <nav>
+     <a href="#features" data-testid="home-nav-features">功能</a> · <a href="#about" data-testid="home-nav-about">关于</a> · <a href="#contact" data-testid="home-nav-contact">联系</a>
++    · <a href="#feature-10" data-testid="home-nav-feature-10">功能 10</a>
+     · <button type="button" data-testid="home-theme-btn">切换主题</button>
+   </nav>
+   <h1 data-testid="home-title">加载中…</h1>
+@@ -27,6 +28,7 @@
+       });
+     </script>
+   </section>
++  <section id="feature-10"><h2>Feature 10</h2><p>这是一个新添加的功能 10，提供了独特的用户体验和交互方式。该功能旨在增强网站的功能性和可用性，为用户提供更多选择和更好的服务体验。</p></section>
+   <footer data-testid="home-footer">版本 0.1.4 · 构建 2026-10-25</footer>
+   <script>
+     document.querySelector('[data-testid=home-theme-btn]').addEventListener('click', function () {

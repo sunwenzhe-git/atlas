@@ -1,0 +1,269 @@
+{
+  "schema_version": 1,
+  "experiment_id": "clean-empty-patch-k3-20261129",
+  "status": "transient",
+  "run_id": "4454e9cdaa73490b8ab1f6e1e886a36e",
+  "tasks": [
+    "RECALL-T14",
+    "RECALL-T17",
+    "RECALL-T20"
+  ],
+  "new_sessions": 18,
+  "grouped": {
+    "RECALL-T14": {
+      "off": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T14",
+            "arm": "off",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T14",
+            "arm": "off",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "base": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T14",
+            "arm": "base",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T14",
+            "arm": "base",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "candidate": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T14",
+            "arm": "candidate",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T14",
+            "arm": "candidate",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      }
+    },
+    "RECALL-T17": {
+      "off": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T17",
+            "arm": "off",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T17",
+            "arm": "off",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "base": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T17",
+            "arm": "base",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T17",
+            "arm": "base",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "candidate": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T17",
+            "arm": "candidate",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T17",
+            "arm": "candidate",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      }
+    },
+    "RECALL-T20": {
+      "off": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T20",
+            "arm": "off",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T20",
+            "arm": "off",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "base": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T20",
+            "arm": "base",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T20",
+            "arm": "base",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      },
+      "candidate": {
+        "attempts_2_3": [
+          {
+            "task_id": "RECALL-T20",
+            "arm": "candidate",
+            "attempt": 2,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          },
+          {
+            "task_id": "RECALL-T20",
+            "arm": "candidate",
+            "attempt": 3,
+            "success": true,
+            "empty_patch": false,
+            "actual": [
+              "site/index.html"
+            ]
+          }
+        ],
+        "success": 2,
+        "runs": 2,
+        "empty_patch": 0
+      }
+    }
+  },
+  "findings": [
+    "All 18 new attempts passed in off/base/candidate.",
+    "The three candidate empty patches were transient in attempt-1, not a stable regression.",
+    "Candidate remains 2/3 per task including attempt-1; base and off are 3/3."
+  ],
+  "p3_status": "not_ready"
+}

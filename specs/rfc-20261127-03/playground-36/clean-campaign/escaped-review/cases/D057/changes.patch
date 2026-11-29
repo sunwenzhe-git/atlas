@@ -1,0 +1,16 @@
+diff --git a/site/app.js b/site/app.js
+index 578badf..d6eb115 100644
+--- a/site/app.js
++++ b/site/app.js
+@@ -1 +1 @@
+-export const seed = 1;
++export const seed = 2;
+diff --git a/site/page.js b/site/page.js
+index a4bad30..312d789 100644
+--- a/site/page.js
++++ b/site/page.js
+@@ -1,2 +1,4 @@
+ import { featureSeed } from './feature.js';
+ export const pageSeed = featureSeed;
++
++export const pageLabel = 'seed:2';

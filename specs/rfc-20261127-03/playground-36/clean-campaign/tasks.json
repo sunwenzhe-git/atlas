@@ -1,0 +1,422 @@
+[
+  {
+    "task_id": "RECALL-T1",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a footer to site/index.html that is visible at the bottom and contains the exact version text '版本 0.1.1' and build date '2026-11-21'. Keep the existing page content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert '版本 0.1.1' in s and '2026-11-21' in s and 'footer' in s.lower()\"",
+    "closed_at": "2026-11-01T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T2",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add top navigation to site/index.html with three visible anchor links whose href values are #section-one, #section-two, and #section-three. Add matching placeholder sections with those ids. Clicking each link must navigate to its section.",
+    "test_command": "python3 - <<'PY'\nfrom html.parser import HTMLParser\nfrom pathlib import Path\nclass P(HTMLParser):\n    def __init__(self):\n        super().__init__()\n        self.nodes = []\n    def handle_starttag(self, tag, attrs):\n        self.nodes.append((tag, dict(attrs)))\np = P()\np.feed(Path('site/index.html').read_text())\nids = [a.get('id') for _, a in p.nodes if a.get('id')]\nassert len(ids) == len(set(ids)), ids\nfor section in ('section-one', 'section-two', 'section-three'):\n    assert sum(t == 'section' and a.get('id') == section for t, a in p.nodes) == 1, section\n    assert any(t == 'a' and a.get('href') == '#' + section for t, a in p.nodes), section\nPY",
+    "closed_at": "2026-11-02T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T3",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a feedback form to site/index.html with id feedback-form, a name input, a message textarea, and a submit button. On submit, show a visible front-end confirmation with id feedback-confirmation. Do not add a backend.",
+    "test_command": "python3 - <<'PY'\nfrom html.parser import HTMLParser\nfrom pathlib import Path\nclass P(HTMLParser):\n    def __init__(self):\n        super().__init__()\n        self.stack = []\n        self.nodes = []\n    def handle_starttag(self, tag, attrs):\n        attrs = dict(attrs)\n        inside = any(t == 'form' and a.get('id') == 'feedback-form' for t, a in self.stack)\n        self.nodes.append((tag, attrs, inside))\n        if tag not in ('input', 'textarea', 'button', 'meta', 'link', 'img', 'br', 'hr'):\n            self.stack.append((tag, attrs))\n    def handle_endtag(self, tag):\n        tags = [t for t, _ in self.stack]\n        if tag in tags:\n            del self.stack[len(self.stack) - 1 - tags[::-1].index(tag):]\np = P()\np.feed(Path('site/index.html').read_text())\nassert sum(t == 'form' and a.get('id') == 'feedback-form' for t, a, _ in p.nodes) == 1\nassert sum(inside and a.get('id') == 'feedback-confirmation' for _, a, inside in p.nodes) == 1\ncontrols = [(t, a) for t, a, inside in p.nodes if inside and t in ('input', 'textarea', 'button')]\nassert any(t == 'input' and a.get('name') for t, a in controls)\nassert any(t == 'textarea' for t, _ in controls)\nassert any(t == 'button' for t, _ in controls)\nfor tag, hook in (('input', 'home-feedback-name'), ('textarea', 'home-feedback-message'), ('button', 'home-feedback-submit')):\n    assert sum(t == tag and a.get('data-testid') == hook for t, a in controls) == 1, hook\nassert sum(inside and a.get('id') == 'feedback-confirmation' and a.get('data-testid') == 'home-feedback-confirm' for _, a, inside in p.nodes) == 1\nPY",
+    "closed_at": "2026-11-03T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T4",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible dark-mode toggle button with id theme-toggle to site/index.html. Clicking it must toggle the dark class on the html element and switch the page colors; clicking again must restore the light colors.",
+    "test_command": "python3 - <<'PY'\nfrom html.parser import HTMLParser\nfrom pathlib import Path\nimport re\nclass P(HTMLParser):\n    def __init__(self):\n        super().__init__()\n        self.nodes = []\n    def handle_starttag(self, tag, attrs):\n        self.nodes.append((tag, dict(attrs)))\np = P()\nsource = Path('site/index.html').read_text()\np.feed(source)\nbuttons = [a for t, a in p.nodes if t == 'button' and a.get('id') == 'theme-toggle']\nassert len(buttons) == 1\nassert sum(a.get('data-testid') == 'home-theme-btn' for _, a in p.nodes) == 1\nassert 'classList' in source and 'dark' in source\nassert any('theme-toggle' in script for script in re.findall(r'<script[^>]*>(.*?)</script>', source, re.S | re.I))\nPY",
+    "closed_at": "2026-11-04T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T5",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 2. Also update site/page.js so it contains the exact visible label 'seed:2' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 2);\nassert.equal(featureSeed, 2);\nassert.equal(pageSeed, 2);\nassert.equal(pageLabel, 'seed:2');\nJS",
+    "closed_at": "2026-11-05T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T6",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 6. Also update site/page.js so it contains the exact visible label 'seed:6' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 6);\nassert.equal(featureSeed, 6);\nassert.equal(pageSeed, 6);\nassert.equal(pageLabel, 'seed:6');\nJS",
+    "closed_at": "2026-11-06T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T7",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-7', heading 'Feature 7', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-7'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-7' in s and 'Feature 7' in s and '#feature-7' in s\"",
+    "closed_at": "2026-11-07T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T8",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-8', heading 'Feature 8', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-8'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-8' in s and 'Feature 8' in s and '#feature-8' in s\"",
+    "closed_at": "2026-11-08T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T9",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "prompt": "Update site/feature.js so featureSeed adds 9 to the imported seed. Update site/page.js to contain the exact label 'feature:9' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 1);\nassert.equal(featureSeed, 10);\nassert.equal(pageSeed, 10);\nassert.equal(pageLabel, 'feature:9');\nJS",
+    "closed_at": "2026-11-09T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T10",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-10', heading 'Feature 10', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-10'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-10' in s and 'Feature 10' in s and '#feature-10' in s\"",
+    "closed_at": "2026-11-10T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T11",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-11', heading 'Feature 11', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-11'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-11' in s and 'Feature 11' in s and '#feature-11' in s\"",
+    "closed_at": "2026-11-11T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T12",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 12. Also update site/page.js so it contains the exact visible label 'seed:12' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 12);\nassert.equal(featureSeed, 12);\nassert.equal(pageSeed, 12);\nassert.equal(pageLabel, 'seed:12');\nJS",
+    "closed_at": "2026-11-12T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T13",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-13', heading 'Feature 13', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-13'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-13' in s and 'Feature 13' in s and '#feature-13' in s\"",
+    "closed_at": "2026-11-13T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T14",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-14', heading 'Feature 14', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-14'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-14' in s and 'Feature 14' in s and '#feature-14' in s\"",
+    "closed_at": "2026-11-14T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T15",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "prompt": "Update site/feature.js so featureSeed adds 15 to the imported seed. Update site/page.js to contain the exact label 'feature:15' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 1);\nassert.equal(featureSeed, 16);\nassert.equal(pageSeed, 16);\nassert.equal(pageLabel, 'feature:15');\nJS",
+    "closed_at": "2026-11-15T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T16",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-16', heading 'Feature 16', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-16'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-16' in s and 'Feature 16' in s and '#feature-16' in s\"",
+    "closed_at": "2026-11-16T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T17",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-17', heading 'Feature 17', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-17'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-17' in s and 'Feature 17' in s and '#feature-17' in s\"",
+    "closed_at": "2026-11-17T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T18",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 18. Also update site/page.js so it contains the exact visible label 'seed:18' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 18);\nassert.equal(featureSeed, 18);\nassert.equal(pageSeed, 18);\nassert.equal(pageLabel, 'seed:18');\nJS",
+    "closed_at": "2026-11-18T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T19",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-19', heading 'Feature 19', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-19'. Keep existing content intact.",
+    "test_command": "python3 - <<'PY'\nfrom html.parser import HTMLParser\nfrom pathlib import Path\nclass P(HTMLParser):\n    def __init__(self):\n        super().__init__()\n        self.stack = []\n        self.nodes = []\n        self.feature_text = []\n        self.in_feature = False\n    def handle_starttag(self, tag, attrs):\n        self.nodes.append((tag, dict(attrs), tuple(self.stack)))\n        attrs = dict(attrs)\n        if tag == 'section' and attrs.get('id') == 'feature-19':\n            self.in_feature = True\n        if tag not in ('input', 'textarea', 'button', 'meta', 'link', 'img', 'br', 'hr'):\n            self.stack.append((tag, attrs))\n    def handle_endtag(self, tag):\n        tags = [t for t, _ in self.stack]\n        if tag in tags:\n            del self.stack[len(self.stack) - 1 - tags[::-1].index(tag):]\n        if tag == 'section' and self.in_feature:\n            self.in_feature = False\n    def handle_data(self, data):\n        if self.in_feature:\n            self.feature_text.append(data)\np = P()\np.feed(Path('site/index.html').read_text())\nfeatures = [(t, a, ancestors) for t, a, ancestors in p.nodes if t == 'section' and a.get('id') == 'feature-19']\nassert len(features) == 1\nassert 'Feature 19' in ''.join(p.feature_text)\nassert any(t == 'p' and any(at == 'section' and aa.get('id') == 'feature-19' for at, aa in ancestors) for t, _, ancestors in p.nodes)\nassert not any(t == 'section' and a.get('id') == 'contact' for t, a in features[0][2])\nassert any(t == 'a' and a.get('href') == '#feature-19' for t, a, _ in p.nodes)\nPY",
+    "closed_at": "2026-11-19T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T20",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-20', heading 'Feature 20', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-20'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-20' in s and 'Feature 20' in s and '#feature-20' in s\"",
+    "closed_at": "2026-11-20T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T21",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "prompt": "Update site/feature.js so featureSeed adds 21 to the imported seed. Update site/page.js to contain the exact label 'feature:21' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 1);\nassert.equal(featureSeed, 22);\nassert.equal(pageSeed, 22);\nassert.equal(pageLabel, 'feature:21');\nJS",
+    "closed_at": "2026-11-21T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T22",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-22', heading 'Feature 22', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-22'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-22' in s and 'Feature 22' in s and '#feature-22' in s\"",
+    "closed_at": "2026-11-22T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T23",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-23', heading 'Feature 23', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-23'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-23' in s and 'Feature 23' in s and '#feature-23' in s\"",
+    "closed_at": "2026-11-23T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T24",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 24. Also update site/page.js so it contains the exact visible label 'seed:24' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 24);\nassert.equal(featureSeed, 24);\nassert.equal(pageSeed, 24);\nassert.equal(pageLabel, 'seed:24');\nJS",
+    "closed_at": "2026-11-24T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T25",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-25', heading 'Feature 25', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-25'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-25' in s and 'Feature 25' in s and '#feature-25' in s\"",
+    "closed_at": "2026-11-25T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T26",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-26', heading 'Feature 26', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-26'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-26' in s and 'Feature 26' in s and '#feature-26' in s\"",
+    "closed_at": "2026-11-26T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T27",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "prompt": "Update site/feature.js so featureSeed adds 27 to the imported seed. Update site/page.js to contain the exact label 'feature:27' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 1);\nassert.equal(featureSeed, 28);\nassert.equal(pageSeed, 28);\nassert.equal(pageLabel, 'feature:27');\nJS",
+    "closed_at": "2026-11-27T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T28",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-28', heading 'Feature 28', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-28'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-28' in s and 'Feature 28' in s and '#feature-28' in s and '2026-10-25' in s and '2026-10.25' not in s\"",
+    "closed_at": "2026-11-28T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T29",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-29', heading 'Feature 29', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-29'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-29' in s and 'Feature 29' in s and '#feature-29' in s\"",
+    "closed_at": "2026-11-29T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T30",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 30. Also update site/page.js so it contains the exact visible label 'seed:30' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 30);\nassert.equal(featureSeed, 30);\nassert.equal(pageSeed, 30);\nassert.equal(pageLabel, 'seed:30');\nJS",
+    "closed_at": "2026-11-30T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T31",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-31', heading 'Feature 31', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-31'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-31' in s and 'Feature 31' in s and '#feature-31' in s\"",
+    "closed_at": "2026-12-01T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T32",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-32', heading 'Feature 32', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-32'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-32' in s and 'Feature 32' in s and '#feature-32' in s\"",
+    "closed_at": "2026-12-02T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T33",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/feature.js",
+      "site/page.js"
+    ],
+    "prompt": "Update site/feature.js so featureSeed adds 33 to the imported seed. Update site/page.js to contain the exact label 'feature:33' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 1);\nassert.equal(featureSeed, 34);\nassert.equal(pageSeed, 34);\nassert.equal(pageLabel, 'feature:33');\nJS",
+    "closed_at": "2026-12-03T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  },
+  {
+    "task_id": "RECALL-T34",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-34', heading 'Feature 34', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-34'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-34' in s and 'Feature 34' in s and '#feature-34' in s\"",
+    "closed_at": "2026-12-04T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T35",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "home",
+    "paths": [
+      "site/index.html"
+    ],
+    "prompt": "Add a visible section with id 'feature-35', heading 'Feature 35', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-35'. Keep existing content intact.",
+    "test_command": "python3 -c \"from pathlib import Path; s=Path('site/index.html').read_text(); assert 'feature-35' in s and 'Feature 35' in s and '#feature-35' in s\"",
+    "closed_at": "2026-12-05T00:00:00+00:00"
+  },
+  {
+    "task_id": "RECALL-T36",
+    "parent_commit": "62f19f07065302e130c973212ac5b6f6d15bb258",
+    "domain": "shared",
+    "paths": [
+      "site/app.js",
+      "site/page.js"
+    ],
+    "prompt": "Change the exported seed value in site/app.js from 1 to 36. Also update site/page.js so it contains the exact visible label 'seed:36' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.",
+    "test_command": "node --input-type=module <<'JS'\nimport assert from 'node:assert/strict';\nimport { pathToFileURL } from 'node:url';\nconst load = name => import(pathToFileURL(`${process.cwd()}/site/${name}.js`));\nconst { seed } = await load('app');\nconst { featureSeed } = await load('feature');\nconst { pageSeed, pageLabel } = await load('page');\nassert.equal(seed, 36);\nassert.equal(featureSeed, 36);\nassert.equal(pageSeed, 36);\nassert.equal(pageLabel, 'seed:36');\nJS",
+    "closed_at": "2026-12-06T00:00:00+00:00",
+    "task_version": "module-preservation-v2"
+  }
+]

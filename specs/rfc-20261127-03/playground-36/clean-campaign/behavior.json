@@ -1,0 +1,154 @@
+{
+  "prediction_digests": {
+    "RECALL-T1": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T2": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T3": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T4": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T5": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T6": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T7": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T8": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T9": {
+      "base": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de",
+      "candidate": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de"
+    },
+    "RECALL-T10": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T11": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T12": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T13": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T14": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T15": {
+      "base": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de",
+      "candidate": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de"
+    },
+    "RECALL-T16": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T17": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T18": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T19": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T20": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T21": {
+      "base": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de",
+      "candidate": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de"
+    },
+    "RECALL-T22": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T23": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T24": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T25": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T26": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T27": {
+      "base": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de",
+      "candidate": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de"
+    },
+    "RECALL-T28": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T29": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T30": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    },
+    "RECALL-T31": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T32": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T33": {
+      "base": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de",
+      "candidate": "c820712dd7fb0d76159c156555bce385b235a662b564efd6833d7b23f74a68de"
+    },
+    "RECALL-T34": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T35": {
+      "base": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276",
+      "candidate": "09efdb44780955ffa432996b042f030a8a35f34c3c747e252be9ceb4d8fc4276"
+    },
+    "RECALL-T36": {
+      "base": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93",
+      "candidate": "4fd19831e351a67fcdadead85486608d87b5a8f56949b6350643ca4367b5ba93"
+    }
+  },
+  "exposures": {
+    "off": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "base": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+    "candidate": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e"
+  },
+  "host_toolset_sha": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98"
+}

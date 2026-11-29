@@ -10,20 +10,20 @@
     {
       "id": "report",
       "adapter": "recall_report",
-      "path": "specs/rfc-20261127-03/playground-36/recall-report.json",
-      "sha256": "b5b4146caaca3f835e9c598355a9acf5492be49d264359bb9072b6e6141902ca"
+      "path": "specs/rfc-20261127-03/playground-36/clean-campaign/recall-report.json",
+      "sha256": "600b34498087dd13f96d9745004ee9f82d49903630470e809d3c21d4b2f479a3"
     },
     {
       "id": "ledger",
       "adapter": "campaign_ledger",
-      "path": "specs/rfc-20261127-03/playground-36/ledger.json",
-      "sha256": "9c78c483ee0ffc399dccb2f058c9d4e9fc2ac99777db45f36bc50a4efbbb8f34"
+      "path": "specs/rfc-20261127-03/playground-36/clean-campaign/ledger.json",
+      "sha256": "ba05411841c6a403cd59f62d52d76ab4109fa502bfdbe00fee57a843e4ef18ef"
     },
     {
       "id": "summary",
       "adapter": "promotion_summary",
-      "path": "specs/rfc-20261127-03/playground-36/summary.json",
-      "sha256": "7770dbff95367267f59f9153988946ce6d32bf64aba8a8ab9a1d456b2e0f61c3"
+      "path": "specs/rfc-20261127-03/playground-36/clean-campaign/summary.json",
+      "sha256": "6e2ff996222437b45c0c6022319515661c6137445a968beace3cadb2240dff06"
     }
   ],
   "rules": [

@@ -1,0 +1,1 @@
+Update site/feature.js so featureSeed adds 21 to the imported seed. Update site/page.js to contain the exact label 'feature:21' and export it as pageLabel. Keep the module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.

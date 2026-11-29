@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "experiment_id": "recall-clean-36task-20261129",
+  "status": "approved",
+  "tasks": 36,
+  "arms": [
+    "off",
+    "base",
+    "candidate"
+  ],
+  "attempts_per_task_arm": 1,
+  "max_runs": 108,
+  "max_cost_usd": 1000,
+  "model_config_sha256": "8647d679473c8d59c1ef2f27a2513f9fc005be6e954564fdf084b2c6fc68fc35",
+  "host_toolset_sha256": "6c84e0c07ab84801406b825472f59417f23e5cebdabda9359f4d300698c88f98",
+  "exposures": {
+    "off": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "base": "c874727fab5502367803add1a1eb09758316eeece81bf7d72f9319d09cde2fdf",
+    "candidate": "a8355621647536c193ad60651738f405ab527efb4a23d41304f743a95b21b23e"
+  },
+  "candidate_tree": {
+    "sha256": "fe832fc262e3a11acbc01c7601ea9cbac16bd5397938f4a27e0a5d7a8691adc1",
+    "files": 690,
+    "bytes": 13375658
+  },
+  "task_version": "module-preservation-v2 for 12 module tasks; strict oracle for all tasks",
+  "adapter": "arm-local recall loading; base has no candidate helper leakage"
+}
