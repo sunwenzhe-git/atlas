@@ -1,0 +1,37 @@
+*.sh            text eol=lf
+*.bash          text eol=lf
+*.zsh           text eol=lf
+*.ksh           text eol=lf
+*.ps1           text eol=crlf
+*.cmd           text eol=crlf
+*.bat           text eol=crlf
+
+*.py            text eol=lf
+*.pyi           text eol=lf
+*.js            text eol=lf
+*.mjs           text eol=lf
+*.cjs           text eol=lf
+*.ts            text eol=lf
+*.mts           text eol=lf
+*.cts           text eol=lf
+*.tsx           text eol=lf
+*.json          text eol=lf
+*.jsonl         text eol=lf
+*.yaml          text eol=lf
+*.yml           text eol=lf
+*.toml          text eol=lf
+*.md            text eol=lf
+
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.gif           binary
+*.webp          binary
+*.ico           binary
+*.pdf           binary
+*.zip           binary
+*.gz            binary
+*.tgz           binary
+*.woff          binary
+*.woff2         binary
+*.ttf           binary

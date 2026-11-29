@@ -27,7 +27,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import socket
 import subprocess
@@ -40,6 +39,7 @@ if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.win_compat import join_command, split_command  # noqa: E402
 
 # node 运行器单源内核（二进制解析 / **可解析性判据** / 全局兜底修复；issue #24，`DESIGN.md` D101）。
 # 本文件此前与 `scripts/e2e_console.py` 各存一份解析实现（含 `_is_node_playwright` 两份拷贝）。
@@ -170,7 +170,7 @@ READONLY_COMMAND_HEADS = frozenset({"python", "pytest", "node", "npx", "bash", "
 
 def _command_head(cmd: str) -> str:
     try:
-        parts = shlex.split(cmd)
+        parts = split_command(cmd)
     except ValueError:
         return ""
     if not parts:
@@ -312,10 +312,11 @@ def _strip_matching_quotes(v: str) -> str:
     return s
 
 
-def run(cmd: list[str] | str, cwd: Path, timeout: int = 1800, shell: bool = False) -> tuple[int, str]:
+def run(cmd: list[str] | str, cwd: Path, timeout: int = 1800, shell: bool = False,
+        env: dict[str, str] | None = None) -> tuple[int, str]:
     try:
         p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
-                           timeout=timeout, shell=shell)
+                           encoding="utf-8", errors="replace", timeout=timeout, shell=shell, env=env)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired as exc:
         # 超时不是静默截断（issue #63：900s 只回 "TIMEOUT" 无诊断面）：带上已捕获的
@@ -1058,14 +1059,19 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
                  duration_ms=_elapsed_ms(started_gate))
         return
     spec_arg = f"{page}.spec.ts" if page else ""
-    node_path_env = f"NODE_PATH={node_path} " if node_path else ""
     # **执行 cwd = 生成物所在目录**（issue #29 / `DESIGN.md` D106）：生成物里的相对路径全是
     # cwd 相对的（`storageState: ".atlas-auth/state.json"`、`outputDir: ".atlas-run"`、mock fixture）。
     # 此前本门用 cwd=项目根 + `-c <相对路径>` 跑，Playwright 把 storageState 解析到 `<root>/.atlas-auth/`
     # ⇒ **读不到人的会话**（并在那儿写一个空 state）⇒ 未登录态跑用例 ⇒ 20s 超时假红。
     # 控制台（`e2e_console`）本来就是 `cd scripts` 再跑 —— 本门与它对齐，两个入口一个口径。
-    cmd = f"{node_path_env}{pw_bin} test -c playwright.config.ts {spec_arg}".strip()
-    code, out = run(cmd, scripts, timeout=1800, shell=True)
+    argv = [str(pw_bin), "test", "-c", "playwright.config.ts"]
+    if spec_arg:
+        argv.append(spec_arg)
+    env = dict(os.environ)
+    if node_path:
+        env["NODE_PATH"] = str(node_path)
+    cmd = join_command(argv)
+    code, out = run(argv, scripts, timeout=1800, env=env)
     m2 = re.findall(r"(\d+) (passed|failed|error)", out)
     summary = " ".join(f"{n} {k}" for n, k in m2) or "无结果"
 
@@ -1111,11 +1117,13 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
         git_head, git_dirty = "unknown", False
         try:
             p_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
-                                    capture_output=True, text=True, timeout=5)
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=5)
             if p_head.returncode == 0:
                 git_head = p_head.stdout.strip()
             p_st = subprocess.run(["git", "status", "--porcelain"], cwd=str(root),
-                                  capture_output=True, text=True, timeout=5)
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=5)
             if p_st.returncode == 0:
                 git_dirty = bool(p_st.stdout.strip())
         except Exception:
@@ -1152,13 +1160,15 @@ def _git_state(root: Path) -> tuple[str, bool | None]:
     head, dirty = "unknown", None
     try:
         p = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root),
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=5)
         if p.returncode == 0:
             head = p.stdout.strip()
         # `.atlas/` 是运行态 / 装配产物，不参与「仓库是否脏」的判定；否则首次运行
         # 写事件行后 git_dirty 会从 false 变 true（采纳项目通常整目录未跟踪 ⇒ 恒 true）。
         p = subprocess.run(["git", "status", "--porcelain", "--", ".", ":(exclude).atlas"],
-                           cwd=str(root), capture_output=True, text=True, timeout=5)
+                           cwd=str(root), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=5)
         if p.returncode == 0:
             dirty = bool(p.stdout.strip())
     except Exception:

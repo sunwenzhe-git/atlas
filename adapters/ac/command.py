@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """外部 AC extractor 运行器（通用协议，不含任何具体框架知识）。
 
-协议：`extractor_command` 是 argv 字符串（`shlex.split`，禁止 shell），Atlas 追加
+协议：`extractor_command` 是 argv 字符串（跨平台 `split_command`，禁止 shell），Atlas 追加
 `--root <项目根> --test-dir <扫描根> --json`，命令向 stdout 输出：
 
 ```json
@@ -20,9 +20,10 @@
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 from pathlib import Path
+
+from _support.win_compat import split_command
 
 from . import ExtractResult
 
@@ -40,14 +41,14 @@ def _tail(text: str, n: int = 3) -> str:
 
 
 def run(command: str, root: Path, test_dir: Path, timeout: int = TIMEOUT_SECONDS) -> ExtractResult:
-    argv = shlex.split(command)
+    argv = split_command(command)
     if not argv:
         raise ExtractError("extractor_command 为空")
     argv = argv + ["--root", str(root), "--test-dir", str(test_dir), "--json"]
     try:
         proc = subprocess.run(
             argv, cwd=str(root), capture_output=True, text=True,
-            timeout=timeout, shell=False,
+            encoding="utf-8", errors="replace", timeout=timeout, shell=False,
         )
     except FileNotFoundError as exc:
         raise ExtractError(f"命令不存在：{argv[0]}") from exc

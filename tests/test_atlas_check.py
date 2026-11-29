@@ -574,9 +574,11 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
             f"  app_base_url: {_live_base()}\n", encoding="utf-8")
         captured: dict = {}
 
-        def fake_run(cmd, cwd, timeout=1800, shell=False):
+        def fake_run(cmd, cwd, timeout=1800, shell=False, env=None):
             captured["cmd"] = cmd
             captured["cwd"] = Path(cwd)
+            captured["shell"] = shell
+            captured["env"] = env or {}
             return 1, "1 passed"
 
         monkeypatch.setattr(mod, "run", fake_run)
@@ -584,6 +586,8 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
     assert captured["cwd"] == scripts, f"执行 cwd 必须是生成物目录，实际 {captured['cwd']}"
     assert "playwright.config.ts" in captured["cmd"], captured["cmd"]
     assert "product/e2e/scripts" not in captured["cmd"], f"不应带相对配置路径：{captured['cmd']}"
+    assert captured["shell"] is False
+    assert captured["env"]["NODE_PATH"] == str(nm_dir.resolve())
 
 
 def test_check_e2e_module_unresolvable_fails_loudly(monkeypatch) -> None:

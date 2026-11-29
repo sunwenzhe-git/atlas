@@ -9,10 +9,6 @@ live in an append-only JSONL ledger. This module never rewrites document bodies.
 """
 from __future__ import annotations
 
-try:
-    import fcntl
-except ImportError:  # Windows: O_APPEND + one os.write provides the append boundary.
-    fcntl = None
 import hashlib
 import json
 import os
@@ -27,6 +23,7 @@ from urllib.parse import unquote, urlsplit
 from _support.governance_io import GovernancePathError, safe_path
 from _support.governance_schema import load_schema, validate
 from _support.layout import Layout, load_layout, strip_inline_comment
+from _support.win_compat import lock_exclusive, unlock
 
 MODES = ("shadow", "enforce", "off")
 
@@ -745,12 +742,17 @@ def touch_document(root: str | Path, doc_id: str, actor: str, evidence: str,
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(ledger_path, flags, 0o644)
+    lock_path = ledger_path.with_name(ledger_path.name + ".lock")
     try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        os.lseek(fd, 0, os.SEEK_SET)
-        with os.fdopen(os.dup(fd), "r", encoding="utf-8") as stream:
-            previous_events = _read_events(root, ledger_path)
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError:
+        os.close(fd)
+        raise
+    locked = False
+    try:
+        lock_exclusive(lock_fd)
+        locked = True
+        previous_events = _read_events(root, ledger_path)
         previous = next((event for event in reversed(previous_events) if event["doc_id"] == doc_id), None)
         old = previous["new"] if previous else current
         source_drift = old["sources"] != current["sources"]
@@ -782,6 +784,10 @@ def touch_document(root: str | Path, doc_id: str, actor: str, evidence: str,
         os.fsync(fd)
         return event
     finally:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+        if locked:
+            try:
+                unlock(lock_fd)
+            except OSError:
+                pass
+        os.close(lock_fd)
         os.close(fd)

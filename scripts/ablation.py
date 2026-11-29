@@ -20,13 +20,11 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import fcntl
 import getpass
 import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -35,6 +33,11 @@ import time
 import tempfile
 from datetime import datetime
 from pathlib import Path
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+from _support.win_compat import lock_exclusive_nonblocking, split_command, unlock  # noqa: E402
 
 SCHEMA_VERSION = 1
 STATE_ENV = "ATLAS_ABLATION_HOME"
@@ -170,7 +173,7 @@ def _lock(root_dir: Path):
     os.chmod(root_dir, 0o700)
     f = (root_dir / ".lock").open("a+")
     try:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_exclusive_nonblocking(f.fileno())
     except BlockingIOError:
         f.close()
         raise AblationError("另一个 ablation 进程持有锁")
@@ -179,7 +182,7 @@ def _lock(root_dir: Path):
 
 def _unlock(f) -> None:
     try:
-        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        unlock(f.fileno())
     finally:
         f.close()
 
@@ -386,7 +389,7 @@ def _restore_entry(root: Path, id_dir: Path, rel: str, entry: dict) -> None:
 def _smoke_arg(value: str | None) -> dict | None:
     if not value:
         return None
-    argv = shlex.split(value)
+    argv = split_command(value)
     if not argv:
         raise AblationError("--smoke 不能为空")
     trivial = len(argv) == 1 and argv[0] in {"true", ":"}
@@ -399,7 +402,8 @@ def _run_smoke(root: Path, smoke: dict, ablation_id: str,
     env["ATLAS_ABLATION_ID"] = ablation_id
     try:
         p = subprocess.run(smoke["argv"], cwd=str(root), env=env,
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         return {"argv": smoke["argv"], "rc": p.returncode,
                 "stdout": p.stdout[-65536:], "stderr": p.stderr[-65536:]}
     except FileNotFoundError as exc:
@@ -722,7 +726,8 @@ def cmd_run(args) -> int:
         started = time.monotonic()
         try:
             p = subprocess.run(command, cwd=str(root), env=env,
-                               capture_output=True, text=True, timeout=args.timeout)
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=args.timeout)
             rc, out, err = p.returncode, p.stdout[-65536:], p.stderr[-65536:]
         except FileNotFoundError as exc:
             rc, out, err = 127, "", str(exc)

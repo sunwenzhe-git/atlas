@@ -21,7 +21,7 @@
     atlas eval gate --ledger <file> [--out <file>]
 
 隔离 = `git worktree add --detach`（run 前先 `worktree prune`，跨双仓统一最外层
-`try...finally` 清理，部分失败自动回滚已建项）；case 命令 `shlex.split` + `shell=False`
+`try...finally` 清理，部分失败自动回滚已建项）；case 命令经跨平台 `split_command` + `shell=False`
 （与 `ablation.py run` 同口径），cwd = 各自 worktree 项目根，逐 case 独立 timeout。
 `host` 模式默认**启用** skills 与接线装配（写进隔离 `<host_wt>`，不触碰用户 `~/`），
 保证 `skills/` 与 `agent-pointer.md` 变更真正进入被测面（M258）；`WORKTREE` 模式
@@ -34,7 +34,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -45,6 +44,9 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+from _support.win_compat import split_command  # noqa: E402
 LEG_NOTE = ("单项目单环境有限 case 集；不宣称净收益 / 反事实；结果不可外推"
             "（口径承自 research/2026-10-25-net-contribution-ledger.md）。")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -65,7 +67,8 @@ def now_iso() -> str:
 
 
 def _git(root: Path, *args: str):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
 
 
 def resolve_sha(root: Path, ref: str) -> str:
@@ -162,6 +165,7 @@ def check_anchor(anchor: str, cwd: Path, timeout: int,
         argv += ["--collect-only", "-q", f"{path}::{node}"]
         try:
             r = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
                                timeout=timeout, shell=False)
         except (OSError, subprocess.SubprocessError) as exc:
             return False, f"锚收集失败：{exc}"
@@ -183,12 +187,13 @@ def check_anchor(anchor: str, cwd: Path, timeout: int,
 
 def run_case(command: str, cwd: Path, timeout: int) -> tuple[str, int, str]:
     try:
-        argv = shlex.split(command)
+        argv = split_command(command)
     except ValueError as exc:
         return "error", 0, f"命令解析失败：{exc}"
     started = time.perf_counter()
     try:
         pr = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True,
+                            encoding="utf-8", errors="replace",
                             timeout=timeout, shell=False)
     except FileNotFoundError as exc:
         return "error", 0, f"解释器/命令不存在：{exc}"
@@ -211,8 +216,9 @@ def measure_gate(command: str | None, base_dir: Path, cand_dir: Path,
     warn = None
     for label, d in (("base", base_dir), ("candidate", cand_dir)):
         try:
-            pr = subprocess.run(shlex.split(command), cwd=str(d), capture_output=True,
-                                text=True, timeout=timeout, shell=False)
+            pr = subprocess.run(split_command(command), cwd=str(d), capture_output=True,
+                                text=True, encoding="utf-8", errors="replace",
+                                timeout=timeout, shell=False)
         except (FileNotFoundError, ValueError) as exc:
             warn = f"gate_command 不可执行/解析失败：{exc}"
             counts = {"base": None, "candidate": None}
@@ -233,7 +239,7 @@ def measure_gate(command: str | None, base_dir: Path, cand_dir: Path,
 
 def _execute_case_loop(registry: dict, base_dir: Path, cand_dir: Path,
                        timeout: int, retries: int) -> tuple[list[dict], dict]:
-    collector = shlex.split(str(registry["anchor_collector"])) if registry.get("anchor_collector") else None
+    collector = split_command(str(registry["anchor_collector"])) if registry.get("anchor_collector") else None
     cases_out: list[dict] = []
     for case in registry["cases"]:
         a_ok, a_detail = check_anchor(case["anchor"], cand_dir, timeout, collector)
@@ -335,6 +341,7 @@ def _assemble_host(harness_dir: Path, host_wt: Path, *,
     env["PYTHONUTF8"] = "1"
     try:
         pr = subprocess.run(cmd, cwd=str(harness_dir), capture_output=True, text=True,
+                            encoding="utf-8", errors="replace",
                             timeout=timeout, env=env, shell=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise EvalSetupError(f"装配失败（{harness_dir} → {host_wt}）：{exc}")

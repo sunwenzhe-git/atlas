@@ -12,7 +12,7 @@
 - **证据面 ⇄ 判分面分离**（`rings/e2e/reference.md` §7「运行目录二分」）。
 
 纯标准库（`zipfile` 只被消费方测试使用，本模块不依赖第三方）。
-`ATLAS_PYTHON`（缺省 `python3`）只需能跑标准库；teardown 在无 python3 时落
+`ATLAS_PYTHON`（缺省取平台解释器）只需能跑标准库；teardown 在无 Python 时落
 WARN、不翻红。
 
 CLI（供 `globalTeardown` 调用）：
@@ -32,6 +32,14 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+if __package__:
+    from _support.win_compat import lock_exclusive as _lock_exclusive, unlock as _unlock_file
+else:
+    support_dir = str(Path(__file__).resolve().parent)
+    if support_dir not in sys.path:
+        sys.path.insert(0, support_dir)
+    from win_compat import lock_exclusive as _lock_exclusive, unlock as _unlock_file
 
 SCHEMA = "atlas-evidence-manifest-v1"
 INDEX_SCHEMA = "atlas-evidence-index-v1"
@@ -226,21 +234,19 @@ def failed_case_ids(run_dir: Path) -> list[str]:
 def _index_lock(evidence: Path):
     evidence.mkdir(parents=True, exist_ok=True)
     lock = evidence / ".index.lock"
-    fh = lock.open("a+")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o644)
+    locked = False
     try:
-        try:
-            import fcntl
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        except (ImportError, OSError):  # Windows / 只读 FS：退化为尽力而为
-            pass
+        _lock_exclusive(fd)
+        locked = True
         yield
     finally:
-        try:
-            import fcntl
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except (ImportError, OSError):
-            pass
-        fh.close()
+        if locked:
+            try:
+                _unlock_file(fd)
+            except OSError:
+                pass
+        os.close(fd)
 
 
 def _read_index(evidence: Path) -> dict:

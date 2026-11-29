@@ -101,12 +101,17 @@ jobs:
       - name: Run CLI and wiring tests
         run: python -m pytest tests/test_cli_commands.py tests/test_project_wiring.py -q -k "not update_dry_run_on_initialized"
 
+      - name: Windows portability and archive contracts
+        run: python -m pytest tests/test_windows_portability.py tests/test_atlas_verify.py tests/test_ablation.py tests/test_install_selfcheck.py tests/test_incident.py tests/test_semantic_contracts.py tests/test_guarded_continuation_p2.py -q
+
       - name: Installer via Git Bash (gating)
         run: python -m pytest tests/test_cli_commands.py -q -k "update_dry_run_on_initialized"
 
   windows-native:
     name: Windows native (PowerShell, no bash)
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
     defaults:
       run:
         shell: pwsh
@@ -120,6 +125,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Windows native portability contracts
+        run: python -m pytest tests/test_windows_portability.py -q
 
       - name: Bare PowerShell init → check → update (dry-run stays zero-write)
         run: |

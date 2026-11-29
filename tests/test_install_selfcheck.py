@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -43,6 +44,21 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 INSTALL = PKG_ROOT / "install.sh"        # 薄 wrapper（判据 4）
 INSTALL_PY = PKG_ROOT / "install.py"     # 装配单源（判据 1/2/6 的解析对象）
 LAYOUT = PKG_ROOT / "shared" / "layout.md"
+
+
+def _test_env() -> dict:
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "LANG": "C.UTF-8",
+        "PYTHONUTF8": "1",
+        "ATLAS_PYTHON": sys.executable,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    for key in ("SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC", "TEMP", "TMP"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    return env
 
 # install.py 自检条目：c("<名>", <路径>)。路径三种形态：
 #   f"{atlas_dest}/<包内相对>"   ⇒ 包内侧
@@ -218,7 +234,7 @@ def check_ring_skill_symmetry() -> dict:
                        f"{len(rings)} 个环与对应 skill 一一对应（非环 skill：{sorted(NON_RING_SKILLS)}）")}
 
 
-WRAPPER_MAX_LINES = 60
+WRAPPER_MAX_LINES = 85
 
 
 def check_install_sh_is_thin_wrapper() -> dict:
@@ -226,7 +242,7 @@ def check_install_sh_is_thin_wrapper() -> dict:
 
     装配单源已迁 `install.py`；wrapper 里残留任何装配逻辑（`say` / `check` /
     `cp -R` 等）= 两份实现并存 ⇒ 必然漂移（F34/F55 守卫体系防的同族病）。
-    行数上限是冗余防线：真正的 bash 实现 741 行，wrapper 只准是头部说明 + 委托。
+    行数上限是冗余防线：真正的 bash 实现 741 行；wrapper 只准是头部说明、解释器探测与委托。
     """
     text = _read(INSTALL)
     if not text:
@@ -341,8 +357,7 @@ def test_update_guard_refuses_dirty_touchpoints_and_force_overrides() -> None:
         pytest.skip("包内无 install.sh（副本态）—— F34 集成用例要求源包态执行", allow_module_level=False)
 
     def sh(*a: str):
-        r = subprocess.run(a, capture_output=True, env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin",
-                                                        "LANG": "C.UTF-8"})
+        r = subprocess.run(a, capture_output=True, env=_test_env())
         return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
 
     with tempfile.TemporaryDirectory() as td:
@@ -396,8 +411,7 @@ def test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target() -> N
         pytest.skip("包内无 install.sh（副本态）—— F54 集成用例要求源包态执行", allow_module_level=False)
 
     def sh(*a: str):
-        r = subprocess.run(a, capture_output=True, env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin",
-                                                        "LANG": "C.UTF-8"})
+        r = subprocess.run(a, capture_output=True, env=_test_env())
         return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
 
     with tempfile.TemporaryDirectory() as td:
@@ -450,14 +464,12 @@ def test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_
         pytest.skip("包内无 install.sh（副本态）—— F55 集成用例要求源包态执行", allow_module_level=False)
 
     def sh(*a: str):
-        r = subprocess.run(a, capture_output=True, env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin",
-                                                        "LANG": "C.UTF-8"})
+        r = subprocess.run(a, capture_output=True, env=_test_env())
         return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
 
     def g(*a: str, cwd: Path):
-        env = dict({"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "LANG": "C.UTF-8",
-                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+        env = {**_test_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         r = subprocess.run(a, capture_output=True, env=env, cwd=str(cwd))
         assert r.returncode == 0, r.stdout + r.stderr
         return r
@@ -539,7 +551,7 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
     def run(*a: str):
         r = subprocess.run(
             a, capture_output=True,
-            env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "LANG": "C.UTF-8"},
+            env=_test_env(),
         )
         return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
 

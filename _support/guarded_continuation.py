@@ -5,7 +5,7 @@
 本模块负责：
 - P1+P2 计划 schema 校验（只读枚举 + P2 finish 四切面枚举，禁 force/任意 argv）；
 - 规范哈希（与 extensions/pi.ts 的 gcStable 逐字节镜像，哈希不进被哈希对象）；
-- 长生命周期写锁 WriteLock（POSIX fcntl.flock LOCK_EX|LOCK_NB，O_CREAT|O_RDWR|O_NOFOLLOW，
+- 长生命周期写锁 WriteLock（跨平台排他锁，O_CREAT|O_RDWR|O_NOFOLLOW，
   禁 O_TRUNC、释放禁 unlink，支持租约校验，杜绝一次性 CLI O_EXCL 模拟锁）；
 - 目录 fsync（fsync_dir）与 O_NOFOLLOW 安全建目录（safe_mkdir_nofollow）；
 - 逐动作 intent/WAL（wal.jsonl）与 UNKNOWN 崩溃诊断（禁止自动重放）；
@@ -18,7 +18,6 @@
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -27,6 +26,15 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+
+from _support.win_compat import (
+    UnsafePathError,
+    assert_no_link_components,
+    is_link_like,
+    lock_exclusive_nonblocking,
+    pid_exists,
+    unlock,
+)
 
 # ────────────────────────────────────────────────────────────────────────── 常量
 SCHEMA_VERSION = 1
@@ -62,6 +70,8 @@ class WriteLockError(RuntimeError):
 # ────────────────────────────────────────────────────────────────── 目录 fsync / O_NOFOLLOW
 def fsync_dir(path: Path) -> None:
     """对目录 fd 执行 os.fsync，确保 rename/unlink/创建对崩溃持久化（POSIX）。"""
+    if os.name == "nt":
+        return
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     try:
         fd = os.open(path, flags)
@@ -76,29 +86,48 @@ def fsync_dir(path: Path) -> None:
 
 
 def assert_no_symlink_components(base: Path, target: Path) -> None:
-    """校验 base 到 target 之间没有任何符号链接或越界（防 symlink TOCTOU）。"""
-    base_abs = base.absolute()
-    if base_abs.is_symlink():
-        raise PlanError(f"项目根不得为 symlink：{base_abs}")
-    resolved_base = base_abs.resolve()
-    rel = target.absolute().relative_to(base_abs)
-    cur = base_abs
-    for part in rel.parts:
-        cur = cur / part
-        if cur.is_symlink():
-            raise PlanError(f"路径含 symlink，拒绝：{cur}")
-    if target.exists() and target.resolve() != target.absolute() and not target.resolve().is_relative_to(resolved_base):
-        raise PlanError(f"路径逃逸项目根：{target}")
+    """校验 base 到 target 之间没有链接或越界。"""
+    try:
+        assert_no_link_components(base, target)
+    except UnsafePathError as exc:
+        raise PlanError(str(exc)) from exc
+
+
+def _infer_project_root(path: Path) -> Path | None:
+    cursor = path.absolute().parent
+    while cursor != cursor.parent:
+        if (cursor / ".atlas").is_dir():
+            return cursor
+        cursor = cursor.parent
+    return None
+
+
+def _assert_no_link_ancestors(path: Path, root: Path | None = None) -> None:
+    if root is not None:
+        try:
+            assert_no_link_components(root, path, allow_root_link=True)
+        except UnsafePathError as exc:
+            raise PlanError(str(exc)) from exc
+        return
+    for candidate in (path.absolute(), path.absolute().parent):
+        if is_link_like(candidate):
+            raise PlanError(f"路径含链接，拒绝：{candidate}")
 
 
 def safe_mkdir_nofollow(root: Path, rel_parts: tuple[str, ...]) -> Path:
-    """经 dirfd/O_NOFOLLOW 逐级安全建目录并验证非 symlink。"""
+    """逐级安全建目录；POSIX 用 dirfd，Windows 用逐段重解析点检查。"""
     root_abs = root.absolute()
-    if root_abs.is_symlink() or not root_abs.is_dir():
-        raise PlanError(f"项目根非法或为 symlink：{root_abs}")
+    if is_link_like(root_abs) or not root_abs.is_dir():
+        raise PlanError(f"项目根非法或为链接：{root_abs}")
+    if os.name == "nt":
+        return _safe_mkdir_nofollow_windows(root_abs, rel_parts)
+
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     cur_path = root_abs
-    cur_fd = os.open(cur_path, flags)
+    try:
+        cur_fd = os.open(root_abs, flags)
+    except OSError as exc:
+        raise PlanError(f"项目根无法安全打开：{root_abs}") from exc
     try:
         for part in rel_parts:
             if not part or part in (".", "..") or "/" in part or "\\" in part:
@@ -108,7 +137,12 @@ def safe_mkdir_nofollow(root: Path, rel_parts: tuple[str, ...]) -> Path:
                 os.fsync(cur_fd)
             except FileExistsError:
                 pass
-            next_fd = os.open(part, flags, dir_fd=cur_fd)
+            except OSError as exc:
+                raise PlanError(f"目录无法安全创建：{cur_path / part}") from exc
+            try:
+                next_fd = os.open(part, flags, dir_fd=cur_fd)
+            except OSError as exc:
+                raise PlanError(f"目录无法安全打开：{cur_path / part}") from exc
             st = os.fstat(next_fd)
             if not os.path.stat.S_ISDIR(st.st_mode):
                 os.close(next_fd)
@@ -124,13 +158,38 @@ def safe_mkdir_nofollow(root: Path, rel_parts: tuple[str, ...]) -> Path:
     return cur_path
 
 
+def _safe_mkdir_nofollow_windows(root_abs: Path, rel_parts: tuple[str, ...]) -> Path:
+    current = root_abs
+    resolved_root = root_abs.resolve()
+    for part in rel_parts:
+        if not part or part in (".", "..") or "/" in part or "\\" in part:
+            raise PlanError(f"非法目录段：{part!r}")
+        next_path = current / part
+        if is_link_like(next_path):
+            raise PlanError(f"路径含链接（symlink/junction），拒绝：{next_path}")
+        try:
+            next_path.mkdir(0o755)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise PlanError(f"目录无法安全创建：{next_path}") from exc
+        if is_link_like(next_path) or not next_path.is_dir():
+            raise PlanError(f"路径非普通目录：{next_path}")
+        try:
+            next_path.resolve().relative_to(resolved_root)
+        except ValueError as exc:
+            raise PlanError(f"路径逃逸项目根：{next_path}") from exc
+        current = next_path
+    return current
+
+
 # ────────────────────────────────────────────────────────────────── 共享长生命周期写锁
 def write_lock_path(root: Path) -> Path:
     return root / WRITE_LOCK_REL
 
 
 class WriteLock:
-    """跨进程共享长生命周期写锁（fcntl.flock LOCK_EX|LOCK_NB）。
+    """跨进程共享长生命周期写锁（POSIX flock / Windows msvcrt）。
 
     纪律：
     - 仅以 O_CREAT|O_RDWR|O_NOFOLLOW 打开（严禁 O_TRUNC，防竞态清掉在途持锁元数据）；
@@ -155,7 +214,7 @@ class WriteLock:
         fd = os.open(self.lock_file, flags, 0o644)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_exclusive_nonblocking(fd)
             except BlockingIOError as exc:
                 owner = self._read_owner_unlocked(fd)
                 os.close(fd)
@@ -203,7 +262,7 @@ class WriteLock:
             fd = self.fd
             self.fd = None
             try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+                unlock(fd)
             except OSError:
                 pass
             try:
@@ -233,8 +292,8 @@ def verify_write_lock_lease(root: Path, run_id: str, unit: str, token: str) -> d
     try:
         try:
             # 非阻塞探测：如果还能拿到 LOCK_EX，说明没有活跃持锁者！立即释放并拒绝。
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            lock_exclusive_nonblocking(fd)
+            unlock(fd)
             raise WriteLockError("写锁当前无人持有（lock-hold 已退出或失效）")
         except BlockingIOError:
             pass
@@ -245,10 +304,8 @@ def verify_write_lock_lease(root: Path, run_id: str, unit: str, token: str) -> d
     holder_pid = meta.get("pid")
     if not isinstance(holder_pid, int) or holder_pid <= 0:
         raise WriteLockError("写锁 holder_pid 非法")
-    try:
-        os.kill(holder_pid, 0)
-    except OSError as exc:
-        raise WriteLockError(f"写锁持有进程 {holder_pid} 不存活") from exc
+    if not pid_exists(holder_pid):
+        raise WriteLockError(f"写锁持有进程 {holder_pid} 不存活")
     if meta.get("run_id") != run_id or meta.get("unit") != unit:
         raise WriteLockError("写锁绑定 run_id/unit 不匹配")
     expected_sha = sha256_hex(token.encode("utf-8"))
@@ -520,38 +577,36 @@ def isolated_marker_path(root: Path, unit: str) -> Path:
     return root / ISOLATED_DIRNAME / f"{unit}.json"
 
 
-def write_exclusive(path: Path, text: str) -> None:
+def write_exclusive(path: Path, text: str, *, root: Path | None = None) -> None:
     """O_EXCL 不可变写 + fsync + dir_fsync（已存在即失败）。"""
+    _assert_no_link_ancestors(path, root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink():
-        raise PlanError(f"父目录不得为 symlink：{path.parent}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
         fh.flush()
         os.fsync(fh.fileno())
     fsync_dir(path.parent)
 
 
-def write_json_exclusive(path: Path, payload: dict) -> str:
+def write_json_exclusive(path: Path, payload: dict, *, root: Path | None = None) -> str:
     """O_EXCL 写 JSON（追加换行）；返回落盘字节 sha256。"""
     text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    write_exclusive(path, text)
+    write_exclusive(path, text, root=root)
     return sha256_hex(text.encode("utf-8"))
 
 
-def atomic_write_json_durable(path: Path, payload: dict) -> str:
+def atomic_write_json_durable(path: Path, payload: dict, *, root: Path | None = None) -> str:
     """临时文件 fsync + os.replace + dir_fsync；返回落盘字节 sha256。"""
-    if path.parent.is_symlink():
-        raise PlanError(f"父目录不得为 symlink：{path.parent}")
+    _assert_no_link_ancestors(path, root)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(tmp, flags, 0o644)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -575,7 +630,8 @@ def write_raw_receipt(run: Path, action_index: int, result: dict, meta: dict) ->
     """权威原始回执（O_EXCL + fsync + dir_fsync）。"""
     h = canonical_result_hash(result)
     payload = {"canonical_hash": h, "result": result, **meta}
-    file_sha = write_json_exclusive(raw_receipt_path(run, action_index, h[:16]), payload)
+    path = raw_receipt_path(run, action_index, h[:16])
+    file_sha = write_json_exclusive(path, payload, root=_infer_project_root(path))
     return h, file_sha
 
 
@@ -599,11 +655,10 @@ def wal_path(run: Path) -> Path:
     return run / "wal.jsonl"
 
 
-def append_wal(run: Path, entry: dict) -> dict:
+def append_wal(run: Path, entry: dict, *, root: Path | None = None) -> dict:
     """向 wal.jsonl 追加一行并 fsync + dir_fsync。"""
     p = wal_path(run)
-    if p.is_symlink() or p.parent.is_symlink():
-        raise PlanError(f"WAL 路径含 symlink：{p}")
+    _assert_no_link_ancestors(p, root or _infer_project_root(p))
     existing, truncated = read_wal(run)
     if truncated:
         raise PlanError("WAL 存在未闭合尾部半行，禁止继续追加写（须人工诊断）")
@@ -616,7 +671,7 @@ def append_wal(run: Path, entry: dict) -> dict:
     line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(p, flags, 0o644)
-    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+    with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
         fh.write(line)
         fh.flush()
         os.fsync(fh.fileno())
@@ -724,7 +779,8 @@ def diagnose_unknown(root: Path, run: Path, unit: str) -> dict[str, Any]:
     head_now = ""
     try:
         pr = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(root_abs),
-                            capture_output=True, text=True, timeout=15)
+                            capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=15)
         if pr.returncode == 0:
             head_now = pr.stdout.strip()
     except (OSError, subprocess.SubprocessError):

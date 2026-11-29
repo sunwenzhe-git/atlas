@@ -12,7 +12,6 @@ import hashlib
 import os
 import platform
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ from pathlib import Path
 
 from _support.governance_io import GenerationStore, GovernancePathError, load_json, safe_path
 from _support.governance_schema import canonical_digest, validate
+from _support.win_compat import join_command, split_command
 
 PKG_ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = (
@@ -185,7 +185,8 @@ def _inventory(root: Path) -> tuple[dict, list[dict], dict[str, str]]:
 def _run_adapter(root: Path, name: str, out: Path) -> tuple[dict, str]:
     command = [sys.executable, str(PKG_ROOT / "adapters" / f"{name}.py"),
                "--root", str(root), "--out", str(out)]
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=120)
     if result.returncode != 0:
         raise RuntimeError(f"adapter {name} 失败 rc={result.returncode}: {result.stdout}{result.stderr}")
     return load_json(out), result.stdout + result.stderr
@@ -348,7 +349,8 @@ def _reconcile(candidates: list[dict], facts: dict) -> tuple[list[dict], list[di
 
 def _ensure_git_metadata(root: Path) -> bool:
     result = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=root,
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=10)
     if result.returncode == 0:
         return result.stdout.strip() == "true"
     if (root / ".git").exists() or any((parent / ".git").exists() for parent in root.parents):
@@ -359,7 +361,7 @@ def _ensure_git_metadata(root: Path) -> bool:
 def _commit(root: Path) -> str | None:
     try:
         result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
-                                text=True, timeout=10)
+                                text=True, encoding="utf-8", errors="replace", timeout=10)
         return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -398,18 +400,37 @@ def _head_paths(root: Path) -> set[str]:
     return {rel for rel in paths if _inventory_path(rel)}
 
 
-def _index_hash(root: Path, rel: str) -> str | None:
+def index_matches_worktree(root: Path, rel: str) -> bool | None:
+    """Return True/False for index consistency, or None when Git cannot decide."""
     try:
-        result = subprocess.run(["git", "show", f":{rel}"], cwd=root, capture_output=True, timeout=10)
+        tracked = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", f":(literal){rel}"],
+            cwd=root, capture_output=True, timeout=10,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return _sha(result.stdout) if result.returncode == 0 else None
+    if tracked.returncode == 1:
+        return False
+    if tracked.returncode != 0:
+        return None
+    try:
+        diff = subprocess.run(
+            ["git", "-c", "core.fileMode=false", "diff", "--quiet", "--no-ext-diff", "--", f":(literal){rel}"],
+            cwd=root, capture_output=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if diff.returncode == 0:
+        return True
+    if diff.returncode == 1:
+        return False
+    return None
 
 
 def _tree_hash(root: Path) -> str | None:
     try:
         result = subprocess.run(["git", "write-tree"], cwd=root, capture_output=True,
-                                text=True, timeout=10)
+                                text=True, encoding="utf-8", errors="replace", timeout=10)
         return result.stdout.strip() if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -480,7 +501,8 @@ def _python_xfail_nodes(root: Path, locations: list[str]) -> set[str]:
 
 def _pytest_collected_nodes(root: Path, nodes: list[str]) -> list[str]:
     result = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", *nodes],
-                            cwd=root, capture_output=True, text=True, timeout=120)
+                            cwd=root, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=120)
     if result.returncode != 0:
         raise ValueError("pytest collect-only 失败：" + (result.stderr or result.stdout).strip())
     return [line.strip() for line in result.stdout.splitlines()
@@ -503,7 +525,7 @@ def _test_evidence(root: Path, discovered: list[str], command: list[str] | None,
         return evidence
     executed = list(command) if isinstance(command, list) else []
     evidence = {"schema_version": 1, "ran": False, "verified": False,
-                "command": shlex.join(executed) if executed else "", "nodes": nodes, "commit": _commit(root),
+                "command": join_command(executed) if executed else "", "nodes": nodes, "commit": _commit(root),
                 "tree_hash": _tree_hash(root), "environment_digest": _environment_digest(),
                 "environment": {"python": platform.python_version(), "platform": platform.platform(),
                                 "cwd": ".", "executable": sys.executable},
@@ -519,7 +541,8 @@ def _test_evidence(root: Path, discovered: list[str], command: list[str] | None,
         return evidence
     if _commit(root) is not None:
         unstaged = subprocess.run(["git", "diff", "--name-only"], cwd=root,
-                                  capture_output=True, text=True, timeout=30)
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=30)
         if unstaged.returncode == 0 and set(unstaged.stdout.splitlines()) & set(discovered):
             evidence["reason"] = "测试文件工作树与 staged index 不一致，拒绝测试证据"
             return evidence
@@ -544,10 +567,11 @@ def _test_evidence(root: Path, discovered: list[str], command: list[str] | None,
         return evidence
     with tempfile.TemporaryDirectory(prefix="atlas-migration-junit-") as temporary:
         junit = Path(temporary) / "results.xml"
-        evidence["command"] = shlex.join(executed + [f"--junitxml={junit}"]).replace(str(junit), "<junit>")
+        evidence["command"] = join_command(executed + [f"--junitxml={junit}"]).replace(str(junit), "<junit>")
         try:
             result = subprocess.run(executed + [f"--junitxml={junit}"], cwd=root,
-                                    capture_output=True, text=True, timeout=300)
+                                    capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=300)
             cases = ET.parse(junit).getroot().findall(".//testcase") if junit.is_file() else []
         except (OSError, subprocess.TimeoutExpired, ET.ParseError) as exc:
             evidence["reason"] = f"测试未能真实执行或 JUnit 不可解析：{exc}"
@@ -606,13 +630,13 @@ def migrate(root: str | Path, test_command: list[str] | str | None = None,
                 "verdict": "UNVERIFIED", "cause": "migration_unverified", "rc": 2,
                 "findings": [{"cause": "migration_unverified", "message": str(exc)}]}
     if isinstance(test_command, str):
-        test_command = shlex.split(test_command)
+        test_command = split_command(test_command)
     source_manifest, errors, texts = _inventory(root)
     if git_repo:
         for row in source_manifest["sources"]:
-            if _index_hash(root, row["path"]) != row["sha256"]:
+            if index_matches_worktree(root, row["path"]) is not True:
                 errors.append({"kind": "source_stale", "path": row["path"],
-                               "message": "源文件与 staged index 不一致，拒绝生成迁移证据"})
+                               "message": "源文件与 staged index 不一致或无法判定，拒绝生成迁移证据"})
         recorded_paths = {row["path"] for row in source_manifest["sources"]}
         for rel in sorted(_indexed_paths(root) - recorded_paths):
             errors.append({"kind": "source_stale", "path": rel,

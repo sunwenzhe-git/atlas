@@ -20,6 +20,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
+from _support import legacy_migration
 from _support.governance_io import GenerationStore, atomic_write_bytes, safe_path
 from _support.governance_schema import canonical_digest
 from _support.legacy_migration import ARTIFACTS, migrate, rollback
@@ -99,6 +100,38 @@ def generation(root: Path) -> Path:
 
 def artifact(root: Path, name: str):
     return json.loads((generation(root) / name).read_text(encoding="utf-8"))
+
+
+def test_index_matches_worktree_distinguishes_missing_and_unavailable(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    source = write(tmp_path, "src/main.py", CODE)
+    subprocess.run(["git", "add", "src/main.py"], cwd=tmp_path, check=True)
+    assert legacy_migration.index_matches_worktree(tmp_path, "src/main.py") is True
+
+    source.chmod(source.stat().st_mode | 0o111)
+    assert legacy_migration.index_matches_worktree(tmp_path, "src/main.py") is True
+
+    source.write_text(CODE + "\n# changed\n", encoding="utf-8")
+    assert legacy_migration.index_matches_worktree(tmp_path, "src/main.py") is False
+
+    subprocess.run(["git", "add", "src/main.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "rm", "--cached", "-q", "src/main.py"], cwd=tmp_path, check=True)
+    assert legacy_migration.index_matches_worktree(tmp_path, "src/main.py") is False
+
+    def unavailable(*args, **kwargs):
+        raise OSError("git unavailable")
+
+    monkeypatch.setattr(legacy_migration.subprocess, "run", unavailable)
+    assert legacy_migration.index_matches_worktree(tmp_path, "src/main.py") is None
+
+
+def test_index_matches_worktree_applies_clean_filters(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    write(tmp_path, ".gitattributes", "*.txt text eol=lf\n")
+    source = tmp_path / "note.txt"
+    source.write_bytes(b"one\r\ntwo\r\n")
+    subprocess.run(["git", "add", ".gitattributes", "note.txt"], cwd=tmp_path, check=True)
+    assert legacy_migration.index_matches_worktree(tmp_path, "note.txt") is True
 
 
 def test_positive_openspec_trellis_docs_and_real_test_evidence(tmp_path):
@@ -785,7 +818,7 @@ def test_atlas_check_does_not_skip_orphaned_generation_assets(tmp_path, module, 
     support = tmp_path / ".atlas/_support"
     support.mkdir()
     shutil.copy(PKG_ROOT / "validators" / f"{module}.py", installed)
-    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py", "semantic_contracts.py"):
+    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py", "semantic_contracts.py", "win_compat.py"):
         shutil.copy(PKG_ROOT / "_support" / name, support)
     rows = atlas_check.Row()
     atlas_check.check_validators(tmp_path, rows, sys.executable)
@@ -802,7 +835,7 @@ def test_atlas_check_shadow_stale_is_warn_not_hard_fail(tmp_path):
     (installed / "validators").mkdir(parents=True)
     (installed / "_support").mkdir()
     shutil.copy(PKG_ROOT / "validators/validate_migration.py", installed / "validators")
-    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py"):
+    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py", "win_compat.py"):
         shutil.copy(PKG_ROOT / "_support" / name, installed / "_support")
     rows = atlas_check.Row()
     atlas_check.check_validators(tmp_path, rows, sys.executable)
@@ -871,7 +904,7 @@ def test_atlas_check_preserves_raw_migration_verdict_cause_and_rc(tmp_path):
     (installed / "validators").mkdir(parents=True)
     (installed / "_support").mkdir()
     shutil.copy(PKG_ROOT / "validators/validate_migration.py", installed / "validators")
-    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py"):
+    for name in ("governance_io.py", "governance_schema.py", "legacy_migration.py", "win_compat.py"):
         shutil.copy(PKG_ROOT / "_support" / name, installed / "_support")
     rows = atlas_check.Row()
     atlas_check.check_validators(tmp_path, rows, sys.executable)

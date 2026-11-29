@@ -97,6 +97,7 @@ from _support.siblings import load_module  # noqa: E402
 from _support.manual_block import parse_manual  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.solution import load_manifest  # noqa: E402
+from _support.win_compat import join_command, pid_exists  # noqa: E402
 
 # 用例 ID 文法体单源（正文归 rings/e2e/reference.md §5.3）；锚点在使用处自留。
 case_id = load_module("case_id")
@@ -120,7 +121,8 @@ run_workspace = load_module("run_workspace")
 
 def _git_output(root: Path, *args: str) -> str | None:
     try:
-        res = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+        res = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", check=True)
         return res.stdout.strip()
     except Exception:
         return None
@@ -1290,7 +1292,8 @@ class MemberConsoles:
         shell_cmd = member_console_shell_command(mroot, port, log, pidfile)
         try:
             res = subprocess.run(["osascript", "-e", terminal_spawn_command(shell_cmd)],
-                                 capture_output=True, text=True, timeout=20)
+                                 capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=20)
         except FileNotFoundError as exc:
             raise SpawnError("找不到 osascript（非 macOS 或 PATH 不完整），"
                              "请用页面「手动启动命令」拉起") from exc
@@ -1313,13 +1316,7 @@ class MemberConsoles:
 
     @staticmethod
     def _pid_alive(pid: int) -> bool:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
+        return pid_exists(pid)
 
     @staticmethod
     def _probe(port: int, host: str = "127.0.0.1") -> str:
@@ -1703,8 +1700,8 @@ class Runner:
                 prep_env["NODE_PATH"] = str(nm_dir)
             try:
                 pr = subprocess.run(["node", str(prep)], cwd=str(self.root),
-                                    capture_output=True, text=True, timeout=180,
-                                    env=prep_env)
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=180, env=prep_env)
                 self._emit((pr.stdout or "")[-1500:])
                 if pr.returncode != 0:
                     self._emit(f"\n[前置] atlas-prepare 失败（exit={pr.returncode}）：未执行用例\n"
@@ -1757,7 +1754,7 @@ class Runner:
             # 持窗模式关掉运行器自身超时，控制台的 wall-clock `--timeout` 是唯一超时真相源
             # （持窗模式到点只提示、不 kill；自动关窗模式保留 30s 原生兜底，防孤儿进程）。
             cmd.append("--timeout=0")
-        self._emit(f"# 来源 {source} → ATLAS_BASE_URL={base_url}（slowmo={slowmo}ms via ATLAS_SLOWMO）\n$ cd {scripts}\n$ {' '.join(cmd)}\n")
+        self._emit(f"# 来源 {source} → ATLAS_BASE_URL={base_url}（slowmo={slowmo}ms via ATLAS_SLOWMO）\n$ cd {scripts}\n$ {join_command(cmd)}\n")
         t0 = time.time()
         timed_out = False
         warned_timeout = False
@@ -1783,7 +1780,8 @@ class Runner:
             env["ATLAS_RESULT_FILE"] = str(sentinel)
         try:
             proc = subprocess.Popen(cmd, cwd=str(scripts), stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
+                                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                    errors="replace", bufsize=1, env=env)
             self._proc = proc
             threading.Thread(target=self._pump, args=(proc,), daemon=True).start()
             while True:

@@ -6,7 +6,6 @@ existing testid extractor; this module only reconciles and anchors them.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -20,6 +19,7 @@ from pathlib import Path
 from _support.governance_io import GovernancePathError, atomic_write_bytes, atomic_write_json, load_json, safe_path
 from _support.governance_schema import canonical_bytes, canonical_digest, load_schema, validate
 from _support.layout import load_layout
+from _support.win_compat import lock_exclusive, unlock
 
 MODULE = "semantic"
 MODES = ("shadow", "enforce", "off")
@@ -86,7 +86,8 @@ def semantic_error_result(exc: Exception, mode: str | None = None, root: str | P
 
 def _git(root: Path, *args: str) -> str:
     try:
-        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SemanticError(f"git 不可用：{exc}") from exc
     if result.returncode != 0:
@@ -116,7 +117,8 @@ def _run_adapter(root: Path, name: str, out: Path) -> dict:
     command = [sys.executable, str(Path(__file__).resolve().parents[1] / "adapters" / f"{name}.py"),
                "--root", str(root), "--out", str(out)]
     try:
-        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=120)
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SemanticError(f"adapter {name} 执行失败：{exc}") from exc
     if result.returncode != 0:
@@ -260,11 +262,13 @@ def _project_adapters(root: Path, base: dict, head: dict, testid_extractor=None,
         try:
             if revision != ":0":
                 read_tree = subprocess.run(["git", "read-tree", revision], cwd=root, env=env,
-                                           capture_output=True, text=True, timeout=60)
+                                           capture_output=True, text=True,
+                                           encoding="utf-8", errors="replace", timeout=60)
                 if read_tree.returncode != 0:
                     raise SemanticError("head tree 不可读取：" + read_tree.stderr.strip())
             checked_out = subprocess.run(["git", "checkout-index", "--all", f"--prefix={source_root}/"],
-                                         cwd=root, env=env, capture_output=True, text=True, timeout=120)
+                                         cwd=root, env=env, capture_output=True, text=True,
+                                         encoding="utf-8", errors="replace", timeout=120)
         except SemanticError as exc:
             raise SemanticError(f"语义源树不可物化：{exc}") from exc
         if checked_out.returncode != 0:
@@ -549,10 +553,13 @@ def _publication_lock(root: Path):
     lock_path = safe_path(root, "contracts/.semantic-publish.lock")
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        lock_exclusive(fd)
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        try:
+            unlock(fd)
+        except OSError:
+            pass
         os.close(fd)
 
 

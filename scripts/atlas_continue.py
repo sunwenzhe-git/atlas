@@ -308,7 +308,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         "tree": tree,
         "prepared_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    write_json_exclusive(run / "input-manifest.json", manifest)
+    write_json_exclusive(run / "input-manifest.json", manifest, root=root)
     print(json.dumps({"status": "ok", "input_manifest_sha256": manifest["tree_sha256"],
                       "tree_entries": manifest["tree_entries"]}))
     return EXIT_OK
@@ -604,7 +604,7 @@ def cmd_write_commit(args: argparse.Namespace) -> int:
         return _fail_json("post_commit_unknown", reason)
 
     try:
-        actual_task_sha256 = atomic_write_json_durable(task_json_file, meta)
+        actual_task_sha256 = atomic_write_json_durable(task_json_file, meta, root=root)
     except (OSError, PlanError) as exc:
         return _abort_unknown(f"写入 task.json 失败：{exc}")
 
@@ -615,7 +615,8 @@ def cmd_write_commit(args: argparse.Namespace) -> int:
                      if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_DIR")}
         pr = subprocess.run(
             ["git", "commit", "-m", f"chore(workflow): finish {args.unit}"],
-            cwd=str(root), env=env_clean, capture_output=True, text=True, timeout=30,
+            cwd=str(root), env=env_clean, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
         )
         if pr.returncode != 0:
             return _abort_unknown(f"git commit 失败（rc={pr.returncode}）：{(pr.stderr or pr.stdout).strip()[:200]}")
@@ -825,7 +826,7 @@ def cmd_record(args: argparse.Namespace) -> int:
     if payload["run_id"] != args.run_dir or payload["unit"] != args.unit:
         return _fail_json("receipt_mismatch")
     receipt_path = run / "execution-receipt.json"
-    sha = write_json_exclusive(receipt_path, payload)
+    sha = write_json_exclusive(receipt_path, payload, root=root)
     print(json.dumps({"status": "ok", "execution_receipt_sha256": sha}))
     return EXIT_OK
 
@@ -838,7 +839,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     wal = wal_state_summary(wal_entries, truncated)
     if wal["is_unknown"]:
         diag = diagnose_unknown(root, run, args.unit)
-        atomic_write_json_durable(run / "unknown-diagnosis.json", diag)
+        atomic_write_json_durable(run / "unknown-diagnosis.json", diag, root=root)
         print(json.dumps({"status": "error", "verdict": "UNKNOWN",
                           "diagnosis": str(run / "unknown-diagnosis.json")}, ensure_ascii=False))
         return EXIT_FAIL
@@ -976,7 +977,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
         plan_path_after_archive=f"{archived_dir}/continuation.json" if archived_dir else None,
         certificate_path=str(cert_path),
     )
-    write_json_exclusive(cert_path, cert)
+    write_json_exclusive(cert_path, cert, root=root)
     print(json.dumps({"status": "ok", "verdict": status,
                       "certificate": str(cert_path),
                       "archived_task_dir": archived_dir}))

@@ -95,7 +95,11 @@ def global_nm_root() -> str | None:
     if g:
         return g
     try:
-        res = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, timeout=5)
+        npm = shutil.which("npm")
+        if not npm:
+            return None
+        res = subprocess.run([npm, "root", "-g"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=5)
         if res.returncode == 0 and res.stdout.strip():
             return res.stdout.strip()
     except Exception:
@@ -129,9 +133,14 @@ def global_playwright(nm_root: str | None) -> Path | None:
             candidates.append(gnp.parent.parent / "bin" / PW_BIN_NAME)
             candidates.append(gnp / ".bin" / PW_BIN_NAME)
     try:
-        res_bin = subprocess.run(["npm", "prefix", "-g"], capture_output=True, text=True, timeout=5)
-        if res_bin.returncode == 0 and res_bin.stdout.strip():
-            candidates.append(Path(res_bin.stdout.strip()) / "bin" / PW_BIN_NAME)
+        npm = shutil.which("npm")
+        if npm:
+            res_bin = subprocess.run([npm, "prefix", "-g"], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace", timeout=5)
+            if res_bin.returncode == 0 and res_bin.stdout.strip():
+                prefix = Path(res_bin.stdout.strip())
+                candidates.append(prefix / PW_BIN_NAME)
+                candidates.append(prefix / "bin" / PW_BIN_NAME)
     except Exception:
         pass
     for c in candidates:
@@ -177,7 +186,8 @@ def probe(scripts_dir: Path, node: str | None = None) -> tuple[bool, str]:
         return False, "未找到 node 可执行文件（可解析性探针无法运行；playwright CLI 亦依赖它）"
     try:
         p = subprocess.run([exe, "--input-type=module", "-e", PROBE_SNIPPET],
-                           cwd=str(scripts_dir), capture_output=True, text=True, timeout=120)
+                           cwd=str(scripts_dir), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
     except Exception as e:  # 超时 / OSError：不可解析的判定同样成立，但如实给原因
         return False, f"探针无法运行：{e}"
     if p.returncode == 0:
@@ -211,7 +221,8 @@ def probe_browser(scripts_dir: Path, node: str | None = None) -> tuple[bool, str
         return False, "未找到 node 可执行文件（浏览器探针无法运行）"
     try:
         p = subprocess.run([exe, "--input-type=module", "-e", BROWSER_SNIPPET],
-                           cwd=str(scripts_dir), capture_output=True, text=True, timeout=120)
+                           cwd=str(scripts_dir), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
     except Exception as e:  # 超时 / OSError：与 probe() 同判——如实给原因，不把「判据不成立」变「工具坏了」
         return False, f"浏览器探针无法运行：{e}"
     if p.returncode != 0:

@@ -542,7 +542,7 @@ def test_runner_injects_slowmo_via_env_not_cli_flag() -> None:
         def kill(self) -> None:
             pass
 
-    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):
+    def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None, **kwargs):
         captured["cmd"] = list(cmd)
         captured["env"] = dict(env or {})
         return FakeProc()
@@ -590,7 +590,7 @@ def test_runner_disables_playwright_test_timeout_only_in_hold_mode() -> None:
     def run_with(keep_open: bool) -> tuple[list[str], dict]:
         captured: dict = {}
 
-        def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None):
+        def fake_popen(cmd, cwd=None, stdout=None, stderr=None, text=None, bufsize=None, env=None, **kwargs):
             captured["cmd"] = list(cmd)
             captured["env"] = dict(env or {})
             return FakeProc()

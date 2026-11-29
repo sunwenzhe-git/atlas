@@ -3879,7 +3879,7 @@ def test_teardown_defaults_outside_and_reroutes_repo_env_but_keeps_injection() -
 
 
 def test_teardown_carrier_uses_sibling_python_and_swallows() -> None:
-    """P12 钉：载体走 Python CLI（`ATLAS_PYTHON` 缺省 `python3`），且异常全吞。
+    """P12 钉：载体走 Python CLI（`ATLAS_PYTHON` 优先，平台默认解释器），且异常全吞。
 
     只 copy + 写 manifest；不得在 TS 里判定 / 抛错（否则 PASS 被翻成 FAIL）。
     """
@@ -3888,7 +3888,7 @@ def test_teardown_carrier_uses_sibling_python_and_swallows() -> None:
         make(root)
         assert run(root, "--apply").returncode == 0
         ts = (root / "product" / "e2e" / "scripts" / "atlas-evidence-teardown.ts").read_text(encoding="utf-8")
-        assert "ATLAS_PYTHON ?? 'python3'" in ts
+        assert "ATLAS_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')" in ts
         assert "'--phase', 'post-run'" in ts
         assert "evidence_archive.py" in ts
         assert "} catch (e) {" in ts, "必须是函数体一级 catch 块，不能被头部注释里的「try/catch」满足"

@@ -3201,7 +3201,7 @@ def main() -> int:
         "    const evidenceDir = outside(process.env.ATLAS_EVIDENCE_DIR, `${base}/evidence`, 'ATLAS_EVIDENCE_DIR');\n"
         "    process.env.ATLAS_RUN_DIR = runDir;\n"
         "    process.env.ATLAS_EVIDENCE_DIR = evidenceDir;\n"
-        "    execFileSync(process.env.ATLAS_PYTHON ?? 'python3', [\n"
+        "    execFileSync(process.env.ATLAS_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3'), [\n"
         "      resolve(repoRoot, '.atlas/_support/evidence_archive.py'),\n"
         "      '--phase', 'post-run',\n"
         "      '--root', repoRoot,\n"
