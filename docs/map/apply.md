@@ -13,7 +13,7 @@
 
 | 文件 | 角色 |
 |---|---|
-| `apply/reference.md`(340 行) | 执行契约本体(安装后位于 `.atlas/apply/reference.md`),四模式 / 三问门 / 影响面 / 增量边界全在这 |
+| `apply/reference.md`(341 行) | 执行契约本体(安装后位于 `.atlas/apply/reference.md`),四模式 / 三问门 / 影响面 / 增量边界全在这 |
 | `skills/atlas-apply/` | agent 执行入口(skill 薄桩) |
 | `atlas workflow plan` / `dispatch` | 把 apply 挂进 执行层 工作流的锚点式补丁 |
 | `scripts/write_claim.py`(211 行) | 并发写面仲裁的 claim 钩子(M3,RFC-20261022-01) |
@@ -32,7 +32,7 @@
 
 ## 核心机制
 
-### 1. 三问门(§3.1,`apply/reference.md:67`)——这条需求要拉起哪些环
+### 1. 三问门(§3.1,`apply/reference.md:68`)——这条需求要拉起哪些环
 
 1. 是否**改动既有能力**?(判据 = §4.1 回退测试:整块撤掉新东西,既有的能否一一还原)
 2. 是否需要人确认**应然 UI / 流程**?(是 ⇒ PRD 六件套落细 + 用户旅程走查,**确认前不得进 e2e 环**)
@@ -40,7 +40,7 @@
 
 三问全否 ⇒ 合法的「纯加法 / 不启用三环」路径;判定与依据**必须写进报告**(门是语义判断,机器判不了;机器面只做「写下的『是』与确认行」的对账 = `validators/validate_walkthrough.py`)。
 
-### 2. 影响面识别(§4,`apply/reference.md:109`)
+### 2. 影响面识别(§4,`apply/reference.md:110`)
 
 agent 语义判断为主 + 结构证据约束;产出结构化清单(`affected_domains / affected_pages / page_change_kind / affected_acs / evidence`),每条证据可定位。维护了语义透镜(cognition.fras)的项目先跑 impact 报告(见 [graph.md](graph.md));无透镜 ⇒ exit 3 `not_ready`,影响面基准退化需求卡声明集。**禁止 regex 判语义**(D61:Autonoma 反例,680 次重试 / $11 / 零用例)。兜底:映射不到域 / 二义 / 性质判不准 ⇒ 一次性汇总问用户(≤3 问),不得自行拍板。
 
@@ -52,7 +52,7 @@ agent 语义判断为主 + 结构证据约束;产出结构化清单(`affected_do
 
 共享表面(e2e-index 等)单写者纪律:动手前 `write_claim.py take --file <路径> --task <ID>`(原子文件 `.atlas/runs/write-claims/<hash>.json`,`O_CREAT|O_EXCL`),收口 `release`;残留由 atlas_check「写面残留」门 WARN 点名。claims 是运行态不进 git。
 
-### 5. 执行层 挂接(§7,`apply/reference.md:260`)
+### 5. 执行层 挂接(§7,`apply/reference.md:261`)
 
 挂载点 = `atlas workflow plan` 写进任务卡的 `#### 1.6 项目级资产更新(atlas apply)` 步骤 + `dispatch` 写进 `dispatch.md` 的 enforcement 行;不向宿主模板打补丁。失败 ⇒ 停在 planning 输出结构化报告,不得进实现。
 
@@ -80,7 +80,7 @@ agent 语义判断为主 + 结构证据约束;产出结构化清单(`affected_do
 
 ## 演化锚
 
-| 决策 | 内容(`apply/reference.md:310` 决策对应表) |
+| 决策 | 内容(`apply/reference.md:311` 决策对应表) |
 |---|---|
 | D27/F10 | apply 独立 skill;「按需求增量」与「按阶段全量」两模式不合并 |
 | D60 | `prd → e2e` 顺序;structure 不参与增量 + 域变更 re-key 唯一例外 |
