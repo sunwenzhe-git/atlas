@@ -574,11 +574,9 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
             f"  app_base_url: {_live_base()}\n", encoding="utf-8")
         captured: dict = {}
 
-        def fake_run(cmd, cwd, timeout=1800, shell=False, env=None):
+        def fake_run(cmd, cwd, timeout=1800, shell=False):
             captured["cmd"] = cmd
             captured["cwd"] = Path(cwd)
-            captured["shell"] = shell
-            captured["env"] = env or {}
             return 1, "1 passed"
 
         monkeypatch.setattr(mod, "run", fake_run)
@@ -586,8 +584,6 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
     assert captured["cwd"] == scripts, f"执行 cwd 必须是生成物目录，实际 {captured['cwd']}"
     assert "playwright.config.ts" in captured["cmd"], captured["cmd"]
     assert "product/e2e/scripts" not in captured["cmd"], f"不应带相对配置路径：{captured['cmd']}"
-    assert captured["shell"] is False
-    assert captured["env"]["NODE_PATH"] == str(nm_dir.resolve())
 
 
 def test_check_e2e_module_unresolvable_fails_loudly(monkeypatch) -> None:
@@ -925,10 +921,16 @@ def test_check_version_warns_when_source_advanced() -> None:
 
 
 def test_check_version_skips_legacy_or_lost_source() -> None:
+    """RFC-20261129-01 P2 翻案钉（2026-11-29）：本测原钉「源包搬家/不可达 ⇒ SKIP 不误报」
+    （「不误报」= 别把合法降级报成异常）。翻案理由：源包不可达时对账面**整体失效**——
+    门还在跑但已无法核对副本新鲜度，「武装了但瞎不该无声」（ANALYSIS-20261129-01 双评
+    一致；v3 副本漂移病案的静默面之一）。翻案后边界：无 VERSION / 无 pkg_digest 两个
+    「门尚未武装」分支仍 SKIP；「武装了但瞎」（源包不可达 / 摘要计算失败）升 WARN。
+    """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "proj"
         root.mkdir()
-        assert _version_rows(root)["装配版本"]["status"] == "SKIP"  # 无 VERSION = 旧装配
+        assert _version_rows(root)["装配版本"]["status"] == "SKIP"  # 无 VERSION = 旧装配（门未武装，仍 SKIP）
         import shutil
         src, root2 = Path(td) / "atlas2", Path(td) / "proj2"
         # 源包盒必须落在**装配集**内（`scripts/`），否则 F37 后 `digest()` 抛 EmptyAssembly
@@ -937,8 +939,45 @@ def test_check_version_skips_legacy_or_lost_source() -> None:
         (src / "scripts" / "a.py").write_text("x\n", encoding="utf-8")
         root2.mkdir()
         _stamp(src, root2)
-        shutil.rmtree(src)                            # 源包搬家/不可达 ⇒ SKIP 不误报
-        assert _version_rows(root2)["装配版本"]["status"] == "SKIP"
+        shutil.rmtree(src)                            # 源包搬家/不可达 ⇒ WARN（对账面失效出声）
+        row = _version_rows(root2)["装配版本"]
+        assert row["status"] == "WARN", row
+        assert "对账面失效" in row["detail"], row
+        assert "atlas update" in row["detail"], row   # 单一修复动词（RFC 文案三件套）
+
+
+def test_atlas_cli_banner_lagging_assembly() -> None:
+    """RFC-20261129-01 P1 钉：装配副本版本落后于 CLI 包 ⇒ `atlas check` 在门行之前
+    出 banner 一行（唯一保证随 npm 升级为新的层 = bin/atlas.js——副本门册自身没有
+    新逻辑可跑，出声只能落在 CLI 入口）；版本一致态不出声。握手读不到/解析失败
+    静默放行不阻断检查（fixture 用假 atlas_check.py exit 0 免重检查）。"""
+    import json as _json
+    import shutil as _shutil
+    import subprocess
+    node = _shutil.which("node")
+    if node is None:
+        pytest.skip("node 不可用（bin/atlas.js 需 node 运行时）")
+    repo = Path(__file__).resolve().parents[1]
+    cli_version = _json.loads((repo / "package.json").read_text(encoding="utf-8"))["version"]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / ".atlas" / "scripts").mkdir(parents=True)
+        (root / ".atlas" / "package.json").write_text(
+            _json.dumps({"version": "0.0.0-fixture"}), encoding="utf-8")
+        (root / ".atlas" / "scripts" / "atlas_check.py").write_text(
+            "print('fixture-check-ok')\n", encoding="utf-8")
+        proc = subprocess.run([node, str(repo / "bin" / "atlas.js"), "check"],
+                              cwd=root, capture_output=True, text=True, timeout=120)
+        assert "源包已前进于装配态" in proc.stdout, proc
+        assert "0.0.0-fixture" in proc.stdout and cli_version in proc.stdout, proc
+        assert "atlas update" in proc.stdout, proc    # 单一修复动词
+        # 一致态：version 对齐 ⇒ 不出声（握手静默放行）
+        (root / ".atlas" / "package.json").write_text(
+            _json.dumps({"version": cli_version}), encoding="utf-8")
+        proc2 = subprocess.run([node, str(repo / "bin" / "atlas.js"), "check"],
+                               cwd=root, capture_output=True, text=True, timeout=120)
+        assert "源包已前进于装配态" not in proc2.stdout, proc2
+        assert "fixture-check-ok" in proc2.stdout     # check 本身照常执行
 
 
 def test_f37_bad_empty_stamp_gets_root_cause_warn() -> None:

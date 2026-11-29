@@ -15,7 +15,8 @@
      出厂测试回归源包验收面）。.atlas/ 属包产物：白名单子目录默认刷新，
      `.atlas/runs/`（运行态：E2E 汇总 / check 事件 / write-claims）保留不删；
      历史装配残留的 .atlas/tests 经 MANIFEST 基线闸后清理。
-  2. 每个 skills/atlas-*/ 以一个瘦桩 SKILL.md 装到各平台 skill 目录。
+  2. 每个 skills/atlas-*/ 以整目录副本装到各平台 skill 目录（SKILL.md 为自包含
+     正本，非瘦桩；副本随 --update 整体刷新，正本/副本漂移以源仓为准回写）。
   3. 清理历史遗留的单入口 skill（<平台>/skills/atlas）。
   4. 建资产根骨架（默认 product/；已有内容永不覆盖）与执行层骨架
      （`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）。
@@ -24,7 +25,7 @@
      由本次显式安装触发。
 
 模式：
-  --update: 刷新已有项目的 .atlas/ 资产与平台 Skills 瘦桩（要求目标已初始化 .atlas/）。
+  --update: 刷新已有项目的 .atlas/ 资产与平台 Skills 副本（要求目标已初始化 .atlas/）。
      清单守卫（v1 清单 + 来包 ≥ 0.4.0 ⇒ 拒绝刷新）在 --dry-run 下同样执行：
      dry-run 只保证零落盘，不保证零拒绝。
   --assets-root / --adr-dir: 首次安装选择项目级资产根（默认 product/）与可选 ADR 根；
@@ -32,7 +33,7 @@
   --update 的触点守卫：已跟踪触点存在未提交改动 ⇒ 拒（--force 越过）；触点整目录
   未跟踪（如 .atlas/ 不入库）⇒ WARN 放行、不消费 --force（覆盖自负，先回灌更稳）。
 
-幂等：.atlas/ 与 skill 瘦桩默认刷新（属包下发物，用 --no-skill 跳过 skill）；
+幂等：.atlas/ 与 skill 副本默认刷新（属包下发物，用 --no-skill 跳过 skill）；
       资产根下的既有内容永不覆盖；AGENTS.md 指针段与接线触点就地更新、重跑即恢复。
 
 移植口径：装配逻辑单源在本文件；历史 golden 基线
@@ -579,17 +580,6 @@ def main() -> None:
             say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
         run("rm -rf <dest>/.atlas/tests（历史装配残留清理，RFC-20261114-01）",
             action=lambda: _cleanup_factory_tests(Path(atlas_dest)))
-    if _foreign:
-        say("错误：.atlas/tests 存在出厂基线之外的内容，拒绝清理（--force 越过）：")
-        for _rel in _foreign[:10]:
-            say(f"       - {_rel}")
-        if len(_foreign) > 10:
-            say(f"       - …共 {len(_foreign)} 项")
-        if not FORCE:
-            die(2)
-        say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
-    run("rm -rf <dest>/.atlas/tests（历史装配残留清理，RFC-20261114-01）",
-        action=lambda: _cleanup_factory_tests(Path(atlas_dest)))
 
     if os.path.isfile(os.path.join(SCRIPT_DIR, "LICENSE")):
         run(f"cp {SCRIPT_DIR}/LICENSE {atlas_dest}/LICENSE",
@@ -608,10 +598,10 @@ def main() -> None:
             action=lambda: cp_f(Path(pkg_json), Path(atlas_dest, "package.json")))
         say("      -> .atlas/package.json（工具版本来源）")
 
-    # ---------------------------------------------------------------- 2/3. skill 瘦桩与清理
+    # ---------------------------------------------------------------- 2/3. skill 副本与清理
 
     if INSTALL_SKILL:
-        say("[2/4] 装配 skill 瘦桩")
+        say("[2/4] 装配 skill 副本")
         skill_srcs = sorted((PKG / "skills").iterdir()) if (PKG / "skills").is_dir() else []
         if not skill_srcs:
             say("      未发现 skills/*，跳过。")
@@ -881,7 +871,6 @@ def main() -> None:
     c("写面 claim 仲裁", f"{atlas_dest}/scripts/write_claim.py")
     c("Guarded Continuation CLI", f"{atlas_dest}/scripts/atlas_continue.py")
     c("共享内核（Guarded Continuation）", f"{atlas_dest}/_support/guarded_continuation.py")
-    c("共享内核（跨平台兼容）", f"{atlas_dest}/_support/win_compat.py")
     c("共享内核（模块加载器）", f"{atlas_dest}/_support/siblings.py")
     c("共享内核（profile 解析）", f"{atlas_dest}/_support/stack_profile.py")
     c("共享内核（用例块解析）", f"{atlas_dest}/_support/case_block.py")
@@ -973,7 +962,7 @@ def main() -> None:
     if IS_UPDATE:
         say("刷新完成。")
         say("")
-        say("项目工程线束与各平台 Skills 瘦桩已对账刷新为最新版本。")
+        say("项目工程线束与各平台 Skills 副本已对账刷新为最新版本。")
     else:
         first_run_mark = ""
         for marker in ("package.json", "requirements.txt", "pyproject.toml", "go.mod",

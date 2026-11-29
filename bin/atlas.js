@@ -432,8 +432,26 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_check.py');
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
 
+    // 装配副本新鲜度握手（RFC-20261129-01 P1）：.atlas/ 门册随装配定格，只有本文件
+    // （CLI 前端）保证随 npm 升级为新——副本与包版本错位时在此出声，早于任何门行。
+    // 读不到/解析失败一律静默放行（握手不阻断检查本身）。
+    try {
+      const assembledPkgPath = path.join(targetDir, '.atlas', 'package.json');
+      const cliPkgPath = path.join(PKG_ROOT, 'package.json');
+      if (fs.existsSync(assembledPkgPath) && fs.existsSync(cliPkgPath)) {
+        const assembledVersion = JSON.parse(fs.readFileSync(assembledPkgPath, 'utf8')).version;
+        const cliVersion = JSON.parse(fs.readFileSync(cliPkgPath, 'utf8')).version;
+        if (assembledVersion && cliVersion && assembledVersion !== cliVersion) {
+          console.log(`[提示] 源包已前进于装配态（CLI v${cliVersion} vs 装配 v${assembledVersion}），判分面可能过时——跑 atlas update 刷新；npx 缓存形态每次升级都会重新提示。`);
+        }
+      }
+    } catch {
+      // 握手失败不阻断 check
+    }
+
     const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
       stdio: 'inherit',
+      env: { ...process.env, ATLAS_PKG_ROOT: PKG_ROOT },
     });
     exitWithResult(res, 'python');
     break;
