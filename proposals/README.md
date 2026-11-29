@@ -74,3 +74,7 @@ proposals/RFC-YYYYMMDD-序号-<短横线英文主题>.md
 > **需求起手与评审接力协议（2026-11-14，`RFC-20261114-07`）**：起案 / 评审会话默认走 [`KICKOFF-requirement-protocol.md`](KICKOFF-requirement-protocol.md)——起手三件套 + 一次对齐门（零口令，用户正常说需求即入场）；全档提案评审**并行双评**（同一冻结输入、合流四规则）、意见**四分法处置**（自证面直接修 / 判断面回应留痕 / 真取舍升级一次 / 回评审按派工）。skill 面 = `skills/atlas-onegate/`（随装配分发）。
 
 > **adopt 开户交尾「手写区填实」（2026-11-29，[`RFC-20261129-02`](RFC-20261129-02-adopt-onboard-stage.md)，已拍板落刀 `1a7d490`）**：AGE onboarding 内核交尾化吸收——契约细则落 `apply/reference.md` §1「开户交尾·手写区填实」段 + `skills/atlas-apply/` 薄桩指针；外部评估底稿 [`ANALYSIS-20261129-03`](ANALYSIS-20261129-03-attractor-guided-engineering-age.md)（`duty-review/QUEUE.md` AGE 行）。
+
+> **需求变更包第二批「机器元数据解析与只读软校验」（2026-11-29，[`RFC-20261128-01-B2`](RFC-20261128-01-batch2-machine-metadata-readonly.md)，已拍板落刀已推 `57af7bd`…`1670001`；父提案 [`RFC-20261128-01`](RFC-20261128-01-requirement-as-change-package.md)）**：`read_requirement_fields` 键集扩 11 键 + 状态门控字段/值面 WARN + `_index.md` 按域派生索引 + validate_prd 追溯行（全 WARN 零 FAIL）+ 指针串对齐权威改判；台账 [`REVIEW-20261128-01-B2`](REVIEW-20261128-01-batch2-machine-metadata-readonly.md)。
+
+> **需求变更包第三批「事实快照登记、按域写回引擎与收口门」（2026-11-29，[`RFC-20261128-01-B3`](RFC-20261128-01-batch3-snapshot-writeback-closeout-gate.md)，已拍板落刀已合入本地 main `84506ac`…`76de3c6`，待推送）**：首个对域产品事实的机器写面——`_support/prd_tables.py` 表锚单源 + `_support/fact_writeback.py` 写回引擎（快照登记/漂移逐行 before 匹配+自动 rebase/按域行编辑四联动/attempt 台账 skipped 一等态/差分校验）+ 收口门宽车道（NB1 allowed_extra）+ `fact-snapshot`/`preview` 命令 + 治理链 D8 + 人工假收口 WARN；台账 [`REVIEW-20261128-01-B3`](REVIEW-20261128-01-batch3-snapshot-writeback-closeout-gate.md)。
