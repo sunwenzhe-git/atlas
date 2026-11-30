@@ -136,9 +136,20 @@ def _blob_bytes(root: Path, revision: str, rel: str) -> bytes | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def _blob_digest(root: Path, revision: str, rel: str) -> str | None:
-    data = _blob_bytes(root, revision, rel)
-    return _sha(data) if data is not None else None
+def _blob_id(root: Path, revision: str, rel: str) -> str:
+    spec = f":{rel}" if revision == ":0" else f"{revision}:{rel}"
+    return _git(root, "rev-parse", "--verify", spec)
+
+
+def _worktree_blob_id(root: Path, rel: str, data: bytes) -> str:
+    try:
+        result = subprocess.run(["git", "hash-object", "--path", rel, "--stdin"], cwd=root,
+                                input=data, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SemanticError(f"git 不可用：{exc}") from exc
+    if result.returncode:
+        raise SemanticError(result.stderr.decode("utf-8", "replace").strip() or "git hash-object 失败")
+    return result.stdout.decode("ascii").strip()
 
 
 def _source(source_root: Path, git_root: Path, rel: str, line: int | None,
@@ -150,13 +161,16 @@ def _source(source_root: Path, git_root: Path, rel: str, line: int | None,
     if not path.is_file() or path.is_symlink():
         raise SemanticError(f"事实来源不是普通文件：{rel}")
     raw = path.read_bytes()
-    digest = _sha(raw)
-    if digest != _blob_digest(git_root, revision, rel):
+    blob = _blob_bytes(git_root, revision, rel)
+    if blob is None:
+        raise SemanticError(f"事实来源不在语义源树：{rel}")
+    if _worktree_blob_id(git_root, rel, raw) != _blob_id(git_root, revision, rel):
         raise SemanticError(f"事实来源与 {revision} blob 不一致：{rel}")
+    digest = _sha(blob)
     if rel in hashes and hashes[rel] != digest:
         raise SemanticError(f"事实来源哈希不一致：{rel}")
     hashes[rel] = digest
-    if line > len(raw.splitlines()):
+    if line > len(blob.splitlines()):
         raise SemanticError(f"事实来源行号越界：{rel}:{line}")
     return {"path": rel, "line": line, "sha256": digest}
 

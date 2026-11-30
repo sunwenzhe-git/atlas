@@ -185,7 +185,8 @@ def test_positive_adapter_projection_three_files_and_three_digests(tmp_path):
     assert {fact["kind"] for fact in observed["facts"]} >= {"route", "field", "enum", "testid", "tests"}
     for fact in observed["facts"]:
         assert fact["source"]["line"] >= 1
-        assert hashlib.sha256((tmp_path / fact["source"]["path"]).read_bytes()).hexdigest() == fact["source"]["sha256"]
+        blob = subprocess.check_output(["git", "show", f":0:{fact['source']['path']}"], cwd=tmp_path)
+        assert hashlib.sha256(blob).hexdigest() == fact["source"]["sha256"]
         assert fact["adapter_version"]
     for edge in graph["edges"]:
         fact = next(item for item in observed["facts"] if item["id"] == edge["to"])
@@ -194,6 +195,21 @@ def test_positive_adapter_projection_three_files_and_three_digests(tmp_path):
         assert edge["adapter_version"] == fact["adapter_version"]
         assert edge["base"]["commit"] == commit and edge["head"]["commit"] == commit
     assert check(tmp_path, mode="enforce")["verdict"] == "PASS"
+
+
+def test_crlf_worktree_uses_canonical_blob_digest(tmp_path):
+    commit = fixture(tmp_path)
+    seed_expected(tmp_path)
+    git(tmp_path, "config", "core.autocrlf", "true")
+    path = tmp_path / "src/main.py"
+    path.write_bytes(CODE.replace("\n", "\r\n").encode("utf-8"))
+    git(tmp_path, "add", "src/main.py")
+    result = refresh(tmp_path, commit)
+    assert result["verdict"] == "PASS" and result["rc"] == 0, result
+    observed = read_store(tmp_path, "observed.json")
+    source = next(fact["source"] for fact in observed["facts"] if fact["source"]["path"] == "src/main.py")
+    blob = subprocess.check_output(["git", "show", ":0:src/main.py"], cwd=tmp_path)
+    assert hashlib.sha256(blob).hexdigest() == source["sha256"]
 
 
 @pytest.mark.parametrize("rel,old,new", [
