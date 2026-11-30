@@ -12,6 +12,8 @@
      untracked）/ 逐文件 `file_states`，且可被 `recall_report` 消费为 covered。
   5. 缺快照 ⇒ finish 显式 SKIP（`prediction_missing`），不造预测。
   6. 快照未就绪（脏树）⇒ finish 显式 SKIP（`prediction_blocked_dirty`）。
+  7. F2 分类：未预测文件按预测时账状态拆 `miss_known/miss_cold/...`，声明域外文件进
+     `cross_domain_leak`。
 
 变异证明（`shared/gates.md` 2.1 impact 对账门行）：
   **M-REC-5** 摘掉 finish 入口的 reconcile 调度 ⇒ 用例 4/6 红；
@@ -187,7 +189,7 @@ def test_finish_reconcile_v2_covers_committed_staged_untracked(tmp_path: Path) -
     dispatch_task(root, task)
     t_dir = root / ".atlas" / "tasks" / "T-01"
     snapshot = json.loads((t_dir / "prediction-snapshot.json").read_text(encoding="utf-8"))
-    write_impact(root, "T-01", touched=["src/a.py"], paths=["src/b.py"],
+    write_impact(root, "T-01", touched=["src/a.py"],
                  layers=[{"symbols": [], "files": ["src/cold.py"]}])
 
     # committed / staged / untracked 三种实现形态
@@ -211,13 +213,18 @@ def test_finish_reconcile_v2_covers_committed_staged_untracked(tmp_path: Path) -
     assert report["prediction_id"] == snapshot["prediction_id"]
     assert report["base_commit"] == base
     assert set(report["actual_files"]) == {"src/a.py", "src/b.py", "src/new.py"}
-    assert report["miss"] == ["src/new.py"]
+    assert report["miss"] == ["src/b.py", "src/new.py"]
     assert report["over"] == ["src/cold.py"]
     assert report["file_states"] == {"src/a.py": "known", "src/b.py": "known",
                                      "src/new.py": "cold"}
+    assert report["miss_known"] == ["src/b.py"]
+    assert report["miss_cold"] == ["src/new.py"]
+    assert report["miss_stale"] == [] and report["miss_invalid"] == []
+    assert report["cross_domain_leak"] == [] and report["waiver"] is None
+    assert "cross_domain_leak_unavailable:structure_meta" in report["warns"]
     assert report["fras_row_stats"]["valid_rows"] > 0
     assert report["predicted_digest"] == impact_reconcile.predicted_digest(
-        {"src/a.py", "src/b.py", "src/cold.py"})
+        {"src/a.py", "src/cold.py"})
     # 任务目录 / 评审产物显式排除，不静默消失
     assert any(p.startswith(".atlas/tasks/T-01/") for p in report["excluded_files"])
     assert any(p.startswith("product/reviews/") for p in report["excluded_files"])
@@ -227,7 +234,7 @@ def test_finish_reconcile_v2_covers_committed_staged_untracked(tmp_path: Path) -
     record = recall_report._business_record(root, report_path)
     assert record["validity"] == "covered"
     assert record["counts"]["actual"] == 3
-    assert record["counts"]["hard_miss"] == 0
+    assert record["counts"]["hard_miss"] == 1
     assert record["counts"]["cold"] == 1
 
     # 已归档任务重跑 finish 不改写历史报告
@@ -275,3 +282,70 @@ def test_finish_dirty_prediction_keeps_explicit_skip(tmp_path: Path) -> None:
     assert not list(archived.glob("*/T-01/impact-reconcile.json"))
     skipped = json.loads(skip_files[0].read_text(encoding="utf-8"))
     assert skipped["skip_reason"] == ["prediction_blocked_dirty"]
+
+
+def test_v2_cross_domain_leak_classified(tmp_path: Path) -> None:
+    """F2：实际文件域不在声明域 ⇒ cross_domain_leak 逐文件；未预测文件按预测时账状态拆分。"""
+    root, _base = make_repo(tmp_path)
+    meta_path = root / ".atlas" / "spec" / "structure" / "_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["domains"].append({"id": "api", "globs": ["api/**"]})
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    _git(root, "add", ".atlas/spec/structure/_meta.json")
+    _git(root, "commit", "-qm", "add api domain")
+    task = make_task(root)
+    dispatch_task(root, task)
+    t_dir = root / ".atlas" / "tasks" / "T-01"
+    write_impact(root, "T-01", touched=["src/a.py"])
+
+    (root / "api").mkdir()
+    (root / "api/h.py").write_text("H = 1\n", encoding="utf-8")
+    (root / "src/b.py").write_text("def b():\n    return 5\n", encoding="utf-8")
+    payload = impact_reconcile.reconcile(
+        root, task_id="T-01", task_dir=t_dir, require_prediction=True,
+    )
+    assert payload["mode"] == "v2"
+    assert payload["actual_files"] == ["api/h.py", "src/b.py"]
+    assert payload["cross_domain_leak"] == ["api/h.py"]
+    assert not any(w.startswith("cross_domain_leak_unavailable") for w in payload["warns"])
+    assert payload["miss_known"] == ["src/b.py"]
+    assert payload["miss_cold"] == ["api/h.py"]
+
+
+def test_v2_stale_and_invalid_classification(tmp_path: Path) -> None:
+    """F2：预测时 FRAS 行旧于目标文件 ⇒ miss_stale；坏 FRAS 行不得记 cold ⇒ miss_invalid。"""
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    _git(root, "init", "-q")
+    fras = (
+        "src/a.py[A1]: F:a\n"
+        "src/b.py[B1]: F:b\n"
+        "src/bad.py[BAD TAG]: F:坏行\n"
+    )
+    structure = root / ".atlas/spec/structure/current/home"
+    structure.mkdir(parents=True)
+    (structure / "cognition.fras").write_text(fras, encoding="utf-8")
+    (root / "src/a.py").write_text("A = 1\n", encoding="utf-8")
+    (root / "src/b.py").write_text("B = 1\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "fras-first")
+    import time as _time
+    _time.sleep(1.1)  # 目标文件变更必须晚于 FRAS 行（git 时间戳秒级）
+    (root / "src/b.py").write_text("B = 2\n", encoding="utf-8")
+    _git(root, "add", "src/b.py")
+    _git(root, "commit", "-qm", "target-later")
+
+    task = make_task(root, "T-01", paths=["src/a.py"])
+    dispatch_task(root, task)
+    t_dir = root / ".atlas" / "tasks" / "T-01"
+    write_impact(root, "T-01", touched=["src/a.py"])
+    (root / "src/b.py").write_text("B = 3\n", encoding="utf-8")
+    (root / "src/bad.py").write_text("BAD = 1\n", encoding="utf-8")
+
+    payload = impact_reconcile.reconcile(
+        root, task_id="T-01", task_dir=t_dir, require_prediction=True,
+    )
+    assert payload["file_states"]["src/b.py"] == "stale"
+    assert payload["file_states"]["src/bad.py"] == "invalid"
+    assert payload["miss_stale"] == ["src/b.py"]
+    assert payload["miss_invalid"] == ["src/bad.py"]

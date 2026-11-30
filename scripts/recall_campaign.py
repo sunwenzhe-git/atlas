@@ -328,14 +328,10 @@ def _harness_source(harness: dict, key: str, root: Path, workroot: Path,
 
 
 def _exposure_signature(source: Path) -> str:
-    """装配摘要 + install 实际拷贝但 pkg_digest 未覆盖的 agents/package.json。"""
+    """装配摘要 + install 实际拷贝但 pkg_digest 未覆盖的前端面（agents/bin/install.sh/package.json）。"""
     import atlas_eval
-    assembly, installer = atlas_eval._assembly_signature(source)
-    agents = {p.relative_to(source).as_posix(): _sha(p.read_bytes())
-              for p in sorted((source / "agents").glob("*.md")) if p.is_file()}
-    package = source / "package.json"
-    return _json_sha({"assembly": assembly, "installer": installer, "agents": agents,
-                      "package_json": _sha(package.read_bytes()) if package.is_file() else None})
+    assembly, installer, front = atlas_eval._assembly_signature(source)
+    return _json_sha({"assembly": assembly, "installer": installer, "front_surface": front})
 
 
 def _tree_summary(root: Path) -> dict:

@@ -56,6 +56,8 @@ proposals/RFC-YYYYMMDD-序号-<短横线英文主题>.md
 | **纯测试面** | **仅**触及 `tests/` | 对应单测 + 全量 `pytest tests/` |
 
 > **Tier A 与 Tier B 区隔**：`atlas eval gate` 是 **Tier A（确定性检查与工作流烟测）**的硬回归门；Tier B（headless Agent 端到端重放）受模型随机性影响，仅作 `research/` 收益对照与人工/rubric 评审输入，不直接进确定性阻断门。
+>
+> **规范要求不等于 CI 已执行**（`RFC-20261127-03` §6.2）：本表是 PR/RFC 准入验收规范；CI（`.github/workflows/tests.yml`）当前只跑 preflight，release 不强制 `atlas eval host` Tier A——发布/评审时须由人按本表补跑并留证据。
 
 ### 3. 一键审批体验
 当维护者打开你的 PR 时，通过查看 `proposals/` 中的提案记录，可以一秒看懂：

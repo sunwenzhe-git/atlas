@@ -1182,9 +1182,19 @@ def _write_check_event(root: Path, rows: Row, *, fast: bool, page: str | None) -
     """每轮追加一行运行事件（**观测面，不参与判定**；P2，2026-10-23）。
 
     字段只有门名 / 状态 / 耗时 / 仓库态，不含业务内容（零业务上下文）。
+    RFC-20261127-03 E2：可选关联字段 run_id/unit/case_id/prediction_digest/rc +
+    行级 skip_reason 由环境带入；旧行仍可读，缺字段不红。
     写失败不影响门禁结论——观测面坏了不能反过来把检查判红。
     """
     head, dirty = _git_state(root)
+
+    def _event_row(r: dict) -> dict:
+        out = {"name": r["name"], "status": r["status"], "duration_ms": r.get("duration_ms")}
+        # 行级 rc 是 E2E 原始退出码，与顶层 rc（本轮检查结论）同名异义——事件行只留 skip_reason
+        if r.get("skip_reason") is not None:
+            out["skip_reason"] = r["skip_reason"]
+        return out
+
     payload = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "git_head": head,
@@ -1193,11 +1203,12 @@ def _write_check_event(root: Path, rows: Row, *, fast: bool, page: str | None) -
         "fast": fast,
         "page": page,
         "ablation_id": os.environ.get("ATLAS_ABLATION_ID") or None,
-        "rows": [
-            {"name": r["name"], "status": r["status"],
-             "duration_ms": r.get("duration_ms")}
-            for r in rows.rows
-        ],
+        "run_id": os.environ.get("ATLAS_EVAL_RUN_ID") or None,
+        "unit": os.environ.get("ATLAS_UNIT") or None,
+        "case_id": os.environ.get("ATLAS_EVAL_CASE_ID") or None,
+        "prediction_digest": os.environ.get("ATLAS_PREDICTION_DIGEST") or None,
+        "rc": 1 if rows.failed else 0,
+        "rows": [_event_row(r) for r in rows.rows],
     }
     path = root / ".atlas" / "runs" / "check-events.jsonl"
     try:

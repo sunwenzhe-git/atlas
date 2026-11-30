@@ -11,6 +11,7 @@ import pytest
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PKG_ROOT / "scripts"))
+import recall_report  # noqa: E402
 from recall_report import _comparison, _guardrails, build_report, render_markdown  # noqa: E402
 
 
@@ -373,3 +374,38 @@ def test_invalid_prediction_digest_is_inconsistent_not_measured(tmp_path: Path) 
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_v2_without_classification_is_skipped_not_zero(tmp_path: Path) -> None:
+    """F2 防污染：缺 miss_known/file_states 的 v2 报告不得按 hard_miss=0 计入观察窗。"""
+    write_task(tmp_path, "T", "2026-11-01T00:00:00+00:00", predicted=["a.py"], actual=["a.py"])
+    rec_path = tmp_path / ".atlas/tasks/archive/2026-11/T/impact-reconcile.json"
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    del rec["miss_known"]
+    rec_path.write_text(json.dumps(rec), encoding="utf-8")
+    report = build_report(tmp_path, holdout="none")
+    validity = report["metrics"]["unassigned"]["measurement_validity"]
+    assert validity["skipped"] == 1 and validity["covered"] == 0
+    assert report["metrics"]["unassigned"]["hard_miss"]["value"] is None
+
+
+def test_leak_unavailable_is_na_and_string_domains_handled(tmp_path: Path) -> None:
+    """复评 F4：leak 不可判定 ⇒ domain_leak 记 N/A（不记 0）；affected_domains 字符串不按字符拆。"""
+    write_task(tmp_path, "T", "2026-11-01T00:00:00+00:00", predicted=["a.py"], actual=["a.py"])
+    task_dir = tmp_path / ".atlas/tasks/archive/2026-11/T"
+    task_path = task_dir / "task.json"
+    task_path.write_text(json.dumps({"id": "T", "affected_domains": "web"}), encoding="utf-8")
+    rec_path = task_dir / "impact-reconcile.json"
+    rec = json.loads(rec_path.read_text(encoding="utf-8"))
+    rec["cross_domain_leak"] = []
+    rec["warns"] = ["cross_domain_leak_unavailable:structure_meta"]
+    rec_path.write_text(json.dumps(rec), encoding="utf-8")
+    report = build_report(tmp_path, holdout="none")
+    assert report["metrics"]["unassigned"]["domain_leak"]["value"] is None
+    record = recall_report._business_record(tmp_path, rec_path)
+    assert record["domains"] == ["web"] and record["domain"] == "web"
+    assert "domain_leak" not in record["counts"]
+    rec["warns"] = []
+    rec_path.write_text(json.dumps(rec), encoding="utf-8")
+    record_ok = recall_report._business_record(tmp_path, rec_path)
+    assert record_ok["counts"]["domain_leak"] == 0

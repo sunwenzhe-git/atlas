@@ -52,6 +52,13 @@ def _metric_record(rec: dict, name: str):
     return value, 1 if value is not None else 0
 
 
+def _task_domains(task: dict) -> list[str]:
+    raw = task.get("affected_domains") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return [str(d) for d in raw if str(d).strip()]
+
+
 def _skip_record(root: Path, path: Path, reason: str) -> dict:
     task_path = path.parent / "task.json"
     try:
@@ -66,8 +73,8 @@ def _skip_record(root: Path, path: Path, reason: str) -> dict:
             month = candidate
     return {
         "task_id": task.get("id") or path.parent.name,
-        "domain": (task.get("affected_domains") or [None])[0],
-        "domains": [d for d in task.get("affected_domains") or [] if d],
+        "domain": (_task_domains(task) or [None])[0],
+        "domains": _task_domains(task),
         "closed_at": task.get("closed_at") or task.get("completed_at") or f"{month}-01T00:00:00+00:00",
         "prediction_digest": None, "validity": "skipped",
         "counts": {"eligible": 1, "skipped": 1}, "values": {}, "skip_reason": reason,
@@ -89,6 +96,9 @@ def _business_record(root: Path, path: Path) -> dict:
     digest = hashlib.sha256(json.dumps(sorted(predicted), ensure_ascii=False).encode()).hexdigest()
     if rec.get("predicted_digest") != digest:
         raise ValueError("predicted_digest_mismatch")
+    # 分类面必填（P1 期无 miss_*/file_states 的 v2 报告不得按 hard_miss=0 计入观察窗）
+    if not isinstance(rec.get("file_states"), dict) or not isinstance(rec.get("miss_known"), list):
+        raise ValueError("classification_missing")
     actual = set(rec.get("actual_files") or [])
     exposure = set(manifest.get("scope_paths") or [])
     exposure |= set(manifest.get("aoci_candidates_2hop") or [])
@@ -113,10 +123,10 @@ def _business_record(root: Path, path: Path) -> dict:
         validity = "inconsistent"
     injected = manifest.get("injected") or {}
     row_stats = rec.get("fras_row_stats") or {}
-    return {
+    result = {
         "task_id": rec.get("task_id") or path.parent.name,
-        "domain": (task.get("affected_domains") or [None])[0],
-        "domains": [d for d in task.get("affected_domains") or [] if d],
+        "domain": (_task_domains(task) or [None])[0],
+        "domains": _task_domains(task),
         "closed_at": rec.get("closed_at") or "",
         "prediction_digest": digest,
         "arm": rec.get("arm"),
@@ -133,11 +143,15 @@ def _business_record(root: Path, path: Path) -> dict:
                            int(row_stats.get("invalid_rows", len(invalid))),
             "hard_miss": len(set(rec.get("miss_known") or [])),
             "advisory_hard_miss": len((actual & known) - exposure),
-            "domain_leak": len(rec.get("cross_domain_leak") or []),
             "eligible": 1, "waived": int(waived), "skipped": int(skipped),
         },
         "values": {"injected_chars": sum(int(v or 0) for v in injected.values())},
     }
+    leak_unavailable = any(str(w).startswith("cross_domain_leak_unavailable")
+                           for w in rec.get("warns") or [])
+    if not leak_unavailable:
+        result["counts"]["domain_leak"] = len(rec.get("cross_domain_leak") or [])
+    return result
 
 
 def _campaign_records(ledger: dict | None) -> list[dict]:

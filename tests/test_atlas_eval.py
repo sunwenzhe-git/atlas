@@ -555,3 +555,236 @@ def test_host_rejects_missing_installer_in_historical_base(tmp_path: Path) -> No
                  "--harness-root", str(harness), "--host-root", str(host),
                  "--out", str(tmp_path / "out-old"))
     assert r.returncode == 2 and "不支持无 install.py" in r.stderr
+
+
+# ---------------------------------------------------------------- strict 模式（RFC-20261127-03 E1）
+
+STRICT_CASES = [
+    {"id": "S1-pass", "kind": "smoke", "anchor": "README.md#marker",
+     "command": "python3 -c \"print('ok')\""},
+]
+
+
+def strict_ledger(root: Path, base: str, cand: str, out: Path,
+                  cases: list[dict] | None = None, *,
+                  gate_command: str | None = "python3 gate.py",
+                  extra: list[str] | None = None, timeout: str = "120") -> dict:
+    cp = write_cases(root, registry(cases or STRICT_CASES, gate_command), "strict-cases.json")
+    p = run_eval(root, "run", "--cases", str(cp), "--base", base, "--candidate", cand,
+                 "--out", str(out), "--timeout", timeout, "--strict", *(extra or []))
+    assert p.returncode == 0, p.stdout + p.stderr
+    return json.loads((out / "ledger.json").read_text(encoding="utf-8"))
+
+
+def test_strict_ledger_evidence_and_gate_pass(repo) -> None:
+    """strict 产出逐 attempt 证据（output/state 摘要）+ gate rc/FAIL 行证据；gate --strict 全绿。"""
+    root, base, cand = repo
+    out = root / "o-strict"
+    ledger = strict_ledger(root, base, cand, out,
+                           gate_command="python3 -c \"print('ok')\"",
+                           extra=["--retries", "2"])
+    assert ledger["strict"] is True
+    c0 = ledger["cases"][0]
+    assert c0["candidate_status"] == "pass"
+    attempt = c0["attempts"]["candidate"][0]
+    assert attempt["status"] == "pass" and attempt["attempt"] == 1
+    assert attempt["state_reset"] is True
+    assert ledger["retries"] == 2
+    assert len(attempt["output_sha256"]) == 64 and len(attempt["state_sha256"]) == 64
+    ev = ledger["gate_green"]["strict"]
+    assert ev["base"]["rc"] == 0 and ev["candidate"]["rc"] == 0
+    assert ev["base"]["fail_lines"] == 0 and ev["candidate"]["fail_lines"] == 0
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"),
+                 "--out", "strict-gate.json")
+    assert p.returncode == 0 and "PASS (strict)" in p.stdout, p.stdout + p.stderr
+    result = json.loads((root / "strict-gate.json").read_text(encoding="utf-8"))
+    assert result["status"] == "PASS" and result["mode"] == "strict"
+
+
+def test_strict_gate_rejects_legacy_ledger(repo) -> None:
+    """旧 ledger（无 strict 证据面）走 strict ⇒ inconclusive exit 2，不得默认 PASS。"""
+    root, base, cand = repo
+    out = root / "o-legacy"
+    ledger_dict(root, base, cand, STRICT_CASES, out)
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 2 and "INCONCLUSIVE" in p.stdout, p.stdout + p.stderr
+    assert "非 strict" in p.stdout
+
+
+def test_strict_flaky_attempt_fails_gate(repo) -> None:
+    """任一 attempt 明确失败（后续通过）⇒ flaky_fail ⇒ strict gate FAIL（legacy 判不出）。"""
+    root, base, cand = repo
+    cases = [{"id": "F1-flaky", "kind": "bug", "anchor": "README.md#marker",
+              "command": FLAKY_CMD}]
+    out = root / "o-flaky"
+    ledger = strict_ledger(root, base, cand, out, cases,
+                           gate_command="python3 -c \"print('ok')\"",
+                           extra=["--retries", "2"])
+    c0 = ledger["cases"][0]
+    statuses = [a["status"] for a in c0["attempts"]["candidate"]]
+    assert statuses == ["fail", "pass"], statuses
+    assert c0["candidate_status"] == "flaky_fail"
+    assert ledger["summary"]["flaky_fail"] == 1
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 1 and "flaky：F1-flaky" in p.stdout, p.stdout + p.stderr
+
+
+def test_strict_gate_checks_exit_code_not_only_ok_lines(repo) -> None:
+    """M-EVAL-1：gate 输出 ok 行但 exit 1 —— legacy 判 PASS，strict 必须 FAIL。"""
+    root, base, cand = repo
+    cases = [{"id": "S1-pass", "kind": "smoke", "anchor": "README.md#marker",
+              "command": "python3 -c \"print('ok')\""}]
+    out = root / "o-rc"
+    bad_gate = "python3 -c \"print('ok gate1'); raise SystemExit(1)\""
+    ledger = strict_ledger(root, base, cand, out, cases, gate_command=bad_gate)
+    assert ledger["gate_green"]["base"] == 1 and ledger["gate_green"]["candidate"] == 1
+    p_legacy = run_eval(root, "gate", "--ledger", str(out / "ledger.json"))
+    assert p_legacy.returncode == 0, p_legacy.stdout + p_legacy.stderr
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 1 and "退出码 1" in p.stdout, p.stdout + p.stderr
+
+
+def test_strict_symmetric_base_retry_detected(repo) -> None:
+    """M-EVAL-2：base 侧抖动（首跑红、复跑绿）必须被对称重试捕获 ⇒ flaky FAIL。"""
+    root, base, cand = repo
+    base_flaky = ("python3 -c \"import pathlib, sys; p=pathlib.Path('flaky_count.txt'); "
+                  "n=int(p.read_text()) if p.exists() else 0; p.write_text(str(n+1)); "
+                  "sys.exit(1 if (pathlib.Path('flag.txt').exists() and n == 0) else 0)\"")
+    cases = [{"id": "B1-base-flaky", "kind": "bug", "anchor": "README.md#marker",
+              "command": base_flaky}]
+    out = root / "o-baseflaky"
+    ledger = strict_ledger(root, base, cand, out, cases,
+                           gate_command="python3 -c \"print('ok')\"",
+                           extra=["--retries", "2"])
+    c0 = ledger["cases"][0]
+    base_statuses = [a["status"] for a in c0["attempts"]["base"]]
+    assert base_statuses == ["fail", "pass"], base_statuses
+    assert c0["base_status"] == "flaky_fail"
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 1 and "flaky：B1-base-flaky" in p.stdout, p.stdout + p.stderr
+
+
+def test_strict_gate_inconclusive_on_missing_evidence(tmp_path: Path) -> None:
+    """strict 证据缺失/损坏 ⇒ inconclusive exit 2（缺 cases evidence 与 gate evidence 两态）。"""
+    cases = [{"id": "A", "anchor_ok": True, "anchor_ok_base": True,
+              "base_status": "pass", "candidate_status": "pass"}]
+    ledger = {"schema_version": 1, "strict": True, "cases": cases,
+              "gate_green": {"base": 1, "candidate": 1}}
+    p = tmp_path / "ledger.json"
+    p.write_text(json.dumps(ledger), encoding="utf-8")
+    r = run_eval(tmp_path, "gate", "--strict", "--ledger", str(p))
+    assert r.returncode == 2 and "INCONCLUSIVE" in r.stdout, r.stdout + r.stderr
+    assert "attempts 证据缺失" in r.stdout and "gate_command 证据缺失" in r.stdout
+
+
+@pytest.mark.parametrize("rel", ["agents/a.md", "bin/x.js", "install.sh", "package.json"])
+def test_host_anti_noop_front_surface_covers_agents(tmp_path: Path, rel: str) -> None:
+    """E1 anti-noop 补面：pkg_digest 不覆盖的 front 面任一文件变化都必须算差异，不得拒绝空跑。"""
+    harness, h_base, host, _host_sha = _make_harness_and_host(tmp_path)
+    target = harness / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("front-surface-v2\n", encoding="utf-8")
+    cases_path = write_cases(tmp_path, registry([
+        {"id": "H0", "kind": "smoke", "anchor": "README.md#host-anchor",
+         "command": "python3 -c \"print('ok')\""}
+    ], gate_command=None), "front-cases.json")
+    r = run_eval(host, "host", "--cases", str(cases_path),
+                 "--harness-base", h_base, "--harness-cand", "WORKTREE",
+                 "--harness-root", str(harness), "--host-root", str(host),
+                 "--out", str(tmp_path / "out-front"))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_strict_candidate_timeout_is_fail_not_warn(repo) -> None:
+    """评审 F1：candidate 悬挂（timeout）不得按基础设施 WARN 放绿——无基础设施证据即明确失败。"""
+    root, base, cand = repo
+    hang_in_candidate = ("python3 -c \"import pathlib, time; "
+                         "pathlib.Path('newflag.txt').exists() and time.sleep(5)\"")
+    cases = [{"id": "TO-cand", "kind": "bug", "anchor": "README.md#marker",
+              "command": hang_in_candidate}]
+    out = root / "o-to"
+    ledger = strict_ledger(root, base, cand, out, cases,
+                           gate_command="python3 -c \"print('ok')\"",
+                           timeout="1")
+    c0 = ledger["cases"][0]
+    assert c0["candidate_status"] == "fail", c0
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 1 and "pass→fail：TO-cand" in p.stdout, p.stdout + p.stderr
+
+
+def test_strict_gate_fail_lines_with_zero_exit(repo) -> None:
+    """gate 输出 FAIL 行但 exit 0：strict 必须 FAIL（legacy 只数 ok 行会漏）。"""
+    root, base, cand = repo
+    cases = [{"id": "S1-pass", "kind": "smoke", "anchor": "README.md#marker",
+              "command": "python3 -c \"print('ok')\""}]
+    out = root / "o-failines"
+    bad_gate = "python3 -c \"print('FAIL fake-gate'); print('ok gate1')\""
+    ledger = strict_ledger(root, base, cand, out, cases, gate_command=bad_gate)
+    assert ledger["gate_green"]["strict"]["candidate"]["fail_lines"] == 1
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 1 and "行 FAIL" in p.stdout, p.stdout + p.stderr
+
+
+def test_strict_gate_zero_ok_lines_is_inconclusive(repo) -> None:
+    """gate_command 静默（rc0 但无 ok/PASS 行）⇒ strict INCONCLUSIVE exit 2，不得默认 PASS。"""
+    root, base, cand = repo
+    cases = [{"id": "S1-pass", "kind": "smoke", "anchor": "README.md#marker",
+              "command": "python3 -c \"print('ok')\""}]
+    out = root / "o-no-ok"
+    silent_gate = "python3 -c \"print('nothing parseable')\""
+    ledger = strict_ledger(root, base, cand, out, cases, gate_command=silent_gate)
+    assert ledger["gate_green"]["base"] == 0 and ledger["gate_green"]["candidate"] == 0
+    p = run_eval(root, "gate", "--strict", "--ledger", str(out / "ledger.json"))
+    assert p.returncode == 2 and "INCONCLUSIVE" in p.stdout, p.stdout + p.stderr
+    assert "解析不到 ok/PASS 行" in p.stdout
+
+
+def test_strict_gate_rejects_malformed_status(tmp_path: Path) -> None:
+    """聚合状态值域非法/attempt 序号断裂 ⇒ inconclusive（证据完整性可绕过被堵）。"""
+    ledger = {
+        "schema_version": 1, "strict": True, "case_ids": ["A"], "summary": {"flaky_fail": 0},
+        "gate_green": {"base": 1, "candidate": 1, "warn": None,
+                       "strict": {"base": {"rc": 0, "output_sha256": "x", "fail_lines": 0,
+                                           "ok_lines": 1},
+                                  "candidate": {"rc": 0, "output_sha256": "x", "fail_lines": 0,
+                                                "ok_lines": 1}}},
+        "cases": [{"id": "A", "anchor_ok": True, "anchor_ok_base": True,
+                   "base_status": "pass", "candidate_status": "bogus",
+                   "attempts": {
+                       "base": [{"attempt": 1, "status": "pass", "output_sha256": "x",
+                                 "state_sha256": "y", "state_reset": True}],
+                       "candidate": [{"attempt": 2, "status": "pass", "output_sha256": "x",
+                                      "state_sha256": "y", "state_reset": True}]}}],
+    }
+    p = tmp_path / "ledger.json"
+    p.write_text(json.dumps(ledger), encoding="utf-8")
+    r = run_eval(tmp_path, "gate", "--strict", "--ledger", str(p))
+    assert r.returncode == 2 and "INCONCLUSIVE" in r.stdout, r.stdout + r.stderr
+    assert "值域非法" in r.stdout and "证据损坏" in r.stdout
+
+
+def test_strict_gate_rejects_forged_aggregate(tmp_path: Path) -> None:
+    """复评 F1：聚合状态与 attempts 不一致（伪造/篡改）⇒ inconclusive，不得按状态值放绿。"""
+    ledger = {
+        "schema_version": 1, "strict": True, "case_ids": ["A"],
+        "summary": {"flaky_fail": 0, "infra_fail": 0},
+        "gate_green": {"base": 1, "candidate": 1, "warn": None,
+                       "strict": {"base": {"rc": 0, "output_sha256": "x", "fail_lines": 0,
+                                           "ok_lines": 1},
+                                  "candidate": {"rc": 0, "output_sha256": "x", "fail_lines": 0,
+                                                "ok_lines": 1}}},
+        "cases": [{"id": "A", "anchor_ok": True, "anchor_ok_base": True,
+                   "base_status": "pass", "candidate_status": "pass",
+                   "attempts": {
+                       "base": [{"attempt": 1, "status": "pass", "output_sha256": "x",
+                                 "state_sha256": "y", "state_reset": True}],
+                       "candidate": [{"attempt": 1, "status": "fail", "output_sha256": "x",
+                                      "state_sha256": "y", "state_reset": True},
+                                     {"attempt": 2, "status": "pass", "output_sha256": "x",
+                                      "state_sha256": "y", "state_reset": False}]}}],
+    }
+    p = tmp_path / "ledger.json"
+    p.write_text(json.dumps(ledger), encoding="utf-8")
+    r = run_eval(tmp_path, "gate", "--strict", "--ledger", str(p))
+    assert r.returncode == 2 and "aggregate" not in r.stdout, r.stdout
+    assert "聚合状态与 attempts 不一致" in r.stdout

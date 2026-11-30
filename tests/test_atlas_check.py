@@ -1705,3 +1705,32 @@ def test_ablation_gate_host_warning_warns(tmp_path, monkeypatch) -> None:
     assert code == 0, out
     row = _gate_row(out)
     assert row["status"] == "WARN" and "host" in row["detail"], row
+
+
+def test_check_events_optional_association_fields(monkeypatch) -> None:
+    """E2（RFC-20261127-03）：事件行可选关联字段 run_id/unit/case_id/prediction_digest/rc
+    与行级 skip_reason；缺字段不红，旧行仍可读（观测面不参与判定）。"""
+    mod = _load_check()
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for key, value in {"ATLAS_EVAL_RUN_ID": "run-1", "ATLAS_UNIT": "T-1",
+                           "ATLAS_EVAL_CASE_ID": "C-1",
+                           "ATLAS_PREDICTION_DIGEST": "p-1"}.items():
+            monkeypatch.setenv(key, value)
+        rows = mod.Row()
+        rows.add("x", "SKIP", "", extra={"skip_reason": "gate_off"})
+        mod._write_check_event(root, rows, fast=True, page=None)
+        log = root / ".atlas" / "runs" / "check-events.jsonl"
+        ev = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+        assert ev["run_id"] == "run-1" and ev["unit"] == "T-1"
+        assert ev["case_id"] == "C-1" and ev["prediction_digest"] == "p-1"
+        assert ev["rc"] == 0
+        assert ev["rows"][0]["skip_reason"] == "gate_off"
+        assert "rc" not in ev["rows"][0]  # 行级 rc 同名异义，不投影进事件行
+
+        rows2 = mod.Row()
+        rows2.add("y", "FAIL", "boom")
+        mod._write_check_event(root, rows2, fast=True, page=None)
+        ev2 = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+        assert ev2["rc"] == 1
+        assert "skip_reason" not in ev2["rows"][0]

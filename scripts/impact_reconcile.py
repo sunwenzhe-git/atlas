@@ -30,7 +30,9 @@ v2 报告（RFC-20261127-03 F1，存在实现前预测快照 `prediction-snapsho
     （任务自有 `.atlas/tasks/<ID>/`、运行时前缀、评审产物、已申报本地面）；
   - `file_states` 逐文件 known/cold/stale/invalid 取**预测时 FRAS 快照**分类
     （R2/R3；不得回看收口补行）；
-  - `predicted_digest` = sha256(sorted(predicted))，与 `recall_report` 同构。
+  - `predicted_digest` = sha256(sorted(predicted))，与 `recall_report` 同构；
+  - F2 分类：`miss_known/miss_cold/miss_stale/miss_invalid`（actual 中未预测的文件按
+    预测时账状态拆分）、`cross_domain_leak`（声明域外的实际文件）、`waiver`（P3 填，P2 恒 null）。
   - 无快照 / 快照未就绪 / 缺 manifest 时不允许后置补造：finish 通道
     （`require_prediction=True`）写 `impact-reconcile.skip.json` 显式 SKIP；
     手动 CLI 保持 v1 旧格式与旧 actual 语义（不含 untracked）只读兼容。
@@ -167,6 +169,45 @@ def _actual_v2(root: Path, base: str, policy: dict) -> tuple[list[str], list[str
     excluded = sorted(p for p in candidates if _excluded(p, policy))
     actual = sorted(p for p in candidates if not _excluded(p, policy))
     return actual, excluded
+
+
+def _declared_domains(task_dir: Path) -> set[str]:
+    try:
+        task = _load(task_dir / "task.json")
+    except (ValueError, OSError):
+        return set()
+    raw = task.get("affected_domains") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return {str(d) for d in raw if str(d).strip()}
+
+
+def _cross_domain_leak(root: Path, task_dir: Path, actual: set[str]) -> tuple[list[str], list[str]]:
+    """实际文件域（`_meta.domains[].globs` 最长命中）不在声明域 ⇒ 越域。
+
+    不可判定时返回显式 WARN（不得静默为空）：无声明域 / 结构 meta 或 helper 不可用。
+    """
+    declared = _declared_domains(task_dir)
+    if not declared:
+        return [], ["cross_domain_leak_unavailable:no_declared_domains"]
+    scripts = Path(__file__).resolve().parent
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    try:
+        from refresh_structure import domain_of  # noqa: PLC0415
+    except ImportError:
+        return [], ["cross_domain_leak_unavailable:structure_helper"]
+    try:
+        meta = _load(root / ".atlas" / "spec" / "structure" / "_meta.json")
+    except (ValueError, OSError):
+        return [], ["cross_domain_leak_unavailable:structure_meta"]
+    domains = meta.get("domains") or []
+    leak: list[str] = []
+    for path in sorted(actual):
+        domain = domain_of(path, domains)
+        if domain and domain not in declared:
+            leak.append(path)
+    return leak, []
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -318,6 +359,10 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
         warns.append("漏报（实际改动在预测集外，逐文件）：\n  - " + "\n  - ".join(miss))
     if over:
         warns.append("多报（预测集未改，命中率分母，逐文件）：\n  - " + "\n  - ".join(over))
+    leak: list[str] = []
+    if v2:
+        leak, leak_warns = _cross_domain_leak(root, task_dir, actual)
+        warns.extend(leak_warns)
 
     status = "warn" if warns else "ok"
     payload: dict = {
@@ -333,8 +378,15 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
         "warns": warns,
     }
     if v2:
+        by_state: dict[str, list[str]] = {"known": [], "cold": [], "stale": [], "invalid": []}
+        for path in sorted(actual):
+            state = states.get(path)
+            if state in by_state:
+                by_state[state].append(path)
+        miss_set = set(miss)
         payload.update({
             "schema_version": 2,
+            "classification_version": 1,
             "category": "impact-reconcile",
             "task_id": task_id,
             "closed_at": closed_at,
@@ -347,6 +399,12 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
             "exclusion_policy_sha256": _sha(json.dumps(policy, ensure_ascii=False, sort_keys=True)),
             "file_states": states,
             "fras_row_stats": row_stats,
+            "miss_known": sorted(set(by_state["known"]) & miss_set),
+            "miss_cold": sorted(set(by_state["cold"]) & miss_set),
+            "miss_stale": sorted(set(by_state["stale"]) & miss_set),
+            "miss_invalid": sorted(set(by_state["invalid"]) & miss_set),
+            "cross_domain_leak": leak,
+            "waiver": None,
             "weak_base": False,
             "skip_reason": [],
             "mode": "v2",
