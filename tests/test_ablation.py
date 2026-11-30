@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ablation.py"
+sys.path.insert(0, str(SCRIPT.parents[1]))
+from _support.win_compat import bash_executable  # noqa: E402
 
 MODIFY = """diff --git a/a.txt b/a.txt
 --- a/a.txt
@@ -423,7 +425,7 @@ def test_install_update_refuses_active_ablation(tmp_path) -> None:
         "timebox_min": 60,
     }), encoding="utf-8")
     env = {**os.environ, "ATLAS_ABLATION_HOME": str(state)}
-    p = subprocess.run(["bash", str(pkg / "install.sh"), "--target", str(root),
+    p = subprocess.run([bash_executable(), str(pkg / "install.sh"), "--target", str(root),
                         "--update", "--dry-run"], cwd=str(pkg), env=env,
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 2, p.stdout + p.stderr

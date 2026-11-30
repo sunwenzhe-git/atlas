@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,15 +18,33 @@ if str(PKG_ROOT) not in sys.path:
 
 from _support import guarded_continuation as gc  # noqa: E402
 from _support import pw_runner  # noqa: E402
+from _support import win_compat as wc  # noqa: E402
 from _support.win_compat import (  # noqa: E402
     UnsafePathError,
     assert_no_link_components,
+    bash_executable,
     lock_exclusive,
     lock_exclusive_nonblocking,
     pid_exists,
     split_command,
     unlock,
 )
+
+
+def test_bash_executable_skips_wsl_without_distro(monkeypatch) -> None:
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv[0])
+        if argv[0].endswith("System32/bash.exe"):
+            return subprocess.CompletedProcess(argv, 1, "", "WSL has no installed distributions")
+        return subprocess.CompletedProcess(argv, 0, "GNU bash, version 5.2", "")
+
+    monkeypatch.setattr(wc, "os", SimpleNamespace(name="nt", environ={"ProgramFiles": "C:/Program Files"}))
+    monkeypatch.setattr(wc.shutil, "which", lambda name: "C:/Windows/System32/bash.exe")
+    monkeypatch.setattr(wc.subprocess, "run", fake_run)
+    assert bash_executable() == "C:/Program Files/Git/bin/bash.exe"
+    assert calls == ["C:/Windows/System32/bash.exe", "C:/Program Files/Git/bin/bash.exe"]
 
 
 def _wait_for(path: Path, timeout: float = 5.0) -> None:

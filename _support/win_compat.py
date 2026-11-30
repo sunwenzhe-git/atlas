@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import os
 import shlex
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -92,6 +93,26 @@ def unlock(fd: int) -> None:
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
     except OSError:
         pass
+
+
+def bash_executable() -> str:
+    if os.name != "nt":
+        return shutil.which("bash") or "bash"
+    candidates = [os.environ.get("ATLAS_GIT_BASH"), shutil.which("bash")]
+    for key in ("ProgramFiles", "ProgramW6432", "LOCALAPPDATA"):
+        base = os.environ.get(key)
+        if base:
+            candidates.append(str(Path(base) / "Git" / "bin" / "bash.exe"))
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            result = subprocess.run([candidate, "--version"], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0 and "GNU bash" in result.stdout:
+            return candidate
+    raise OSError("Git Bash not found")
 
 
 def pid_exists(pid: int) -> bool:

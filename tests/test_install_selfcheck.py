@@ -41,6 +41,8 @@ import sys
 from pathlib import Path
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PKG_ROOT))
+from _support.win_compat import bash_executable  # noqa: E402
 INSTALL = PKG_ROOT / "install.sh"        # 薄 wrapper（判据 4）
 INSTALL_PY = PKG_ROOT / "install.py"     # 装配单源（判据 1/2/6 的解析对象）
 LAYOUT = PKG_ROOT / "shared" / "layout.md"
@@ -372,7 +374,7 @@ def test_update_guard_refuses_dirty_touchpoints_and_force_overrides() -> None:
            "commit", "-qm", "init")
         # 制造脏触点（.atlas 内未提交改动）
         (root / ".atlas" / "VERSION").write_text("dirty local edit\n", encoding="utf-8")
-        r = sh("bash", str(PKG_ROOT / "install.sh"),
+        r = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                "--update", "--target", str(root),
                "--no-skill", "--no-wiring")
         assert r[0] == 1, r[1]
@@ -380,7 +382,7 @@ def test_update_guard_refuses_dirty_touchpoints_and_force_overrides() -> None:
         # 位置钉：守卫在整包拷贝之前 ⇒ 未提交的 VERSION 未被 rm -rf 卷走
         assert (root / ".atlas" / "VERSION").read_text(encoding="utf-8") == "dirty local edit\n"
         # --force 放行：整包覆盖（源包拷入），守卫通知可见
-        r2 = sh("bash", str(PKG_ROOT / "install.sh"),
+        r2 = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                 "--update", "--target", str(root),
                 "--no-skill", "--no-wiring", "--force")
         assert r2[0] == 0, r2[1]
@@ -425,7 +427,7 @@ def test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target() -> N
             '{"digest": "f54-fixture-stamp", "files": {"x": "y"}}\n', encoding="utf-8")
         before = (root / ".atlas" / "VERSION").read_bytes()
         before_m = (root / ".atlas" / "MANIFEST.json").read_bytes()
-        r = sh("bash", str(PKG_ROOT / "install.sh"),
+        r = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                "--update", "--target", str(root),
                "--no-skill", "--no-wiring", "--dry-run")
         assert r[0] == 0, r[1]
@@ -436,7 +438,7 @@ def test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target() -> N
 
         # ② 全新 target 干跑：不残留 <target>/.atlas/（旧路径 stamp_file mkdir 副作用 ⇒ 红）
         fresh = Path(td) / "fresh"
-        r2 = sh("bash", str(PKG_ROOT / "install.sh"),
+        r2 = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                 "--force", "--dry-run", "--target", str(fresh))
         assert r2[0] == 0, r2[1]
         assert not (fresh / ".atlas").exists(), "干跑首装残留 .atlas/（stamp_file mkdir 副作用）"
@@ -485,7 +487,7 @@ def test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_
         g("git", "commit", "-qm", "init", cwd=root)
 
         # 前半（变异钉 M78）：未跟踪 ⇒ WARN 放行，不再恒拒
-        r = sh("bash", str(PKG_ROOT / "install.sh"),
+        r = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                "--update", "--target", str(root),
                "--no-skill", "--no-wiring")
         assert r[0] == 0, r[1]
@@ -497,12 +499,12 @@ def test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_
 
         # 后半（回归钉）：已跟踪脏 ⇒ 拒优先，--force 越过（F34 文案逐字节保留）
         (root / "AGENTS.md").write_text("# agents\n# dirty local edit\n", encoding="utf-8")
-        r2 = sh("bash", str(PKG_ROOT / "install.sh"),
+        r2 = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                 "--update", "--target", str(root),
                 "--no-skill", "--no-wiring")
         assert r2[0] == 1, r2[1]
         assert "装配触点存在未提交改动" in r2[1], r2[1]
-        r3 = sh("bash", str(PKG_ROOT / "install.sh"),
+        r3 = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                 "--update", "--target", str(root),
                 "--no-skill", "--no-wiring", "--force")
         assert r3[0] == 0, r3[1]
@@ -511,7 +513,7 @@ def test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_
 
         # --force 不改指针文件（守卫只是放行，AGENTS.md 脏改动仍在场）⇒ 还原后复跑
         (root / "AGENTS.md").write_text("# agents\n", encoding="utf-8")
-        r4 = sh("bash", str(PKG_ROOT / "install.sh"),
+        r4 = sh(bash_executable(), str(PKG_ROOT / "install.sh"),
                 "--update", "--target", str(root),
                 "--no-skill", "--no-wiring")
         assert r4[0] == 0, r4[1]
