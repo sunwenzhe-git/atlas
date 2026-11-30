@@ -4,6 +4,10 @@
 
 ---
 
+## [v0.4.0-beta.19] - 2026-11-30
+
+- fix(ci): Windows smoke 显式前置 Git Bash 目录，避免 Python 子进程误调用 System32 的 WSL `bash.exe`。
+
 ## [v0.4.0-beta.18] - 2026-11-30
 
 - fix(portability): Windows `core.autocrlf` 下 semantic projection 改用 Git clean filter 后的 blob ID 对账，source hash 统一绑定 canonical blob，修复 beta.17 Windows smoke 的 26 个 `UNVERIFIED` 失败；新增 CRLF 工作树回归测试。
