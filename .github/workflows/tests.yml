@@ -79,6 +79,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item (Get-Command python).Source (Join-Path $dir "python3.exe")
           Add-Content -Path $env:GITHUB_PATH -Value $dir
+          # Windows Python 子进程默认先命中 System32 的 WSL bash.exe；显式前置 Git Bash。
+          Add-Content -Path $env:GITHUB_PATH -Value (Split-Path (Get-Command git).Source)
 
       - name: Platform probes (Git Bash found, Python 3.10+ resolved)
         run: |
