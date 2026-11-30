@@ -1198,6 +1198,24 @@ def preflight_finish(root: Path, task: dict, *, force: bool = False,
     }
 
 
+def _run_impact_reconcile(root: Path, task_id: str, t_dir: Path) -> dict:
+    """finish 入口的唯一对账调度（RFC-20261127-03 F1）：单一实现 = scripts/impact_reconcile。
+
+    对账是观察面：无预测快照 ⇒ 显式 SKIP 报告，不得用收口 diff 反推预测；
+    基础设施异常也返回 error 态（零新业务 FAIL），不阻断收口。
+    """
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    try:
+        import impact_reconcile  # noqa: PLC0415
+        return impact_reconcile.reconcile(
+            root, task_id=task_id, task_dir=t_dir, require_prediction=True,
+        )
+    except Exception as exc:  # noqa: BLE001 —— 对账器缺陷不得把收口变成崩溃现场
+        return {"status": "error", "reason": f"{type(exc).__name__}: {exc}"}
+
+
 def finish_task(root: Path, task: dict, *, force: bool = False,
                 _lock_held: bool = False) -> dict:
     """完成单个任务的收口流转。"""
@@ -1206,6 +1224,11 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
     try:
         lock_ctx = nullcontext() if _lock_held else WriteLock(root, holder="cli-finish", unit=t_id)
         with lock_ctx:
+            # 影响面对账（RFC-20261127-03 F1）：finish 入口、状态写入/归档前跑唯一实现；
+            # 已归档任务重跑保持既有报告，不改写历史产物。
+            reconcile_info = None
+            if archive_month(t_dir, tasks_root, t_id) is None:
+                reconcile_info = _run_impact_reconcile(root, t_id, t_dir)
             # 存量缺陷登记（RFC-20261122-07 §3.1.3）：finish 门判定**之前**执行——无论收口
             # 成败先落账（open pre_existing Critical/Major 以 WARN 下限阻断收口，绑定成功
             # 路径则头条病案永远到不了台账；fingerprint 幂等兜底复跑重复）。
@@ -1284,6 +1307,12 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
 
             # 归档（issue #70）：completed 任务移出活跃区；幂等，失败显式报错
             archived = archive_task(root, tasks_root, t_dir, t_id, _lock_held=True)
+            if reconcile_info and reconcile_info.get("report") and archived.get("status") == "moved":
+                old_report = Path(reconcile_info["report"])
+                if not old_report.is_file():
+                    moved = root / str(archived.get("path") or "") / old_report.name
+                    if moved.is_file():
+                        reconcile_info["report"] = str(moved)
 
             # 检查整体工作流是否全部收工（含归档任务）；账本读取失败不得把已归档任务变成崩溃现场。
             task_load_error: str | None = None
@@ -1319,6 +1348,7 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
                 "structure_freshness": structure,
                 "governance_precondition": {"incidents": incident_results, "docs": docs_result,
                                             "topology": topology_result, "receipt": receipt_result},
+                "impact_reconcile": reconcile_info,
                 "deferred_registration": deferred_info,
                 "archived": archived,
             }

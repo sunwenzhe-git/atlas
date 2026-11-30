@@ -283,12 +283,29 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
     except DispatchError as exc:
         return die(str(exc))
 
+    snapshot: dict = {}
+    snap_path = Path(disp_file).parent / "prediction-snapshot.json"
+    if snap_path.is_file():
+        try:
+            snapshot = json.loads(snap_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            snapshot = {}
     if args.json:
-        print(json.dumps({"status": "ok", "unit": target_task["id"], "dispatch": str(disp_file)},
-                         ensure_ascii=False, indent=2))
+        payload = {"status": "ok", "unit": target_task["id"], "dispatch": str(disp_file)}
+        if snapshot:
+            payload["prediction_status"] = snapshot.get("status")
+            payload["prediction_id"] = snapshot.get("prediction_id")
+            payload["prediction_reason"] = snapshot.get("reason")
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"atlas workflow dispatch @ {target_task['id']} [in_progress]")
         print(f"  派工单就绪：{disp_file.relative_to(root)}")
+        if snapshot.get("status") == "ready":
+            print(f"  预测快照：ready（prediction {snapshot.get('prediction_id')}"
+                  f" @ {str(snapshot.get('base_commit'))[:12]}）")
+        elif snapshot:
+            print(f"  预测快照：{snapshot.get('status')}（{snapshot.get('reason', '')}）"
+                  "——本次不冻结预测，finish 将记 SKIP")
         print(f"  请依据派工单实现代码，完成后暂存并运行 `atlas workflow verify --unit {target_task['id']}`")
         if (Path(disp_file).parent / REQUIREMENT_ITEMS_FILE).is_file():
             if target_task.get("requirement_root"):
@@ -746,6 +763,16 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         acceptance = e2e.get("acceptance") or {}
         if acceptance:
             print(f"  验收走查：{acceptance.get('status', '?')} —— {acceptance.get('reason', '')}")
+        rec = res.get("impact_reconcile") or {}
+        if rec.get("status") == "skip":
+            print(f"  影响面对账：SKIP —— {'、'.join(rec.get('skip_reason') or [])}")
+        elif rec.get("status") == "error":
+            print(f"  影响面对账：ERROR —— {rec.get('reason')}")
+        elif rec:
+            pred_id = rec.get("prediction_id") or "legacy"
+            print(f"  影响面对账：{rec.get('status')}（prediction {pred_id}"
+                  f" · predicted {rec.get('predicted_count')} / actual {rec.get('actual_count')}"
+                  f" · 漏报 {len(rec.get('miss') or [])} · 多报 {len(rec.get('over') or [])}）")
         arch = res.get("archived") or {}
         if arch:
             print(f"  归档：{arch.get('status')} -> {arch.get('path')}")

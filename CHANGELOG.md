@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- feat(recall)+feat(workflow): `RFC-20261127-03` **P1 确定性接线**——`atlas workflow dispatch` 实现前冻结不可变预测快照（`prediction-snapshot.json`：prediction_id/head/FRAS 字节快照/clean_proof；脏树/非 git/FRAS 脏记 `not_ready`，零新 FAIL 不阻断派工）并落 `dispatch-manifest.json`（域三源交叉/冷门/漂移/二跳暴露集/注入字符）与 dispatch.md 召回校准段，task.json 写 `prediction_id/base_commit/tree`；`atlas workflow finish` 入口自动调度唯一 `impact_reconcile`，产出 v2 报告（绑定预测时点、actual 覆盖 committed+staged+untracked 并逐条落排除面、逐文件 known/cold/stale/invalid 取预测时 FRAS 快照），无实现前快照显式 SKIP `prediction_missing`/`prediction_blocked_dirty`、禁止后置补造；手动 CLI 保持 v1 只读兼容。`adapters/_graph.py` 补 `read_cognition_fras_line` 语法单源（recall helper 原引用不存在函数，此前从未走真实链路）。门册/收口契约同步 + `tests/test_recall_wiring.py` 6 条接线测试 + M-REC-5/M-REC-7 变异钉。验证：全量 2714 passed；`atlas_check --fast` OK；`atlas eval host` Tier A 4/4 pass2pass（gate_green 12→12）。
+
 ## [v0.4.0-beta.20] - 2026-11-30
 
 - fix(windows): 安装与消融测试改用 Git Bash 绝对路径探针，跳过无发行版的 WSL `bash.exe`；Windows smoke/native CI 全绿。

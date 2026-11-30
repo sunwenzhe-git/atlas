@@ -17,6 +17,9 @@ from pathlib import Path
 
 from _support.workflow_plan import load_tasks, PlanError, atomic_write_json
 from _support.workflow_context import render_specs, select_specs
+from _support.recall import (
+    MANIFEST_FILE, build_dispatch_manifest, freeze_prediction_snapshot, render_manifest_section,
+)
 
 
 class DispatchError(ValueError):
@@ -134,14 +137,37 @@ def assemble_curated_context(root: Path, task: dict,
 
 
 def dispatch_task(root: Path, task: dict, scope_paths: list[str] | None = None) -> Path:
-    """执行派单流转：写入 dispatch.md 并将状态置为 in_progress。"""
+    """执行派单流转：冻结预测快照 + 写 dispatch-manifest + 生成 dispatch.md 并置 in_progress。
+
+    RFC-20261127-03 R0/R6：预测必须在实现前冻结且只写一次；脏树/非 git 等前置不满足时
+    快照记 `not_ready`（零新 FAIL，dispatch 照常），finish 侧据此显式 SKIP，禁止后置补造。
+    """
     root = root.resolve()
     t_id = task["id"]
     t_dir = Path(task.get("_dir") or (root / ".atlas" / "tasks" / t_id))
     t_dir.mkdir(parents=True, exist_ok=True)
+    scopes = (_as_list(scope_paths) if scope_paths is not None
+              else _as_list(task.get("paths")))
 
-    # 写入上下文派单包
+    try:
+        snapshot = freeze_prediction_snapshot(root, task, t_dir, scopes)
+    except PlanError as exc:
+        raise DispatchError(str(exc)) from exc
+
+    # 写入上下文派单包（冻结先于任何写盘动作）
     ctx_text = assemble_curated_context(root, task, scope_paths=scope_paths)
+    try:
+        manifest = build_dispatch_manifest(root, task, scopes, snapshot, ctx_text)
+    except Exception as exc:  # noqa: BLE001 —— advisory 面故障不得阻断派工（零新 FAIL）
+        manifest = {
+            "schema_version": 1,
+            "task_id": task.get("id"),
+            "prediction_id": snapshot.get("prediction_id"),
+            "scope_paths": scopes,
+            "warnings": [f"manifest_build_error:{exc}"],
+        }
+    atomic_write_json(t_dir / MANIFEST_FILE, manifest)
+    ctx_text += render_manifest_section(manifest)
     dispatch_file = t_dir / "dispatch.md"
     dispatch_file.write_text(ctx_text, encoding="utf-8")
 
@@ -159,6 +185,11 @@ def dispatch_task(root: Path, task: dict, scope_paths: list[str] | None = None) 
     paths = [str(p) for p in (scope_paths or []) if str(p).strip()]
     if paths:
         meta["paths"] = paths
+    meta["prediction_status"] = snapshot.get("status")
+    if snapshot.get("status") == "ready":
+        meta["prediction_id"] = snapshot["prediction_id"]
+        meta["base_commit"] = snapshot["base_commit"]
+        meta["tree"] = snapshot["tree"]
     atomic_write_json(task_json_file, meta)
 
     return dispatch_file

@@ -502,6 +502,9 @@ def render_manifest_section(manifest: dict) -> str:
     warnings = manifest.get("warnings") or []
     if warnings:
         lines.append("- 信号：" + "、".join(f"`{w}`" for w in warnings))
+    if not manifest.get("scope_paths"):
+        lines.append("- 未提供改动路径（`paths` 为空）：**代码文件召回不成立**，仅域指针兜底；"
+                     "请补 `--paths` 或任务卡 `paths` 后重新派工。")
     if manifest.get("cold_files"):
         cold = manifest["cold_files"]
         lines.append("- 无 FRAS 账文件（请直读源码，收口时考虑补账）：" +

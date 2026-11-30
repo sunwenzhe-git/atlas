@@ -264,6 +264,37 @@ def callers(root: Path, symbol: str, cfg: dict | None = None) -> list[dict]:
 
 # ---------------------------------------------------------------- 轻量语义透镜 (FRAS) 辅助解析
 
+_COGNITION_LINE_RE = re.compile(
+    r"^(\S+)\[([A-Z0-9\-]+)\]:\s*F:(.*?)(?:\s*\|\s*R:(.*?))?(?:\s*\|\s*A:(.*?))?(?:\s*\|\s*S:(.*?))?$")
+
+
+def read_cognition_fras_line(line: str) -> dict | None:
+    """解析单条 FRAS 行（语法单源）；坏行/注释/空行返回 None。"""
+    line = line.strip()
+    if not line or line.startswith("#"):
+        return None
+    m = _COGNITION_LINE_RE.match(line)
+    if not m:
+        return None
+    rel_path, tag, f_desc, r_deps, a_exp, s_const = m.groups()
+    deps = []
+    if r_deps:
+        for item in r_deps.split(","):
+            item = item.strip()
+            if item.startswith("code:"):
+                deps.append(item[5:])
+            elif item and item != "-":
+                deps.append(item)
+    return {
+        "path": rel_path,
+        "tag": tag,
+        "f": (f_desc or "").strip(),
+        "r": deps,
+        "a": (a_exp or "").strip(),
+        "s": (s_const or "").strip(),
+    }
+
+
 def read_cognition_fras(path: Path) -> list[dict]:
     """解析单个 cognition.fras 或 aoci.code.txt 文件中的 FRAS 紧凑条目。"""
     entries = []
@@ -271,31 +302,10 @@ def read_cognition_fras(path: Path) -> list[dict]:
     if not p.is_file():
         return entries
     content = p.read_text(encoding="utf-8", errors="replace")
-    line_re = re.compile(r"^(\S+)\[([A-Z0-9\-]+)\]:\s*F:(.*?)(?:\s*\|\s*R:(.*?))?(?:\s*\|\s*A:(.*?))?(?:\s*\|\s*S:(.*?))?$")
     for line in content.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        m = line_re.match(line)
-        if not m:
-            continue
-        rel_path, tag, f_desc, r_deps, a_exp, s_const = m.groups()
-        deps = []
-        if r_deps:
-            for item in r_deps.split(","):
-                item = item.strip()
-                if item.startswith("code:"):
-                    deps.append(item[5:])
-                elif item and item != "-":
-                    deps.append(item)
-        entries.append({
-            "path": rel_path,
-            "tag": tag,
-            "f": (f_desc or "").strip(),
-            "r": deps,
-            "a": (a_exp or "").strip(),
-            "s": (s_const or "").strip(),
-        })
+        entry = read_cognition_fras_line(line)
+        if entry is not None:
+            entries.append(entry)
     return entries
 
 
