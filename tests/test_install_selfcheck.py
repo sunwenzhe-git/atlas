@@ -558,7 +558,7 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
         return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
 
     def first(target: Path, *extra: str):
-        return run("bash", str(INSTALL), "--force", "--target", str(target),
+        return run(bash_executable(), str(INSTALL), "--force", "--target", str(target),
                    "--no-skill", "--no-wiring", *extra)
 
     with tempfile.TemporaryDirectory() as td:
@@ -581,7 +581,7 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
         assert "cases_dir: docs/e2e/cases" in (docs / "docs" / "stack-profile.yaml").read_text(encoding="utf-8")
 
         before = (docs / "atlas.config.yaml").read_bytes()
-        rc, out = run("bash", str(INSTALL), "--update", "--target", str(docs),
+        rc, out = run(bash_executable(), str(INSTALL), "--update", "--target", str(docs),
                       "--no-skill", "--no-wiring")
         assert rc == 0, out
         assert (docs / "atlas.config.yaml").read_bytes() == before
@@ -594,7 +594,7 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
         (bad / "atlas.config.yaml").write_text(
             "version: 1\nlayout:\n  assets_root: ../escape\n", encoding="utf-8")
         n_before = len(list((bad / ".atlas").rglob("*")))
-        rc, out = run("bash", str(INSTALL), "--update", "--target", str(bad),
+        rc, out = run(bash_executable(), str(INSTALL), "--update", "--target", str(bad),
                       "--no-skill", "--no-wiring")
         assert rc == 2, out
         assert len(list((bad / ".atlas").rglob("*"))) == n_before

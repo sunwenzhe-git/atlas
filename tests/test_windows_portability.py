@@ -43,7 +43,7 @@ def test_bash_executable_skips_wsl_without_distro(monkeypatch) -> None:
     monkeypatch.setattr(wc, "os", SimpleNamespace(name="nt", environ={"ProgramFiles": "C:/Program Files"}))
     monkeypatch.setattr(wc.shutil, "which", lambda name: "C:/Windows/System32/bash.exe")
     monkeypatch.setattr(wc.subprocess, "run", fake_run)
-    assert bash_executable() == "C:/Program Files/Git/bin/bash.exe"
+    assert Path(bash_executable()) == Path("C:/Program Files/Git/bin/bash.exe")
     assert calls == ["C:/Windows/System32/bash.exe", "C:/Program Files/Git/bin/bash.exe"]
 
 
