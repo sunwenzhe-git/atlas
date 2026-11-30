@@ -4,6 +4,8 @@
 > 提案作者：@GitHub用户名  
 > 关联状态：草案 (Draft) | 已定案 (Accepted) | 已合并 (Merged)  
 > 影响范围：核心契约 (shared) | 环契约 (rings) | 校验器 (validators) | 适配器 (adapters) | 脚本工具 (scripts)
+>
+> 评审留痕：`REVIEW-YYYYMMDD-NN-<主题>.md`（全档设计提案按 `KICKOFF-requirement-protocol.md` §4.1 附独立复述）
 
 ---
 

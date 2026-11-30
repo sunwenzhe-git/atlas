@@ -71,6 +71,8 @@ proposals/RFC-YYYYMMDD-序号-<短横线英文主题>.md
 
 > **编号规则（2026-10-26，D154 批补）**：`RFC-YYYYMMDD-NN` 与 `REVIEW-YYYYMMDD-NN` 两列号**各自独立递增**；并行会话同日撞号（先例：2026-10-26 两个 06）⇒ 保留先落盘者，后到者在文件名主题段加主题后缀区分（当日先例 = `-batch-a-implementation` / `-weakness-family-heldout-validation`），并在实际裁决行点名自己引用哪一份。
 
+> **设计提案独立复述审查（2026-11-30，[`RFC-20261130-01`](RFC-20261130-01-design-doc-blind-comprehension.md)，已拍板 A·已落刀）**：仅 Atlas 仓内完整设计文档的全档双评——审查者先只读目标文档写两段独立复述，再读背景材料；复述是软产物，并入既有 findings，不加机器门。台账 [`REVIEW-20261130-01`](REVIEW-20261130-01-egm-blind-comprehension.md)；来源 [`ANALYSIS-20261130-01`](ANALYSIS-20261130-01-egm-blind-comprehension-mechanism.md)。
+
 > **需求起手与评审接力协议（2026-11-14，`RFC-20261114-07`）**：起案 / 评审会话默认走 [`KICKOFF-requirement-protocol.md`](KICKOFF-requirement-protocol.md)——起手三件套 + 一次对齐门（零口令，用户正常说需求即入场）；全档提案评审**并行双评**（同一冻结输入、合流四规则）、意见**四分法处置**（自证面直接修 / 判断面回应留痕 / 真取舍升级一次 / 回评审按派工）。skill 面 = `skills/atlas-onegate/`（随装配分发）。
 
 > **adopt 开户交尾「手写区填实」（2026-11-29，[`RFC-20261129-02`](RFC-20261129-02-adopt-onboard-stage.md)，已拍板落刀 `1a7d490`）**：AGE onboarding 内核交尾化吸收——契约细则落 `apply/reference.md` §1「开户交尾·手写区填实」段 + `skills/atlas-apply/` 薄桩指针；外部评估底稿 [`ANALYSIS-20261129-03`](ANALYSIS-20261129-03-attractor-guided-engineering-age.md)（`duty-review/QUEUE.md` AGE 行）。

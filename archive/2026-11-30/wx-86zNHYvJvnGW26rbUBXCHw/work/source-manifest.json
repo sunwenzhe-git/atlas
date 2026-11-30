@@ -1,0 +1,175 @@
+{
+  "official_repo_commit": "46933754e63c0424daa9c270d7e0734245d79560",
+  "files": [
+    {
+      "path": "article.html",
+      "bytes": 3989842,
+      "sha256": "4678ef13efacecb69a59e4a9285987ae5804a321f060ef4106441863a0200cb4"
+    },
+    {
+      "path": "article.txt",
+      "bytes": 13232,
+      "sha256": "f322a1843f4e28d8007afa959eb35d3dd1466b0775b573c6459061f04aea78c0"
+    },
+    {
+      "path": "commit.json",
+      "bytes": 14900,
+      "sha256": "a017cc739b56eacbd4e2d62595882cb2d75bcc4f8f2ce6ee80b37613978acf32"
+    },
+    {
+      "path": "download-index.txt",
+      "bytes": 721,
+      "sha256": "7e8e2dd9fda04187025179f4eb932495f10d74ce6530b04bb2d049747cc905f8"
+    },
+    {
+      "path": "evidence-meta.json",
+      "bytes": 895,
+      "sha256": "5f82716aeeb6accdbbd38c83cd743ac1c1f6c863b64c8728850f0f8fdb6557ea"
+    },
+    {
+      "path": "repo/AGENTS.md",
+      "bytes": 3970,
+      "sha256": "8d242f6b58cda0c47529fafcc553aa3e7338203b95d569eb5b937731dedd2ad4"
+    },
+    {
+      "path": "repo/LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "repo/README.md",
+      "bytes": 9933,
+      "sha256": "2bd6e36f3f4fa64fffaf61dbef3b8fae9b8fe97bdba76c8d0f01cd75f85621c8"
+    },
+    {
+      "path": "repo/agents/comprehension.md",
+      "bytes": 4748,
+      "sha256": "974f4972f717dc7b102a9b1407b3a625749149f2ae905727241e919f43cc3fa5"
+    },
+    {
+      "path": "repo/agents/design_critic.md",
+      "bytes": 3843,
+      "sha256": "cee6294735ce2bd4fea19245852b6eb07cbe8ede7e72a4bfc829f586e4a39d0f"
+    },
+    {
+      "path": "repo/agents/implementation_readiness.md",
+      "bytes": 3929,
+      "sha256": "1f6aa61cfe7cb86dc94943ab3b3fd339e5baba533937198fd10edb06dfa64e8f"
+    },
+    {
+      "path": "repo/agents/inventive_catalyst.md",
+      "bytes": 7355,
+      "sha256": "e766638298dfa42859172df62d1c0a4faa9ade143bcfc92837b5843a684e1da4"
+    },
+    {
+      "path": "repo/agents/structural.md",
+      "bytes": 3954,
+      "sha256": "f0d4fe6faee4e388366b7d653fe353a9b09f45ca1bf5dae29280e351cda7da87"
+    },
+    {
+      "path": "repo/agents/style.md",
+      "bytes": 4879,
+      "sha256": "9330780622baaef8dc683ea78efb3ff8e4583e3dde7ab6092b84df50e8c9ea58"
+    },
+    {
+      "path": "repo/agents/synthesizer.md",
+      "bytes": 4860,
+      "sha256": "44d1288c03ec829acafd8af0226ce1d0603f4cf04e9f8438b5b36a451be8f8b6"
+    },
+    {
+      "path": "repo/agents/zoom_out.md",
+      "bytes": 4903,
+      "sha256": "adc9d7b7db4c304866e61d5e5e446502231abe188ce64656939305e07ae7995f"
+    },
+    {
+      "path": "repo/docs/designs/architecture.md",
+      "bytes": 10049,
+      "sha256": "69a1dbbf029e9043a325fcd786b1a0ae7e2dbd6cc1d0862592ea40f93fc34c44"
+    },
+    {
+      "path": "repo/docs/designs/drift_report.md",
+      "bytes": 6257,
+      "sha256": "0f9acb822793938b04804c2da7c784ca01d1f7bcbed1a3f94be47a085192d6cd"
+    },
+    {
+      "path": "repo/docs/designs/review.md",
+      "bytes": 12492,
+      "sha256": "513f54f0de1fea44c177e198bc7c91d80e68522ef2009f0324bb602d17cff4f8"
+    },
+    {
+      "path": "repo/resources/document_standards/feature-spec-standard.md",
+      "bytes": 1659,
+      "sha256": "8e9821e7bfd7c074dd1cec7ba02e3ea09a3fd32e35b91a1463a37c1ee3b9d6a4"
+    },
+    {
+      "path": "repo/resources/document_standards/implementation-readiness-standard.md",
+      "bytes": 1654,
+      "sha256": "49ef3a44228a14c774ec606477293be6467b232a9e4af9e031a3cad64ed87642"
+    },
+    {
+      "path": "repo/resources/execution_instructions.md",
+      "bytes": 7831,
+      "sha256": "268462ff295605a350435221f009f863b1bef352a1bfdcd8278692af17ba31f9"
+    },
+    {
+      "path": "repo/skills/egm-brainstorm/SKILL.md",
+      "bytes": 15284,
+      "sha256": "91818ced884e88573251354e2133f5463ad40e3db93147641fedc5b6229f4400"
+    },
+    {
+      "path": "repo/skills/egm-draft/SKILL.md",
+      "bytes": 17578,
+      "sha256": "4e8dbe707a1dccbbb73c9d4a7d3e93548a8569fa3b2b09f3d59b5699d10364bc"
+    },
+    {
+      "path": "repo/skills/egm-drift-report/SKILL.md",
+      "bytes": 3169,
+      "sha256": "c000ffe2e77a9fe74ee6915b314e1547337c95c79a19014c44fd976dc6511476"
+    },
+    {
+      "path": "repo/skills/egm-drift-report/TEST.md",
+      "bytes": 130,
+      "sha256": "2ea7bf6d3ca5dab25f65ba923a24cceb98ad33b231d210d79a6f869b69ab6699"
+    },
+    {
+      "path": "repo/skills/egm-lite/SKILL.md",
+      "bytes": 24446,
+      "sha256": "753e3aa8b4e578bfb55c8761ce00943d2b341ec92c0474c75acfd269ddbe14d1"
+    },
+    {
+      "path": "repo/skills/egm-resolve/SKILL.md",
+      "bytes": 8541,
+      "sha256": "fe12b8712f88b51780d817e6c8f0ac5e7a29961ee111d0fd19bfc2f738d2f531"
+    },
+    {
+      "path": "repo/skills/egm-review/SKILL.md",
+      "bytes": 13420,
+      "sha256": "97504ffb02193bb8405d609565cc6134f10708149334b45137bbc9d82ceec4ce"
+    },
+    {
+      "path": "repo/skills/egm-review/TEST.md",
+      "bytes": 1196,
+      "sha256": "db67291768c3e7d3205d71d54394701adc8c9fa25a4cd3252fb0a820d3364974"
+    },
+    {
+      "path": "repo/skills/egm-review/test_scenarios.yaml",
+      "bytes": 12268,
+      "sha256": "c82a9bc9699b50c619f8db5e614e51fa48180a6f373b54d44d934b5fa2c8ce10"
+    },
+    {
+      "path": "repo.json",
+      "bytes": 8094,
+      "sha256": "1ad8d63d859eeda0cfc722f837791f94082e18692adc7b8e87e527d0f639f412"
+    },
+    {
+      "path": "rfc-freeze.json",
+      "bytes": 434,
+      "sha256": "50b1e801f069029294956885c9c3eb3a0356e96f4d4e96feb72b7d437c5d2cca"
+    },
+    {
+      "path": "tree.json",
+      "bytes": 113164,
+      "sha256": "8fe5fda60756a4812b901793daa1cd0940d9aec0327c3e43d96d9596858f979b"
+    }
+  ]
+}

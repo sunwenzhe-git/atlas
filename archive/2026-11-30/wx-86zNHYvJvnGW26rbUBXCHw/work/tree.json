@@ -1,0 +1,2902 @@
+{
+  "sha": "46933754e63c0424daa9c270d7e0734245d79560",
+  "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/46933754e63c0424daa9c270d7e0734245d79560",
+  "tree": [
+    {
+      "path": ".agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e432559eb4cba92cba0baa29b6c3d70cd418151e",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e432559eb4cba92cba0baa29b6c3d70cd418151e"
+    },
+    {
+      "path": ".agents/plugins",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "68fddadc3a7e5425ad6a93ba6ae81eec149c154b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/68fddadc3a7e5425ad6a93ba6ae81eec149c154b"
+    },
+    {
+      "path": ".agents/plugins/marketplace.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f2d8d4e1649f219b8d5964c8df01acc927b5b731",
+      "size": 298,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f2d8d4e1649f219b8d5964c8df01acc927b5b731"
+    },
+    {
+      "path": ".claude-plugin",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "8deccb8fdb452cb372f5d818776b3fd54cc59bdf",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/8deccb8fdb452cb372f5d818776b3fd54cc59bdf"
+    },
+    {
+      "path": ".claude-plugin/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "1905f689224547dec8d574fc8a3cf2f0aeb44a1b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/1905f689224547dec8d574fc8a3cf2f0aeb44a1b"
+    },
+    {
+      "path": ".claude-plugin/agents/bootstrap_orchestrator.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f3290f4f43e306b6433bce99081f825738415f45",
+      "size": 921,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f3290f4f43e306b6433bce99081f825738415f45"
+    },
+    {
+      "path": ".claude-plugin/agents/codebase_details.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ae07930c57cfb5d4aabcdb171bfbcc3f23f7a066",
+      "size": 666,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ae07930c57cfb5d4aabcdb171bfbcc3f23f7a066"
+    },
+    {
+      "path": ".claude-plugin/agents/comprehension.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "545b5f07f9614b31da00bc87eb5bed497c968c08",
+      "size": 657,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/545b5f07f9614b31da00bc87eb5bed497c968c08"
+    },
+    {
+      "path": ".claude-plugin/agents/design_critic.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "855987f73d4ce60a510134767dc9e58ab81ff1e3",
+      "size": 641,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/855987f73d4ce60a510134767dc9e58ab81ff1e3"
+    },
+    {
+      "path": ".claude-plugin/agents/implementation_readiness.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9cb4d74c05441bdfca8399c8a718f7fbf1c3431c",
+      "size": 673,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9cb4d74c05441bdfca8399c8a718f7fbf1c3431c"
+    },
+    {
+      "path": ".claude-plugin/agents/inventive_catalyst.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4c98a22cd93f0f44668a26930df4b730ff88966e",
+      "size": 687,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/4c98a22cd93f0f44668a26930df4b730ff88966e"
+    },
+    {
+      "path": ".claude-plugin/agents/structural.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3c01832450e50f94ade18abebbecccc2784bb4e7",
+      "size": 639,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3c01832450e50f94ade18abebbecccc2784bb4e7"
+    },
+    {
+      "path": ".claude-plugin/agents/style.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e70269beb68206cfb6a5d786847648d327db565b",
+      "size": 628,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e70269beb68206cfb6a5d786847648d327db565b"
+    },
+    {
+      "path": ".claude-plugin/agents/synthesizer.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ece4c26b05e58cf2fc3b7da703c9bf9e5edf0d0b",
+      "size": 1214,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ece4c26b05e58cf2fc3b7da703c9bf9e5edf0d0b"
+    },
+    {
+      "path": ".claude-plugin/agents/zoom_out.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cca33916ff1d22e7110b4f1195e5f7036732245b",
+      "size": 637,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/cca33916ff1d22e7110b4f1195e5f7036732245b"
+    },
+    {
+      "path": ".claude-plugin/icon.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "febc2b243aad89121686b6d8ad82e0c14021d45f",
+      "size": 13264,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/febc2b243aad89121686b6d8ad82e0c14021d45f"
+    },
+    {
+      "path": ".claude-plugin/marketplace.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c45cf268a20624bf8900d0dbf1e240dc9ae2098c",
+      "size": 352,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c45cf268a20624bf8900d0dbf1e240dc9ae2098c"
+    },
+    {
+      "path": ".claude-plugin/plugin.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "94cd57e0a74ae590cf6619eed052832b8b1158b3",
+      "size": 1302,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/94cd57e0a74ae590cf6619eed052832b8b1158b3"
+    },
+    {
+      "path": ".codex-plugin",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "96d2d07fd6a8bb4fd0164fbf085b1a409f3eb9a9",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/96d2d07fd6a8bb4fd0164fbf085b1a409f3eb9a9"
+    },
+    {
+      "path": ".codex-plugin/plugin.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "edbb364f71db213d0ed6c7ac4ae1f5a8334ca6f4",
+      "size": 1778,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/edbb364f71db213d0ed6c7ac4ae1f5a8334ca6f4"
+    },
+    {
+      "path": ".cursor-plugin",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "8ad538e04d529c7c21ec885f961dbbe750ddc3ff",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/8ad538e04d529c7c21ec885f961dbbe750ddc3ff"
+    },
+    {
+      "path": ".cursor-plugin/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "504e331a2f8f36bbb0a5bd3966128cc340273e38",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/504e331a2f8f36bbb0a5bd3966128cc340273e38"
+    },
+    {
+      "path": ".cursor-plugin/agents/codebase_details.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "98af66bcbe5238c90b86d6bd5278b0d071c1a11d",
+      "size": 736,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/98af66bcbe5238c90b86d6bd5278b0d071c1a11d"
+    },
+    {
+      "path": ".cursor-plugin/agents/comprehension.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "59909908189ba3fef5072530765f2a76b4746aa0",
+      "size": 739,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/59909908189ba3fef5072530765f2a76b4746aa0"
+    },
+    {
+      "path": ".cursor-plugin/agents/design_critic.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7b14a2dc24fd1798cefc39d6c21e0480f68198b9",
+      "size": 722,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7b14a2dc24fd1798cefc39d6c21e0480f68198b9"
+    },
+    {
+      "path": ".cursor-plugin/agents/implementation_readiness.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "50e2ecb12a3392997174d0d70669296dd6b785f6",
+      "size": 760,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/50e2ecb12a3392997174d0d70669296dd6b785f6"
+    },
+    {
+      "path": ".cursor-plugin/agents/inventive_catalyst.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bab3af0ecdd3918e65c92c7dabecfbd3cdfda8e9",
+      "size": 774,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bab3af0ecdd3918e65c92c7dabecfbd3cdfda8e9"
+    },
+    {
+      "path": ".cursor-plugin/agents/structural.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d9e276cc168470e515466abca4fa55291b878fdc",
+      "size": 726,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d9e276cc168470e515466abca4fa55291b878fdc"
+    },
+    {
+      "path": ".cursor-plugin/agents/style.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "27ef8b7145bb4df6d1c5432ab79e9056e726789b",
+      "size": 713,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/27ef8b7145bb4df6d1c5432ab79e9056e726789b"
+    },
+    {
+      "path": ".cursor-plugin/agents/zoom_out.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "87c31c95dd65132c60be52926e700bb712455d7c",
+      "size": 724,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/87c31c95dd65132c60be52926e700bb712455d7c"
+    },
+    {
+      "path": ".cursor-plugin/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4dc4b21e21612d7da27c3acc4551759079be22c7",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/4dc4b21e21612d7da27c3acc4551759079be22c7"
+    },
+    {
+      "path": ".cursor-plugin/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f5d50f68896aff669ef8b88295e84c0986f047d6",
+      "size": 1003,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f5d50f68896aff669ef8b88295e84c0986f047d6"
+    },
+    {
+      "path": ".cursor-plugin/marketplace.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e493fb67da22b29d4893f40e460ef3845427292d",
+      "size": 222,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e493fb67da22b29d4893f40e460ef3845427292d"
+    },
+    {
+      "path": ".cursor-plugin/plugin.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "36455a9b2e16e6eddc7eec243daca01d8f540f88",
+      "size": 435,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/36455a9b2e16e6eddc7eec243daca01d8f540f88"
+    },
+    {
+      "path": ".cursor-plugin/rules",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "3e15f9bc3b03d71bdb68b89f6555250f193aa098",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/3e15f9bc3b03d71bdb68b89f6555250f193aa098"
+    },
+    {
+      "path": ".cursor-plugin/rules/egm.mdc",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7605af78398f23a236b9ef7c7440e463f2f82e0f",
+      "size": 1993,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7605af78398f23a236b9ef7c7440e463f2f82e0f"
+    },
+    {
+      "path": ".editorconfig",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "52551a0883aa7e8fc1f7eccf76b7861c6f9aeac5",
+      "size": 277,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/52551a0883aa7e8fc1f7eccf76b7861c6f9aeac5"
+    },
+    {
+      "path": ".gemini",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "13e123e2c084a10fcd7a19af80e17858536962e3",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/13e123e2c084a10fcd7a19af80e17858536962e3"
+    },
+    {
+      "path": ".gemini/config.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a93b4280cf0037f53e04917e961b896e561b82b3",
+      "size": 338,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a93b4280cf0037f53e04917e961b896e561b82b3"
+    },
+    {
+      "path": ".gemini/styleguide.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "36cbd16077527cfe5c465227b66bc6ad1c35b929",
+      "size": 3053,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/36cbd16077527cfe5c465227b66bc6ad1c35b929"
+    },
+    {
+      "path": ".gitattributes",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "dfdb8b771ce07609491fa2e83698969fd917a135",
+      "size": 17,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/dfdb8b771ce07609491fa2e83698969fd917a135"
+    },
+    {
+      "path": ".github",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "fe2f924e512257ac2c2ef134f0ddc1727e1a1878",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/fe2f924e512257ac2c2ef134f0ddc1727e1a1878"
+    },
+    {
+      "path": ".github/CODEOWNERS",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9d01a88433bb32d44b1f6dfd8b253293ea8624e0",
+      "size": 257,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9d01a88433bb32d44b1f6dfd8b253293ea8624e0"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7c035027419f5cbb670cbd858993875a9d7bd468",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/7c035027419f5cbb670cbd858993875a9d7bd468"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/bug_report.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "520d9694bdd2a39dab1bcc3f9bef8260b1cf40f6",
+      "size": 533,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/520d9694bdd2a39dab1bcc3f9bef8260b1cf40f6"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/config.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bfb11c6a483cd67ffaba58d34b4cd59396850ff6",
+      "size": 274,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bfb11c6a483cd67ffaba58d34b4cd59396850ff6"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/feature_proposal.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "fbd41a31e3fb9fe01c2e2a45fd55f83a037710ab",
+      "size": 1069,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/fbd41a31e3fb9fe01c2e2a45fd55f83a037710ab"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/task.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9fb72bea7a41e38bf8575a77f3ce9a4c601dd9f5",
+      "size": 508,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9fb72bea7a41e38bf8575a77f3ce9a4c601dd9f5"
+    },
+    {
+      "path": ".github/PULL_REQUEST_TEMPLATE.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "178540ab708a2c1b75e0c226623a63520f1754da",
+      "size": 2073,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/178540ab708a2c1b75e0c226623a63520f1754da"
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "dc5d3ee8aefb10f04dfd14d17452e4e4e1309822",
+      "size": 1143,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/dc5d3ee8aefb10f04dfd14d17452e4e4e1309822"
+    },
+    {
+      "path": ".github/scripts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "232ad685521201b8be31fce14093bb64321084f7",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/232ad685521201b8be31fce14093bb64321084f7"
+    },
+    {
+      "path": ".github/scripts/review_pr.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a5dd38f3a239ac8121ba5bd4fe06b8144bb44369",
+      "size": 60201,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a5dd38f3a239ac8121ba5bd4fe06b8144bb44369"
+    },
+    {
+      "path": ".github/workflows",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "fb6d3cf04d2a9d78536072a88671bf791a1fb8ba",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/fb6d3cf04d2a9d78536072a88671bf791a1fb8ba"
+    },
+    {
+      "path": ".github/workflows/copilot-native.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "493801a9c33fdd1ec2ae28d29b5614fca613d303",
+      "size": 1891,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/493801a9c33fdd1ec2ae28d29b5614fca613d303"
+    },
+    {
+      "path": ".github/workflows/cursor-native.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "471d48fb509b5ad521fc185bc2b227ea7767bd95",
+      "size": 1670,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/471d48fb509b5ad521fc185bc2b227ea7767bd95"
+    },
+    {
+      "path": ".github/workflows/deploy-site.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0fcc6e9bd92c84d80035ff4ae669917d1e527b15",
+      "size": 2576,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0fcc6e9bd92c84d80035ff4ae669917d1e527b15"
+    },
+    {
+      "path": ".github/workflows/opencode-native.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cd6568627270606115c3d2929ed1200e8f520c91",
+      "size": 1743,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/cd6568627270606115c3d2929ed1200e8f520c91"
+    },
+    {
+      "path": ".github/workflows/pr-scope-advisory.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "be39bf436d67ae14cf92cfdae10b811fbe6760f6",
+      "size": 8389,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/be39bf436d67ae14cf92cfdae10b811fbe6760f6"
+    },
+    {
+      "path": ".github/workflows/pr-triage-review.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7d9292374fcce872b5c665e4ce0f80baa6685aa7",
+      "size": 11781,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7d9292374fcce872b5c665e4ce0f80baa6685aa7"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "676cc4f0f13a4bb8b5f3f109deb85f8da70a33fc",
+      "size": 5220,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/676cc4f0f13a4bb8b5f3f109deb85f8da70a33fc"
+    },
+    {
+      "path": ".github/workflows/scorecard.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "419cd379dcb9f06446acc56abd884e9f7b8860b2",
+      "size": 1451,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/419cd379dcb9f06446acc56abd884e9f7b8860b2"
+    },
+    {
+      "path": ".github/workflows/tests.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0878f1f12644603f6173d63b8336170fa54806a6",
+      "size": 4279,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0878f1f12644603f6173d63b8336170fa54806a6"
+    },
+    {
+      "path": ".gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e1ada674260e6abe365af7ccbc6387a4f5bb3a35",
+      "size": 86,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e1ada674260e6abe365af7ccbc6387a4f5bb3a35"
+    },
+    {
+      "path": ".plugin",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "f3b1d34ed51a505ed3f0d0082b4547290f093bd6",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/f3b1d34ed51a505ed3f0d0082b4547290f093bd6"
+    },
+    {
+      "path": ".plugin/plugin.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b76775e4bdf00694f576fd4bac89dbbfc80dcdf4",
+      "size": 371,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b76775e4bdf00694f576fd4bac89dbbfc80dcdf4"
+    },
+    {
+      "path": ".vscode",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "812d0546485ef95fdde5947cd93ba13cd1819602",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/812d0546485ef95fdde5947cd93ba13cd1819602"
+    },
+    {
+      "path": ".vscode/settings.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f452306d1134c787ca407c9b4c25d64a99a3e430",
+      "size": 135,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f452306d1134c787ca407c9b4c25d64a99a3e430"
+    },
+    {
+      "path": ".windsurf",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "803a93483af37ba30493981a29b9a0cc230d23ee",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/803a93483af37ba30493981a29b9a0cc230d23ee"
+    },
+    {
+      "path": ".windsurf/rules",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "8875c101a13777bc0003e57243f46ed0e7d8cc4b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/8875c101a13777bc0003e57243f46ed0e7d8cc4b"
+    },
+    {
+      "path": ".windsurf/rules/egm.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3664f0ba5405213d7bf4dfbf7cc90f98f7fb8fe3",
+      "size": 1331,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3664f0ba5405213d7bf4dfbf7cc90f98f7fb8fe3"
+    },
+    {
+      "path": ".windsurf/workflows",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "93b270219cbf18ba13a090a31ded08dfa188cb78",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/93b270219cbf18ba13a090a31ded08dfa188cb78"
+    },
+    {
+      "path": ".windsurf/workflows/egm-bootstrap.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c793f213019b05dafcc74a1acb94bb98b2bddcf9",
+      "size": 417,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c793f213019b05dafcc74a1acb94bb98b2bddcf9"
+    },
+    {
+      "path": ".windsurf/workflows/egm-brainstorm.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "19b9be1c4fc77706b298a812243a3bfc4ad94455",
+      "size": 741,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/19b9be1c4fc77706b298a812243a3bfc4ad94455"
+    },
+    {
+      "path": ".windsurf/workflows/egm-draft.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "012e123a5c21d9ce3a54fe9c5e3400f8e582aed0",
+      "size": 359,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/012e123a5c21d9ce3a54fe9c5e3400f8e582aed0"
+    },
+    {
+      "path": ".windsurf/workflows/egm-drift-report.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0e8e52e32b420d5fc09149958ab24b3573084bf5",
+      "size": 401,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0e8e52e32b420d5fc09149958ab24b3573084bf5"
+    },
+    {
+      "path": ".windsurf/workflows/egm-lite.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cb11cd91361c773f56b2a8a2bd8e98af256383c0",
+      "size": 279,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/cb11cd91361c773f56b2a8a2bd8e98af256383c0"
+    },
+    {
+      "path": ".windsurf/workflows/egm-resolve.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b8fe245bde7e3b892931c389bab2fc17bf7ecb19",
+      "size": 365,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b8fe245bde7e3b892931c389bab2fc17bf7ecb19"
+    },
+    {
+      "path": ".windsurf/workflows/egm-review-loop.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9f4b6bed91313ba289bac57cdf114fdb4139609f",
+      "size": 743,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9f4b6bed91313ba289bac57cdf114fdb4139609f"
+    },
+    {
+      "path": ".windsurf/workflows/egm-review.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1ae3ab546e3fcbc48a05188972dd5a6b876df68d",
+      "size": 733,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1ae3ab546e3fcbc48a05188972dd5a6b876df68d"
+    },
+    {
+      "path": "ACCESSIBILITY.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b7912fd71afb8079f0ff1f457bdbd2c287492aec",
+      "size": 3319,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b7912fd71afb8079f0ff1f457bdbd2c287492aec"
+    },
+    {
+      "path": "AGENTS.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f4494e86c3464aa712c48535ba79a4b7d4346e63",
+      "size": 3970,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f4494e86c3464aa712c48535ba79a4b7d4346e63"
+    },
+    {
+      "path": "AI_POLICY.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "be3ca8f09541b6a29df2055c9bc228acc18500ba",
+      "size": 2012,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/be3ca8f09541b6a29df2055c9bc228acc18500ba"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "55c9f01604d130be570078deb5139526d491af70",
+      "size": 9649,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/55c9f01604d130be570078deb5139526d491af70"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "size": 11358,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d645695673349e3947e8e5ae42332d0ac3164cd7"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "31e32c0aaf4416a6661e677a88a7211888e06e3b",
+      "size": 9933,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/31e32c0aaf4416a6661e677a88a7211888e06e3b"
+    },
+    {
+      "path": "TESTING.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "212d78175ddafb09a7d3f26c93a9c021bfbc8f92",
+      "size": 12356,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/212d78175ddafb09a7d3f26c93a9c021bfbc8f92"
+    },
+    {
+      "path": "adapters",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e2a085737936a0a571edca95e566f631ec35804a",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e2a085737936a0a571edca95e566f631ec35804a"
+    },
+    {
+      "path": "adapters/opencode",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "10796575849784fb41a5820272dbc12fd287a85c",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/10796575849784fb41a5820272dbc12fd287a85c"
+    },
+    {
+      "path": "adapters/opencode/install.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "906ddbff6a6e9c3225d8b874d7a0a3d5522326d0",
+      "size": 6808,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/906ddbff6a6e9c3225d8b874d7a0a3d5522326d0"
+    },
+    {
+      "path": "agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "679bdd6593be9a8215d30ef6ea1b43959b0cb65b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/679bdd6593be9a8215d30ef6ea1b43959b0cb65b"
+    },
+    {
+      "path": "agents/bootstrap_orchestrator.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "fed422c3cf6772cd7f12099636259afa347f3f5e",
+      "size": 1706,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/fed422c3cf6772cd7f12099636259afa347f3f5e"
+    },
+    {
+      "path": "agents/codebase_details.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "67d151455f4be51f45f2fa893883d197c1ff7be8",
+      "size": 4683,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/67d151455f4be51f45f2fa893883d197c1ff7be8"
+    },
+    {
+      "path": "agents/comprehension.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b4e32cbae3cc60d322ba00cccff188d95dfb49a8",
+      "size": 4748,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b4e32cbae3cc60d322ba00cccff188d95dfb49a8"
+    },
+    {
+      "path": "agents/design_critic.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7f57159d623f898a8e683a5b7f312e8f11f84321",
+      "size": 3843,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7f57159d623f898a8e683a5b7f312e8f11f84321"
+    },
+    {
+      "path": "agents/implementation_readiness.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "51de42969dd7c4816140f55329f15bf88b27d3c1",
+      "size": 3929,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/51de42969dd7c4816140f55329f15bf88b27d3c1"
+    },
+    {
+      "path": "agents/inventive_catalyst.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5ffe877a7388d4a72cf7fa5f528a1a13f84f99b7",
+      "size": 7355,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5ffe877a7388d4a72cf7fa5f528a1a13f84f99b7"
+    },
+    {
+      "path": "agents/structural.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "313083b5db2496f1be689ff5adc43b9b3c7cb997",
+      "size": 3954,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/313083b5db2496f1be689ff5adc43b9b3c7cb997"
+    },
+    {
+      "path": "agents/style.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "230cc3d2af2b6fd66eaedb3f2954de7ff16e348e",
+      "size": 4879,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/230cc3d2af2b6fd66eaedb3f2954de7ff16e348e"
+    },
+    {
+      "path": "agents/synthesizer.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3e25213483a1a9d5f7980644bc2a5baef2732997",
+      "size": 4860,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3e25213483a1a9d5f7980644bc2a5baef2732997"
+    },
+    {
+      "path": "agents/zoom_out.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "fc2b24bfa8cc295072915e7197401dd70b111129",
+      "size": 4903,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/fc2b24bfa8cc295072915e7197401dd70b111129"
+    },
+    {
+      "path": "assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4dc4b21e21612d7da27c3acc4551759079be22c7",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/4dc4b21e21612d7da27c3acc4551759079be22c7"
+    },
+    {
+      "path": "assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f5d50f68896aff669ef8b88295e84c0986f047d6",
+      "size": 1003,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f5d50f68896aff669ef8b88295e84c0986f047d6"
+    },
+    {
+      "path": "com.github.copilot",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "509b9e7a82082f03559f67b4f7ae0550a3085970",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/509b9e7a82082f03559f67b4f7ae0550a3085970"
+    },
+    {
+      "path": "com.github.copilot/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "076b569904743d1843eade6ffd73cb3b1cd9445c",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/076b569904743d1843eade6ffd73cb3b1cd9445c"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-codebase-details.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "384ea0c4ae5446b1d8692263a3febddea0444f93",
+      "size": 1295,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/384ea0c4ae5446b1d8692263a3febddea0444f93"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-comprehension.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "97092a371e594b7ccb6bf2495a7328274b12e31c",
+      "size": 1280,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/97092a371e594b7ccb6bf2495a7328274b12e31c"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-design.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c5dcd8a96a8688ecce71743a15a898bf795a4a90",
+      "size": 1274,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c5dcd8a96a8688ecce71743a15a898bf795a4a90"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-implementation-readiness.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e27662af6a367c9b084b6f41723fa5c2d2ba4a03",
+      "size": 1304,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e27662af6a367c9b084b6f41723fa5c2d2ba4a03"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-inventive-catalyst.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3d3064b3abc5af041dbb35c613770c4d9bc923ad",
+      "size": 1293,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3d3064b3abc5af041dbb35c613770c4d9bc923ad"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-structural.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "58e2c4cd6a98ca693c99fb15df9751d05d8b1609",
+      "size": 1270,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/58e2c4cd6a98ca693c99fb15df9751d05d8b1609"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-style.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6d446ed1ae6a104db9c6be09672882c338c51700",
+      "size": 1259,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6d446ed1ae6a104db9c6be09672882c338c51700"
+    },
+    {
+      "path": "com.github.copilot/agents/egm-zoom-out.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "df7bd154b96333c29f9e2aaa7409e948604a8bc8",
+      "size": 1269,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/df7bd154b96333c29f9e2aaa7409e948604a8bc8"
+    },
+    {
+      "path": "com.github.copilot/agents/egm.agent.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d6b1df9b1f9700c1512ea59c69c0b2f312b7c434",
+      "size": 1053,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d6b1df9b1f9700c1512ea59c69c0b2f312b7c434"
+    },
+    {
+      "path": "docs",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e60ca9dad12f525b6467fa5014d7ce5ed3e262d5",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e60ca9dad12f525b6467fa5014d7ce5ed3e262d5"
+    },
+    {
+      "path": "docs/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "cc37d74aac662fa79ca0a7768707dc5578485bce",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/cc37d74aac662fa79ca0a7768707dc5578485bce"
+    },
+    {
+      "path": "docs/assets/readme-header.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "22f9e5c5c8d4517f302f4f5861f6435fad2be257",
+      "size": 1456,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/22f9e5c5c8d4517f302f4f5861f6435fad2be257"
+    },
+    {
+      "path": "docs/claude.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "acf89a29220923d0d2869d02ae683c22072016fd",
+      "size": 10489,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/acf89a29220923d0d2869d02ae683c22072016fd"
+    },
+    {
+      "path": "docs/codex.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bdb11640e913fb91689a638f79b568cec2742a02",
+      "size": 7230,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bdb11640e913fb91689a638f79b568cec2742a02"
+    },
+    {
+      "path": "docs/copilot.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "411f63817dc42f24a384f45097770721b0c74e2e",
+      "size": 10814,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/411f63817dc42f24a384f45097770721b0c74e2e"
+    },
+    {
+      "path": "docs/cursor.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "51c2efc96cbdc96cfcdb47f06070a562db4737e3",
+      "size": 11092,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/51c2efc96cbdc96cfcdb47f06070a562db4737e3"
+    },
+    {
+      "path": "docs/designs",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "6c7f9ea3f1089a3821605fb6efb6a88e2e973eee",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/6c7f9ea3f1089a3821605fb6efb6a88e2e973eee"
+    },
+    {
+      "path": "docs/designs/README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8c0648c50dd9fa06c8d642d416cd30a1c72385cb",
+      "size": 5090,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8c0648c50dd9fa06c8d642d416cd30a1c72385cb"
+    },
+    {
+      "path": "docs/designs/additional-harnesses.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5ae278802bbb887227d355ae984d54174723d4e4",
+      "size": 15543,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5ae278802bbb887227d355ae984d54174723d4e4"
+    },
+    {
+      "path": "docs/designs/architecture.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e7fdac2b6b0e29a86edd35619fa545a8e2b1b218",
+      "size": 10049,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e7fdac2b6b0e29a86edd35619fa545a8e2b1b218"
+    },
+    {
+      "path": "docs/designs/ask.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7e39b6265a685c3c94ae1e99bb44ec4894049d48",
+      "size": 18570,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7e39b6265a685c3c94ae1e99bb44ec4894049d48"
+    },
+    {
+      "path": "docs/designs/bootstrap.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bc9fb5bee4b5fe42ac8629da6e0b6f9c0c5f232b",
+      "size": 40579,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bc9fb5bee4b5fe42ac8629da6e0b6f9c0c5f232b"
+    },
+    {
+      "path": "docs/designs/brainstorm.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "06e31bf001dcbfbc96a8338eca65162d1ff38cea",
+      "size": 7387,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/06e31bf001dcbfbc96a8338eca65162d1ff38cea"
+    },
+    {
+      "path": "docs/designs/claude_release_branch_distribution.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9c5f9ea9b93e1ddee102e0658d6a6159cd3977bd",
+      "size": 38274,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9c5f9ea9b93e1ddee102e0658d6a6159cd3977bd"
+    },
+    {
+      "path": "docs/designs/draft.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "38829df0a22d6269cca22a4f6d37a03e4c74a1c7",
+      "size": 10235,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/38829df0a22d6269cca22a4f6d37a03e4c74a1c7"
+    },
+    {
+      "path": "docs/designs/drift_report.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8c7f3b608c6d66e4cd4db688e14c1c9b07bcce5c",
+      "size": 6257,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8c7f3b608c6d66e4cd4db688e14c1c9b07bcce5c"
+    },
+    {
+      "path": "docs/designs/lite.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "25b8fd177d21481913411b70fb40e5e76ca9059e",
+      "size": 18075,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/25b8fd177d21481913411b70fb40e5e76ca9059e"
+    },
+    {
+      "path": "docs/designs/multi_harness_support.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3aacb1dbe12f2e86681f5b0bbe4108c5e342d9f7",
+      "size": 8921,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3aacb1dbe12f2e86681f5b0bbe4108c5e342d9f7"
+    },
+    {
+      "path": "docs/designs/plugin_listing_presentation.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "064d594e3d1a789d070063041481f52ed27c6ae2",
+      "size": 18978,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/064d594e3d1a789d070063041481f52ed27c6ae2"
+    },
+    {
+      "path": "docs/designs/releases.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "baa43541b5e2b8cdb9ca65f61a8ff0925ec242bb",
+      "size": 5210,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/baa43541b5e2b8cdb9ca65f61a8ff0925ec242bb"
+    },
+    {
+      "path": "docs/designs/review.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1e5a33f1df64a5c2b34135730d0c3c5334cff2b4",
+      "size": 12492,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1e5a33f1df64a5c2b34135730d0c3c5334cff2b4"
+    },
+    {
+      "path": "docs/designs/runtime_packaging.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "323e36e05782cf90a64c2ffe578b609f832fe8d3",
+      "size": 5361,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/323e36e05782cf90a64c2ffe578b609f832fe8d3"
+    },
+    {
+      "path": "docs/designs/site_documentation.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9193352d462259b676cef9fa58a315a7619e7603",
+      "size": 27605,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9193352d462259b676cef9fa58a315a7619e7603"
+    },
+    {
+      "path": "docs/designs/skill_icons.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f84e326af14dda68dd78fb146d0d17466c33ea04",
+      "size": 2553,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f84e326af14dda68dd78fb146d0d17466c33ea04"
+    },
+    {
+      "path": "docs/designs/synthesizer.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d9b61718ef7fb4808f0579448cec2491fa7468eb",
+      "size": 5834,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d9b61718ef7fb4808f0579448cec2491fa7468eb"
+    },
+    {
+      "path": "docs/designs/triz_integration.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "17e3951b3bc24d4c1e5db35c5eea03ceec6ebf97",
+      "size": 32349,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/17e3951b3bc24d4c1e5db35c5eea03ceec6ebf97"
+    },
+    {
+      "path": "docs/designs/windsurf_support.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e1dec3c3010f2287147931de5ab61eeb7a57c8ba",
+      "size": 14649,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e1dec3c3010f2287147931de5ab61eeb7a57c8ba"
+    },
+    {
+      "path": "docs/directory.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c745e589cc8c01a0b6d7b90cae78f945daac5ee5",
+      "size": 1795,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c745e589cc8c01a0b6d7b90cae78f945daac5ee5"
+    },
+    {
+      "path": "docs/faq.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "80a7593808a37663daf28e56f0ee56a68177fd71",
+      "size": 2755,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/80a7593808a37663daf28e56f0ee56a68177fd71"
+    },
+    {
+      "path": "docs/getting_started.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "24fedd2e8f28c0fed08f369fe8f666546e30eb99",
+      "size": 9826,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/24fedd2e8f28c0fed08f369fe8f666546e30eb99"
+    },
+    {
+      "path": "docs/harnesses.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b603c7cf7bf54a38600efa64a8ac6a48c9be2b57",
+      "size": 15099,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b603c7cf7bf54a38600efa64a8ac6a48c9be2b57"
+    },
+    {
+      "path": "docs/index.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b4a7024f9ca9017f2f674864907ebcbad5dec9ea",
+      "size": 5259,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b4a7024f9ca9017f2f674864907ebcbad5dec9ea"
+    },
+    {
+      "path": "docs/muse.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a4ed3cf95a421b88d73680549144379f9871ae55",
+      "size": 5923,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a4ed3cf95a421b88d73680549144379f9871ae55"
+    },
+    {
+      "path": "docs/opencode.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ac96b87a27ef02288605868b63d2d666a37c112b",
+      "size": 11547,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ac96b87a27ef02288605868b63d2d666a37c112b"
+    },
+    {
+      "path": "docs/privacy.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a48c5af34e21240e438631317a4e6c032b9b4407",
+      "size": 2188,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a48c5af34e21240e438631317a4e6c032b9b4407"
+    },
+    {
+      "path": "docs/releases.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0fbe2dd9599ec16a6f4bfd8747b6a0d2f32e66c8",
+      "size": 4275,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0fbe2dd9599ec16a6f4bfd8747b6a0d2f32e66c8"
+    },
+    {
+      "path": "docs/site",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "ba3b31e1888c57042c6068609686dfab2379dc0a",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/ba3b31e1888c57042c6068609686dfab2379dc0a"
+    },
+    {
+      "path": "docs/site/getting-started.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bde04d6501eb815bf45493fa64f013a7f75e1b9a",
+      "size": 2096,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bde04d6501eb815bf45493fa64f013a7f75e1b9a"
+    },
+    {
+      "path": "docs/site/guide.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a907eb4d1f81703e75cace5a57c84f59d76e5708",
+      "size": 1654,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a907eb4d1f81703e75cace5a57c84f59d76e5708"
+    },
+    {
+      "path": "docs/site/install.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d5880c1a707f6238cbb6037860b036eb58b7c4c8",
+      "size": 1445,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d5880c1a707f6238cbb6037860b036eb58b7c4c8"
+    },
+    {
+      "path": "docs/site/skills.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5084efa852b4e4bb82820d47c8520e42c7cb1568",
+      "size": 1409,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5084efa852b4e4bb82820d47c8520e42c7cb1568"
+    },
+    {
+      "path": "docs/site/skills",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "5d6a5e34efe5789ff5e51548362339adff8e1ec5",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/5d6a5e34efe5789ff5e51548362339adff8e1ec5"
+    },
+    {
+      "path": "docs/site/skills/egm-bootstrap.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ded8facca21f6827f898b9307bad73d1a5714ccf",
+      "size": 865,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ded8facca21f6827f898b9307bad73d1a5714ccf"
+    },
+    {
+      "path": "docs/site/skills/egm-brainstorm.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f9c8d860a955a4d719c3e611e0987ec20adda3ea",
+      "size": 766,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f9c8d860a955a4d719c3e611e0987ec20adda3ea"
+    },
+    {
+      "path": "docs/site/skills/egm-draft.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d40a15554bd09e0dc1bd2f66368d817e796b1d96",
+      "size": 757,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d40a15554bd09e0dc1bd2f66368d817e796b1d96"
+    },
+    {
+      "path": "docs/site/skills/egm-drift-report.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f11ae4a0e0410dfb0d2e850bd78969ded944d66b",
+      "size": 752,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f11ae4a0e0410dfb0d2e850bd78969ded944d66b"
+    },
+    {
+      "path": "docs/site/skills/egm-lite.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f3115007de7c11d21fa6f2539fe788828a49e077",
+      "size": 1697,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f3115007de7c11d21fa6f2539fe788828a49e077"
+    },
+    {
+      "path": "docs/site/skills/egm-resolve.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b28a8971c041d9ecf91c510717e5e433e39fe594",
+      "size": 887,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b28a8971c041d9ecf91c510717e5e433e39fe594"
+    },
+    {
+      "path": "docs/site/skills/egm-review-loop.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "250ca8dea5590923c5e81adfa632a87091f082da",
+      "size": 1356,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/250ca8dea5590923c5e81adfa632a87091f082da"
+    },
+    {
+      "path": "docs/site/skills/egm-review.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "2611589f9f1c711da38493b0d2c9d61880f38dd5",
+      "size": 1077,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/2611589f9f1c711da38493b0d2c9d61880f38dd5"
+    },
+    {
+      "path": "docs/site/workflow.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1d45616cf8a45da254116c283253400dc28970cd",
+      "size": 1708,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1d45616cf8a45da254116c283253400dc28970cd"
+    },
+    {
+      "path": "docs/verification",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4e458df4e809e3df6063cdc662ae7ed1cabc059e",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/4e458df4e809e3df6063cdc662ae7ed1cabc059e"
+    },
+    {
+      "path": "docs/verification/skill-discovery-316.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "120a9569b4e34bf7dc2c7d1b65bfcddefe55692a",
+      "size": 1824,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/120a9569b4e34bf7dc2c7d1b65bfcddefe55692a"
+    },
+    {
+      "path": "plugin.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7183694440cc10a467bf689f10f8054ea2f18716",
+      "size": 1958,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7183694440cc10a467bf689f10f8054ea2f18716"
+    },
+    {
+      "path": "pyproject.toml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "12f2834c1a87f74f1f7e8d1d99b54d12ca574499",
+      "size": 1145,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/12f2834c1a87f74f1f7e8d1d99b54d12ca574499"
+    },
+    {
+      "path": "resources",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "47b8e58ac8e80b3655f32b17cb89a08cebcdaf94",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/47b8e58ac8e80b3655f32b17cb89a08cebcdaf94"
+    },
+    {
+      "path": "resources/README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "753fbd4dc811557c89f8913c907dfecaafce0b80",
+      "size": 887,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/753fbd4dc811557c89f8913c907dfecaafce0b80"
+    },
+    {
+      "path": "resources/document_standards",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "b125442136c0a61e90bcb44db2232ff6b4eaf4b5",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/b125442136c0a61e90bcb44db2232ff6b4eaf4b5"
+    },
+    {
+      "path": "resources/document_standards/feature-spec-standard.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "580675fd600344ebe2cc22e3b6f3429d475438c1",
+      "size": 1659,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/580675fd600344ebe2cc22e3b6f3429d475438c1"
+    },
+    {
+      "path": "resources/document_standards/heilmeier-standard.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d9e93541ad2c3b107e016a85c26e952d5a6ec327",
+      "size": 1155,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d9e93541ad2c3b107e016a85c26e952d5a6ec327"
+    },
+    {
+      "path": "resources/document_standards/implementation-readiness-standard.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d883d34cba92a1edb30984ef64eca3548f079643",
+      "size": 1654,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d883d34cba92a1edb30984ef64eca3548f079643"
+    },
+    {
+      "path": "resources/document_standards/re-implementation-standard.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ff97b3a1e97a0c1885c7c2aeab03f29a0695762d",
+      "size": 1535,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ff97b3a1e97a0c1885c7c2aeab03f29a0695762d"
+    },
+    {
+      "path": "resources/document_standards/zoom-out-standard.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "de01edd8c458730241dea17a2d7bcaad153c9f94",
+      "size": 2884,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/de01edd8c458730241dea17a2d7bcaad153c9f94"
+    },
+    {
+      "path": "resources/execution_instructions.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bea369613f7df5193f26ffdb9ddadc5a43df0b05",
+      "size": 7831,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bea369613f7df5193f26ffdb9ddadc5a43df0b05"
+    },
+    {
+      "path": "scripts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a67df7498fc4a89d282d963242d3fa9c37e3321c",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/a67df7498fc4a89d282d963242d3fa9c37e3321c"
+    },
+    {
+      "path": "scripts/pack_plugin.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a63f8020a72f966b486cb8c0c4c45509633b5bde",
+      "size": 6521,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a63f8020a72f966b486cb8c0c4c45509633b5bde"
+    },
+    {
+      "path": "scripts/prepare_release.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f86940164ef0c9c89feba0ffcc112a5cab78b043",
+      "size": 4657,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f86940164ef0c9c89feba0ffcc112a5cab78b043"
+    },
+    {
+      "path": "site",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "2bf095894ec9f0ae8ff6fabef4a943d627ab7560",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/2bf095894ec9f0ae8ff6fabef4a943d627ab7560"
+    },
+    {
+      "path": "site/.gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ddce69b680698c8af84d31e8950ba8ce2a8eae75",
+      "size": 28,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ddce69b680698c8af84d31e8950ba8ce2a8eae75"
+    },
+    {
+      "path": "site/README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5956e4f3f9db9a54b7c518c68699135a44009763",
+      "size": 6646,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5956e4f3f9db9a54b7c518c68699135a44009763"
+    },
+    {
+      "path": "site/astro.config.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5c5e13c5f3b7a24302b06519eb2690e026533dfd",
+      "size": 4637,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5c5e13c5f3b7a24302b06519eb2690e026533dfd"
+    },
+    {
+      "path": "site/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eba838bc5eee120005aa567ab0f1a5a7d476c302",
+      "size": 301441,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/eba838bc5eee120005aa567ab0f1a5a7d476c302"
+    },
+    {
+      "path": "site/package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3d581a8001a6266f552920409f672ba13381df00",
+      "size": 985,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3d581a8001a6266f552920409f672ba13381df00"
+    },
+    {
+      "path": "site/public",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a311c32586432697115f4a33ca4d9a0a1c6e1af2",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/a311c32586432697115f4a33ca4d9a0a1c6e1af2"
+    },
+    {
+      "path": "site/public/CNAME",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8be6188f2b68ec3dbb7c98982e455b336743769e",
+      "size": 8,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8be6188f2b68ec3dbb7c98982e455b336743769e"
+    },
+    {
+      "path": "site/public/favicon.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eeed8dcd30aa5a0d9f427de745d4c68c5f727083",
+      "size": 1677,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/eeed8dcd30aa5a0d9f427de745d4c68c5f727083"
+    },
+    {
+      "path": "site/public/favicon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "203147ca8f3e2490b05a67dc2751101eff2c7340",
+      "size": 1029,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/203147ca8f3e2490b05a67dc2751101eff2c7340"
+    },
+    {
+      "path": "site/public/og.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ac627bd725ff7ee870ee84578471ea06c1efbd31",
+      "size": 81293,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ac627bd725ff7ee870ee84578471ea06c1efbd31"
+    },
+    {
+      "path": "site/public/robots.txt",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "000b1fe380d2f3c8d59693ad1b30292360f1018c",
+      "size": 67,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/000b1fe380d2f3c8d59693ad1b30292360f1018c"
+    },
+    {
+      "path": "site/screenshots",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "75a7d6ca4f94a4b72c7fc5619ebe90a2b94d4f5f",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/75a7d6ca4f94a4b72c7fc5619ebe90a2b94d4f5f"
+    },
+    {
+      "path": "site/screenshots/full-dark.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8e6dbaaec7eba454186d9372c44153f0bf976ae4",
+      "size": 303507,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8e6dbaaec7eba454186d9372c44153f0bf976ae4"
+    },
+    {
+      "path": "site/screenshots/full-light.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "464e5ecc40497548aa00b242e490c336f89417be",
+      "size": 290414,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/464e5ecc40497548aa00b242e490c336f89417be"
+    },
+    {
+      "path": "site/screenshots/hero-dark.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "caf6eb4217ec07fe3ff77d2e4cc2865ec90280d5",
+      "size": 77727,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/caf6eb4217ec07fe3ff77d2e4cc2865ec90280d5"
+    },
+    {
+      "path": "site/screenshots/hero-light.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "126f56f0ab7944986b9593653fb620ebb9962bde",
+      "size": 76487,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/126f56f0ab7944986b9593653fb620ebb9962bde"
+    },
+    {
+      "path": "site/screenshots/mobile-dark.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "159e66be7ec91566f4597a0a7204f4583c5978f3",
+      "size": 282491,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/159e66be7ec91566f4597a0a7204f4583c5978f3"
+    },
+    {
+      "path": "site/screenshots/mobile.png",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "67dbe9bf8b3855d2307c226062f097802c802411",
+      "size": 267201,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/67dbe9bf8b3855d2307c226062f097802c802411"
+    },
+    {
+      "path": "site/scripts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "f4f429311714625e53b25d489d3628d8c1f88b00",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/f4f429311714625e53b25d489d3628d8c1f88b00"
+    },
+    {
+      "path": "site/scripts/capture.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e30f66e33f1846ec0ee8ae357294e63fef7fbd1b",
+      "size": 3608,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e30f66e33f1846ec0ee8ae357294e63fef7fbd1b"
+    },
+    {
+      "path": "site/scripts/check-docs.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "538698f9007fbba0d92096689878a21ec39047b8",
+      "size": 6784,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/538698f9007fbba0d92096689878a21ec39047b8"
+    },
+    {
+      "path": "site/scripts/og.html",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "68b35c2eb179b4aa87c1079527a73434b14f691d",
+      "size": 4378,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/68b35c2eb179b4aa87c1079527a73434b14f691d"
+    },
+    {
+      "path": "site/scripts/verify-analytics.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d3e3b21904becec583e43efd53ecd58f8d39d9c3",
+      "size": 10394,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d3e3b21904becec583e43efd53ecd58f8d39d9c3"
+    },
+    {
+      "path": "site/src",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "3465cb2ea4e04ce63c22a4647093e032b206d168",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/3465cb2ea4e04ce63c22a4647093e032b206d168"
+    },
+    {
+      "path": "site/src/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "be3774ec66cc4f9c5af97f263e1a3c2454f747a3",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/be3774ec66cc4f9c5af97f263e1a3c2454f747a3"
+    },
+    {
+      "path": "site/src/assets/explainer-poster.jpg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a7612e56c306caba7b2fd953435713ab7d0426de",
+      "size": 77988,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a7612e56c306caba7b2fd953435713ab7d0426de"
+    },
+    {
+      "path": "site/src/assets/fonts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "1618812063d7b164894199b97c20a49900609f87",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/1618812063d7b164894199b97c20a49900609f87"
+    },
+    {
+      "path": "site/src/assets/fonts/google-sans-code.woff2",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3686534f6a9f04ae71707a1d71ca38995b1d3a1e",
+      "size": 34948,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3686534f6a9f04ae71707a1d71ca38995b1d3a1e"
+    },
+    {
+      "path": "site/src/assets/fonts/google-sans-flex.woff2",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9cb21e35af5d13c59674d4002d594650dbc95602",
+      "size": 119908,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9cb21e35af5d13c59674d4002d594650dbc95602"
+    },
+    {
+      "path": "site/src/assets/symbols",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "1f6c31ef3e19509f180dcb28cbc64f15adbacefb",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/1f6c31ef3e19509f180dcb28cbc64f15adbacefb"
+    },
+    {
+      "path": "site/src/assets/symbols/README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f70016f0005a94b830b8e9e087165905512d3019",
+      "size": 319,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f70016f0005a94b830b8e9e087165905512d3019"
+    },
+    {
+      "path": "site/src/assets/symbols/arrow_back.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c914644541680ca2e39aa782fa6562cc1049af38",
+      "size": 328,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c914644541680ca2e39aa782fa6562cc1049af38"
+    },
+    {
+      "path": "site/src/assets/symbols/arrow_forward.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9c7e26e02b239bef29593e73a89f3805e3398c63",
+      "size": 330,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9c7e26e02b239bef29593e73a89f3805e3398c63"
+    },
+    {
+      "path": "site/src/assets/symbols/check.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f23d34a7e80b1a4ed28c5c921594c48855de5124",
+      "size": 254,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f23d34a7e80b1a4ed28c5c921594c48855de5124"
+    },
+    {
+      "path": "site/src/assets/symbols/close.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "39564340841c09e98c1c21526c42060630dca231",
+      "size": 331,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/39564340841c09e98c1c21526c42060630dca231"
+    },
+    {
+      "path": "site/src/assets/symbols/content_copy.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f215d43192d8dc9b8415cb1e21cb88923ed10d46",
+      "size": 406,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f215d43192d8dc9b8415cb1e21cb88923ed10d46"
+    },
+    {
+      "path": "site/src/assets/symbols/dark_mode.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c05121d1879c1cdfda9e6046ec5b0a5cc50f8256",
+      "size": 474,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c05121d1879c1cdfda9e6046ec5b0a5cc50f8256"
+    },
+    {
+      "path": "site/src/assets/symbols/description.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "58c0960b80280651be0ef5928535078abb8fc881",
+      "size": 551,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/58c0960b80280651be0ef5928535078abb8fc881"
+    },
+    {
+      "path": "site/src/assets/symbols/menu.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "269a0221c7e1da28ea445b807d9c32cbd47f342e",
+      "size": 432,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/269a0221c7e1da28ea445b807d9c32cbd47f342e"
+    },
+    {
+      "path": "site/src/assets/symbols/play_arrow.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "35b60fd5e99d4b2a2b9434c5eaccd271287015fc",
+      "size": 261,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/35b60fd5e99d4b2a2b9434c5eaccd271287015fc"
+    },
+    {
+      "path": "site/src/assets/symbols/search.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f38d2aa0f83adb0b42ffd7df14be8135b8b2d3ce",
+      "size": 387,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f38d2aa0f83adb0b42ffd7df14be8135b8b2d3ce"
+    },
+    {
+      "path": "site/src/components",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "aa4f9c54a2817a9bb67db85ca1f7ce1e67b24a4a",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/aa4f9c54a2817a9bb67db85ca1f7ce1e67b24a4a"
+    },
+    {
+      "path": "site/src/components/Analytics.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b330003aa6dd17dad7145951a23994ebb6fd1be7",
+      "size": 5179,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b330003aa6dd17dad7145951a23994ebb6fd1be7"
+    },
+    {
+      "path": "site/src/components/Explainer.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b2f4a8a60e27bda25461be2340df78146c17e872",
+      "size": 2833,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b2f4a8a60e27bda25461be2340df78146c17e872"
+    },
+    {
+      "path": "site/src/components/Footer.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8678c87e226327210c61bbffd4b296ca00a23ae6",
+      "size": 3735,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8678c87e226327210c61bbffd4b296ca00a23ae6"
+    },
+    {
+      "path": "site/src/components/Home.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "319367d641096b6c4db14020761bf470087726d1",
+      "size": 12256,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/319367d641096b6c4db14020761bf470087726d1"
+    },
+    {
+      "path": "site/src/components/Mark.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "23e26f2be31ce082c304f26a5721116b7bac74da",
+      "size": 1862,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/23e26f2be31ce082c304f26a5721116b7bac74da"
+    },
+    {
+      "path": "site/src/components/Nav.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "671736ad18c3a040f9c49bff8af39a5c6afded78",
+      "size": 4726,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/671736ad18c3a040f9c49bff8af39a5c6afded78"
+    },
+    {
+      "path": "site/src/components/SkillIcon.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "adf7a2055c36c0d033de18f496f41321d942904f",
+      "size": 1266,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/adf7a2055c36c0d033de18f496f41321d942904f"
+    },
+    {
+      "path": "site/src/components/docs",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "dce935b3dd3aa3ab7740b57afb223dc234f6de67",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/dce935b3dd3aa3ab7740b57afb223dc234f6de67"
+    },
+    {
+      "path": "site/src/components/docs/Head.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "dd0e4cc732d3a8a2be8eefabb56e24ca8a66b1e8",
+      "size": 556,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/dd0e4cc732d3a8a2be8eefabb56e24ca8a66b1e8"
+    },
+    {
+      "path": "site/src/components/docs/Header.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "407d64245e7391d1b326d072d7157e60717ed723",
+      "size": 126,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/407d64245e7391d1b326d072d7157e60717ed723"
+    },
+    {
+      "path": "site/src/components/docs/MobileMenuToggle.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6b13c4a4dadb96a932aa983062e586bca211f870",
+      "size": 553,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6b13c4a4dadb96a932aa983062e586bca211f870"
+    },
+    {
+      "path": "site/src/components/docs/PageActions.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "853d61f0f43617a5c61e82ab55a2be3f834c9948",
+      "size": 3202,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/853d61f0f43617a5c61e82ab55a2be3f834c9948"
+    },
+    {
+      "path": "site/src/components/docs/PageFrame.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "db29a0e9e45345993e8475bf4cf2cde0ed023ca5",
+      "size": 510,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/db29a0e9e45345993e8475bf4cf2cde0ed023ca5"
+    },
+    {
+      "path": "site/src/components/docs/PageSidebar.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f2ac3b9e457bb46c8595d3cf9d07a2626db40344",
+      "size": 507,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f2ac3b9e457bb46c8595d3cf9d07a2626db40344"
+    },
+    {
+      "path": "site/src/components/docs/PageTitle.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a5f0653b9321d02bbfd66a495186f1f58c1284f2",
+      "size": 1052,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a5f0653b9321d02bbfd66a495186f1f58c1284f2"
+    },
+    {
+      "path": "site/src/components/docs/Pagination.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6d6d4bd2fadc1377ad9e176445ff2f9f76da5f01",
+      "size": 721,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6d6d4bd2fadc1377ad9e176445ff2f9f76da5f01"
+    },
+    {
+      "path": "site/src/components/docs/Search.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6cba89e305800fb3dfa573543c3da89b81068053",
+      "size": 865,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6cba89e305800fb3dfa573543c3da89b81068053"
+    },
+    {
+      "path": "site/src/components/docs/Sidebar.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c4d0b3ab7da47ec00f1cf238d1c152fba0321933",
+      "size": 1434,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c4d0b3ab7da47ec00f1cf238d1c152fba0321933"
+    },
+    {
+      "path": "site/src/components/docs/ThemeSelect.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ef3191c1fa11e68134c83d4f782e8d7a89f3c82e",
+      "size": 4070,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ef3191c1fa11e68134c83d4f782e8d7a89f3c82e"
+    },
+    {
+      "path": "site/src/components/gb",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a0b335c3f3e4f16d9ce263e91e4db7179ce54b37",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/a0b335c3f3e4f16d9ce263e91e4db7179ce54b37"
+    },
+    {
+      "path": "site/src/components/gb/Button.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8f5528a15cff3ad54a123b670214d8ee1585a554",
+      "size": 1329,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8f5528a15cff3ad54a123b670214d8ee1585a554"
+    },
+    {
+      "path": "site/src/components/gb/IconButton.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "30e8fc8e678ccc1a1c0b88d3f7c143dba2fadd36",
+      "size": 1183,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/30e8fc8e678ccc1a1c0b88d3f7c143dba2fadd36"
+    },
+    {
+      "path": "site/src/components/gb/Symbol.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d47129d66a56bf2beb458ab31b7a9c70b0293d2d",
+      "size": 620,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d47129d66a56bf2beb458ab31b7a9c70b0293d2d"
+    },
+    {
+      "path": "site/src/content.config.ts",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4ecc546cc72eda454d033eb662d40e7d4355f441",
+      "size": 404,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/4ecc546cc72eda454d033eb662d40e7d4355f441"
+    },
+    {
+      "path": "site/src/layouts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "fa8a64f32a465c4dd4444e0fa3d362359b845d52",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/fa8a64f32a465c4dd4444e0fa3d362359b845d52"
+    },
+    {
+      "path": "site/src/layouts/Base.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a1bfdea1954eede548e4dc680152c538b75d6e70",
+      "size": 2736,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a1bfdea1954eede548e4dc680152c538b75d6e70"
+    },
+    {
+      "path": "site/src/lib",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "b955c014aecf60b5ed296bf417dc17f0cd40487f",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/b955c014aecf60b5ed296bf417dc17f0cd40487f"
+    },
+    {
+      "path": "site/src/lib/github-stars.ts",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0e4ce271cba29010d18f722b8930a6be73170a73",
+      "size": 620,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0e4ce271cba29010d18f722b8930a6be73170a73"
+    },
+    {
+      "path": "site/src/lib/repository-markdown.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "374fc113163b559566c1af67cddf3f72f22ec5ab",
+      "size": 2143,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/374fc113163b559566c1af67cddf3f72f22ec5ab"
+    },
+    {
+      "path": "site/src/pages",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "edcf9892d2f252c212610591be2fd7bc79c59466",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/edcf9892d2f252c212610591be2fd7bc79c59466"
+    },
+    {
+      "path": "site/src/pages/[...slug].md.ts",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "abe43e3a17aaf70fd7b2b29ca0cc28a2fcc641e4",
+      "size": 991,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/abe43e3a17aaf70fd7b2b29ca0cc28a2fcc641e4"
+    },
+    {
+      "path": "site/src/pages/index.astro",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "05d51f620a80cfdc25317ed9ac3583a6edd2adf7",
+      "size": 749,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/05d51f620a80cfdc25317ed9ac3583a6edd2adf7"
+    },
+    {
+      "path": "site/src/styles",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "0525f089300031089be354f1a844cbb76afe10cb",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/0525f089300031089be354f1a844cbb76afe10cb"
+    },
+    {
+      "path": "site/src/styles/docs.css",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0533b5c26aaaa49695b04609b0c2ecca26fbb47a",
+      "size": 10737,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0533b5c26aaaa49695b04609b0c2ecca26fbb47a"
+    },
+    {
+      "path": "site/src/styles/global.css",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cdd857d4c7b2efe2631ac12c3d9392e2b6566477",
+      "size": 2759,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/cdd857d4c7b2efe2631ac12c3d9392e2b6566477"
+    },
+    {
+      "path": "site/src/styles/grid.css",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0d99a690252d40f3a26bf33fa5cebbab9d2e0124",
+      "size": 296,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0d99a690252d40f3a26bf33fa5cebbab9d2e0124"
+    },
+    {
+      "path": "site/src/styles/tokens.css",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0249b52c86b583789cf77cc8cd5c1761caa0f051",
+      "size": 3631,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0249b52c86b583789cf77cc8cd5c1761caa0f051"
+    },
+    {
+      "path": "site/tests",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "d49758e7f42a6963378e2b36dffd6fd5e2f103c1",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/d49758e7f42a6963378e2b36dffd6fd5e2f103c1"
+    },
+    {
+      "path": "site/tests/analytics.test.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eaaba98505f96ce5479e91728f46c425398d023c",
+      "size": 6643,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/eaaba98505f96ce5479e91728f46c425398d023c"
+    },
+    {
+      "path": "site/tests/copy-accessibility.test.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cd72b14177eb05c277acb098aea4a367fdc7eee6",
+      "size": 1806,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/cd72b14177eb05c277acb098aea4a367fdc7eee6"
+    },
+    {
+      "path": "site/tests/explainer.test.mjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "efbb09b9092b2d5e58eb538c6dc210534aeac8ff",
+      "size": 1602,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/efbb09b9092b2d5e58eb538c6dc210534aeac8ff"
+    },
+    {
+      "path": "site/tsconfig.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8bf91d3bb997dfb0ea4a592b849545656f0fcebe",
+      "size": 109,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8bf91d3bb997dfb0ea4a592b849545656f0fcebe"
+    },
+    {
+      "path": "skills",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "9c842e129f26946a6d7d27c022f5196c77e0b1eb",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/9c842e129f26946a6d7d27c022f5196c77e0b1eb"
+    },
+    {
+      "path": "skills/egm-bootstrap",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7635be29559e09bf008ba2d9d37d38b4c6e70ee0",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/7635be29559e09bf008ba2d9d37d38b4c6e70ee0"
+    },
+    {
+      "path": "skills/egm-bootstrap/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a87f3a3830cb9f43409f8f798cac56c6fe133817",
+      "size": 12900,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a87f3a3830cb9f43409f8f798cac56c6fe133817"
+    },
+    {
+      "path": "skills/egm-bootstrap/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d39c1d9305bc95672d86205cee59f96a8562f967",
+      "size": 1136,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d39c1d9305bc95672d86205cee59f96a8562f967"
+    },
+    {
+      "path": "skills/egm-bootstrap/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "25b41610491f27fbb58fba1ab8125a78116003ed",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/25b41610491f27fbb58fba1ab8125a78116003ed"
+    },
+    {
+      "path": "skills/egm-bootstrap/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e6d6e6a9d0e0aa1d19ff39e3f259603c150b692a",
+      "size": 198,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e6d6e6a9d0e0aa1d19ff39e3f259603c150b692a"
+    },
+    {
+      "path": "skills/egm-bootstrap/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "d613268cd99287a3d6f8ee52023a49d5eebe7ab1",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/d613268cd99287a3d6f8ee52023a49d5eebe7ab1"
+    },
+    {
+      "path": "skills/egm-bootstrap/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eb0ec3b534793dde8004c0c84c3ada0d88794881",
+      "size": 601,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/eb0ec3b534793dde8004c0c84c3ada0d88794881"
+    },
+    {
+      "path": "skills/egm-bootstrap/references",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "9d79d8e4329ae26a527ce0e88cf1c99fb75e0f53",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/9d79d8e4329ae26a527ce0e88cf1c99fb75e0f53"
+    },
+    {
+      "path": "skills/egm-bootstrap/references/templates.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "44028363808e33faddf0d0a371e8c43a86839bfe",
+      "size": 2064,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/44028363808e33faddf0d0a371e8c43a86839bfe"
+    },
+    {
+      "path": "skills/egm-bootstrap/references/worker-return.schema.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7e892955ce232bb9047ba55d3884c2295638b83f",
+      "size": 568,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7e892955ce232bb9047ba55d3884c2295638b83f"
+    },
+    {
+      "path": "skills/egm-bootstrap/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7631e706a1da73a247ffede66f39e698f1fd2648",
+      "size": 4336,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7631e706a1da73a247ffede66f39e698f1fd2648"
+    },
+    {
+      "path": "skills/egm-brainstorm",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e70f26106983386981f444f434261f9cd8b5ca6b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e70f26106983386981f444f434261f9cd8b5ca6b"
+    },
+    {
+      "path": "skills/egm-brainstorm/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "91fa4506fd564e1ff894eb9ec8285c48f26d42bc",
+      "size": 15284,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/91fa4506fd564e1ff894eb9ec8285c48f26d42bc"
+    },
+    {
+      "path": "skills/egm-brainstorm/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6d54682a832bf4bd90718feefe4c3a2724808d6d",
+      "size": 970,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6d54682a832bf4bd90718feefe4c3a2724808d6d"
+    },
+    {
+      "path": "skills/egm-brainstorm/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7485bc17030ccb412cd4309ce383dd85b79fdfa8",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/7485bc17030ccb412cd4309ce383dd85b79fdfa8"
+    },
+    {
+      "path": "skills/egm-brainstorm/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "55348cd560481e16e5d280de744e3b4d7fad2960",
+      "size": 199,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/55348cd560481e16e5d280de744e3b4d7fad2960"
+    },
+    {
+      "path": "skills/egm-brainstorm/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "c5a1f2710aa30916e734c143241344efde351ad2",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/c5a1f2710aa30916e734c143241344efde351ad2"
+    },
+    {
+      "path": "skills/egm-brainstorm/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b2b09c6af551d1e1c4f6484001fd9ddc382c86d9",
+      "size": 496,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b2b09c6af551d1e1c4f6484001fd9ddc382c86d9"
+    },
+    {
+      "path": "skills/egm-brainstorm/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9a34d83e7deed87f5cb8fb238aa41e03ad67a283",
+      "size": 9102,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/9a34d83e7deed87f5cb8fb238aa41e03ad67a283"
+    },
+    {
+      "path": "skills/egm-draft",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4432e4952992931863f90f77cca336ff9041a0e5",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/4432e4952992931863f90f77cca336ff9041a0e5"
+    },
+    {
+      "path": "skills/egm-draft/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b9399b94ca6213c61303be57b13401ffbf93da76",
+      "size": 17578,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b9399b94ca6213c61303be57b13401ffbf93da76"
+    },
+    {
+      "path": "skills/egm-draft/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "668a2d83722a0bbef00a13e47b9463c5a93eed54",
+      "size": 595,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/668a2d83722a0bbef00a13e47b9463c5a93eed54"
+    },
+    {
+      "path": "skills/egm-draft/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "879e6eb03c511b10ed29fd944684eb7c8d0fcc3c",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/879e6eb03c511b10ed29fd944684eb7c8d0fcc3c"
+    },
+    {
+      "path": "skills/egm-draft/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c9695a889a5e31504d9294a46c7bda22fea829e2",
+      "size": 198,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c9695a889a5e31504d9294a46c7bda22fea829e2"
+    },
+    {
+      "path": "skills/egm-draft/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "02fed181113d20cf93f2fdb46ac62a2974190178",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/02fed181113d20cf93f2fdb46ac62a2974190178"
+    },
+    {
+      "path": "skills/egm-draft/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d388c78b0aeeeb71b6748fce2a2b7111360710f6",
+      "size": 545,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d388c78b0aeeeb71b6748fce2a2b7111360710f6"
+    },
+    {
+      "path": "skills/egm-draft/references",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "689554c9e546f750e8800d5ce951924342a44e9b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/689554c9e546f750e8800d5ce951924342a44e9b"
+    },
+    {
+      "path": "skills/egm-draft/references/design_doc.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1cf4afdc73d641954530cd68d5f318ac20d20155",
+      "size": 5432,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1cf4afdc73d641954530cd68d5f318ac20d20155"
+    },
+    {
+      "path": "skills/egm-draft/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e41d9ed2191e85d363cba43300e0a3af972ae68e",
+      "size": 8592,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e41d9ed2191e85d363cba43300e0a3af972ae68e"
+    },
+    {
+      "path": "skills/egm-drift-report",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "c2a331eafcce866b67479344d2b3c025cbc33b9f",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/c2a331eafcce866b67479344d2b3c025cbc33b9f"
+    },
+    {
+      "path": "skills/egm-drift-report/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1947221778bea357a98409c0d580c741a7b72be9",
+      "size": 3169,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1947221778bea357a98409c0d580c741a7b72be9"
+    },
+    {
+      "path": "skills/egm-drift-report/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a90dbbcc84e7e8cf44cf08caded11b116d7127f1",
+      "size": 130,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a90dbbcc84e7e8cf44cf08caded11b116d7127f1"
+    },
+    {
+      "path": "skills/egm-drift-report/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "98731191527c4591fd5d4c7387eb2076ba3b020f",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/98731191527c4591fd5d4c7387eb2076ba3b020f"
+    },
+    {
+      "path": "skills/egm-drift-report/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f03ed6233c9149f5bbd7bc540d785bf89fef840d",
+      "size": 204,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f03ed6233c9149f5bbd7bc540d785bf89fef840d"
+    },
+    {
+      "path": "skills/egm-drift-report/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e24af1cd1e105051e731f540527fa66f02add853",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e24af1cd1e105051e731f540527fa66f02add853"
+    },
+    {
+      "path": "skills/egm-drift-report/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "a9120e6fafd7f46a1e65b0142786529655a87886",
+      "size": 281,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/a9120e6fafd7f46a1e65b0142786529655a87886"
+    },
+    {
+      "path": "skills/egm-drift-report/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d0a221648414dad8b727d55c9d239eecbb90c14c",
+      "size": 1327,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d0a221648414dad8b727d55c9d239eecbb90c14c"
+    },
+    {
+      "path": "skills/egm-lite",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "8bd2013b89b7475695198aeaea406881841d4065",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/8bd2013b89b7475695198aeaea406881841d4065"
+    },
+    {
+      "path": "skills/egm-lite/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ec4f9649c9727251b60b77f0dde4e2760f588da0",
+      "size": 24446,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ec4f9649c9727251b60b77f0dde4e2760f588da0"
+    },
+    {
+      "path": "skills/egm-lite/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "d754fceedbdb393303331b7cec73240c0545238c",
+      "size": 5454,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/d754fceedbdb393303331b7cec73240c0545238c"
+    },
+    {
+      "path": "skills/egm-lite/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "18ceffa91165f1290a41284b88db061cebf84268",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/18ceffa91165f1290a41284b88db061cebf84268"
+    },
+    {
+      "path": "skills/egm-lite/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f6c6ec3ea23da30788d5443d5f92e7fbcf47685f",
+      "size": 194,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/f6c6ec3ea23da30788d5443d5f92e7fbcf47685f"
+    },
+    {
+      "path": "skills/egm-lite/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "807bf7251d1d9b552aa00f38b6446d6aa2f938e9",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/807bf7251d1d9b552aa00f38b6446d6aa2f938e9"
+    },
+    {
+      "path": "skills/egm-lite/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "52bd58ae0090deb596e44622964350116201ee44",
+      "size": 477,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/52bd58ae0090deb596e44622964350116201ee44"
+    },
+    {
+      "path": "skills/egm-lite/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e6deb1a9491c03cf0126dedf51cc1a786f78ab04",
+      "size": 34690,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e6deb1a9491c03cf0126dedf51cc1a786f78ab04"
+    },
+    {
+      "path": "skills/egm-resolve",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "0ba8ff724a84c268f7ce3cc7716baa07a4fa8db0",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/0ba8ff724a84c268f7ce3cc7716baa07a4fa8db0"
+    },
+    {
+      "path": "skills/egm-resolve/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ebd5a67c1f7bc776a1fce27d00b78436de9e159e",
+      "size": 8541,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ebd5a67c1f7bc776a1fce27d00b78436de9e159e"
+    },
+    {
+      "path": "skills/egm-resolve/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0551c4ea76ea545d9dc13b82de6736e1bbee0f1a",
+      "size": 871,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0551c4ea76ea545d9dc13b82de6736e1bbee0f1a"
+    },
+    {
+      "path": "skills/egm-resolve/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "85f94e772aa680636ad194430f0714ddd156075d",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/85f94e772aa680636ad194430f0714ddd156075d"
+    },
+    {
+      "path": "skills/egm-resolve/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e75a197b52b6da6f6acabfa683d0abed13ea4f32",
+      "size": 193,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e75a197b52b6da6f6acabfa683d0abed13ea4f32"
+    },
+    {
+      "path": "skills/egm-resolve/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "651c966032bca3098092e641b2fb1e07b3919da5",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/651c966032bca3098092e641b2fb1e07b3919da5"
+    },
+    {
+      "path": "skills/egm-resolve/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0dd1809295e10fc4e9fc9604eeeffef31b7a8cc3",
+      "size": 506,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0dd1809295e10fc4e9fc9604eeeffef31b7a8cc3"
+    },
+    {
+      "path": "skills/egm-resolve/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5acdfe387918e357cb1edbc8dc0e88707cfb9537",
+      "size": 1941,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5acdfe387918e357cb1edbc8dc0e88707cfb9537"
+    },
+    {
+      "path": "skills/egm-review-loop",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7bebca3fcc8203c333863f2bccd054b77bc6a2fa",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/7bebca3fcc8203c333863f2bccd054b77bc6a2fa"
+    },
+    {
+      "path": "skills/egm-review-loop/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7ee4205ad294de89035c31e2d0eeddccf516e5c1",
+      "size": 10325,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/7ee4205ad294de89035c31e2d0eeddccf516e5c1"
+    },
+    {
+      "path": "skills/egm-review-loop/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "6a8b50f04d169a66b3c89a5c1288b5f9a4f6b71a",
+      "size": 1180,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/6a8b50f04d169a66b3c89a5c1288b5f9a4f6b71a"
+    },
+    {
+      "path": "skills/egm-review-loop/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7be82de2289947cf283896b4e628e97cb0d60cc7",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/7be82de2289947cf283896b4e628e97cb0d60cc7"
+    },
+    {
+      "path": "skills/egm-review-loop/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e69abce4e88e2f8ae7d7e8b0b8347b24305c7dcf",
+      "size": 204,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/e69abce4e88e2f8ae7d7e8b0b8347b24305c7dcf"
+    },
+    {
+      "path": "skills/egm-review-loop/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "f076ae0b9edaefd85b34a3c24e7ac2fe46184586",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/f076ae0b9edaefd85b34a3c24e7ac2fe46184586"
+    },
+    {
+      "path": "skills/egm-review-loop/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "b08f86131b1f7bfa9c0b29616056f8c567fff51e",
+      "size": 544,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/b08f86131b1f7bfa9c0b29616056f8c567fff51e"
+    },
+    {
+      "path": "skills/egm-review-loop/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "bba063af8eeb7f046661e0af1254b8491970995e",
+      "size": 5179,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/bba063af8eeb7f046661e0af1254b8491970995e"
+    },
+    {
+      "path": "skills/egm-review",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "46b8669f7ea7fff93fd2e3fb61bc7c11b677ea6b",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/46b8669f7ea7fff93fd2e3fb61bc7c11b677ea6b"
+    },
+    {
+      "path": "skills/egm-review/SKILL.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1f109649251140b21f8df3d80e921d1aac6d18a5",
+      "size": 13420,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1f109649251140b21f8df3d80e921d1aac6d18a5"
+    },
+    {
+      "path": "skills/egm-review/TEST.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8894af7f96ff3444b78320f958dda43a12bcb67a",
+      "size": 1196,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8894af7f96ff3444b78320f958dda43a12bcb67a"
+    },
+    {
+      "path": "skills/egm-review/agents",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "e26f7cb49f6da597b0e38a44240fc9cd152abd52",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/e26f7cb49f6da597b0e38a44240fc9cd152abd52"
+    },
+    {
+      "path": "skills/egm-review/agents/openai.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "974d61dc961bfb67c245c1d83dbefd4189e8570c",
+      "size": 198,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/974d61dc961bfb67c245c1d83dbefd4189e8570c"
+    },
+    {
+      "path": "skills/egm-review/assets",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a0272b6124dd21d89f16b2db198842eb8d855231",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/a0272b6124dd21d89f16b2db198842eb8d855231"
+    },
+    {
+      "path": "skills/egm-review/assets/icon.svg",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "36f385934ed2241dcfe5c47bf95e167c70b360f6",
+      "size": 530,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/36f385934ed2241dcfe5c47bf95e167c70b360f6"
+    },
+    {
+      "path": "skills/egm-review/test_scenarios.yaml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "823e1735425c8901f18fb1615b1eee3764151f65",
+      "size": 12268,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/823e1735425c8901f18fb1615b1eee3764151f65"
+    },
+    {
+      "path": "tests",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "627bb8183aca291b1f99adc2bc08682074c8f870",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/627bb8183aca291b1f99adc2bc08682074c8f870"
+    },
+    {
+      "path": "tests/conftest.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "50ebbf7fac9821593592e386aabd0f994d380116",
+      "size": 1259,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/50ebbf7fac9821593592e386aabd0f994d380116"
+    },
+    {
+      "path": "tests/integration",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "59bbfc8c740e804a989c0f981eca65970fe56083",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/59bbfc8c740e804a989c0f981eca65970fe56083"
+    },
+    {
+      "path": "tests/integration/copilot_controlled_probe.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "50e3c901b308aa6780af6bc6dac9363763b8a57d",
+      "size": 8037,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/50e3c901b308aa6780af6bc6dac9363763b8a57d"
+    },
+    {
+      "path": "tests/integration/cursor_child_reads.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "37ffad1e535d204112b4d49486986df6bd115e35",
+      "size": 4823,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/37ffad1e535d204112b4d49486986df6bd115e35"
+    },
+    {
+      "path": "tests/integration/opencode-ci",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "d8e397e500187e120967a95c7a75cbc81580b89e",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/d8e397e500187e120967a95c7a75cbc81580b89e"
+    },
+    {
+      "path": "tests/integration/opencode-ci/.gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c2658d7d1b31848c3b71960543cb0368e56cd4c7",
+      "size": 14,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c2658d7d1b31848c3b71960543cb0368e56cd4c7"
+    },
+    {
+      "path": "tests/integration/opencode-ci/package-lock.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1d921aaa5c72e8ba1c326a99922be452b8549250",
+      "size": 560,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1d921aaa5c72e8ba1c326a99922be452b8549250"
+    },
+    {
+      "path": "tests/integration/opencode-ci/package.json",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "1ec16f9904b02966bac5d9d821ced31ce1668f74",
+      "size": 64,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/1ec16f9904b02966bac5d9d821ced31ce1668f74"
+    },
+    {
+      "path": "tests/integration/opencode_native_probe.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "707e1735581983148dfa67a76f0f38de21480bf4",
+      "size": 10731,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/707e1735581983148dfa67a76f0f38de21480bf4"
+    },
+    {
+      "path": "tests/integration/opencode_trace_verifier.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c54b26f7a488a7632492e00b7f5801242cb17430",
+      "size": 9915,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c54b26f7a488a7632492e00b7f5801242cb17430"
+    },
+    {
+      "path": "tests/integration/test_claude.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4f1679ed9778697735a46ebf3ca5012ba01cf2d4",
+      "size": 7883,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/4f1679ed9778697735a46ebf3ca5012ba01cf2d4"
+    },
+    {
+      "path": "tests/integration/test_codex.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5289d1ae0f402f0e199bb702bf129ec62c78add7",
+      "size": 14681,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5289d1ae0f402f0e199bb702bf129ec62c78add7"
+    },
+    {
+      "path": "tests/pr_triage_post.cjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3d52d53aeb7fd595ad65386924eb300e361b80e6",
+      "size": 7771,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3d52d53aeb7fd595ad65386924eb300e361b80e6"
+    },
+    {
+      "path": "tests/scope_advisory.cjs",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "15eaf23a6a5066d523f85edaf8818695fa1f82fa",
+      "size": 8407,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/15eaf23a6a5066d523f85edaf8818695fa1f82fa"
+    },
+    {
+      "path": "tests/unit",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "1a1470b888944e31f666431fa54aa843ab28e802",
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/trees/1a1470b888944e31f666431fa54aa843ab28e802"
+    },
+    {
+      "path": "tests/unit/test_ci_workflow.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "59a1b27124bd9ebe40d6ecca6a75acc988aec8a1",
+      "size": 4833,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/59a1b27124bd9ebe40d6ecca6a75acc988aec8a1"
+    },
+    {
+      "path": "tests/unit/test_claude_traces.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "283740bc23c8ca94fb2e7a0d79a6c4107a45ae78",
+      "size": 12901,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/283740bc23c8ca94fb2e7a0d79a6c4107a45ae78"
+    },
+    {
+      "path": "tests/unit/test_codex_traces.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0fe8f71e8fb95933b31def07e644d2c4ebe8d3b6",
+      "size": 4850,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0fe8f71e8fb95933b31def07e644d2c4ebe8d3b6"
+    },
+    {
+      "path": "tests/unit/test_copilot_adapter.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4f567be7d07501fc3c4ee7d02fce0cbc5cc7833b",
+      "size": 10173,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/4f567be7d07501fc3c4ee7d02fce0cbc5cc7833b"
+    },
+    {
+      "path": "tests/unit/test_cursor.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "3af8c5a0671903022c8e21c96faf8ea9a1e62f58",
+      "size": 7915,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/3af8c5a0671903022c8e21c96faf8ea9a1e62f58"
+    },
+    {
+      "path": "tests/unit/test_cursor_child_reads.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "82093824b5bfebc22e5c5ca89b96f82b56d0bd46",
+      "size": 5272,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/82093824b5bfebc22e5c5ca89b96f82b56d0bd46"
+    },
+    {
+      "path": "tests/unit/test_frontmatter.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "57bec54a955f4d7aefd996d4c29353a9b2d708f6",
+      "size": 3966,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/57bec54a955f4d7aefd996d4c29353a9b2d708f6"
+    },
+    {
+      "path": "tests/unit/test_harnesses.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "68c03952b48a89dd142b82094b5896b5cd5b7947",
+      "size": 13526,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/68c03952b48a89dd142b82094b5896b5cd5b7947"
+    },
+    {
+      "path": "tests/unit/test_link_integrity.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "0a1aae12043527342a7b1087b0c83ceba0431c78",
+      "size": 4518,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/0a1aae12043527342a7b1087b0c83ceba0431c78"
+    },
+    {
+      "path": "tests/unit/test_markdown_tables.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "59143eda1de318378426468664c28f08ccb3b131",
+      "size": 2082,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/59143eda1de318378426468664c28f08ccb3b131"
+    },
+    {
+      "path": "tests/unit/test_opencode_adapter.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5a1fcc3c6f75754d917d58aaf01fe0d0f323d20d",
+      "size": 8223,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5a1fcc3c6f75754d917d58aaf01fe0d0f323d20d"
+    },
+    {
+      "path": "tests/unit/test_opencode_trace_verifier.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "8a9745d971293ab1e53d23d98c07af35d6c12b97",
+      "size": 8079,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/8a9745d971293ab1e53d23d98c07af35d6c12b97"
+    },
+    {
+      "path": "tests/unit/test_packaging.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "39f8d75b8cb451aff74c1fe00f207d236c9866b5",
+      "size": 18122,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/39f8d75b8cb451aff74c1fe00f207d236c9866b5"
+    },
+    {
+      "path": "tests/unit/test_pr_triage_review.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ac0ce4ceb0d1994ccb74e895e73a3f19e775d76f",
+      "size": 37048,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/ac0ce4ceb0d1994ccb74e895e73a3f19e775d76f"
+    },
+    {
+      "path": "tests/unit/test_releases.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c3b13f5153bac84d19b7ad2087f4ce754bc6b69a",
+      "size": 4574,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/c3b13f5153bac84d19b7ad2087f4ce754bc6b69a"
+    },
+    {
+      "path": "tests/unit/test_scenario_coverage.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "93ea8a0fe7d28e2616a85b0dd5d7c7ab1f2d310d",
+      "size": 2885,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/93ea8a0fe7d28e2616a85b0dd5d7c7ab1f2d310d"
+    },
+    {
+      "path": "tests/unit/test_scope_advisory.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "eba311a0920047e0ec1aef921a6fe5ccda3fd4b9",
+      "size": 787,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/eba311a0920047e0ec1aef921a6fe5ccda3fd4b9"
+    },
+    {
+      "path": "tests/unit/test_skill_load_limits.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "790d18732b7e5a247d31e3807fbba8f8856d29f7",
+      "size": 720,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/790d18732b7e5a247d31e3807fbba8f8856d29f7"
+    },
+    {
+      "path": "tests/unit/test_style_and_boundaries.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "5eaa9553b899103f9e751bff476d0d6af1e312ab",
+      "size": 1705,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/5eaa9553b899103f9e751bff476d0d6af1e312ab"
+    },
+    {
+      "path": "tests/unit/test_windsurf.py",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "03a02bc39b987ecfe265ea526698fa8203a45e7e",
+      "size": 1712,
+      "url": "https://api.github.com/repos/google/elephant-goldfish-model/git/blobs/03a02bc39b987ecfe265ea526698fa8203a45e7e"
+    }
+  ],
+  "truncated": false
+}

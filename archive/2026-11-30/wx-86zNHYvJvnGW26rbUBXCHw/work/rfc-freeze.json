@@ -1,0 +1,13 @@
+{
+  "atlas_head": "880ec394578662a52d8bee8af5340f78b50f4f58",
+  "files": [
+    {
+      "path": "proposals/RFC-20261130-01-design-doc-blind-comprehension.md",
+      "sha256": "cceddb92355bf914b480d9a052a0a36000770a3984f52665a876bdd96aa81601"
+    },
+    {
+      "path": "proposals/ANALYSIS-20261130-01-egm-blind-comprehension-mechanism.md",
+      "sha256": "5911073b5b32b412b679da0bbb27721436279580317b53141b127444f611ca9a"
+    }
+  ]
+}
