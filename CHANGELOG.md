@@ -4,6 +4,10 @@
 
 ---
 
+## [v0.4.0-beta.20] - 2026-11-30
+
+- fix(windows): 安装与消融测试改用 Git Bash 绝对路径探针，跳过无发行版的 WSL `bash.exe`；Windows smoke/native CI 全绿。
+
 ## [v0.4.0-beta.19] - 2026-11-30
 
 - fix(ci): Windows smoke 显式前置 Git Bash 目录，避免 Python 子进程误调用 System32 的 WSL `bash.exe`。
