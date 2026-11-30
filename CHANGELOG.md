@@ -4,6 +4,10 @@
 
 ---
 
+## [v0.4.0-beta.18] - 2026-11-30
+
+- fix(portability): Windows `core.autocrlf` 下 semantic projection 改用 Git clean filter 后的 blob ID 对账，source hash 统一绑定 canonical blob，修复 beta.17 Windows smoke 的 26 个 `UNVERIFIED` 失败；新增 CRLF 工作树回归测试。
+
 ## [v0.4.0-beta.17] - 2026-11-29
 
 - feat(recall)+feat(eval): 单仓召回快照、三臂 sandbox campaign、召回报告与统一升档就绪台账（`RFC-20261127-03` P1–P3 工具面）——新增 `_support/recall.py` 冻结预测时点快照与派工信号；`scripts/recall_campaign.py` 执行 off/base/candidate 三臂隔离评测并校验预算、fresh session、产物哈希、逐臂对账与预注册护栏；`scripts/recall_report.py` 输出时间切分/整域留出召回报告；`scripts/promotion_readiness.py` 以 closed schema 只读评估升档台账，默认 `hold`、不自动升档；`atlas eval campaign` 与 Node CLI 接线完成，`duty_signals.sh` 增加只读台账段；36 任务 oracle 正反对照与 109 条聚焦测试通过；clean 36-task campaign 证据（`a239be6`）显示 off/base/candidate 34/32/31、三臂各 2 个 escaped defect，P3 维持 `not_ready`。咬合点：采纳仓 `install.sh --update` 刷新装配副本后生效。
