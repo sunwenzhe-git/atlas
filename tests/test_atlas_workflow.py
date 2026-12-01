@@ -1977,7 +1977,7 @@ def test_archive_task_rejects_symlink_month(tmp_path: Path) -> None:
     outside = tmp_path.parent / f"{tmp_path.name}-month"
     outside.mkdir()
     (tasks / "archive").mkdir()
-    (tasks / "archive" / "2026-11").symlink_to(outside, target_is_directory=True)
+    (tasks / "archive" / _month()).symlink_to(outside, target_is_directory=True)
     with pytest.raises(FinishError, match="symlink"):
         archive_task(root, tasks, source, "T-A")
     assert source.is_dir()
