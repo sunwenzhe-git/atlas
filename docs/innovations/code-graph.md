@@ -15,7 +15,8 @@
     current/<域>/cognition.fras  ← 各业务域语义行
        │  F/R/A/S 紧凑行，atlas 只读不产
        ▼  反向 1-hop：谁的 R 边指向本次触达的文件集（adapters/_graph.py）
-  impact_report 候选面（aoci_candidates 独立字段，不入传统对账集）
+  impact_report 候选面（aoci_candidates 同时写入 layers[].files，随 predicted 进入对账集——
+      以实装为基线；RFC-20261127-03 §4.1 Phase 1 冻结，v2 以 layers[].source 标记来源）
        │
        ▼  收口时
   impact_reconcile 对账门：预测集 ⇔ 实际 diff 双向差集，漏报/多报 WARN 逐文件指名

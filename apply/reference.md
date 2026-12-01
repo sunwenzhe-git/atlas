@@ -121,14 +121,18 @@ evidence:           [ "prd.md:<行/要点>", "routes.md:<行>", "e2e-index.md:<�
 ```
 
 - **证据必须可定位**（`global-rules.md` §6）：每条受影响项都要指回需求卡行 / routes 行 / 页表行。
-- **影响面基准与语义透镜（2026-11-19 收口，RFC-20261119-01 / D202）**：cgc 外部 AST 图谱已正式退役；
+- **影响面基准与语义透镜（2026-11-19 收口，RFC-20261119-01 / D202；2026-11-30 RFC-20261127-03 P1 修正口径）**：cgc 外部 AST 图谱已正式退役；
   项目推导前跑 `python3 .atlas/scripts/impact_report.py --root . --task <需求ID> --paths …`
-  （落 `.atlas/tasks/<ID>/impact.json|md`）。报告器优先读取 `.atlas/spec/structure/**/cognition.fras`
-  单跳反向引用补充进 `aoci_candidates` 独立字段供参考；未维护语义透镜时 ⇒ 报告器 exit 3 `not_ready`，
-  此时预测集取需求卡声明集（`touched_files`）。agent **先读报告再做语义判断**。
-  **收口时对账**（B191-1，2026-10-07 起）：`.atlas/tasks/<ID>/impact.json` 存在的需求，收口必跑
-  `python3 .atlas/scripts/impact_reconcile.py --root . --task <ID> --diff-base <ref>` ——
-  预测集 vs 实际 diff 双向差集（miss 漏报维持 WARN 级，严格遵从 D79④ 观察窗升档规则，并在收口报告留痕说明）；
+  （落 `.atlas/tasks/<ID>/impact.json|md`）。报告器读取 `.atlas/spec/structure/**/cognition.fras`
+  单跳反向引用写入 `aoci_candidates`，**同批进入 `layers[].files`（因此参与 predicted 对账集；旧口径「独立不入对账」与实装相反，按实装修正）**；
+  未维护语义透镜时 ⇒ 报告器 exit 3 `not_ready`，此时预测集取需求卡声明集（`touched_files`）。
+  agent **先读报告再做语义判断**。
+  **收口时对账**（B191-1，2026-10-07 起；2026-11-30 RFC-20261127-03 F1 接 finish）：`finish` 入口自动调度唯一
+  `impact_reconcile` 实现（无实现前预测快照 ⇒ 显式 SKIP `prediction_missing`，禁止用收口 diff 反推预测）；
+  v2 报告绑定预测时点 `prediction_id`，actual 覆盖 committed/staged/untracked，逐文件 known/cold/stale/invalid。
+  **人侧只消费同摘要 `impact-reconcile.json` 并处置 waiver，不重复执行**；手动 CLI 兼容旧调用：
+  `python3 .atlas/scripts/impact_reconcile.py --root . --task <ID> --diff-base <ref>`（v1 只读兼容）。
+  双向差集（miss 漏报维持 WARN 级，严格遵从 D79④ 观察窗升档规则，并在收口报告留痕说明）；
   报告缺失 ⇒ SKIP（显式，不是通过）。
 - **禁止**用正则或关键词机械匹配需求文本判语义——regex 只判 token，语义交 agent（`rings/e2e/reference.md` §8 注；D53/E16 反例：Autonoma 用 regex 判句意，680 次重试 / $11 / 零用例）。
 - **兜底交互**：出现以下任一情形，**一次性汇总问用户（≤3 问）**，不得自行拍板：
