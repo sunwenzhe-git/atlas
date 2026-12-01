@@ -41,6 +41,14 @@ DETECT_COVER_FILES = tuple(ASSEMBLY_COVER_FILES) + ("install.py", "install.sh", 
 DETECT = frozenset(DETECT_COVER_DIRS) | frozenset(DETECT_COVER_FILES)
 
 CHANGELOGS = ("CHANGELOG.md",)
+
+# 生成物声明：guide changelog 是 `release.py` 由根 CHANGELOG 生成的镜像，必须让下一个
+# 维护者在第一屏就看到「勿手改」。固定块 = 常量单源，生成与门都读它。
+GUIDE_MIRROR_NOTICE = (
+    "> **本页为生成物，请勿手改。** 由 `scripts/release.py` 从根 `CHANGELOG.md` 生成；"
+    "要改请改根文件。\n\n"
+)
+
 FEATFIX_RE = re.compile(r"^(feat|fix)(\([^)]*\))?!?:")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 UNRELEASED_RE = re.compile(r"^##\s*\[Unreleased\]", re.I)
@@ -52,20 +60,27 @@ class GuardError(Exception):
 
 
 def guide_mirror_text(root_text: str) -> str:
-    """`docs/guide/changelog.md` 的生成镜像 = 根 CHANGELOG 减去 `[Unreleased]` 段。
+    """`docs/guide/changelog.md` 的生成镜像 = 声明头 + 根 CHANGELOG 减去 `[Unreleased]` 段。
 
     2026-11-21 复盘 L2/R1-C3：`7831b68` 宣布「权威收敛为 CHANGELOG.md」两天后仍要
     手补 guide 的 `[Unreleased]`（release.py 收拢硬前置）——双写没死。改为发版时由
     `release.py sync_version_files` 整体生成，guide 不再有人工写入口。镜像等式
     （`tests/test_sync_automation.py` 对账）：guide == guide_mirror_text(根文) 恒成立；
     批内根新增 `[Unreleased]` 行不改变镜像（段被剥掉），发版收拢后随根重生成。
+
+    2026-12-01：生成物首页补固定声明块（`GUIDE_MIRROR_NOTICE`），下一个维护者不必靠
+    翻脚本才知道这页不能手改。声明在剥段之前剥离、生成时统一重贴，故不卷入
+    `[Unreleased]` 剥除，也不破坏幂等与逐字节等式。
     """
-    m = re.search(r"^##\s*\[Unreleased\][^\n]*\n?", root_text, flags=re.M)
-    if not m:
-        return root_text
-    nxt = re.search(r"^##\s+", root_text[m.end():], flags=re.M)
-    tail = root_text[m.end() + nxt.start():] if nxt else ""
-    return root_text[:m.start()] + tail
+    body = root_text
+    if body.startswith(GUIDE_MIRROR_NOTICE):
+        body = body[len(GUIDE_MIRROR_NOTICE):]
+    m = re.search(r"^##\s*\[Unreleased\][^\n]*\n?", body, flags=re.M)
+    if m:
+        nxt = re.search(r"^##\s+", body[m.end():], flags=re.M)
+        tail = body[m.end() + nxt.start():] if nxt else ""
+        body = body[:m.start()] + tail
+    return GUIDE_MIRROR_NOTICE + body
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:

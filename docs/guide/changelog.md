@@ -1,3 +1,5 @@
+> **本页为生成物，请勿手改。** 由 `scripts/release.py` 从根 `CHANGELOG.md` 生成；要改请改根文件。
+
 # 更新日志 (CHANGELOG)
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/) 语义化版本规范与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 变更记录规范。

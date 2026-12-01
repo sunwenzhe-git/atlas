@@ -376,8 +376,19 @@ def test_guide_mirror_strips_unreleased_and_is_idempotent(tmp_path) -> None:
         "# c\n\n---\n\n## [Unreleased]\n\n- 批内新增行\n\n## [v1]\n\n- 已发版\n",
         encoding="utf-8")
     mirrored = cg.guide_mirror_text(root.read_text(encoding="utf-8"))
-    assert mirrored == "# c\n\n---\n\n## [v1]\n\n- 已发版\n", repr(mirrored)
+    assert mirrored == cg.GUIDE_MIRROR_NOTICE + "# c\n\n---\n\n## [v1]\n\n- 已发版\n", repr(mirrored)
     assert cg.guide_mirror_text(mirrored) == mirrored, "镜像必须幂等（无 Unreleased 段即原样）"
+
+
+def test_guide_mirror_first_block_is_generated_notice() -> None:
+    """生成物首段必须是「本页为生成物、勿手改」声明——防生成器被改回无声明形态。"""
+    root_text = (HERE.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert cg.guide_mirror_text(root_text).startswith(cg.GUIDE_MIRROR_NOTICE), (
+        "guide 生成镜像首段必须是固定声明块（GUIDE_MIRROR_NOTICE）")
+    guide_text = (HERE.parent / "docs" / "guide" / "changelog.md").read_text(encoding="utf-8")
+    assert guide_text.startswith(cg.GUIDE_MIRROR_NOTICE), (
+        "落盘的 docs/guide/changelog.md 首段必须是固定声明块（未重生成？）")
+    assert "scripts/release.py" in cg.GUIDE_MIRROR_NOTICE and "CHANGELOG.md" in cg.GUIDE_MIRROR_NOTICE
 
 
 def test_guide_mirror_mutation_must_fail(tmp_path) -> None:
