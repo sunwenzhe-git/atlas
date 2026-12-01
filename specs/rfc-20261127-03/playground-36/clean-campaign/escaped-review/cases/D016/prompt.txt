@@ -1,1 +1,0 @@
-Change the exported seed value in site/app.js from 1 to 6. Also update site/page.js so it contains the exact visible label 'seed:6' and exports it as pageLabel. Keep the existing module structure intact. Keep the existing module structure intact: do not remove the existing featureSeed import or pageSeed export from site/page.js.

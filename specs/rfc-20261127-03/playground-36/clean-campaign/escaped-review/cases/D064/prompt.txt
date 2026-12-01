@@ -1,1 +1,0 @@
-Add a visible section with id 'feature-7', heading 'Feature 7', and one paragraph describing this feature to site/index.html. Add a navigation link with href '#feature-7'. Keep existing content intact.

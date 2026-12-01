@@ -7,3 +7,5 @@ __pycache__/
 .DS_Store
 _support/reviews/
 .atlas/runs/
+# 评测运行产物（attempts/ledger/run-artifacts 等，不随仓提交）
+specs/*/playground-*/

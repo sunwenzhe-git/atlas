@@ -1,1 +1,0 @@
-Add a footer to site/index.html that is visible at the bottom and contains the exact version text '版本 0.1.1' and build date '2026-11-21'. Keep the existing page content intact.
