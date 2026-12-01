@@ -41,15 +41,38 @@ SKIP_DIRS = {"__pycache__", ".git", ".pytest_cache"}
 TEXT_EXT = {".md", ".sh", ".py", ".yaml", ".yml", ".json"}
 
 
+def _tracked_rel_paths() -> list[str] | None:
+    """`git ls-files` 的 index 集合（相对 PKG_ROOT）；非 git 环境返回 None。
+
+    未跟踪目录不进版本库、也不随包分发，不能进 canonical 的扫描面：否则同一份仓在
+    「本地有分析产物 / 没有」两种状态下会给出不同的门禁结论（2026-12-01 实测）。
+    非 git 环境（副本态 / 最小夹具）沿用全目录扫描（与 `check_pin_implementation` 同口径）。
+    """
+    if not (PKG_ROOT / ".git").exists():
+        return None
+    try:
+        proc = subprocess.run(["git", "ls-files", "-z"], cwd=PKG_ROOT,
+                              capture_output=True, check=False)
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return [rel for rel in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if rel]
+
+
 def canonical_text_files() -> list[Path]:
-    out: list[Path] = []
-    for p in PKG_ROOT.rglob("*"):
-        if not p.is_file() or p.suffix not in TEXT_EXT:
-            continue
-        if any(part in SKIP_DIRS for part in p.parts):
-            continue
-        out.append(p)
-    return sorted(out)
+    rels = _tracked_rel_paths()
+    if rels is None:
+        out: list[Path] = []
+        for p in PKG_ROOT.rglob("*"):
+            if not p.is_file() or p.suffix not in TEXT_EXT:
+                continue
+            if any(part in SKIP_DIRS for part in p.parts):
+                continue
+            out.append(p)
+        return sorted(out)
+    return sorted(PKG_ROOT / rel for rel in rels
+                  if (PKG_ROOT / rel).suffix in TEXT_EXT and (PKG_ROOT / rel).is_file())
 
 
 def actual_rings() -> set[str]:
@@ -491,6 +514,33 @@ def test_contract_field_references_are_declared() -> None:
 def test_ring_refs_are_self_marking() -> None:
     res = check_ring_refs_self_marking()
     assert res["ok"], res["detail"]
+
+
+def test_ring_ref_scan_uses_tracked_files_only(tmp_path, monkeypatch) -> None:
+    """双向钉（2026-12-01）：canonical 扫描面 = git 跟踪文件。
+
+    ① 被跟踪文档里的幽灵环引用仍要红（不能因改成 git 面而放宽）；
+    ② 同内容放进未跟踪目录不得进扫描面（未跟踪目录不进版本库、也不随包分发）。
+    """
+    import sys as _sys
+    repo = tmp_path / "repo"
+    (repo / "rings" / "structure").mkdir(parents=True)
+    (repo / "rings" / "structure" / "reference.md").write_text("", encoding="utf-8")
+    (repo / "docs").mkdir()
+    ghost_ref = "rings/" + "ghost/"  # 拼接构造，避免夹具字符串自身被本门扫中
+    (repo / "docs" / "tracked.md").write_text(f"见 `{ghost_ref}` 的说明。\n", encoding="utf-8")
+    untracked = repo / "2026-12-01" / "draft.md"
+    untracked.parent.mkdir()
+    untracked.write_text(f"见 `{ghost_ref}` 的说明。\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "-C", str(repo), "add",
+                    "rings/structure/reference.md", "docs/tracked.md"], check=True)
+    monkeypatch.setattr(_sys.modules[__name__], "PKG_ROOT", repo)
+
+    res = check_ring_refs_self_marking()
+    assert not res["ok"], "被跟踪文档里的幽灵环引用必须红"
+    assert "docs/tracked.md" in res["detail"]
+    assert "draft.md" not in res["detail"], "未跟踪目录不得进入 canonical 扫描面"
 
 
 def test_template_keys_are_declared_in_contract() -> None:
