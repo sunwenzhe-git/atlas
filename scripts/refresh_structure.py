@@ -249,7 +249,7 @@ def render_domain(root: Path, d: dict) -> tuple[Path, str, str]:
     globs = list(d.get("globs") or [])
     apps = d.get("apps") or []
     fm = "---\npaths:\n" + "".join(f"  - '{g}'\n" for g in globs) + "---\n\n"
-    out = [f"# {did} 域 · 逆向导航", "", f"> {d.get('name', '')}（{d.get('status', '')}）"]
+    out = [f"# {did} 域 · 结构导航", "", f"> {d.get('name', '')}（{d.get('status', '')}）"]
     if apps:
         out.append(f"- 涉及应用：{'、'.join(apps)}")
     out += ["", "## 改动本域前按需 Read", ""]

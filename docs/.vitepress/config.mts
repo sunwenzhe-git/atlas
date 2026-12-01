@@ -85,7 +85,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: '全流程设计总览', link: '/design/overview' },
-          { text: '结构（逆向）环设计', link: '/design/structure-ring' },
+          { text: '结构环设计', link: '/design/structure-ring' },
           { text: '产品（PRD）环设计', link: '/design/prd-ring' },
           { text: 'E2E 环设计', link: '/design/e2e-ring' },
           { text: '跨项目分发设计', link: '/design/distribution' }
@@ -120,7 +120,7 @@ export default defineConfig({
         collapsed: false,
         items: [
           { text: 'E2E 用例评审控制台', link: '/innovations/e2e-console' },
-          { text: '代码图谱 (Code Graph) 逆向', link: '/innovations/code-graph' },
+          { text: '代码图谱 (Code Graph)', link: '/innovations/code-graph' },
           { text: '变异证明 (Mutation Proving)', link: '/innovations/mutation-proving' },
           { text: '断言规范与累加链解耦', link: '/innovations/assertions' },
           { text: '流水线自感知上报', link: '/innovations/self-reporting' }

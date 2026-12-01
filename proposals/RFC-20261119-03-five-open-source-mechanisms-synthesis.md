@@ -183,7 +183,7 @@ Java 是存量企业仓的绝对多数（交接文档观察；Phase 3 开工前�
 
 **诚实边界**：`_jpa.py` 只产出**枚举值集**（`meaning` 为空），不推断状态迁移。若某字段存在显式赋值/校验点，可另出「显式赋值点清单」；**不得仅凭枚举值编造状态机**。
 
-#### 3.3.3 JUnit 5 + AssertJ 静态逆向为 AC 草稿
+#### 3.3.3 JUnit 5 + AssertJ 静态分析为 AC 草稿
 
 **落点**：新增 `adapters/java_tests.py`（框架知识合法落点），由 `scripts/adopt_static.py` 直接调用；**不注册进 `refresh_structure` 的 `tests` 类别**（该类别契约只有 `type/location/run_command/status`，没有 AC/断言位），避免契约污染。
 

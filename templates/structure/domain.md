@@ -4,7 +4,7 @@ paths:
 ---
 
 <!-- atlas:facts:begin -->
-# [必填：domain-slug] 域 · 逆向导航
+# [必填：domain-slug] 域 · 结构导航
 
 > [必填：域中文名]（候选）
 - 涉及应用：[必填]

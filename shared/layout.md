@@ -13,7 +13,7 @@
 |---|---|---|
 | `<项目根>/.atlas/` | atlas **包产物**（共享契约、环契约、模板、适配器、刷新脚本） | 会刷新（属包，非用户数据） |
 | `<项目根>/<资产根>/`（默认 `product/`） | atlas **项目产物**（PRD、E2E、设计档案、ADR） | **永不覆盖** |
-| `<项目根>/.atlas/spec/structure/` | **结构事实**（逆向产物；结构环事实层（`paths:` 索引）） | 由结构环 / 刷新脚本维护 |
+| `<项目根>/.atlas/spec/structure/` | **结构事实**（抽取产物；结构环事实层（`paths:` 索引）） | 由结构环 / 刷新脚本维护 |
 | `<项目根>/.atlas/spec/conventions/` | **约定类注入薄桩**（当前仅 `testid.md`；派生视图，正文归 E2E 环契约） | 由 E2E 环维护 |
 
 ### 1.1 资产根配置（`atlas.config.yaml`）
@@ -58,7 +58,7 @@ layout:
 ├── .atlas/                         # atlas 包（install.sh 装配）+ 执行层状态
 │   ├── shared/ rings/ apply/ scripts/ validators/ ...   # 包产物
 │   ├── tasks/<NN-slug>/            # 需求级：prd.md = 需求卡；atlas-apply.md / dispatch.md
-│   ├── spec/structure/             # ★ 结构事实（逆向产物）
+│   ├── spec/structure/             # ★ 结构事实（抽取产物）
 │   │   ├── _meta.json              #   机器：product / baseline / apps[] / domains[] / categories
 │   │   ├── tour.md                 #   L1：paths ['**']
 │   │   ├── domains/<domain>.md     #   L2：paths = 该域 globs

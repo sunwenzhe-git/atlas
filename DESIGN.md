@@ -107,7 +107,7 @@ atlas **只收口约束层**——项目级应然资产、唯一事实源、三�
 <业务仓库>/
 ├── .atlas/                          # atlas 包（install.sh 装配）+ 执行层状态
 │   ├── tasks/<NN-slug>/             #   需求级：prd.md = 需求卡；task id = 需求 ID
-│   ├── spec/structure/              #   ★ 结构事实（逆向产物；atlas 结构环写此目录）
+│   ├── spec/structure/              #   ★ 结构事实（抽取产物；atlas 结构环写此目录）
 │   │   ├── _meta.json               #   机器：product/baseline/apps[]/domains[]/categories
 │   │   ├── tour.md                  #   L1：paths ['**']
 │   │   ├── domains/<domain>.md      #   L2：paths = 域 globs
@@ -457,7 +457,7 @@ adapters:
 | D2 | 外层旧资产 | 只当一次性素材，不继承口径 |
 | D3 | 层次模型 | 项目级（atlas）与需求级（执行层）正交 |
 | D4 | 需求与资产的关系 | 需求增量合并进项目级资产（living） |
-| D5 | 资产归属维度 | 产品维度；逆向事实分 `legacy` / `current` |
+| D5 | 资产归属维度 | 产品维度；结构事实分 `legacy` / `current` |
 | D6 | 结构基线内容 | 全局层 + 域级层；5 必填（B–F，D 条件）+ A/H 落项目根 `README.md`；G 归 E2E、I 移出（见 D35/D37） |
 | D7 | 结构基线生成 | 二分：约定类人写 + 事实类适配器抽取（跨项目要求） |
 | D8 | E2E 执行模型 | 两段式；用例真相源 = 索引；testid 真相源 = 原型 |
@@ -483,13 +483,13 @@ adapters:
 | D28 | 共享契约 | 四环共用契约集中 `shared/` 单一副本，各 skill 按路径引用，不复制 |
 | D29 | 装配模型 | `install.sh` 把整包装到 `<目标>/.atlas/`；平台 skill 目录只放瘦桩 `SKILL.md` 指回 `.atlas/`；顺带修掉模板 / 适配器 / 校验器装不进目标项目的黑洞 |
 | D30 | 适配器契约归属 | 适配器 JSON 契约由 structure 契约迁至 `shared/stack-profile.md`（适配器由 profile 声明，非 structure 私有） |
-| D31 | ~~逆向首建同程~~ | 已撤销，见 D34 |
-| D32 | A 类（技术栈+启动）可选 | A 由用户决定是否逆向；不纳入即整类跳过、不计失败。纳入时落点 = **项目根 `README.md`**（受控例外，仅「技术栈 / 启动」两节 + 确认门），不落 `structure/` |
+| D31 | ~~结构首建同程~~ | 已撤销，见 D34 |
+| D32 | A 类（技术栈+启动）可选 | A 由用户决定是否抽取；不纳入即整类跳过、不计失败。纳入时落点 = **项目根 `README.md`**（受控例外，仅「技术栈 / 启动」两节 + 确认门），不落 `structure/` |
 | D33 | D 类（接口）条件化 | 有机器可读接口描述（OpenAPI / Swagger / …）→ 只记真相源入口不复制端点；无 → 才抽清单。探测属适配器（`shared/stack-profile.md` §3.5） |
-| D34 | 逆向与 PRD 解耦 | 撤销 D31：逆向只产结构、**不自动触发 PRD**；PRD 环独立运行、按需读逆向产物（PRD 会持续更新，绑定逆盛会误触发） |
+| D34 | 结构抽取与 PRD 解耦 | 撤销 D31：结构抽取只产结构、**不自动触发 PRD**；PRD 环独立运行、按需读抽取产物（PRD 会持续更新，绑定结构抽取会误触发） |
 | D35 | 结构类目收缩 | G（testid）移出至 **E2E 环**；I（编码规范）删除。结构 = 全局层 + 域级层（B–F，D 条件）；H 改条件类落根 README（见 D37） |
 | D36 | 域模型 | structure 从代码**提议候选域**（路由/模块/表/接口前缀聚类）→ `_meta.json.domains`；PRD 定稿回写。域 id 为全链路键；仅 `tour.md` / `domains/<d>.md` 带 `paths:` |
-| D37 | 结构事实落 执行层 spec（方案 C） | 结构事实从 `product/structure/` 迁到 **`.atlas/spec/structure/`**：执行层任务**原生注入**消费，PRD/原型/E2E 按需 Read；撤销 D35 的「逆向零 `.trellis` 交互」；不再要独立桥 |
+| D37 | 结构事实落 执行层 spec（方案 C） | 结构事实从 `product/structure/` 迁到 **`.atlas/spec/structure/`**：执行层任务**原生注入**消费，PRD/原型/E2E 按需 Read；撤销 D35 的「结构抽取零 `.trellis` 交互」；不再要独立桥 |
 | D38 | 事实刷新机制 | **事实区**由 `refresh_structure.py` 确定性刷新，登记为 `.atlas/config.yaml` 的 **`after_finish` hook**（单行扩展点，升级冲突最小；hook 只跑 shell 正好）；**语义区**由 AI / `trellis-update-spec` 维护 |
 | D39 | 适配器粒度与调用约定 | 一类脚本一个**通用名**（`routes` / `models`，非 `vue-router` / `sqlalchemy` 多名）；框架识别收在适配器内部。`--root` 传**项目根**（`source_file` 用项目根相对路径），`--app` 传 `apps[].name` 过滤；**域级类别按 app 各调一次**再合并（items 无 app 列），**全局类别整项目一次** |
 | D40 | 结构环契约修正（随 D39 落地） | ① C 表多 app 前置 `应用` 列（单 app 可省）；② `_meta.json.categories.A` 值域改 `covered\|skipped`；③「每域 2 份」限定在**存在的 role 目录**内；④「来源可定位」允许按所属 app 根回退解析；⑤ `adapters` 去掉 `components` 键（落地 `shared/stack-profile.md` 早已去掉） |

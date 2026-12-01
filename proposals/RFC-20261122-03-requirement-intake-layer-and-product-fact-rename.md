@@ -43,7 +43,7 @@
 它是应然——只写产品应该是什么样，不写实现进度、不挂状态。
 
 # rings/structure/reference.md 标题（「基线」一词既有归属）
-# atlas structure — 结构基线（逆向）
+# atlas structure — 结构基线
 
 # 采纳仓任务卡 prd.md「上游材料」节（抽象化）
 技术方案：<日期目录>/<slug>/outputs/…-技术方案.md

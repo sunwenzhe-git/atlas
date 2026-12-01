@@ -1,11 +1,11 @@
 ---
 name: atlas-structure
-description: "项目结构基线（逆向）与规范开户：读代码产出结构事实（目录与模块地图、路由与页面清单、接口清单、数据模型清单）与约定类规范，落 .atlas/spec/structure/ 与 .atlas/spec/conventions/，并从代码提议候选域。支持单轮增量逆向与「开户模式」全量补齐整个项目规范。Use when 用户要求 项目结构/项目整体结构/逆向/项目基线/目录与模块地图/路由清单/接口清单/数据模型清单/候选域/开户规范/项目规范生成/spec bootstrap/全量规范补齐/存量项目规范。不产出 PRD、E2E 用例或需求（那是其它 atlas 环）。"
+description: "项目结构基线与规范开户：读代码产出结构事实（目录与模块地图、路由与页面清单、接口清单、数据模型清单）与约定类规范，落 .atlas/spec/structure/ 与 .atlas/spec/conventions/，并从代码提议候选域。支持单轮增量抽取与「开户模式」全量补齐整个项目规范。Use when 用户要求 项目结构/项目整体结构/结构抽取/项目基线/目录与模块地图/路由清单/接口清单/数据模型清单/候选域/开户规范/项目规范生成/spec bootstrap/全量规范补齐/存量项目规范。不产出 PRD、E2E 用例或需求（那是其它 atlas 环）。"
 ---
 
 # atlas structure
 
-结构基线（逆向）环，同时承担**项目规范开户**。读代码产出**结构事实**，落 **`.atlas/spec/structure/`**；约定类规范落 **`.atlas/spec/conventions/`**。两者都带 `paths:` 索引，供 `atlas workflow dispatch --paths` 按改动路径**最小注入**。
+结构基线环，同时承担**项目规范开户**。读代码产出**结构事实**，落 **`.atlas/spec/structure/`**；约定类规范落 **`.atlas/spec/conventions/`**。两者都带 `paths:` 索引，供 `atlas workflow dispatch --paths` 按改动路径**最小注入**。
 
 ## 先读
 

@@ -120,7 +120,7 @@ NBER（美国国家经济研究局）2026 年工作论文 35275 追踪了超过 
 ```
 
 ### 1. 两层正交模型（项目级平面 🆚 需求级平面）
-1. **项目级（应然资产层）**：定义“这个系统是什么、长什么样、怎么算做对”。包含**结构事实**（适配器 AST / 正则逆向抽取）、**项目级 PRD**（业务规则单源）、**E2E 验收用例**（真实靶场可证伪用例），以及跨需求生效的**架构决策记录**（`<资产根>/adr/NNNN-<slug>.md`，默认 `product/adr/...`）。
+1. **项目级（应然资产层）**：定义“这个系统是什么、长什么样、怎么算做对”。包含**结构事实**（适配器 AST / 正则抽取）、**项目级 PRD**（业务规则单源）、**E2E 验收用例**（真实靶场可证伪用例），以及跨需求生效的**架构决策记录**（`<资产根>/adr/NNNN-<slug>.md`，默认 `product/adr/...`）。
 2. **需求级（小需求执行层）**：定义“这次改动改什么、怎么写代码”。由内置的 **`atlas workflow`** 执行层承担，Atlas 本身**不侵入业务代码实现**。
 3. **`apply` 单向衔接**：需求在进入实现前，先由 Agent 唤起 `atlas-apply <需求ID>` 技能将需求增量合并入项目级应然资产，坚决杜绝“先写代码、事后补文档”的失控循环。
 4. **执行层命令**：`atlas workflow plan --unit <ID> [--paths <glob...>]`（建卡）→ `atlas workflow dispatch [--paths <file...>]`（出派工单 + 按 `paths:` 只注入命中的结构事实与约定规范）→ `atlas workflow verify --unit <ID>`（独立审查）→ `atlas workflow finish --unit <ID>`（收口）；`atlas workflow status` / `atlas workflow run` 负责查账与串联；中途范围变化时用只读的 `atlas workflow context --paths <file...>` 预览命中规范（不写盘、不改状态）。任务账本落 `.atlas/tasks/`；`plan --requirement <slug>` 为需求落点模式（从 `requirements/<slug>/` 领取，卡持引用不复制正文）；`verify` 另带机制文档提示族（`mechanism-paths` 触及提示）与暂存区审查（`--staged`）。需求变更/缺陷由 verify 在独立评审前自动回推并暂存 exact 产物，finish 发现缺失/过期会自动补跑并强制重新评审；`review.json.change_backflow` 是统一封印锚。`atlas change show/list/link` 提供台账反查与提交后补链，`atlas bug` 保留缺陷兼容别名。
@@ -133,7 +133,7 @@ Atlas 的核心由 **三环（Rings）** 构筑成不可逾越的应然防线：
 
 | 构件 | 角色 | 产物位置 | 核心机制 |
 |---|---|---|---|
-| **Ring 1: 结构基线** (`atlas-structure`) | **实然事实** | `.atlas/spec/structure/` | 适配器（AST / 正则）逆向提取代码事实（路由、数据模型、API、测试现状）。事实区由机器刷新，语义区由规范治理，双份维护（`current` / `legacy`）。 |
+| **Ring 1: 结构基线** (`atlas-structure`) | **实然事实** | `.atlas/spec/structure/` | 适配器（AST / 正则）提取代码事实（路由、数据模型、API、测试现状）。事实区由机器刷新，语义区由规范治理，双份维护（`current` / `legacy`）。 |
 | **Ring 2: 项目级 PRD** (`atlas-prd`) | **业务应然** | `<资产根>/prd/`（默认 `product/prd/`） | 业务叙事单一真相源（SSOT）。双向强制追踪链：`功能 ──► 业务规则 ──► 验收准则(AC) ──► E2E 用例`。不挂实现状态，保持应然纯粹性。 |
 | **Ring 3: 验收用例** (`atlas-e2e`) | **验证应然** | `<资产根>/e2e/`（默认 `product/e2e/`） | 真实应用单段执行（Playwright）。总索引唯一入口，一例一片（页面分片），以 `data-testid` 为唯一硬锚，严禁将瞬时反馈（Toast）当终态。 |
 
@@ -143,7 +143,7 @@ Atlas 的核心由 **三环（Rings）** 构筑成不可逾越的应然防线：
 
 > 💡 **提示**：`apply` 是由 Agent 在会话中执行的认知编排技能（Skill），通过 `/atlas-apply <模式>` 或大白话唤起，终端无独立的 `atlas apply` 命令：
 * `atlas-apply <需求ID>`：**需求增量模式**。识别受影响的 PRD 与 E2E 页面分片，增量生成用例资产并跑门禁；
-* `atlas-apply adopt`：**存量项目开户模式**。面向既有代码库，先逆向抽取结构基线，PRD 开到“开户最小集”，不预设虚拟 E2E，由后续需求逐步长出；
+* `atlas-apply adopt`：**存量项目开户模式**。面向既有代码库，先抽取结构基线，PRD 开到“开户最小集”，不预设虚拟 E2E，由后续需求逐步长出；
 * `atlas-apply all`：**绿地从零立项模式**。按序全量串行初始化 `structure → prd → e2e`，幂等、断点续跑；
 * `atlas-apply backfill`：**反向回流模式**。把实现期发现的上游缺口裁决条目攒批（≤10 条/批）灌回 PRD 用例并重跑门禁。
 
@@ -247,7 +247,7 @@ Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
 ```text
 “帮我把这个项目接入 Atlas 工作流”
 ```
-无论哪种入口，Agent 都会逆向扫描现有代码拓扑，建立应然资产起点（不瞎猜老业务用例，只登记基线），并在开户前与你核对画像草稿、把占位符换成真实路径。
+无论哪种入口，Agent 都会扫描现有代码拓扑，建立应然资产起点（不瞎猜老业务用例，只登记基线），并在开户前与你核对画像草稿、把占位符换成真实路径。
 
 > ⚠️ **装配 ≠ 开户**：`atlas init` 只装配线束（`.atlas/`、资产根骨架（默认 `product/`）、AGENTS.md 指针）。**开户产物是 `<资产根>/prd/` 与 `.atlas/spec/structure/` 的内容**——两者为空就是尚未开户。所以「已经装过 atlas」不代表已接入：此时若 Agent 回你「已接入」或反问你「是不是接过了」，直接敲 `/atlas-apply adopt` 即可（开户按产物存在与否断点续跑）。
 
@@ -495,7 +495,7 @@ Atlas 随包完整分发了一套自洽的高阶开发与评审套件：
 * 先过三问门（改动既有能力 / 要人确认 UI / 要可重复验收）；三问全否是合法旁路——只走 structure + 执行层，不硬造空 E2E 用例。
 
 ### 2. 三环资产技能 — `atlas-structure` / `atlas-prd` / `atlas-e2e`
-* **`atlas-structure`（结构基线 · 实然）**：读代码逆向目录与模块地图、路由与接口清单、数据模型，落 `.atlas/spec/structure/`；
+* **`atlas-structure`（结构基线 · 实然）**：读代码抽取目录与模块地图、路由与接口清单、数据模型，落 `.atlas/spec/structure/`；
 * **`atlas-prd`（业务应然单源）**：全局 + 域级 PRD，含可追溯 AC；
 * **`atlas-e2e`（验收应然）**：页面分片 + 总索引用例资产，`data-testid` 应然⇔实然按页双向集合校验。
 
