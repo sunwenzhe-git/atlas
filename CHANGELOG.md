@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.4.0-beta.21] - 2026-12-01
 
 - docs(contracts): 修正 `RFC-20261127-03` §1.3 三处旧口径——`docs/innovations/code-graph.md` 与 `apply/reference.md` 的「aoci 独立不入对账」改为按实装（aoci 同批写入 `layers[].files`、随 predicted 进对账集；finish 自动调度唯一 `impact_reconcile`，人侧只消费同摘要报告）；`docs/guide/token-engineering.md` 仓储检索层由「AST 依赖图谱」改为两级 FRAS 语义透镜（D202 已退役外部 AST 图谱）；docs/map 行数/行号锚同步。
 - docs(review): 设计文档全档评审补「独立复述」软产物（`RFC-20261130-01` 已拍板 A·落刀）——审查者先只读目标文档写独立复述再读背景材料；复述并入既有 findings，不新增机器门；台账 `REVIEW-20261130-01`。
