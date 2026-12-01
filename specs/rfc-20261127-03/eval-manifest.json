@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "experiment_id": "recall-p2-20261128",
+  "status": "preregistered_pending_samples_and_budget",
+  "host_ref": "REQUIRED_AT_RUN",
+  "model_config_sha": "REQUIRED_AT_RUN",
+  "host_toolset_sha": "REQUIRED_AT_RUN",
+  "registry_sha256": "REQUIRED_AT_RUN",
+  "blinding_mapping_sha256": "REQUIRED_AT_RUN",
+  "rubric_version": "v0",
+  "harness": {
+    "base": "REQUIRED_AT_RUN",
+    "candidate": "WORKTREE"
+  },
+  "arms": ["off", "base", "candidate"],
+  "tasks": [],
+  "sample_status": {
+    "eligible_archives": 0,
+    "minimum_directional_n": 20,
+    "maximum_directional_n": 30,
+    "conclusion": "direction_only",
+    "reason": "No archived impact/reconcile/dispatch-manifest evidence is currently available."
+  },
+  "split": {
+    "method": "closed_at_chronological",
+    "development_fraction": 0.7,
+    "holdout": "last30",
+    "domain_holdout": "REQUIRED_AT_RUN",
+    "reliability_k": 3,
+    "reliability_subset": []
+  },
+  "thresholds": {
+    "escaped_defect_max_increase": 0,
+    "task_success_min_decrease": 0,
+    "production_hard_miss_non_increasing": true,
+    "production_over_relative_increase_max": 0.2,
+    "advisory_over_relative_increase_max": 0.2,
+    "over_growth_requires_recall_improvement": true,
+    "false_positive_rate_max": 0.05,
+    "waiver_rate_budget": null,
+    "skip_bypass_rate_max": 0.1,
+    "human_review_median_increase_minutes_max": 1,
+    "human_review_p90_increase_minutes_max": 3,
+    "injected_chars_p90_max": 3000,
+    "token_p90_relative_increase_max": 0.1,
+    "wall_time_p90_relative_increase_max": 0.1,
+    "measurement_coverage_min": 0.8,
+    "weak_base_rate_max": 0.2,
+    "domain_holdout_regression_allowed": false
+  },
+  "metrics": [
+    "task_success", "recall", "advisory_recall", "hard_miss", "advisory_hard_miss",
+    "cold_share", "stale_row_rate", "invalid_row_rate", "over_rate", "advisory_over_rate",
+    "domain_leak", "injected_chars", "escaped_defect", "false_positive_rate", "waiver_rate",
+    "skip_bypass_rate", "human_review_minutes", "token", "time", "measurement_validity"
+  ],
+  "exclusions": {
+    "policy_version": "recall-p2-v1",
+    "rules": [
+      "missing_prediction_snapshot",
+      "missing_impact_report",
+      "missing_reconcile_report",
+      "dirty_prediction_tree",
+      "weak_base",
+      "inconsistent_prediction_digest"
+    ],
+    "default": "retain_actual_unclassified_files"
+  },
+  "budget": {
+    "approved": false,
+    "approved_by": null,
+    "max_runs": 0,
+    "max_cost": 0,
+    "d207_l0_max_runs_per_generation": 6,
+    "note": "Unapproved budget permits offline replay only; no Agent campaign may start."
+  }
+}
