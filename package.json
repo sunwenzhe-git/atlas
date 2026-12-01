@@ -1,7 +1,7 @@
 {
   "name": "atlas-project-harness",
   "version": "0.4.0-beta.21",
-  "description": "践行 Project Harness 的全流程 AI 编程工作流治理引擎",
+  "description": "A full-lifecycle workflow governance engine for AI-assisted coding, built on the Project Harness model.",
   "bin": {
     "atlas": "bin/atlas.js"
   },
