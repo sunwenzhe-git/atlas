@@ -6,6 +6,16 @@
 
 ---
 
+## [v0.4.0-beta.22] - 2026-12-01
+
+- chore: 删除误提交的评测产物（`specs/rfc-20261127-03` 运行产物）并忽略 playground 运行目录。
+- docs: 移除全仓错误的「逆向」表述，统一为「结构抽取 / 静态分析」等准确措辞。
+- docs(i18n): 新增英文版 README（`README.en.md`），中文 README 未动。
+- docs(i18n): 新增 `docs/en` 英文一页概念总览，不改 VitePress 配置与既有中文页。
+- chore(pkg): npm 包描述改为英文，其余字段不动。
+- fix(tests): 恢复被误删的评测夹具（7 个被测试引用的输入/留证文件），解除全量测试 collect error；运行产物仍不入库。
+- fix(tests): canonical 扫描面改用 git 跟踪集合，未跟踪目录不再影响门禁结论；补双向钉（跟踪文档幽灵引用仍红、同内容放未跟踪目录不红）。
+
 ## [v0.4.0-beta.21] - 2026-12-01
 
 - docs(contracts): 修正 `RFC-20261127-03` §1.3 三处旧口径——`docs/innovations/code-graph.md` 与 `apply/reference.md` 的「aoci 独立不入对账」改为按实装（aoci 同批写入 `layers[].files`、随 predicted 进对账集；finish 自动调度唯一 `impact_reconcile`，人侧只消费同摘要报告）；`docs/guide/token-engineering.md` 仓储检索层由「AST 依赖图谱」改为两级 FRAS 语义透镜（D202 已退役外部 AST 图谱）；docs/map 行数/行号锚同步。
