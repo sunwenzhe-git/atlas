@@ -11,7 +11,7 @@ import pytest
 TASKS = {
     task["task_id"]: task
     for task in json.loads(
-        (Path(__file__).resolve().parents[1] / "specs/rfc-20261127-03/playground-36/tasks.json").read_text()
+        (Path(__file__).resolve().parents[1] / "tests/fixtures/rfc-20261127-03/playground-36/tasks.json").read_text()
     )
 }
 
@@ -152,7 +152,7 @@ def test_module_oracle_imports_exports_and_rejects_removed_page_seed(tmp_path, t
 
 
 def test_historical_manifest_remains_the_executed_oracle_snapshot():
-    base = Path(__file__).resolve().parents[1] / "specs/rfc-20261127-03/playground-36"
+    base = Path(__file__).resolve().parents[1] / "tests/fixtures/rfc-20261127-03/playground-36"
     manifest_bytes = (base / "eval-manifest.json").read_bytes()
     ledger = json.loads((base / "ledger.json").read_text())
     assert hashlib.sha256(manifest_bytes).hexdigest() == ledger["manifest_sha"]

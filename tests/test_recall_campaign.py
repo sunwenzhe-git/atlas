@@ -371,7 +371,7 @@ def test_unapproved_budget_with_null_signer_is_rc3(env):
 def test_preregistration_template_returns_budget_rc3(env):
     result = subprocess.run([
         sys.executable, str(PKG_ROOT / "scripts/atlas_eval.py"), "--root", str(env.host),
-        "campaign", "--manifest", str(PKG_ROOT / "specs/rfc-20261127-03/eval-manifest.json"),
+        "campaign", "--manifest", str(PKG_ROOT / "tests/fixtures/rfc-20261127-03/eval-manifest.json"),
         "--out", str(env.tmp / "template-out")], capture_output=True, text=True, timeout=30)
     assert result.returncode == 3, result.stderr
     assert "预算未批准" in result.stderr
