@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.4.0-beta.23] - 2026-12-02
 
 - fix(kernel): BOM/CRLF 解析、hash 守卫值与 Windows 反斜杠路径统一（`_support/case_block.py` / `stack_profile.py` / `gen_e2e_scripts.py` / `validate_e2e_index.py`）。
 - feat(workflow): 工作树漂移前置门 + 审查陈旧锚 + `impact_reconcile` 内容哈希（`worktree_dirty` / `review_worktree_stale`，A1+B+C，#81/#82）。

@@ -6,6 +6,19 @@
 
 ---
 
+## [v0.4.0-beta.23] - 2026-12-02
+
+- fix(kernel): BOM/CRLF 解析、hash 守卫值与 Windows 反斜杠路径统一（`_support/case_block.py` / `stack_profile.py` / `gen_e2e_scripts.py` / `validate_e2e_index.py`）。
+- feat(workflow): 工作树漂移前置门 + 审查陈旧锚 + `impact_reconcile` 内容哈希（`worktree_dirty` / `review_worktree_stale`，A1+B+C，#81/#82）。
+- test(ablation): 收录层 2 守卫语料与固定回归；出厂测试文件计数 112→113。
+- feat(ablate): 报告摊开观察名单老化与「人工拍板候选」，四护栏判据不变。
+- perf(task-card): 逐卡两条 `git ls-files` 改为一次集合查询（5 卡实测 140.44ms→15.46ms）。
+- fix(fixtures): 评测夹具从 `specs/` 迁到 `tests/fixtures/`；promotion 证据路径同步，`specs/` 清空。
+- fix(workflow): 半截/缺 `status` 的 `review.json` 判 `review_artifact_incomplete`（需重跑审查），不再伪装成正常审查结论。
+- fix(test): 消除 promotion 端到端用例的日期时间炸弹（`observed=date.today()`）。
+- docs: 统一「需求条目 / 结构事实抽取」等措辞；补 `CONTRIBUTING.md`；收录 duty-review、research 层 3、proposals ANALYSIS/REVIEW/RFC 与 share-ppt 归档更新。
+- chore(archive): `archive/` 新归档目录本地保留、不入库（显式规则，已跟踪历史归档不受影响）。
+
 ## [v0.4.0-beta.22] - 2026-12-01
 
 - chore: 删除误提交的评测产物（`specs/rfc-20261127-03` 运行产物）并忽略 playground 运行目录。
