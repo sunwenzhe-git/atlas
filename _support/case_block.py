@@ -63,6 +63,9 @@ def parse_block(body: str, extra_keys: tuple[str, ...] = ()) -> dict:
     """
     d: dict = {k: [] for k in _BLOCK_KEYS + tuple(extra_keys)}
     key = None
+    # BOM / 混合换行（Windows CRLF）不影响块体解析：BOM 只可能出现在块体首字符，
+    # `splitlines()` 已同时吃 LF / CRLF / CR；行内 `\r` 由 `strip()` 收口。
+    body = body.lstrip("\ufeff")
     for line in body.splitlines():
         s = line.strip()
         if not s:
@@ -93,7 +96,7 @@ def block_keys(body: str) -> set[str]:
     写在块里；父仓「`成员依赖` 必填（允许空列表）」的门需要这个存在性信号。
     """
     keys: set[str] = set()
-    for line in body.splitlines():
+    for line in body.lstrip("\ufeff").splitlines():
         s = line.strip()
         if not s or s.startswith("- ") or ":" not in s:
             continue

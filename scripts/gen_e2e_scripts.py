@@ -1019,6 +1019,14 @@ def ts_case(case: dict, url: str, base: str = "", esm: bool = False,
     # （值内联在首个带参 `goto` 里）——守卫导航取**同一来源**（`_inject_query`），否则守卫读的
     # 是**无前提的 DOM**：参数决定「哪些元素在场」的页面上，守卫会在 goto 后即红。
     _guard_target = (case.get("守卫") or "").strip() or url
+    # 2026-12-01（hash 守卫写法）：`守卫: #/app/...` 是可导航的 hash 形态，解析层现予保留；
+    # 但导航目标仍须按**业务段**交给 merge_base_prefix 重组 —— 否则 style=hash 的②分支原样
+    # 返回 `#/app?...`，丢掉壳路径（`/console3/`），首跳落到 about:blank#/app。
+    if _guard_target.startswith("#"):
+        _guard_target = _guard_target[1:] or "/"
+    # Windows 分片可能用反斜杠写路径；URL 目标统一为 `/`（与 POSIX 分片同结果）。
+    if not _guard_target.startswith(("http://", "https://")):
+        _guard_target = _guard_target.replace("\\", "/")
     # 壳前缀统一（RFC-20261122-01 / 评审 M1 顺序重排）：**先**重组——style=hash 时业务段
     # 守卫目标由此获得 hash 段；**再** append `参数:` / `hash参数:` 注入（两 append 本就按
     # 「对已合并 url 幂等」设计，`url_merge.append_query` 注释自述），最后 `merge_base_query`
@@ -1157,7 +1165,9 @@ def ts_case(case: dict, url: str, base: str = "", esm: bool = False,
             # 宿主注入型 base query（issue #27 / D104）：step 的 goto 是**第二处**发射面。
             # 导航层 query 保真（RFC-20261112-01 §5）：base 带 query 时经 atlasGoto 校验后导航。
             # 壳前缀统一（RFC-20261122-01）：style=hash 时业务段路由重组进 hash（评审 B2 判别式）。
-            _goto_target = url_merge.merge_base_prefix(value, base, route_style)
+            # Windows 分片可能用反斜杠写路径：统一为 `/` 后再重组（与 POSIX 分片同结果）。
+            _goto_value = value if value.startswith(("http://", "https://")) else value.replace("\\", "/")
+            _goto_target = url_merge.merge_base_prefix(_goto_value, base, route_style)
             _goto_call = "atlasGoto" if url_merge.base_query_keys(base or "") else "page.goto"
             actions.append(f"await {_goto_call}({'page, ' if _goto_call == 'atlasGoto' else ''}'{_goto_target}');")
         elif verb == "click":

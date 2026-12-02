@@ -1647,6 +1647,9 @@ def validate(root: Path) -> Result:
             if not page_routes:
                 continue
             p = parts[1].strip()
+            # Windows 分片可能用反斜杠写路径；比较面统一为 `/`（与 POSIX 分片同结果）。
+            if not p.startswith(("http://", "https://")):
+                p = p.replace("\\", "/")
             # 契约 §5.5（2026-10-18，D109 / 2026-10-22 hash 查询）：`goto` 可带常规查询与
             # hash 查询 ⇒ 路径门按**去双查询后的路径形态**匹配（`_route_hit` 内部同口径）。
             # 契约 §5.4/§5.5（多靶场，beta.16）：已登记靶场路由同属「登记地址」，同门放行。
@@ -1696,6 +1699,12 @@ def validate(root: Path) -> Result:
             # 出现绕过 `parse_block` 的带注释原始值（上游 F1 之后端到端已造不出污染值），
             # 本门也不把注释当路径。与 `goto` 门 / `会话` 门共用同一 `strip_inline_comment`。
             _guard_path = strip_inline_comment(_guard).strip()
+            # 2026-12-01：`守卫: #/app/...` 是 hash 形态的具体导航路径（解析层已保留值首 `#/`）；
+            # 页面表只登记业务段 ⇒ 比对前去掉一个前导 `#`，与生成器导航目标同口径。
+            if _guard_path.startswith("#"):
+                _guard_path = _guard_path[1:] or "/"
+            # Windows 分片可能用反斜杠写路径；比较面统一为 `/`（与 POSIX 分片同结果）。
+            _guard_path = _guard_path.replace("\\", "/")
             # 契约 §5.4/§5.5（多靶场，beta.16）：已登记靶场路由同属「登记地址」，同门放行。
             if page_routes and not _route_hit(_guard_path, page_routes, _route_base, _route_style) and not _route_hit(_guard_path, _target_routes, _route_base, _route_style):
                 guard_bad.append(f"{g['用例ID']}:{_guard_path}")

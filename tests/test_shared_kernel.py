@@ -183,6 +183,26 @@ def test_block_scalar_strips_inline_comment_list_item_keeps_note() -> None:
     assert d["step"] == ["goto /x   # note"]    # 列表项：逐字节不变
 
 
+def test_hash_guard_value_preserved_across_lf_crlf_bom_and_backslash() -> None:
+    """2026-12-01：`守卫: #/...` 的值首 `#` 是 hash 路由值，不是注释起点。
+
+    口径（R1 的补丁）：行首 `#/` / `#\\` 保留为**值**；整行注释 `# 说明` 与
+    `值 # 注释` 仍按注释剥除。CRLF / BOM / 反斜杠样本必须与 LF 结果一致
+    （Windows 分片与 macOS 分片同解析）。
+    """
+    body = "守卫: #/app/agent/detail/wf-e2e-fixture\nstep:\n- goto /app/agent/detail\n落点:\n- btn C:\\repo\\a.tsx\n"
+    d = cb.parse_block(body)
+    assert d["守卫"] == "#/app/agent/detail/wf-e2e-fixture"
+    assert d["落点"] == ["btn C:\\repo\\a.tsx"]
+    assert cb.parse_block(body.replace("\n", "\r\n")) == d
+    assert cb.parse_block("\ufeff" + body.replace("\n", "\r\n")) == d
+    win = cb.parse_block("守卫: #\\app\\agent\\detail\r\n")
+    assert win["守卫"] == "#\\app\\agent\\detail"
+    assert sp.strip_inline_comment("# 纯注释") == ""
+    assert sp.strip_inline_comment("值 # 注释") == "值"
+    assert sp.strip_inline_comment("#/app/x # 说明") == "#/app/x"
+
+
 def test_strip_inline_comment_is_one_function_object() -> None:
     """I3（2026-10-16，issue #R1/#R3/#F5）：「剥注释」口径全局只有**一个函数对象**
     （不是等价实现）—— 四消费者（内核 / 块体解析器 / 生成器 / 索引校验器）同一对象。

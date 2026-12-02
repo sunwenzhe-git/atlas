@@ -37,6 +37,11 @@ def strip_inline_comment(line: str) -> str:
 
     手写解析器必须自己处理 —— 否则 `vault: /path   # 说明` 会把注释当成值的一部分。
     与 `validate_stack_profile` 既有口径逐字一致（收敛前它们各自维护同一实现）。
+
+    例外（2026-12-01，issue #R1 的 hash 路由补丁）：行首 `#/…` 是**值**不是注释。
+    `守卫: #/app/agent/detail/wf-e2e-fixture` 这类 HashRouter 路径必须原样保留，
+    否则标量键被解析成空串（18+ 条分片守卫集体变空）。判据收窄到 `#/` 两字符：
+    普通整行注释 `# 说明` 仍按注释剥除，`值 # 注释` 仍按空白前缀剥除。
     """
     out, quote = [], None
     for i, ch in enumerate(line):
@@ -48,6 +53,11 @@ def strip_inline_comment(line: str) -> str:
             quote = ch
             out.append(ch)
         elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            if i == 0 and line[1:2] in ("/", "\\"):
+                # `#/…` / `#\…` = hash 路由值（Windows 反斜杠样本同口径），保留；
+                # 其后的 ` # 说明` 仍会在此后命中注释分支。
+                out.append(ch)
+                continue
             break
         else:
             out.append(ch)
@@ -78,6 +88,8 @@ def parse_profile(text: str) -> dict:
     """
     data: dict = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
                   for k, v in _DEFAULTS.items()}
+    # BOM（Windows 编辑器常见）不是键的一部分：与 CRLF 一样在解析前归一，否则首键变 `\ufeffe2e`。
+    text = text.lstrip("\ufeff")
     data["adapters"] = {}
     section = None
     sub_stack: list[tuple[int, dict]] = []   # e2e 子块嵌套栈：(缩进, 该层 dict)
