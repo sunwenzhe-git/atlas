@@ -3412,3 +3412,17 @@ def test_finish_rejects_review_worktree_stale(tmp_path: Path) -> None:
     p3 = run(root, "finish", "--unit", "T-STALE")
     assert p3.returncode == 1, p3.stdout + p3.stderr
     assert "worktree_staleness" in p3.stderr
+
+
+@pytest.mark.parametrize("body", ['{"status": "PA', "[]", '{"ok": true}'])
+def test_review_artifact_incomplete_has_distinct_cause(tmp_path: Path, body: str) -> None:
+    """半截/非对象/缺 status 的 review.json 不得伪装成正常审查结论。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    r_dir = tmp_path / "product" / "reviews" / "2026-12-02-impl-review-T-INC"
+    r_dir.mkdir(parents=True)
+    (r_dir / "review.json").write_text(body, encoding="utf-8")
+    passed, why, cause = check_task_review_passed(tmp_path, "T-INC")
+    assert not passed
+    assert cause == "review_artifact_incomplete"
+    assert "产物不完整" in why and "需重跑" in why

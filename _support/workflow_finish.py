@@ -201,8 +201,9 @@ def check_task_review_passed(root: Path, unit: str, *,
     """检查指定任务是否已产出合规的 review.json 且未被拦截；返回 `(passed, reason, cause)`。
 
     `cause` 为 RFC-20261122-07 失败原因词表成员：报告缺失/未执行 ⇒ `no_review_report`
-    （不扣，流程顺序）；报告损坏不可读 ⇒ `environment`（不扣，文件级异常）；status ≠ PASS
-    或 ok=false ⇒ `review_not_passed`（扣）；内容封口红 ⇒ `scope_stale`（扣）。"""
+    （不扣，流程顺序）；报告半截/不可解析/缺合法 status ⇒ `review_artifact_incomplete`
+    （不扣，需重跑审查）；文件级不可读 ⇒ `environment`（不扣）；status ≠ PASS 或
+    ok=false ⇒ `review_not_passed`（扣）；内容封口红 ⇒ `scope_stale`（扣）。"""
     root = root.resolve()
     # 查找匹配的 review 报告目录
     reviews_dir = root / "product" / "reviews"
@@ -223,16 +224,28 @@ def check_task_review_passed(root: Path, unit: str, *,
         return False, f"报告目录 {latest_dir.name} 缺少 review.json", "no_review_report"
 
     try:
-        data = json.loads(review_file.read_text(encoding="utf-8"))
-    except Exception as exc:
+        raw = review_file.read_text(encoding="utf-8")
+    except OSError as exc:
         return False, f"读取 {review_file} 失败：{exc}", "environment"
+    try:
+        data = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        return False, (f"评审产物不完整（需重跑审查）：{review_file} 解析失败：{exc}"), \
+            "review_artifact_incomplete"
+    if not isinstance(data, dict):
+        return False, (f"评审产物不完整（需重跑审查）：{review_file} 顶层不是 JSON 对象"), \
+            "review_artifact_incomplete"
 
     # 检查 review.json 是否合规且无阻塞项。字段口径以 cli_review_convert 的实际产出为准：
     # `status ∈ {PASS, WARN, FAIL}` + `ok` —— PASS 已由 `review_policy.calculate_status` 保证
     # 「无阻断 Critical、无 Major、无 M≠N 等下限」，此处不重复实现严重度判定（判据单源）。
-    status = str(data.get("status") or "").strip().upper()
+    status_raw = data.get("status")
+    status = str(status_raw or "").strip().upper()
+    if status not in {"PASS", "WARN", "FAIL"}:
+        return False, (f"评审产物不完整（需重跑审查）：{review_file} 缺合法 status"
+                       f"（当前: {status_raw!r}）"), "review_artifact_incomplete"
     if status != "PASS":
-        return False, f"审查报告状态未通过（status: {data.get('status')}；收口需 PASS，WARN/FAIL 均阻断）", "review_not_passed"
+        return False, f"审查报告状态未通过（status: {status_raw}；收口需 PASS，WARN/FAIL 均阻断）", "review_not_passed"
     if data.get("ok") is False:
         return False, "审查报告 ok=false（存在未解决的阻断问题）", "review_not_passed"
 

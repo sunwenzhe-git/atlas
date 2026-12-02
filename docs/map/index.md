@@ -28,7 +28,7 @@
    门禁编排(atlas_check.py)──► 全绿 ⇒ 域收口(closeout)
 ```
 
-实现之前资产先行(应然),实现之后事实回写(实然);所有平面靠机器门对账。
+实现之前先把规则记下来(应然),实现之后事实回写(实然);所有平面靠机器门对账。
 
 ## 子系统清单
 
@@ -38,7 +38,7 @@
 | 1 | CLI 与装配 | 把 atlas 装进目标仓库并保持副本与源包对账 | `bin/atlas.js`、`install.py` | [cli.md](cli.md) |
 | 2 | 共享契约层 | 规则与执行期程序契约的单一落点(frontend-reuse 非门、非真相源) | `shared/`(9 份)、`templates/` | — |
 | 3 | 结构抽取适配器 | 从业务代码确定性抽取路由/API/模型/测试事实 | `adapters/`、`scripts/refresh_structure.py` | [adapters.md](adapters.md) |
-| 4 | 语义透镜 | 轻量语义行反查辅助层(FRAS) + 影响面候选与对账 | `adapters/_graph.py` | [graph.md](graph.md) |
+| 4 | 语义透镜 | 轻量业务说明反查辅助层(FRAS) + 影响面候选与对账 | `adapters/_graph.py` | [graph.md](graph.md) |
 | 5 | 三环资产引擎 | structure / prd / e2e 三环的环内规程契约 | `rings/*/reference.md`、`skills/atlas-*` | — |
 | 6 | apply 跨环编排 | 唯一编排件:需求 → 资产增量的四模式 | `apply/reference.md` | [apply.md](apply.md) |
 | 7 | E2E 生成与控制台 | 用例分片 → Playwright 脚本 + 慢动作评审台 | `scripts/gen_e2e_scripts.py`、`scripts/e2e_console.py` | [e2egen.md](e2egen.md) |
@@ -102,7 +102,7 @@
 
 ### 11. 执行层 `atlas workflow`
 
-自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`plan`(写卡;`--requirement` 领取模式从需求落点 `requirements/<slug>/` 领取——requirement.md 确认稿 + items.md 条目唯一住址 + work/ 原文,状态机 候选→已确认→已拆→已收口,卡条目表=领取引用表不复制正文,RFC-20261122-03)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账、机制文档提示族;`--staged` 暂存区审查)/ `finish`(结构事实新鲜度门 + deferred 台账 + cause 分流退出码)/ `status · archive`。机制文档(`docs/architecture/<机制>.md` + frontmatter `mechanism-paths`)机器面:触及提示 / 疑似死 paths / 单星 glob 拒收(RFC-20261122-04);回收面硬化:预算门 + 失败记账 + causes 38 值域封闭 + 行级锚定六态 WARN(D209 / RFC-20261122-08)。
+自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`plan`(写卡;`--requirement` 领取模式从需求条目 `requirements/<slug>/` 领取——requirement.md 确认稿 + items.md 正文只此一份 + work/ 原文,状态机 候选→已确认→已拆→已收口,卡条目表=领取引用表不复制正文,RFC-20261122-03)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账、机制文档提示族;`--staged` 暂存区审查)/ `finish`(结构事实「没刷新就退回」 + deferred 台账 + cause 分流退出码)/ `status · archive`。机制文档(`docs/architecture/<机制>.md` + frontmatter `mechanism-paths`)机器面:触及提示 / 疑似死 paths / 单星 glob 拒收(RFC-20261122-04);回收面硬化:预算门 + 失败记账 + causes 39 值域封闭 + 行级锚定六态 WARN(D209 / RFC-20261122-08)。
 
 ## 数字快照
 

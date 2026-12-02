@@ -80,7 +80,8 @@ CAUSES: dict[str, bool] = {
     "no_task_card": False,           # 对账本外 / 非法 / 越界任务收口或派发
     "state_transition": False,       # 流程顺序错（未 completed 先归档、归档目标已存在等）
     "no_review_report": False,       # 审查报告缺失 / 会话待审 PENDING（流程顺序）
-    "environment": False,            # 底层异常（git 不可用 / OSError / 报告损坏不可读）
+    "review_artifact_incomplete": False,  # 报告半截 / 缺合法 status ⇒ 需重跑审查（不扣）
+    "environment": False,            # 底层异常（git 不可用 / OSError / 报告不可读）
     "budget_exceeded": False,        # 预算超限拒绝事件本身（不计数、只留痕；cmd 写死 'verify'）
 }
 FALLBACK_CAUSE = "unclassified"      # 词表外一律保守扣（fallback）
