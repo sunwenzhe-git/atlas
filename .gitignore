@@ -7,3 +7,6 @@ __pycache__/
 .DS_Store
 _support/reviews/
 .atlas/runs/
+# archive 新归档目录本地保留、不入库（已跟踪的历史归档不受影响；
+# 与 handoff/ 的静默忽略不同：这里是有意保留本地副本，不提交远端）
+/archive/
