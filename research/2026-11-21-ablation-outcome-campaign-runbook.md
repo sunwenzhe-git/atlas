@@ -336,3 +336,53 @@ playground `EXPERIMENTS.md` R5 终章。
 （三分类指引已消痛点，不为低值便利削不变式；重开条件 = 新指引下仍反复撞墙）；
 W1 审查分级**缓议攒证据**（预算约束已稳成本，W3 类缺陷 4 次全靠全强度审查抓；
 重开条件 = 层 3 证得「小任务从未漏缺陷」+ complexity 字段落 plan）。观察名单全部有主。
+
+---
+
+## 12. 层 3 首批：DeepSeek-V4.1-Flash（声明日 2026-12-02）
+
+**三指纹**：模型 = `DeepSeek-V4.1-Flash`（本会话声明）；Atlas 装配 =
+`fd09c3717cdee7c4`；任务快照 = 采纳仓 `7f36d01` + 本批固定任务 `L3-T1/T2/T3`
+（说明落证据目录 `tasks/`）；rubric = `v0 (2026-11-21)`。
+
+**候选组 G1** = `validate_e2e_mocks` + `生成物最新`（内联 `check_generated`）。
+来源 = 层 1 短名单经层 2 守卫豁免后剩余的非独占对；另两条剩余
+（`validate_apply_record` / `消融残留`）无任务产出面，未进本批捆绑。
+
+**协议**：3 任务 × 2 臂 = 6 跑 + T2 同配置 A 复跑 1 次。A = 全量；B = 全量−G1，
+摘除走 `ablation.py` 事务，跑后 restore（`hash_verified=True`），再用全量装配跑
+后置门册。每臂独立 worktree / 独立全新会话。
+
+**偏差（如实记）**：臂序未随机（按 A→B）；盲评是 fresh-context AI 而非人；
+L0 未跑；E2E 真跑未纳入；token 未采集；`装配版本` WARN 受源包工作树漂移干扰，
+不计入红集；B 臂未对实现者盲化（可见 SKIP/门缺失/消融状态，可在报告中推断摘除）。
+
+**基线**：`--fast` 29 行，0 FAIL / 3 WARN（structure、e2e_index、生成物最新）。
+
+**后置全门册**：7 份产物全部 0 FAIL。G1 两门无 FAIL；T1 的
+`validate_e2e_mocks` WARN 是 mock 页设计内的「零步基线空转」知悉项，两臂相同。
+
+**盲评**：T1「B 不差于 A」；T3「B 不差于 A」；T2 首跑「A 差于 B」——
+A 的 E2E 合法留言只有 4 字（<5），用例会红；但 A 同配置复跑改用 8 字后缺陷消失，
+差异落在同配置噪声带内 ⇒ **indistinguishable**，不归因于摘除。
+
+**结论**：本批**没有观察到 G1 摘除造成产出面红集增加**；但首代只进观察名单，
+样本量 3、无人类盲评、无 L0、无 E2E 真跑 ⇒ **不构成退役证据**。G1 留在观察名单。
+
+### 账本
+
+| 代际 | 任务id | 配置 | 后置门册红集 | 人盲评 | 时长 | token(可空) | 币价备注 |
+|---|---|---|---|---|---|---|---|
+| DeepSeek-V4.1-Flash | L3-T1 | 全量 A | ∅ | B 不差于 A | 初跑 549s + 补齐 175s | 未采集 | — |
+| DeepSeek-V4.1-Flash | L3-T1 | 全量−G1 B | ∅ | 同上 | 463s | 未采集 | restore 后全量复判 |
+| DeepSeek-V4.1-Flash | L3-T2 | 全量 A | ∅ | A 首跑差于 B；复跑后 indistinguishable | 233s | 未采集 | 首跑 4 字输入缺陷 |
+| DeepSeek-V4.1-Flash | L3-T2 | 全量−G1 B | ∅ | 同上 | 278s | 未采集 | — |
+| DeepSeek-V4.1-Flash | L3-T2 | 全量 A 复跑 | ∅ | 噪声带内 | 381s | 未采集 | 8 字输入 |
+| DeepSeek-V4.1-Flash | L3-T3 | 全量 A | ∅ | B 不差于 A | 209s | 未采集 | 同步脚本未更新 |
+| DeepSeek-V4.1-Flash | L3-T3 | 全量−G1 B | ∅ | 同上 | 898s | 未采集 | 同步脚本已更新 |
+
+**证据**：层 3 证据目录 `20261202-layer3`（`report.md` / `matrix.json` /
+`runs/post/*.json` / `tasks/*.md`）。**未覆盖影响**：`validate_apply_record` /
+`validate_incident` / `check_factory` / `check_ablation_residue` / `check_e2e` /
+`evidence_columns_row` 均不在 G1；其中 `check_e2e` 是质量面主要缺口（真跑未纳入），
+不能写成「E2E 无损失」。**下一批**：人类盲评、L0 双快照、E2E 真跑、更多任务。
