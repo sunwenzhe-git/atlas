@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from _support import change_set
 from _support import review_scope_core as scope_core
 from _support.bug_backflow import validate_backflow
 from _support.docs_governance import DocsGovernanceError, check_docs_for_ids, docs_mode
@@ -238,6 +239,17 @@ def check_task_review_passed(root: Path, unit: str, *,
     matched, why = _scope_matches(root, data, allowed_extra=bug_artifacts)
     if not matched:
         return False, why, "scope_stale"
+
+    # 陈旧锚（B）：审查后工作树是否又变过。verify 收尾也调用本函数，但此时 review
+    # 刚落盘、作用域未变 ⇒ 天然一致；实际只有 finish 消费旧审查，故 verify 不会因
+    # 陈旧锚转红（提案 M-3）。旧报告无该字段 ⇒ 兼容跳过。
+    stale = data.get("worktree_staleness")
+    if isinstance(stale, dict) and stale.get("sha256"):
+        current = change_set.worktree_staleness(root, unit)
+        if current.get("sha256") != stale.get("sha256"):
+            return False, ("审查后工作树又发生变化（worktree_staleness 摘要不一致）："
+                           "请重新审查（fresh review）后重跑 verify，再 finish"), \
+                "review_worktree_stale"
 
     return True, str(latest_dir), ""
 

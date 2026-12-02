@@ -70,6 +70,7 @@ REVIEW_PREFIX = "product/reviews/"
 PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
+from _support import change_set  # noqa: E402
 
 
 class ReconcileError(RuntimeError):
@@ -384,6 +385,12 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
             if state in by_state:
                 by_state[state].append(path)
         miss_set = set(miss)
+        # additive 键（C）：逐文件内容哈希，供下游复算；schema_version 仍为 2，
+        # recall_report 的硬校验与历史报告可比性不受影响（评审 N-3 方案①）。
+        content_entries, _content_skipped = change_set.digest(
+            root, sorted(actual),
+            status_map={path: xy for xy, path in change_set.status_entries(root)})
+        content_hashes = {item["path"]: item["sha256"] for item in content_entries}
         payload.update({
             "schema_version": 2,
             "classification_version": 1,
@@ -395,6 +402,7 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
             "base_commit": base,
             "predicted_digest": digest,
             "actual_files": sorted(actual),
+            "content_hashes": content_hashes,
             "excluded_files": excluded_files,
             "exclusion_policy_sha256": _sha(json.dumps(policy, ensure_ascii=False, sort_keys=True)),
             "file_states": states,

@@ -45,6 +45,7 @@ CAUSES: dict[str, bool] = {
     "verify_command_failed": True,   # --check-cmd 确定性检查非 0（D203 ③ 同轨；并轨后并入报告）
     "review_not_passed": True,       # finish：报告存在但 status ≠ PASS（WARN/FAIL 均阻断）
     "scope_stale": True,             # finish：v4 内容封口红（实审内容已变 / 产物误入暂存面）
+    "review_worktree_stale": True,   # finish：审查后工作树又变化（陈旧锚不一致）
     "freshness_fail": True,          # finish：结构事实新鲜度门红（RFC-20261122-05）
     "e2e_red": True,                 # finish：E2E 关联用例 red（agent-pointer 口径）
     "mechanism_undeclared": True,    # verify：机制篇触及未跟改未申报（RFC-20261123-01）
@@ -68,6 +69,7 @@ CAUSES: dict[str, bool] = {
     "receipt_unverified": False,
     "calibration_unverified": False,
     "staged_empty": False,           # verify：实现未暂存（前置态）
+    "worktree_dirty": False,         # verify：工作树存在未暂存改动（前置态）
     "bug_backflow_missing": False,    # finish：缺陷未执行 atlas bug / 缺台账
     "bug_backflow_pending": False,    # finish：回推待完成或待签字
     "bug_backflow_unstaged": False,   # finish：record/回推文档未暂存

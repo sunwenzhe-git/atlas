@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support import change_set  # noqa: E402
 from _support import review_scope_core as scope_core  # noqa: E402
 from _support.siblings import load_module  # noqa: E402
 from _support.bug_backflow import (  # noqa: E402
@@ -292,6 +293,27 @@ def _staged_paths(root: Path) -> list[str]:
     except (OSError, subprocess.SubprocessError):
         pass
     return []
+
+
+def _write_worktree_staleness(root: Path, unit: str, outdir: Path) -> dict | None:
+    """把审查时的工作树陈旧摘要写入 `review.json` 顶层（不参与内容锚 / receipt）。
+
+    先算陈旧锚、再写 review.json；`seal_bug_anchor` 只改 `change_backflow`，不覆盖本字段。
+    """
+    review_file = outdir / "review.json"
+    if not review_file.is_file():
+        return None
+    try:
+        data = json.loads(review_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    payload = change_set.worktree_staleness(root, unit)
+    data["worktree_staleness"] = payload
+    atomic_write_bytes(review_file, json.dumps(data, ensure_ascii=False, indent=2,
+                                               sort_keys=True).encode("utf-8") + b"\n")
+    return payload
 
 
 def seal_bug_anchor(root: Path, unit: str, outdir: Path) -> None:
@@ -576,6 +598,13 @@ def main() -> int:
                       "detail": f"exit={pr.returncode}"})
 
     if not args.dry_run:
+        try:
+            stale = _write_worktree_staleness(root, args.unit, outdir)
+        except OSError as exc:
+            return die(f"审查陈旧锚写入失败：{exc}")
+        if stale is not None:
+            steps.append({"name": "worktree_staleness", "status": "ok",
+                          "detail": f"{stale['sha256'][:16]}…"})
         try:
             seal_bug_anchor(root, args.unit, outdir)
             steps.append({"name": "change_backflow_anchor", "status": "ok", "detail": "独立锚已封口"})

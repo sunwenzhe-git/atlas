@@ -3321,3 +3321,94 @@ def test_regression_relation_findings_with_new_keys(tmp_path: Path) -> None:
         root, root / "product" / "requirements" / "chg")
     # 夹具已带 work/变更请求.md、关联与基线均合法 ⇒ findings 空（新键在场零扰动）
     assert findings == []
+
+
+# ── A1 工作树漂移门 + B 陈旧锚（issue #81/#82）────────────────────────────────
+
+def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
+    (r_dir / "cli.json").write_text(json.dumps({
+        "status": "completed",
+        "summary": {"files_reviewed": 1, "comments": 0},
+        "comments": [], "warnings": [],
+        "manifest": {"coverage": {
+            "selected": [{"path": path}],
+            "completed": [{"path": path}],
+            "failed": [], "waived": [], "reused": [],
+        }},
+    }), encoding="utf-8")
+
+
+def test_verify_worktree_drift_pauses_before_review(tmp_path: Path) -> None:
+    """A1：暂存后继续改同一文件 ⇒ verify 停在 worktree_dirty（不扣预算），不烧审查。"""
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    (root / "src").mkdir()
+    (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
+    _plan_and_dispatch(root, "T-WD")
+    subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
+    (root / "src" / "a.ts").write_text("export const a = 2\n", encoding="utf-8")
+
+    p = run(root, "verify", "--unit", "T-WD")
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "src/a.ts" in p.stderr and "git add" in p.stderr
+    rows, bad = load_attempts(root / ".atlas" / "tasks", "T-WD")
+    assert bad == 0 and rows[-1]["cause"] == "worktree_dirty"
+    assert rows[-1]["charged"] is False
+
+
+def test_change_set_rename_skips_bare_old_path_and_worktree_clean(tmp_path: Path) -> None:
+    """N-1：`-z` rename 的裸原路径不参与 XY 解析；已暂存改名不算漂移。"""
+    from _support import change_set
+
+    root = _git_repo(tmp_path)
+    (root / "old.txt").write_text("x\n", encoding="utf-8")
+    _commit_all(root, "base")
+    subprocess.run(["git", "mv", "old.txt", "new.txt"], cwd=str(root), check=True)
+
+    entries = change_set.status_entries(root)
+    assert entries == [("R ", "new.txt")]
+    assert sorted(change_set.staged_files(root)) == ["new.txt", "old.txt"]
+    scope = change_set.scope_paths(root, "T-RN")
+    assert scope == ["new.txt", "old.txt"]
+    mod = _wf_mod()
+    assert mod._worktree_drift(root, scope) == []
+
+
+def test_change_set_symlink_sentinel_not_silent(tmp_path: Path) -> None:
+    """M-1：symlink 记 `symlink:<target>` 哨兵并显式列入 skipped_unsupported。"""
+    from _support import change_set
+
+    root = _git_repo(tmp_path)
+    (root / "target.txt").write_text("x\n", encoding="utf-8")
+    (root / "link.txt").symlink_to("target.txt")
+
+    files, skipped = change_set.digest(root, ["link.txt"])
+    assert files[0]["sha256"] == "symlink:target.txt"
+    assert skipped == ["link.txt"]
+
+
+def test_finish_rejects_review_worktree_stale(tmp_path: Path) -> None:
+    """B：审查后工作树又改过（索引未变）⇒ finish 以 review_worktree_stale 拒绝。"""
+    root = make_clean_project(_git_repo(tmp_path))
+    (root / "src").mkdir()
+    (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
+    _plan_and_dispatch(root, "T-STALE")
+    subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
+
+    p1 = run(root, "verify", "--unit", "T-STALE")
+    assert p1.returncode == 2, p1.stdout + p1.stderr
+    r_dir = root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-T-STALE"
+    _write_cli_json(r_dir)
+
+    p2 = run(root, "verify", "--unit", "T-STALE")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((r_dir / "review.json").read_text(encoding="utf-8"))
+    stale = review["worktree_staleness"]
+    assert stale["computed_at"] and len(stale["sha256"]) == 64
+    assert [item["path"] for item in stale["files"]] == ["src/a.ts"]
+
+    # 索引不动，只改工作树：内容锚仍一致，陈旧锚必须拦下
+    (root / "src" / "a.ts").write_text("export const a = 2\n", encoding="utf-8")
+    p3 = run(root, "finish", "--unit", "T-STALE")
+    assert p3.returncode == 1, p3.stdout + p3.stderr
+    assert "worktree_staleness" in p3.stderr

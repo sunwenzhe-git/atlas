@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -213,6 +214,10 @@ def test_finish_reconcile_v2_covers_committed_staged_untracked(tmp_path: Path) -
     assert report["prediction_id"] == snapshot["prediction_id"]
     assert report["base_commit"] == base
     assert set(report["actual_files"]) == {"src/a.py", "src/b.py", "src/new.py"}
+    # C：additive 逐文件内容哈希，schema_version 仍为 2（recall_report 硬校验不变）
+    assert set(report["content_hashes"]) == set(report["actual_files"])
+    assert report["content_hashes"]["src/a.py"] == hashlib.sha256(
+        (root / "src" / "a.py").read_bytes()).hexdigest()
     assert report["miss"] == ["src/b.py", "src/new.py"]
     assert report["over"] == ["src/cold.py"]
     assert report["file_states"] == {"src/a.py": "known", "src/b.py": "known",

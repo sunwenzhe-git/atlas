@@ -40,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 
+from _support import change_set  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.bug_backflow import (  # noqa: E402
     CHANGE_TYPES, resolve_defect_root, strict_requirement_fields, validate_backflow,
@@ -508,6 +509,16 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         record_attempt(tasks_root, args.unit, cmd="verify", cause="staged_empty")
         return _verify_paused(args, args.unit, "staged_empty",
                               "暂存区为空：请先实现并 `git add`，再运行 verify")
+    # A1 工作树漂移前置门（不扣预算）：作用域 = 暂存区 ∪ 任务 paths，与陈旧锚同一函数。
+    # 谓词只看工作树列（Y≠空格）与 `??`；`M `（已暂存且工作树干净）不暂停。
+    if not args.dry_run:
+        drift = _worktree_drift(root, change_set.scope_paths(root, args.unit))
+        if drift:
+            record_attempt(tasks_root, args.unit, cmd="verify", cause="worktree_dirty")
+            return _verify_paused(
+                args, args.unit, "worktree_dirty",
+                "工作树存在未暂存改动（审了什么就核什么）：请先 `git add` 以下路径后重跑 "
+                "verify：\n  - " + "\n  - ".join(drift))
     change_task = _change_task(root, args.unit)
     change_rc = _verify_change_backflow(args, root, change_task)
     if change_rc is not None:
@@ -1017,6 +1028,24 @@ def _has_staged_changes(root: Path) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return pr.returncode == 0 and bool(pr.stdout.strip())
+
+
+def _worktree_drift(root: Path, scope_paths: list[str]) -> list[str]:
+    """verify 侧 A1：作用域内「工作树列非空」或未跟踪（`??`）的路径。
+
+    与 finish 的 `_worktree_dirty_paths`（结构新鲜度）刻意分开：两者作用域与
+    阶段不同，本函数只跑在 verify 前置，且作用域 = 暂存区 ∪ 任务 paths（含排除面），
+    不复用 `_git_status_map` 的归一化（会把 `T ` / ` T` 抹平，评审 N-1/N-5）。
+    """
+    status = {path: xy for xy, path in change_set.status_entries(root)}
+    dirty: list[str] = []
+    for path in scope_paths:
+        xy = status.get(path)
+        if xy is None:
+            continue
+        if xy == "??" or (len(xy) > 1 and xy[1] != " "):
+            dirty.append(path)
+    return sorted(set(dirty))
 
 
 def _staged_files(root: Path) -> list[str]:

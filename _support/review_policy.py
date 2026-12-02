@@ -23,6 +23,9 @@ CLI_STATUSES = ("complete", "completed", "success", "partial", "failed", "skippe
 # RFC-20261103-01：review_scope 的 64 位小写 hex 与「大文件/删除」两种非内容摘要形态
 SCOPE_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 SCOPE_ENTRY_HASH_RE = re.compile(r"^(?:[0-9a-f]{64}|size_mtime:\d+:\d+|absent)$")
+# 陈旧锚（worktree_staleness）额外允许 symlink / 类型变更哨兵（评审 N-4）
+SCOPE_STALENESS_HASH_RE = re.compile(
+    r"^(?:[0-9a-f]{64}|size_mtime:\d+:\d+|absent|symlink:.+|type:.+)$")
 
 
 def worst_level(left: object, right: object) -> str | None:
@@ -444,4 +447,39 @@ def validate_v4_report_fields(data: dict) -> list[str]:
                     errs.append(f"`review_scope_drift.{key}` 必须为非空字符串（可追责）")
             if "reviewed" in drift and not isinstance(drift["reviewed"], bool):
                 errs.append("`review_scope_drift.reviewed` 若存在必须为 bool")
+    stale = data.get("worktree_staleness")
+    if stale is not None:
+        if not isinstance(stale, dict):
+            errs.append("`worktree_staleness` 若存在必须为对象")
+        else:
+            stale_sha = stale.get("sha256")
+            if not isinstance(stale_sha, str) or not SCOPE_HASH_RE.fullmatch(stale_sha):
+                errs.append("`worktree_staleness.sha256` 必须为 64 位小写 hex")
+            stale_files = stale.get("files")
+            if not isinstance(stale_files, list):
+                errs.append("`worktree_staleness.files` 必须为数组")
+            else:
+                stale_seen: set[str] = set()
+                for i, item in enumerate(stale_files):
+                    if not isinstance(item, dict):
+                        errs.append(f"`worktree_staleness.files[{i}]` 必须为对象")
+                        continue
+                    path = item.get("path")
+                    if not isinstance(path, str) or not path.strip():
+                        errs.append(f"`worktree_staleness.files[{i}].path` 必须为非空字符串")
+                    elif path in stale_seen:
+                        errs.append(f"`worktree_staleness.files` 出现重复 path：{path}")
+                    else:
+                        stale_seen.add(path)
+                    entry_sha = item.get("sha256")
+                    if not isinstance(entry_sha, str) or not SCOPE_STALENESS_HASH_RE.fullmatch(entry_sha):
+                        errs.append(f"`worktree_staleness.files[{i}].sha256` 形状非法"
+                                    "（64 hex / size_mtime / absent / symlink:<target> / type:<...>）")
+            for key in ("excluded_prefixes", "skipped_unsupported"):
+                value = stale.get(key)
+                if not isinstance(value, list) or any(
+                        not isinstance(x, str) or not x.strip() for x in value):
+                    errs.append(f"`worktree_staleness.{key}` 必须为字符串数组")
+            if not signed_str(stale, "computed_at"):
+                errs.append("`worktree_staleness.computed_at` 必须为非空字符串")
     return errs
