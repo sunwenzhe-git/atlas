@@ -275,7 +275,7 @@ def test_duty_signals_reads_readiness_without_breaking_minimal_repo(tmp_path: Pa
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t"], check=True)
     subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], check=True)
-    seed(root)
+    seed(root, observed=date.today().isoformat())
     registry(root)
     (root / "duty-review/promotions").mkdir()
     shutil.move(root / "registry.json", root / "duty-review/promotions/demo.json")
