@@ -13,7 +13,7 @@
 > 
 > **Project Harness（项目级工程线束）是由 Atlas 原创提出的核心概念。**  
 > 在现代 AI 编程中，外部 Agent Harness 关注的是工人（模型）在单次任务中如何调用工具与调用经验；但复杂的真实软件工程，更需要在代码库内部建立一套守护全生命周期的工程线束 —— 即 **Project Harness**。  
-> Atlas 为你的项目提供这套线束：应然资产先行、机器严格对账、人机协同终验。
+> Atlas 为你的项目提供这套线束：先把应然规则记下来、机器严格对账、人机协同终验。
 
 ---
 
@@ -70,7 +70,7 @@ NBER（美国国家经济研究局）2026 年工作论文 35275 追踪了超过 
 | :--- | :--- | :--- | :--- |
 | **CPU / 算力核心** | **LLM（大语言模型）** | Claude 3.7 / GPT-5 / GLM-5 | 负责纯粹的逻辑推理与自回归计算（纯算力输入与输出） |
 | **操作系统 / Runtime (OS)** | **Agent Harness** | Claude Code / Cursor / Pi Agent / OpenCode | **提供系统调用（Syscall）与运行环境**<br>• 文件读写、Bash 执行（工具调用）<br>• 内存与缓存管理（KV Cache 保温、上下文窗口截断）<br>• 多进程调度（Subagent 派生） |
-| **工程框架 / 工业级脚手架** | **Project Harness** | **Atlas** | **定义项目物理秩序与全生命周期防线**<br>• 规范与应然资产基线（PRD / AC 账本）<br>• 语义透镜影响面反查（advisory 基准；需采纳仓维护语义行）<br>• 机器物理阻断门禁（防止 AI 敷衍实现与伪造测试） |
+| **工程框架 / 工业级脚手架** | **Project Harness** | **Atlas** | **定义项目物理秩序与全生命周期防线**<br>• 规范与应然资产基线（PRD / AC 账本）<br>• 语义透镜影响面反查（advisory 基准；需采纳仓维护业务说明）<br>• 机器物理阻断门禁（防止 AI 敷衍实现与伪造测试） |
 
 ### 3. 为什么说 Project Harness 是 AI 时代的 Spring Boot？
 
@@ -123,7 +123,7 @@ NBER（美国国家经济研究局）2026 年工作论文 35275 追踪了超过 
 1. **项目级（应然资产层）**：定义“这个系统是什么、长什么样、怎么算做对”。包含**结构事实**（适配器 AST / 正则抽取）、**项目级 PRD**（业务规则单源）、**E2E 验收用例**（真实靶场可证伪用例），以及跨需求生效的**架构决策记录**（`<资产根>/adr/NNNN-<slug>.md`，默认 `product/adr/...`）。
 2. **需求级（小需求执行层）**：定义“这次改动改什么、怎么写代码”。由内置的 **`atlas workflow`** 执行层承担，Atlas 本身**不侵入业务代码实现**。
 3. **`apply` 单向衔接**：需求在进入实现前，先由 Agent 唤起 `atlas-apply <需求ID>` 技能将需求增量合并入项目级应然资产，坚决杜绝“先写代码、事后补文档”的失控循环。
-4. **执行层命令**：`atlas workflow plan --unit <ID> [--paths <glob...>]`（建卡）→ `atlas workflow dispatch [--paths <file...>]`（出派工单 + 按 `paths:` 只注入命中的结构事实与约定规范）→ `atlas workflow verify --unit <ID>`（独立审查）→ `atlas workflow finish --unit <ID>`（收口）；`atlas workflow status` / `atlas workflow run` 负责查账与串联；中途范围变化时用只读的 `atlas workflow context --paths <file...>` 预览命中规范（不写盘、不改状态）。任务账本落 `.atlas/tasks/`；`plan --requirement <slug>` 为需求落点模式（从 `requirements/<slug>/` 领取，卡持引用不复制正文）；`verify` 另带机制文档提示族（`mechanism-paths` 触及提示）与暂存区审查（`--staged`）。需求变更/缺陷由 verify 在独立评审前自动回推并暂存 exact 产物，finish 发现缺失/过期会自动补跑并强制重新评审；`review.json.change_backflow` 是统一封印锚。`atlas change show/list/link` 提供台账反查与提交后补链，`atlas bug` 保留缺陷兼容别名。
+4. **执行层命令**：`atlas workflow plan --unit <ID> [--paths <glob...>]`（建卡）→ `atlas workflow dispatch [--paths <file...>]`（出派工单 + 按 `paths:` 只注入命中的结构事实与约定规范）→ `atlas workflow verify --unit <ID>`（独立审查）→ `atlas workflow finish --unit <ID>`（收口）；`atlas workflow status` / `atlas workflow run` 负责查账与串联；中途范围变化时用只读的 `atlas workflow context --paths <file...>` 预览命中规范（不写盘、不改状态）。任务账本落 `.atlas/tasks/`；`plan --requirement <slug>` 为需求条目模式（从 `requirements/<slug>/` 领取，卡持引用不复制正文）；`verify` 另带机制文档提示族（`mechanism-paths` 触及提示）与暂存区审查（`--staged`）。需求变更/缺陷由 verify 在独立评审前自动回推并暂存 exact 产物，finish 发现缺失/过期会自动补跑并强制重新评审；`review.json.change_backflow` 是统一封印锚。`atlas change show/list/link` 提供台账反查与提交后补链，`atlas bug` 保留缺陷兼容别名。
 
 > 一个帮助理解这套循环的概念对照：项目级应然资产层扮演的是**仓库的吸引子**——动力学里指"系统被反复拉回的那个稳定结构"；落到这里，就是需求、AC、结构事实共同定义的"这个项目该收敛成什么样"，它不枚举每个正确实现，只钉住方向。需求级的 `plan → dispatch → verify → finish` 循环与门禁对账，则是把每一次 AI 生成**拉回吸引子的线束**：完成与否不由生成代码的那个上下文自证，而是回到仓库里机器核对"说好的"和"做出来的"是否对得上。先立住方向，核对才有意义——这正是 Atlas 把应然资产放在执行之前的架构理由。
 
@@ -267,7 +267,7 @@ Agent 全量串行初始化 `structure → prd → e2e`。
 #### 场景 C：日常迭代提需求（100% 自动无感）
 你**无需敲任何 Atlas 命令**，像往常一样让 Agent 进入任务（如 `atlas workflow plan --unit 优化配音列表`）：
 * 工作流在 Phase 1.6 **自动调度 Agent 执行** `atlas-apply <需求ID>` 技能完成应然资产编译；
-* 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 新鲜度门拒收没刷的收口）。
+* 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 时没刷新就退回，拒收没刷新的收口）。
 
 #### 场景 D：一键体检与门禁自检
 随时可在终端跑一条命令检查全项目应然资产与门禁状态（`--fast` 为秒级轻量体检，仅跑静态校验器与生成物新鲜度；默认模式还会跑出厂测试与浏览器真跑）：
@@ -358,7 +358,7 @@ Atlas 随包自带了一个**纯 Python 标准库编写的本地轻量级可视�
 
 跨文件影响分析的经典做法，是外挂一个静态图谱引擎（AST 解析 + 图数据库）。Atlas 走过这条路，然后在真实采纳仓的前后端实测中把它退役了：**AST 调用边在前端与现代后端两条主栈上同时失效**——前端 JSX 组件的渲染引用不产生调用边（改组件报不出「哪些页面在用」），现代 Java 后端被 Spring DI / 泛型 Mapper / 线程池异步 / RPC 四重截断。图谱引擎买来的拓扑，覆盖不了最需要它的地方。
 
-退役之后，影响分析的输入换成了**仓内两级轻量语义行（Scope-Aware FRAS）**：业务域内 `current/<域>/cognition.fras`，跨切面共享设施 `global/cognition.fras`（axios、auth、hooks、router 等被各域引用的公共件——此前它们是「孤儿」，没有任何域能收编）。每行是 `路径[TAG]: F:功能 | R:依赖 | A:预期 | S:硬约束` 的紧凑语义行，由采纳仓的评测管线 / 人工增量维护，**atlas 只读不产**。
+退役之后，影响分析的输入换成了**仓内两级轻量业务说明（Scope-Aware FRAS）**：业务域内 `current/<域>/cognition.fras`，跨切面共享设施 `global/cognition.fras`（axios、auth、hooks、router 等被各域引用的公共件——此前它们是「孤儿」，没有任何域能收编）。每行是 `路径[TAG]: F:功能 | R:依赖 | A:预期 | S:硬约束` 的紧凑业务说明，由采纳仓的评测管线 / 人工增量维护，**atlas 只读不产**。
 
 ```
   .atlas/spec/structure/ 两级语义行
@@ -372,11 +372,11 @@ Atlas 随包自带了一个**纯 Python 标准库编写的本地轻量级可视�
   impact_reconcile 对账门：预测集 ⇔ 实际 diff 双向差集，漏报/多报 WARN 逐文件指名
 ```
 
-**能力边界照实讲**：一跳就停——多跳传递面归 agent 语义判断，机器只给候选不替人拍板；语义行漏写 ⇒ 反查漏报，由收口对账门兜底（不得静默对账）；未维护透镜行 ⇒ `not_ready`，影响面基准退化为需求卡声明集——**诚实缺省，不装有**。
+**能力边界照实讲**：一跳就停——多跳传递面归 agent 语义判断，机器只给候选不替人拍板；业务说明漏写 ⇒ 反查漏报，由收口对账门兜底（不得静默对账）；未维护透镜行 ⇒ `not_ready`，影响面基准退化为需求卡声明集——**诚实缺省，不装有**。
 
 ### 为什么不是「更好的图谱」
 
-实测结论不是「图谱引擎不够好」，而是「调用边这个抽象在这个问题上是错的」：真正决定「改这里会不会坏那里」的穿透关系（DI 注入、异步投递、渲染引用），恰恰是 AST 静态分析看不见的那部分。与其维护一个昂贵的低覆盖索引，不如把**高价值的少量穿透关系显式写成语义行**，再配上对账门保证它不说谎——覆盖度人工控，正确性机器审。
+实测结论不是「图谱引擎不够好」，而是「调用边这个抽象在这个问题上是错的」：真正决定「改这里会不会坏那里」的穿透关系（DI 注入、异步投递、渲染引用），恰恰是 AST 静态分析看不见的那部分。与其维护一个昂贵的低覆盖索引，不如把**高价值的少量穿透关系显式写成业务说明**，再配上对账门保证它不说谎——覆盖度人工控，正确性机器审。
 
 退役也不等于删子系统：`adapters/_graph.py` 保留为透镜辅助层（解析 + 反查 + 旧引擎兼容探测），两个消费者（影响面候选面、收口对账）与对账门纪律原样运转——换的是「图的来源」，不是治理面。历史兼容：PATH 上恰好装着 cgc 时 `callers` 仍走旧查询；`stack-profile.yaml` 的 `graph` 段已退役，存量声明会收到退役 `WARN` 提示移除。
 
@@ -481,7 +481,7 @@ Atlas 坚持**变异证明（Mutation Proving / M 系列钉子测试）**原则�
    * 机器侧 `gates.md` 回答「门还在不在、咬不咬」，人侧 `closeout.md` 回答「还有哪些事没人做」；
    * **步骤 3 风险定档**：低/中/高三档 + **Always-Human 路径**（`auth / permission / routing / CI / package deps / shared contracts` 一律禁止 Agent 代勾）；
    * **步骤 4 缺陷修复验证 7 检查点**：含「先有一条会失败的测试再修」（Red First）与「关闭的证据在哪」；
-   * **步骤 11 事故追问**：每个逃逸缺陷必须回答「哪一层本该接住它」，并落成一条 E2E 回归用例或一条 M 系列变异钉——事故就此变成评测集。
+   * **步骤 11 事故追问**：每个逃逸缺陷必须回答「哪一层本该接住它」，并落成一条 E2E 回归用例或一条 M 系列「用坏数据试门」——事故就此变成评测集。
    * **步骤 12 偏差三岔口**：`结构漂移` 点名的新增键、`testid` 多写、AC 对齐偏差，收口时逐条归因为 `spec_gap` / `spec_amend` / `out_of_scope`（`apply/reference.md` §5.3）；只有 `spec_amend` 回写上游，其余走执行层任务，防止「实现怎么写、规格就怎么改」。
 
 ---

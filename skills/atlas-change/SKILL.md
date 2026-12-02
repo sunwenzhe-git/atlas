@@ -32,7 +32,7 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 
 ## 无父级缺陷路由
 
-口头报的历史缺陷若无父级需求落点（`atlas change --unit <落点slug> …` 报「落点不存在」时）：
+口头报的历史缺陷若无父级需求条目（`atlas change --unit <落点slug> …` 报「落点不存在」时）：
 
 - **不建变更/缺陷落点**：台账必须锚定既有需求，无父级就不建台账。
 - **直填建卡**：`atlas workflow plan --unit <任务卡ID>`（无 `--requirement`），现象/期望/实际证据写进任务卡 PRD；走同一条独立审查 verify/finish 门，审查与收口一分不少。
