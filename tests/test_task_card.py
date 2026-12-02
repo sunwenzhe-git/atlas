@@ -334,3 +334,23 @@ def test_domain_ac_absent_in_prd_is_fabrication(tmp_path: Path) -> None:
 def test_domain_ac_malformed_shape_rejected(tmp_path: Path) -> None:
     root = _domain_repo(tmp_path, acceptance="atlas-acceptance: AC-HOME-12")
     assert "card_acceptance_invalid" in codes(root)
+
+
+def test_k_non_git_root_card_is_untracked(tmp_path: Path) -> None:
+    """非 git 根：一次 `ls-files -z` 失败 ⇒ 空集，等价于逐卡 rc≠0，仍报 card_untracked。"""
+    root = tmp_path / "nogit"
+    root.mkdir()
+    write(root, CARD, "atlas-acceptance: AC-SOLUTION-001\n")
+    write(root, POINTER, "- acs: AC-SOLUTION-001\n")
+    assert "card_untracked" in codes(root)
+
+
+def test_k_rename_tracking_follows_index(tmp_path: Path) -> None:
+    """重命名：暂存改名新路径在索引里 ⇒ 不算未跟踪；未暂存改名新路径 ⇒ 仍未跟踪。"""
+    root = new_repo(tmp_path)
+    git(root, "mv", ".atlas/tasks/01-x", ".atlas/tasks/01-y")
+    assert "card_untracked" not in codes(root)
+
+    root2 = new_repo(tmp_path / "unstaged")
+    (root2 / ".atlas/tasks/01-x").rename(root2 / ".atlas/tasks/01-z")
+    assert "card_untracked" in codes(root2)

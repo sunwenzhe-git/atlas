@@ -40,15 +40,18 @@ class CardError(ValueError):
     pass
 
 
-def _git(root: Path, *args: str) -> tuple[int, str]:
-    proc = subprocess.run(["git", "-C", str(root), *args],
+def _tracked_files(root: Path) -> set[str]:
+    """一次 `git ls-files -z` 取索引路径集合；后续纯内存判断。
+
+    与原 `ls-files --error-unmatch -- <rel>` 同语义：只看索引（含已暂存），
+    非 git 根 / git 失败返回空集（等价于逐卡 rc≠0）。`-z` 不转义路径，
+    Windows 的 `Path.as_posix()` 与 git 的 `/` 分隔符对齐。
+    """
+    proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"],
                           capture_output=True, text=True)
-    return proc.returncode, proc.stdout
-
-
-def _tracked(root: Path, rel: str) -> bool:
-    rc, _ = _git(root, "ls-files", "--error-unmatch", "--", rel)
-    return rc == 0
+    if proc.returncode != 0:
+        return set()
+    return {item for item in proc.stdout.split("\0") if item}
 
 
 def _strip_ignored(text: str) -> str:
@@ -297,10 +300,12 @@ def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[di
         warnings.append({"code": "card_absent",
                          "message": "无任务卡（.atlas/tasks/*/prd.md 与 archive 均缺失）"})
         return errors, warnings
+    tracked = _tracked_files(root)
     for path, status in cards:
         rel = str(path.relative_to(root))
+        rel_key = Path(rel).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
-        if not _tracked(root, rel):
+        if rel_key not in tracked:
             errors.append({"code": "card_untracked",
                            "message": f"任务卡未被 git 跟踪: {rel}"})
         pointer_rel = str((path.parent / "solution.md").relative_to(root))
@@ -309,7 +314,7 @@ def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[di
                            "message": f"缺 solution.md 指针: {pointer_rel}"})
             expected: list[str] = []
         else:
-            if not _tracked(root, pointer_rel):
+            if Path(pointer_rel).as_posix() not in tracked:
                 errors.append({"code": "card_untracked",
                                "message": f"指针未被 git 跟踪: {pointer_rel}"})
             expected = pointer_acs(path.parent)
