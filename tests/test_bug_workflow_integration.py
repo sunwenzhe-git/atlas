@@ -32,7 +32,7 @@ from _support.bug_record import (
 )
 from _support.workflow_causes import load_attempts
 from _support.workflow_finish import FinishError, check_task_review_passed, finish_task
-from _support.workflow_plan import load_tasks
+from _support.workflow_plan import lineage_status, load_tasks
 from scripts import atlas_workflow as workflow
 from scripts.atlas_review import seal_bug_anchor
 from test_atlas_workflow import (
@@ -96,19 +96,21 @@ def _make_bug_fixture(tmp_path: Path, *, delete_impl: bool = False,
     make_requirement_root(root)
     (root / "src").mkdir()
     (root / IMPL).write_text("print('before')\n", encoding="utf-8")
+    node_items = ("R-03",) if "/" in slug else ("R-01",)
     req_root = make_requirement_root(
-        root, slug=slug, item_ids=("R-01",), kind=kind,
+        root, slug=slug, item_ids=node_items, kind=kind,
         related="demo-req#R-01")
     req_rel = req_root.relative_to(root).as_posix()
     record_rel = f"{req_rel}/{RECORD_FILE}"
     report_rel = "work/缺陷报告.md" if kind == "缺陷" else "work/变更请求.md"
     report_bytes = (req_root / report_rel).read_bytes()
     write_record(req_root, new_record(
-        slug, "demo-req#R-01", "prod", sha256_bytes(report_bytes), report_path=report_rel))
+        Path(slug).name, "demo-req#R-01", "prod", sha256_bytes(report_bytes),
+        report_path=report_rel))
     git(root, "add", "-A")
     git(root, "commit", "-qm", f"bootstrap {kind}")
 
-    _make_claim_card(root, UNIT, req_rel, ["R-01"])
+    _make_claim_card(root, UNIT, req_rel, list(node_items))
     if delete_impl:
         git(root, "rm", "--", IMPL)
     else:
@@ -156,7 +158,8 @@ def _make_bug_fixture(tmp_path: Path, *, delete_impl: bool = False,
     return fixture
 
 
-def _make_change_intake_fixture(tmp_path: Path) -> BugFixture:
+def _make_change_intake_fixture(tmp_path: Path,
+                                slug: str = "change-75") -> BugFixture:
     root = tmp_path
     init_repo(root)
     git(root, "config", "core.abbrev", "40")
@@ -165,12 +168,17 @@ def _make_change_intake_fixture(tmp_path: Path) -> BugFixture:
     make_requirement_root(root)
     (root / "src").mkdir()
     (root / IMPL).write_text("print('before')\n", encoding="utf-8")
+    node_items = ("R-03",) if "/" in slug else ("R-01",)
     req_root = make_requirement_root(
-        root, slug="change-75", item_ids=("R-01",), kind="需求变更",
+        root, slug=slug, item_ids=node_items, kind="需求变更",
         related="demo-req#R-01")
+    report_rel = "work/变更请求.md"
+    write_record(req_root, new_record(
+        Path(slug).name, "demo-req#R-01", "prod",
+        sha256_bytes((req_root / report_rel).read_bytes()), report_path=report_rel))
     git(root, "add", "-A")
     git(root, "commit", "-qm", "bootstrap requirement change")
-    _make_claim_card(root, UNIT, "product/requirements/change-75", ["R-01"])
+    _make_claim_card(root, UNIT, req_root.relative_to(root).as_posix(), list(node_items))
     (root / IMPL).write_text("print('before')\n# AC-HOME-001\n", encoding="utf-8")
     git(root, "add", "--", IMPL)
     return BugFixture(root, req_root, {}, set())
@@ -500,6 +508,50 @@ def test_verify_automatically_backflows_requirement_change(tmp_path: Path) -> No
     assert validate_backflow(fixture.root, task)["findings"] == []
 
 
+def test_verify_automatically_backflows_nested_change_node(tmp_path: Path) -> None:
+    """批 2：变更节点下沉后 verify 仍能解析并自动回推。"""
+    fixture = _make_change_intake_fixture(
+        tmp_path, slug="demo-req/changes/CHG-20261202-01")
+    args = argparse.Namespace(unit=UNIT, dry_run=False, json=True)
+    task = fixture.task
+
+    assert workflow._verify_change_backflow(args, fixture.root, task) is None
+
+    record = read_record(fixture.req_root)
+    assert record is not None
+    assert record["id"] == "CHG-20261202-01"
+    assert record["backflow_status"] == "applied"
+    assert validate_backflow(fixture.root, task)["findings"] == []
+
+
+def test_nested_bug_node_flow_verify_then_finish(tmp_path: Path) -> None:
+    """批 3：缺陷节点下沉后 bootstrap→verify→finish 全链仍可用且不写 base。"""
+    fixture = _make_bug_fixture(
+        tmp_path, slug="demo-req/bugs/BUG-20261202-01")
+    args = argparse.Namespace(unit=UNIT, dry_run=False, json=True)
+    assert workflow._verify_change_backflow(args, fixture.root, fixture.task) is None
+    assert read_record(fixture.req_root)["backflow_status"] == "applied"
+    _write_review(fixture)
+    base_doc = fixture.root / "product" / "requirements" / "demo-req" / "requirement.md"
+    before = base_doc.read_bytes()
+    result = _finish(fixture)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert base_doc.read_bytes() == before, "finish 不得改写 base requirement.md"
+
+
+def test_verify_runs_increment_lineage_gate(tmp_path: Path) -> None:
+    """S7：verify 触发 validate_increment_lineage；坏节点（缺基线）在评审前红。"""
+    fixture = _make_change_intake_fixture(
+        tmp_path, slug="demo-req/changes/CHG-20261202-01")
+    doc = fixture.req_root / "requirement.md"
+    doc.write_text(doc.read_text(encoding="utf-8").replace(
+        "**基线需求状态**：已确认\n", ""), encoding="utf-8")
+    args = argparse.Namespace(unit=UNIT, dry_run=False, json=True)
+    assert workflow._verify_change_backflow(args, fixture.root, fixture.task) == 1
+    rows, _ = load_attempts(fixture.root / ".atlas" / "tasks", UNIT)
+    assert rows[-1]["cause"] == "increment_lineage_invalid"
+
+
 def test_cmd_verify_runs_change_backflow_before_review(tmp_path: Path, monkeypatch) -> None:
     """M255：摘除 verify 自动回推调用后，本用例必须红。"""
     fixture = _make_change_intake_fixture(tmp_path)
@@ -623,3 +675,48 @@ def test_bug_bootstrap_error_names_parentless_direct_fill_route(tmp_path: Path) 
     assert "--requirement <slug#R-NN>" in err
     assert "atlas workflow plan --unit" in err and "直填" in err
     assert "任务卡ID" in err
+
+
+def test_lineage_rollup_closed_base_with_open_defect(tmp_path: Path) -> None:
+    """M288（纯函数面）：已收口 base + 活跃缺陷 ⇒ rollup「有增量在途」。
+    base 状态行的真实写路径断言见 test_fact_writeback::test_closeout_gate_blocks_base_with_pending_increment。"""
+    root = make_clean_project(tmp_path)
+    base = make_requirement_root(root, status="已收口")
+    make_requirement_root(
+        root, slug="demo-req/bugs/BUG-20261202-01", kind="缺陷",
+        related="demo-req#R-01", status="候选")
+    summary = lineage_status(base)
+    assert summary["base_status"] == "已收口"
+    assert summary["open_changes"] == []
+    assert summary["open_bugs"] == ["BUG-20261202-01"]
+    assert summary["lineage_status"] == "有增量在途"
+    assert "**状态**：已收口" in (base / "requirement.md").read_text(encoding="utf-8")
+
+
+def test_seal_bug_anchor_resolves_qualified_node_with_duplicate_bare_id(tmp_path: Path) -> None:
+    """B1：另一个 base 存在同编号节点时，seal_bug_anchor 仍按完整路径封印。"""
+    fixture = _make_bug_fixture(
+        tmp_path, slug="demo-req/bugs/BUG-20261202-01")
+    _write_review(fixture)
+    make_requirement_root(fixture.root, slug="other")
+    make_requirement_root(
+        fixture.root, slug="other/bugs/BUG-20261202-01", kind="缺陷",
+        related="other#R-01", item_ids=("R-09",))
+    seal_bug_anchor(fixture.root, UNIT, fixture.review_file.parent)
+    payload = json.loads(fixture.review_file.read_text(encoding="utf-8"))
+    assert payload["change_backflow"]["anchor_version"] == 2
+
+
+def test_increment_finish_never_writes_base_status(tmp_path: Path) -> None:
+    """M282：finish 收口嵌套变更节点时不得写 base 的状态行（写集断言）。"""
+    fixture = _make_bug_fixture(
+        tmp_path, kind="需求变更", slug="demo-req/changes/CHG-20261202-01")
+    _write_review(fixture)
+    base_doc = fixture.root / "product" / "requirements" / "demo-req" / "requirement.md"
+    before = base_doc.read_bytes()
+    result = _finish(fixture)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert base_doc.read_bytes() == before, "finish 不得改写 base requirement.md"
+    assert "**状态**：已确认" in base_doc.read_text(encoding="utf-8")
+    from validators import validate_increment_lineage as lineage
+    assert lineage.validate(fixture.root).status == "PASS"

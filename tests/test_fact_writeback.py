@@ -353,6 +353,28 @@ def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> No
     assert gate2["skipped_reason"] == "already_closed"
 
 
+def test_closeout_gate_blocks_base_with_pending_increment(tmp_path: Path, monkeypatch) -> None:
+    """B2：base 收口前先看谱系在途增量；有在途 ⇒ 不推进 base 状态行。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    node = req / "changes" / "CHG-20261202-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-01\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已确认\n**状态**：候选\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-09 | p1 | behavior | 变更 |\n\n条目总数：1\n", encoding="utf-8")
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert gate["skipped_reason"] == "increments_pending", gate
+    assert any("增量在途" in finding for finding in gate["findings"]), gate
+    assert read_requirement_fields(req)["状态"] == "已拆"
+
+
 def test_gate_conflict_keeps_split(tmp_path: Path, monkeypatch) -> None:
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()

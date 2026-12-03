@@ -93,9 +93,9 @@ def test_catalog_enumerates_full_surface_and_excludes_dispatcher():
     assert "validate_migration" in ids
     assert "check_generated" in ids
     assert "check_validators" not in ids
-    assert catalog["counts"]["validators"] == 21
+    assert catalog["counts"]["validators"] == 22
     assert catalog["counts"]["inline"] == 10
-    assert catalog["counts"]["total"] == 31
+    assert catalog["counts"]["total"] == 32
 
 
 def test_strip_rows_only_touches_target_function():

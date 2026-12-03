@@ -183,7 +183,10 @@ class BugLedgerValidatorTests(unittest.TestCase):
         report = b"change request evidence\n"
         (req_root / "work" / "变更请求.md").write_bytes(report)
         missing = ledger.validate(self.root)
-        self.assertEqual(missing.status, "FAIL", missing.checks)
+        # RFC §7.1 / §10.2：旧顶层变更节点缺台账只 WARN，不阻断验证。
+        self.assertEqual(missing.status, "WARN", missing.checks)
+        self.assertFalse(any(item["status"] == "FAIL" for item in missing.checks),
+                         missing.checks)
         write_record(req_root, new_record(
             "change-one", "baseline#R-01", "prod", hashlib.sha256(report).hexdigest(),
             report_path="work/变更请求.md"))
@@ -257,15 +260,17 @@ class BugLedgerValidatorTests(unittest.TestCase):
         self.assertTrue(any("not_applicable 不得被任务卡引用" in item["detail"]
                             for item in result.checks if item["status"] == "FAIL"), result.checks)
 
-    def test_rejects_standalone_defect_without_related_requirement(self) -> None:
-        """M254：缺陷缺关联需求时必须被拒绝。"""
+    def test_standalone_defect_without_related_requirement_warns(self) -> None:
+        """M254 / RFC §7.3 / §10.2：旧顶层缺陷缺关联需求只 WARN，不阻断（不再 FAIL）。"""
         req = self._requirement("standalone")
         req.write_text(req.read_text(encoding="utf-8").replace(
             "**关联需求**：baseline#R-01\n", ""), encoding="utf-8")
         result = ledger.validate(self.root)
-        self.assertEqual(result.status, "FAIL", result.checks)
+        self.assertNotEqual(result.status, "FAIL", result.checks)
+        self.assertFalse(any(item["status"] == "FAIL" for item in result.checks),
+                         result.checks)
         self.assertTrue(any("关联需求" in item["detail"]
-                            for item in result.checks if item["status"] == "FAIL"), result.checks)
+                            for item in result.checks if item["status"] == "WARN"), result.checks)
 
 
     def test_flat_and_work_report_shapes_share_dedupe(self) -> None:
@@ -288,7 +293,7 @@ class BugLedgerValidatorTests(unittest.TestCase):
                             if item["status"] == "FAIL"), result.checks)
 
     def test_flat_report_path_and_ambiguity(self) -> None:
-        """#79：扁平报告与 work/ 等价；两份并存 ⇒ 歧义（有无 record 都拦）。"""
+        """#79：扁平报告与 work/ 等价；旧顶层节点两份并存 ⇒ 歧义 WARN（RFC §10.2）。"""
         req_root = self.root / "product" / "requirements" / "bug-flat"
         req_root.mkdir(parents=True)
         (req_root / "requirement.md").write_text(
@@ -299,15 +304,146 @@ class BugLedgerValidatorTests(unittest.TestCase):
         (req_root / "work").mkdir()
         (req_root / "work" / "缺陷报告.md").write_bytes(report)
         ambiguous = ledger.validate(self.root)
-        self.assertEqual(ambiguous.status, "FAIL", ambiguous.checks)
+        self.assertEqual(ambiguous.status, "WARN", ambiguous.checks)
+        self.assertFalse(any(item["status"] == "FAIL" for item in ambiguous.checks),
+                         ambiguous.checks)
         self.assertTrue(any("歧义" in item["detail"] for item in ambiguous.checks
-                            if item["status"] == "FAIL"), ambiguous.checks)
+                            if item["status"] == "WARN"), ambiguous.checks)
         (req_root / "work" / "缺陷报告.md").unlink()
         write_record(req_root, new_record(
             "bug-flat", "baseline#R-01", "test", hashlib.sha256(report).hexdigest(),
             report_path="缺陷报告.md"))
         flat = ledger.validate(self.root)
         self.assertEqual(flat.status, "PASS", flat.checks)
+
+    def _increment_node(self, container: str, node_id: str, kind: str,
+                        *, record: bool = True) -> Path:
+        node = self.root / "product" / "requirements" / "baseline" / container / node_id
+        node.mkdir(parents=True, exist_ok=True)
+        (node / "requirement.md").write_text(
+            f"# {node_id}\n\n**类型**：{kind}\n**关联需求**：baseline#R-01\n"
+            "**基线需求状态**：已确认\n**状态**：已确认\n", encoding="utf-8")
+        item_id = "R-09" if container == "changes" else "R-10"
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"| {item_id} | p1 | behavior | {node_id} {item_id} |\n\n条目总数：1\n",
+            encoding="utf-8")
+        report_rel = "work/变更请求.md" if kind == "需求变更" else "work/缺陷报告.md"
+        report = f"report for {node_id}\n".encode()
+        (node / report_rel).parent.mkdir(parents=True, exist_ok=True)
+        (node / report_rel).write_bytes(report)
+        if record:
+            write_record(node, new_record(
+                node_id, "baseline#R-01", "test",
+                hashlib.sha256(report).hexdigest(), report_path=report_rel))
+        return node
+
+    def test_m276_deeper_ledger_under_increment_node_fails(self) -> None:
+        """M276：节点根更深一层 record.json 必须 FAIL（不因白名单放行）。"""
+        for container, node_id, kind in (
+                ("changes", "CHG-20261202-01", "需求变更"),
+                ("bugs", "BUG-20261202-01", "缺陷")):
+            with self.subTest(container=container):
+                node = self._increment_node(container, node_id, kind, record=False)
+                deeper = node / "work" / "record.json"
+                deeper.parent.mkdir(parents=True, exist_ok=True)
+                deeper.write_text('{"schema_version": 1, "dedupe_key": "x"}',
+                                  encoding="utf-8")
+                result = ledger.validate(self.root)
+                self.assertEqual(result.status, "FAIL", result.checks)
+                self.assertTrue(any(
+                    item["check"] == "canonical_ledger" and item["status"] == "FAIL"
+                    for item in result.checks), result.checks)
+                shutil.rmtree(node)
+
+    def test_m277_increment_node_root_record_is_whitelisted(self) -> None:
+        """M277：changes/<CHG>/record.json 与 bugs/<BUG>/record.json 正控放行；
+        节点同时满足增量谱系门（基线/条目总数齐备）才是真正合法节点。"""
+        self._increment_node("changes", "CHG-20261202-01", "需求变更")
+        self._increment_node("bugs", "BUG-20261202-01", "缺陷")
+        result = ledger.validate(self.root)
+        self.assertEqual(result.status, "PASS", result.checks)
+        from validators import validate_increment_lineage as lineage
+        self.assertEqual(lineage.validate(self.root).status, "PASS")
+
+    def test_legacy_material_record_json_is_not_a_ledger(self) -> None:
+        """S3：旧来源材料里的同名证据 JSON 不得被当台账校验（只 1 个 marker）。"""
+        self._write("product/requirements/baseline/changes/2026-11/record.json",
+                    '{"schema_version": 1, "note": "抓包夹具"}\n')
+        result = ledger.validate(self.root)
+        self.assertNotEqual(result.status, "FAIL", result.checks)
+        self.assertFalse(any(item["status"] == "FAIL" for item in result.checks),
+                         result.checks)
+
+    def test_root_case_variant_record_json_fails(self) -> None:
+        """N3：根目录只认精确 record.json；Record.json 按嵌套台账 FAIL。"""
+        self._write("product/requirements/baseline/Record.json",
+                    '{"schema_version": 1, "note": "x"}\n')
+        result = ledger.validate(self.root)
+        self.assertEqual(result.status, "FAIL", result.checks)
+        self.assertTrue(any(
+            item["check"] == "canonical_ledger" and item["status"] == "FAIL"
+            and "Record.json" in item["detail"] for item in result.checks), result.checks)
+
+    def test_tmp_crash_residue_is_not_a_ledger(self) -> None:
+        """崩溃残留：requirements/.tmp/<node>.<rand>/record.json 不得被当嵌套台账 FAIL。"""
+        residue = (self.root / "product" / "requirements" / ".tmp"
+                   / "CHG-20261202-01.abcd1234")
+        residue.mkdir(parents=True)
+        (residue / "requirement.md").write_text(
+            "# CHG-20261202-01\n\n**类型**：需求变更\n**关联需求**：baseline#R-01\n",
+            encoding="utf-8")
+        (residue / "record.json").write_text(
+            json.dumps({"schema_version": 1, "dedupe_key": "x",
+                        "backflow_status": "pending"}), encoding="utf-8")
+        result = ledger.validate(self.root)
+        self.assertNotEqual(result.status, "FAIL", result.checks)
+        self.assertFalse(any(item["status"] == "FAIL" for item in result.checks),
+                         result.checks)
+
+    def _nested_record_node(self, node_id: str, report_rel: str) -> Path:
+        node = self.root / "product" / "requirements" / "baseline" / "changes" / node_id
+        node.mkdir(parents=True, exist_ok=True)
+        (node / "requirement.md").write_text(
+            f"# {node_id}\n\n**类型**：需求变更\n**关联需求**：baseline#R-01\n"
+            "**基线需求状态**：已确认\n**状态**：已确认\n", encoding="utf-8")
+        item_id = "R-09" if node_id.endswith("01") else "R-10"
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"| {item_id} | p1 | behavior | {node_id} |\n\n条目总数：1\n",
+            encoding="utf-8")
+        report = (node / report_rel)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_bytes(b"same nested evidence\n")
+        write_record(node, new_record(
+            node_id, "baseline#R-01", "test",
+            hashlib.sha256(b"same nested evidence\n").hexdigest(),
+            report_path=report_rel))
+        return node
+
+    def test_nested_dedupe_across_increment_nodes(self) -> None:
+        """S1：同 base 两个变更节点报告同 digest、路径形态不同 ⇒ 仍判重复。"""
+        self._nested_record_node("CHG-20261202-01", "work/变更请求.md")
+        self._nested_record_node("CHG-20261202-02", "变更请求.md")
+        result = ledger.validate(self.root)
+        self.assertEqual(result.status, "FAIL", result.checks)
+        self.assertTrue(any(
+            item["status"] == "FAIL" and "dedupe_key" in item["detail"]
+            for item in result.checks), result.checks)
+
+    def test_m283_nested_bug_record_scope(self) -> None:
+        """M283：缺陷节点根 record.json 正控；更深嵌套仍 FAIL。"""
+        node = self._increment_node("bugs", "BUG-20261202-01", "缺陷")
+        clean = ledger.validate(self.root)
+        self.assertEqual(clean.status, "PASS", clean.checks)
+        deeper = node / "work" / "record.json"
+        deeper.write_text('{"schema_version": 1, "dedupe_key": "x"}',
+                          encoding="utf-8")
+        result = ledger.validate(self.root)
+        self.assertEqual(result.status, "FAIL", result.checks)
+        self.assertTrue(any(
+            item["check"] == "canonical_ledger" and "work/record.json" in item["detail"]
+            for item in result.checks), result.checks)
 
 
 if __name__ == "__main__":

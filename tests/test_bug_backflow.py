@@ -249,8 +249,11 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual(loaded["history"][1]["document_sha256"], {"product/prd/demo-prd.md": "b" * 64})
 
     def test_bootstrap_with_valid_related_requirement(self) -> None:
-        req_root = backflow.bootstrap_defect(self.root, BUG_ID, RELATED, "现象\n", "prod")
-        self.assertEqual(req_root, self.root / "product" / "requirements" / BUG_ID)
+        defect_id = "BUG-20261202-01"
+        req_root = backflow.bootstrap_defect(self.root, defect_id, RELATED, "现象\n", "prod")
+        self.assertEqual(
+            req_root,
+            self.root / "product" / "requirements" / "baseline" / "bugs" / defect_id)
         fields, findings = backflow.strict_requirement_fields(req_root)
         self.assertEqual(findings, [])
         self.assertEqual(fields["类型"], "缺陷")
@@ -261,14 +264,148 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual(record["dedupe_key"],
                          f"缺陷:work/缺陷报告.md:{RELATED}:{record['report']['sha256']}")
         self.assertEqual(records.validate_record(record, requirement_root=req_root), [])
+        from validators import validate_increment_lineage as lineage
+        self.assertEqual(lineage.validate(self.root).status, "PASS")
+
+    def test_bootstrap_change_lands_under_changes(self) -> None:
+        """批 2：需求变更落 `<base>/changes/<CHG-id>/`，base 不改写。"""
+        change_id = "CHG-20261202-01"
+        base_doc = self.root / "product" / "requirements" / "baseline" / "requirement.md"
+        before = base_doc.read_bytes()
+        req_root = backflow.bootstrap_defect(
+            self.root, change_id, RELATED, "变更请求\n", "prod", kind="需求变更")
+        self.assertEqual(
+            req_root,
+            self.root / "product" / "requirements" / "baseline" / "changes" / change_id)
+        fields, findings = backflow.strict_requirement_fields(req_root)
+        self.assertEqual(findings, [])
+        self.assertEqual(fields["类型"], "需求变更")
+        self.assertEqual(fields["关联需求"], RELATED)
+        self.assertIn("**基线需求状态**：已确认",
+                      (req_root / "requirement.md").read_text(encoding="utf-8"))
+        from validators import validate_increment_lineage as lineage
+        self.assertEqual(lineage.validate(self.root).status, "PASS")
+        record = records.read_record(req_root)
+        self.assertEqual(record["id"], change_id)
+        self.assertEqual(record["report"]["path"], "work/变更请求.md")
+        self.assertEqual(base_doc.read_bytes(), before, "base requirement.md 不得被改写")
+
+    def test_increment_lineage_gate_after_write(self) -> None:
+        """S7：atlas change 落盘后即时跑增量谱系门；缺基线节点必红。"""
+        req_root = backflow.bootstrap_defect(
+            self.root, "CHG-20261202-05", RELATED, "变更\n", "prod",
+            kind="需求变更")
+        atlas_bug._assert_increment_lineage(self.root, req_root)  # 正控：合法不抛
+        doc = req_root / "requirement.md"
+        doc.write_text(doc.read_text(encoding="utf-8").replace(
+            "**基线需求状态**：已确认\n", ""), encoding="utf-8")
+        failures = atlas_bug._increment_lineage_failures(self.root, req_root)
+        self.assertTrue(failures)
+        with self.assertRaises(backflow.BackflowError) as raised:
+            atlas_bug._assert_increment_lineage(self.root, req_root)
+        self.assertEqual(raised.exception.cause, "increment_lineage_invalid")
+
+    def test_increment_lineage_gate_scoped_to_node_not_siblings(self) -> None:
+        """S7 收窄：同 base 其它历史坏节点不得连坐本节点的即时门。"""
+        good = backflow.bootstrap_defect(
+            self.root, "CHG-20261202-06", RELATED, "变更\n", "prod",
+            kind="需求变更")
+        bad = backflow.bootstrap_defect(
+            self.root, "CHG-20261202-07", RELATED, "变更二\n", "prod",
+            kind="需求变更")
+        bad_doc = bad / "requirement.md"
+        bad_doc.write_text(bad_doc.read_text(encoding="utf-8").replace(
+            "**基线需求状态**：已确认\n", ""), encoding="utf-8")
+        # 同 base 下 bad 节点已坏，但 good 节点的即时门只校验自身 ⇒ 无 FAIL。
+        self.assertEqual(atlas_bug._increment_lineage_failures(self.root, good), [])
+        self.assertTrue(atlas_bug._increment_lineage_failures(self.root, bad))
+
+    def test_bootstrap_change_accepts_qualified_unit(self) -> None:
+        change_id = "CHG-20261202-02"
+        req_root = backflow.bootstrap_defect(
+            self.root, f"baseline/changes/{change_id}", RELATED,
+            "变更请求\n", "prod", kind="需求变更")
+        self.assertEqual(req_root.name, change_id)
+        self.assertEqual(req_root.parent.name, "changes")
+        self.assertEqual(req_root.parent.parent.name, "baseline")
+
+    def test_version_bump_is_atomic_not_in_place(self) -> None:
+        """N1：产品文档版本推进走 tmp+os.replace；半截写不得落在目标文件。"""
+        path = self.root / "doc.md"
+        path.write_text(
+            "---\ntitle: x\nversion: 1.0.0\ndate: 2026-01-01\n---\n\n"
+            "## 变更记录\n\n| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |\n"
+            "|---|---|---|---|---|\n",
+            encoding="utf-8")
+        real = Path.write_text
+
+        def broken(self, data, *args, **kwargs):
+            if self == path:
+                real(self, "PARTIAL", *args, **kwargs)
+                raise OSError("disk full")
+            return real(self, data, *args, **kwargs)
+
+        with patch.object(Path, "write_text", broken):
+            supported, _before, after = backflow._bump_version_and_change(
+                path, "bug-x", "CHG-20261202-01")
+        self.assertTrue(supported)
+        self.assertEqual(after, "1.0.1")
+        text = path.read_text(encoding="utf-8")
+        self.assertNotIn("PARTIAL", text)
+        self.assertIn("version: 1.0.1", text)
+
+    def test_auto_stage_failure_rolls_back_new_node(self) -> None:
+        """N2：--auto-stage 失败回滚刚建节点，重跑不会撞「落点已存在」。"""
+        report = self.root / "defect-report.md"
+        report.write_text("现象\n", encoding="utf-8")
+        args = argparse.Namespace(
+            action="run", slug=None, target=None,
+            unit="baseline/bugs/BUG-20261202-07", kind="缺陷",
+            requirement=RELATED, report=str(report), stage="prod",
+            auto_stage=True, json=True, from_=None, root_cause=None,
+            decision_file=None, commit=None, pr=None, legacy=False, dry_run=False)
+        with patch.object(atlas_bug, "_stage_artifacts",
+                          side_effect=RuntimeError("git add failed")):
+            with self.assertRaises(RuntimeError):
+                atlas_bug.run(args, self.root)
+        self.assertFalse(
+            (self.root / "product" / "requirements" / "baseline" / "bugs"
+             / "BUG-20261202-07").exists())
+
+    def test_bootstrap_rejects_archived_base_write(self) -> None:
+        """S2：归档 base 只读，拒绝在 archive/<月>/<base>/ 下新建增量节点。"""
+        archive = self.root / "product" / "requirements" / "archive" / "2026-12"
+        archive.mkdir(parents=True)
+        shutil.move(str(self.root / "product" / "requirements" / "baseline"),
+                    str(archive / "baseline"))
+        with self.assertRaises(backflow.BackflowError) as raised:
+            backflow.bootstrap_defect(
+                self.root, "CHG-20261202-09", RELATED, "变更\n", "prod",
+                kind="需求变更")
+        self.assertEqual(raised.exception.cause, "bug_backflow_invalid")
+        self.assertFalse((archive / "baseline" / "changes").exists())
 
     def test_bootstrap_rejects_missing_related_baseline(self) -> None:
+        defect_id = "BUG-20261202-02"
         shutil.rmtree(self.root / "product" / "requirements" / "baseline")
         with self.assertRaises(backflow.BackflowError) as raised:
-            backflow.bootstrap_defect(self.root, BUG_ID, RELATED, "现象\n", "test")
+            backflow.bootstrap_defect(self.root, defect_id, RELATED, "现象\n", "test")
         self.assertEqual(raised.exception.cause, "bug_backflow_missing")
-        self.assertFalse((self.root / "product" / "requirements" / BUG_ID).exists())
-        self.assertEqual(list((self.root / "product" / "requirements").glob(f".{BUG_ID}.*")), [])
+        self.assertFalse(
+            (self.root / "product" / "requirements" / "baseline" / "bugs" / defect_id).exists())
+        self.assertEqual(
+            list((self.root / "product" / "requirements" / "baseline" / "bugs")
+                 .glob(f".{defect_id}.*")), [])
+
+    def test_bootstrap_rejects_cross_container_unit(self) -> None:
+        """坏输入：变更节点落 bugs/、缺陷节点用 CHG id 都必须红。"""
+        with self.assertRaises(backflow.BackflowError):
+            backflow.bootstrap_defect(
+                self.root, "baseline/bugs/CHG-20261202-09", RELATED,
+                "变更\n", "prod", kind="需求变更")
+        with self.assertRaises(backflow.BackflowError):
+            backflow.bootstrap_defect(
+                self.root, "CHG-20261202-09", RELATED, "现象\n", "prod", kind="缺陷")
 
     def test_staged_fingerprint_excludes_exact_artifacts_but_not_src_record(self) -> None:
         req_root = self._prepare_bug()
@@ -577,6 +714,34 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertTrue(output["unchanged"])
         self.assertEqual(file_state(self.root), before)
+
+    def test_run_bootstraps_defect_under_bugs(self) -> None:
+        """批 3：CLI 以限定 unit 创建缺陷，落 bugs/。"""
+        report = self.root / "defect-report.md"
+        report.write_text("现象\n", encoding="utf-8")
+        result, payload = self._run_bug(
+            "run", "--unit", "baseline/bugs/BUG-20261202-04",
+            "--requirement", RELATED, "--report", str(report), "--stage", "prod")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["status"], "created")
+        self.assertEqual(
+            payload["requirement_root"],
+            "product/requirements/baseline/bugs/BUG-20261202-04")
+
+    def test_run_bootstraps_change_under_changes(self) -> None:
+        """批 2：CLI 以限定 unit 创建需求变更，落 changes/。"""
+        report = self.root / "change-report.md"
+        report.write_text("变更原因\n", encoding="utf-8")
+        result, payload = self._run_bug(
+            "run", "--unit", "baseline/changes/CHG-20261202-03",
+            "--requirement", RELATED, "--report", str(report),
+            "--stage", "prod", "--kind", "需求变更")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(payload["status"], "created")
+        self.assertEqual(
+            payload["requirement_root"],
+            "product/requirements/baseline/changes/CHG-20261202-03")
+        self.assertTrue((self.root / payload["requirement_root"] / "record.json").is_file())
 
     def test_existing_root_rejects_requirement_mismatch(self) -> None:
         self._prepare_bug()

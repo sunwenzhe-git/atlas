@@ -841,7 +841,8 @@ def test_matrix_row_diff_reported_both_directions(tmp_path: Path) -> None:
 
 from _support.workflow_plan import (  # noqa: E402
     CLAIM_NONE_MARKER, REQUIREMENT_DOC_FILE, detect_requirement_root,
-    requirement_pointer_text,
+    logical_requirement_root_ref, requirement_pointer_text,
+    resolve_requirement_root,
 )
 from _support.workflow_verify import (  # noqa: E402
     read_requirement_status, requirement_root_findings,
@@ -860,11 +861,14 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
     """
     req_dir = root / "product" / "requirements" / slug
     (req_dir / "work").mkdir(parents=True, exist_ok=True)
+    is_increment = kind in ("需求变更", "缺陷")
     lines = ["# 演示需求", ""]
     if kind is not None:
         lines.append(f"**类型**：{kind}")
     if related is not None:
         lines.append(f"**关联需求**：{related}")
+    if is_increment:
+        lines.append("**基线需求状态**：已确认")
     if status is not None:
         lines.append(f"**状态**：{status}")
     for key, value in (metadata or {}).items():
@@ -873,6 +877,8 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
     (req_dir / REQUIREMENT_DOC_FILE).write_text("\n".join(lines), encoding="utf-8")
     table = ["# 落点条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
     table += [f"| {i} | p1 | §2 | 条目原文 {i} |" for i in item_ids]
+    if is_increment:
+        table += ["", f"条目总数：{len(item_ids)}"]
     (req_dir / "items.md").write_text("\n".join(table) + "\n", encoding="utf-8")
     source_name = {"缺陷": "缺陷报告.md", "需求变更": "变更请求.md"}.get(
         kind, "需求PDF-全文.md")
@@ -906,6 +912,25 @@ def test_detect_requirement_root_modes(tmp_path: Path) -> None:
     plain.write_text("普通直填文本", encoding="utf-8")
     assert detect_requirement_root(plain) is None
     assert detect_requirement_root(tmp_path / "no-such-dir") is None
+
+
+def test_archived_increment_node_resolves_and_falls_back(tmp_path: Path) -> None:
+    """批 4 工具链落点：归档后的嵌套节点仍可解析，逻辑引用回落活跃形态。"""
+    import shutil
+
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root)
+    make_requirement_root(root, slug="demo-req/changes/CHG-20261202-01",
+                          kind="需求变更", related="demo-req#R-01")
+    active = root / "product" / "requirements" / "demo-req"
+    archive = root / "product" / "requirements" / "archive" / "2026-12"
+    archive.mkdir(parents=True)
+    shutil.move(str(active), str(archive / "demo-req"))
+    archived_node = archive / "demo-req" / "changes" / "CHG-20261202-01"
+    ref = archived_node.relative_to(root).as_posix()
+    assert resolve_requirement_root(root, ref) == archived_node.resolve()
+    assert logical_requirement_root_ref(root, archived_node) == (
+        "product/requirements/demo-req/changes/CHG-20261202-01")
 
 
 def test_plan_requirement_root_mode_points_not_copies(tmp_path: Path) -> None:
@@ -1185,6 +1210,36 @@ def test_requirement_root_rejects_cross_root_claim(tmp_path: Path) -> None:
         "| R-01 | product/requirements/b#R-01 |\n", encoding="utf-8")
     findings = requirement_root_findings(root)
     assert any("来源路径" in f and "冒领" in f for f in findings)
+
+
+def test_same_lineage_cross_node_claim_is_rejected(tmp_path: Path) -> None:
+    """S5：同谱系不同节点也算冒领（base 卡不得领取变更节点条目）。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="r-a")
+    make_requirement_root(
+        root, slug="r-a/changes/CHG-20261202-01", kind="需求变更",
+        related="r-a#R-01", item_ids=("R-09",))
+    task_dir = root / ".atlas" / "tasks" / "T-S5"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-S5", "title": "T-S5", "status": "todo", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-12-03",
+        "requirement_root": "product/requirements/r-a"}), encoding="utf-8")
+    claims = task_dir / "requirement-items.md"
+    claims.write_text(
+        "# 领取表\n\n| ID | 来源 |\n|---|---|\n"
+        "| R-01 | product/requirements/r-a/changes/CHG-20261202-01#R-09 |\n",
+        encoding="utf-8")
+    findings = requirement_root_findings(root)
+    assert any("同一节点" in f and "跨节点" in f for f in findings), findings
+    # 正控：卡落点改到变更节点，同一来源不再报跨节点。
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-S5", "title": "T-S5", "status": "todo", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-12-03",
+        "requirement_root": "product/requirements/r-a/changes/CHG-20261202-01"}),
+        encoding="utf-8")
+    findings = requirement_root_findings(root)
+    assert not any("同一节点" in f for f in findings), findings
 
 
 def test_requirement_root_resolves_archived_task_target(tmp_path: Path) -> None:
@@ -3083,12 +3138,17 @@ def test_requirements_index_lifecycle(tmp_path: Path) -> None:
                           metadata={"primary_domain": "billing",
                                     "affected_domains": "billing、console"})
     make_requirement_root(root, slug="r-b", status="候选")
+    make_requirement_root(root, slug="r-a/changes/CHG-20261202-01",
+                          item_ids=("R-09",), kind="需求变更",
+                          related="r-a#R-01")
     idx = root / "product" / "requirements" / "_index.md"
     assert write_requirements_index(root) is None
     text = idx.read_text(encoding="utf-8")
     assert text.count(REQUIREMENTS_INDEX_BEGIN) == 1
     assert text.count(REQUIREMENTS_INDEX_END) == 1
     assert "| r-a |" in text and "| r-b |" in text
+    assert "| 父需求 |" in text
+    assert "| r-a/changes/CHG-20261202-01 |" in text
     assert "## 域：billing" in text and "## 域：console" in text
     assert "- r-a" in text and "滞后" in text and "非真相源" in text
     first = text
@@ -3164,6 +3224,32 @@ def test_verify_target_requirement_root_resolution(tmp_path: Path) -> None:
     assert len(findings(root, root / "product/requirements/demo-req", "verify")) == 2
 
 
+def test_verify_resolves_nested_node_when_same_id_exists_in_other_base(tmp_path: Path) -> None:
+    """B1：per-base 同编号时 verify 必须按完整 requirement_root 解析，不得 Path.name 歧义。"""
+    import importlib.util
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="a")
+    make_requirement_root(root, slug="b")
+    for base in ("a", "b"):
+        make_requirement_root(
+            root, slug=f"{base}/changes/CHG-20261202-01", kind="需求变更",
+            related=f"{base}#R-01", item_ids=("R-03",))
+    task_dir = root / ".atlas" / "tasks" / "T-B1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-B1", "title": "T-B1", "status": "in_progress", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-12-03",
+        "requirement_root": "product/requirements/b/changes/CHG-20261202-01"}),
+        encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(
+        "atlas_workflow_b1_mod", Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._verify_target_requirement_root(root, "T-B1") == (
+        root / "product" / "requirements" / "b" / "changes" / "CHG-20261202-01")
+    assert mod._change_kind(root, mod._change_task(root, "T-B1")) == "需求变更"
+
+
 def test_verify_json_success_line_requirement_key(tmp_path: Path, monkeypatch,
                                                   capsys) -> None:
     """verify --json 成功路径行（B2 新增面）：requirement 摘要进 payload；
@@ -3198,6 +3284,9 @@ def test_verify_json_success_line_requirement_key(tmp_path: Path, monkeypatch,
     assert payload["status"] == "ok"
     assert payload["requirement"]["primary_domain"] == "billing"
     assert payload["requirement"]["has_fact_snapshot"] is True
+    assert payload["lineage"]["base_status"] == "已拆"
+    assert payload["lineage"]["open_changes"] == []
+    assert payload["lineage"]["open_bugs"] == []
 
 
 def test_verify_json_success_line_without_requirement(tmp_path: Path, monkeypatch,
@@ -3275,6 +3364,26 @@ def test_finish_closeout_writeback_plan_domains(tmp_path: Path) -> None:
     assert plan["fact_snapshot"] == "已声明"
     assert [row["domain"] for row in plan["domains"]] == ["billing", "console"]
     assert all("fact_snapshot" not in row for row in plan["domains"])
+
+
+def test_finish_closeout_counts_lineage_pending_increment(tmp_path: Path) -> None:
+    """B2：base 自己的卡全归档，但谱系还有变更在途 ⇒ all_cards_closed=False。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, slug="base-x", status="已拆")
+    make_requirement_root(
+        root, slug="base-x/changes/CHG-20261202-01", kind="需求变更",
+        related="base-x#R-01", item_ids=("R-09",), status="候选")
+    archived = root / ".atlas" / "tasks" / "archive" / "2026-11" / "T-B2"
+    archived.mkdir(parents=True)
+    (archived / "task.json").write_text(json.dumps({
+        "id": "T-B2", "title": "T-B2", "status": "completed", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-01",
+        "requirement_root": "product/requirements/base-x"}), encoding="utf-8")
+    _write_claims(archived, ["R-01", "R-02"], root_rel="product/requirements/base-x")
+    closeout = requirement_closeout(root, "product/requirements/base-x")
+    assert closeout["all_cards_closed"] is False, closeout
+    assert closeout["requirement_status_target"] is None
+    assert any("增量在途" in finding for finding in closeout["findings"]), closeout
 
 
 def test_finish_closeout_ignores_missing_change_fields_M270(tmp_path: Path) -> None:
