@@ -24,9 +24,12 @@ from _support.semver import parse as parse_semver
 from _support.siblings import load_module
 from _support.workflow_context import select_specs
 from _support.workflow_plan import (
-    PlanError, REQUIREMENT_DOC_FILE, REQUIREMENT_RELATED_RE,
-    REQUIREMENT_TYPES, load_tasks, read_requirement_fields, requirement_relation_findings,
-    requirement_type, resolve_requirement_root_by_slug, strip_fences,
+    INCREMENT_CONTAINERS, NODE_ID_PATTERNS, PlanError, REQUIREMENT_DOC_FILE,
+    REQUIREMENT_RELATED_RE, REQUIREMENT_TYPES, _requirement_item_exists,
+    load_tasks, read_requirement_fields,
+    requirement_lineage_base, requirement_lineage_nodes, requirement_relation_findings,
+    requirement_type,
+    resolve_related_requirement, resolve_requirement_ref, strip_fences,
 )
 
 IDENTIFIER_RES = (
@@ -78,10 +81,8 @@ def default_base(root: Path) -> str:
 
 
 def resolve_defect_root(root: Path, slug: str) -> Path | None:
-    candidate = resolve_requirement_root_by_slug(Path(root), slug)
-    if candidate is None:
-        return None
-    return candidate
+    """解析落点：完整/相对路径、裸 CHG-id/BUG-id（全仓唯一）、legacy slug。"""
+    return resolve_requirement_ref(Path(root), slug)
 
 
 def strict_requirement_fields(req_root: Path) -> tuple[dict[str, str], list[str]]:
@@ -109,59 +110,136 @@ def defect_intent(req_root: Path) -> bool:
 
 
 def _related_target(root: Path, related: str) -> tuple[Path, str]:
-    match = REQUIREMENT_RELATED_RE.fullmatch(related)
-    if not match:
-        raise BackflowError(f"关联需求形态非法：{related!r}", cause="bug_backflow_missing")
-    target = resolve_requirement_root_by_slug(Path(root), match.group("slug"))
-    if target is None:
-        raise BackflowError(f"关联需求找不到唯一落点：{match.group('slug')}",
+    resolved = resolve_related_requirement(Path(root), related)
+    if resolved is None:
+        if REQUIREMENT_RELATED_RE.fullmatch(related) is None:
+            raise BackflowError(f"关联需求形态非法：{related!r}", cause="bug_backflow_missing")
+        raise BackflowError(f"关联需求找不到唯一落点：{related}",
                             cause="bug_backflow_missing")
+    target, item = resolved
     fields = read_requirement_fields(target)
     if fields.get("状态") not in ("已确认", "已拆", "已收口"):
         raise BackflowError("关联需求基线状态非法", cause="bug_backflow_missing")
-    item = match.group("item")
-    items = target / REQUIREMENT_ROOT_ITEMS_FILE
-    if not items.is_file() or not re.search(
-            rf"^\|\s*{re.escape(item)}\s*\|", strip_fences(items.read_text(encoding="utf-8")), re.M):
+    if not _requirement_item_exists(target, item):
         raise BackflowError(f"关联需求条目不存在：{related}", cause="bug_backflow_missing")
     return target, item
+
+
+def _increment_destination(root: Path, slug: str, target: Path,
+                           kind: str) -> tuple[str, Path, Path]:
+    """增量节点落点解析：需求变更→`changes/`，缺陷→`bugs/`（RFC-20261202-01）。
+
+    `slug` 接受裸编号或限定 `<base>/<container>/<ID>`；base 由关联需求派生。
+    """
+    base = requirement_lineage_base(target)
+    # 归档 base 只读（RFC §9.1 / §10.1）：新增量只写活跃 base，归档只是镜像。
+    requirements = (load_layout(root).assets_root / "requirements").resolve()
+    try:
+        base_rel = base.resolve().relative_to(requirements)
+    except ValueError:
+        base_rel = None
+    if base_rel is not None and "archive" in base_rel.parts:
+        raise BackflowError(
+            f"归档 base 只读：拒绝在 {base_rel.as_posix()} 下新建增量节点",
+            cause="bug_backflow_invalid")
+    container = "changes" if kind == "需求变更" else "bugs"
+    if "/" in slug:
+        parts = [part for part in slug.strip("/").split("/") if part]
+        if (len(parts) != 3 or parts[0] != base.name
+                or parts[1] != container):
+            raise BackflowError(
+                f"增量节点落点非法：{slug!r}（须为 {base.name}/{container}/<ID>）",
+                cause="bug_backflow_missing")
+        node_id = parts[2]
+    else:
+        node_id = slug
+    if NODE_ID_PATTERNS[container].fullmatch(node_id) is None:
+        pattern = "CHG-YYYYMMDD-NN" if container == "changes" else "BUG-YYYYMMDD-NN"
+        raise BackflowError(
+            f"增量节点编号非法：{node_id!r}（须为 {pattern}）",
+            cause="bug_backflow_missing")
+    parent = base / container
+    if parent.is_symlink():
+        raise BackflowError(f"{container}/ 不得经 symlink 改道", cause="bug_backflow_invalid")
+    return node_id, parent, base
+
+
+def _next_lineage_item_id(base: Path) -> str:
+    """谱系内下一个 R-NN（base + 全部变更/缺陷节点并集）。"""
+    highest = 0
+    for node in requirement_lineage_nodes(base):
+        items = node / "items.md"
+        if not items.is_file() or items.is_symlink():
+            continue
+        try:
+            text = items.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in re.finditer(r"^\|\s*R-(\d{2,3})\s*\|",
+                                 strip_fences(text), re.MULTILINE):
+            highest = max(highest, int(match.group(1)))
+    return f"R-{highest + 1:02d}"
+
+
+def _prune_empty_dir(path: Path) -> None:
+    """尽力删除空目录（`requirements/.tmp/`）；非空/被占用时静默保留。"""
+    try:
+        path.rmdir()
+    except OSError:
+        pass
 
 
 def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
                      stage: str, kind: str = "缺陷") -> Path:
     if kind not in CHANGE_TYPES:
         raise BackflowError(f"非法变更类型：{kind!r}", cause="bug_backflow_missing")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", slug):
-        raise BackflowError(f"非法 slug：{slug!r}", cause="bug_backflow_missing")
+    target, _item = _related_target(root, related)
+    layout = load_layout(root)
+    requirements = layout.assets_root / "requirements"
+    if requirements.is_symlink():
+        raise BackflowError("requirements 不得经 symlink 改道", cause="bug_backflow_invalid")
+    requirements.mkdir(parents=True, exist_ok=True)
+    node_id, dest_parent, target_base = _increment_destination(root, slug, target, kind)
     if resolve_defect_root(root, slug) is not None:
         raise BackflowError(f"落点已存在：{slug}", cause="bug_backflow_invalid")
-    target, item = _related_target(root, related)
-    layout = load_layout(root)
-    base = layout.assets_root / "requirements"
-    if base.is_symlink():
-        raise BackflowError("requirements 不得经 symlink 改道", cause="bug_backflow_invalid")
-    base.mkdir(parents=True, exist_ok=True)
-    temp = Path(tempfile.mkdtemp(prefix=f".{slug}.", dir=str(base)))
+    destination = dest_parent / node_id
+    baseline = read_requirement_fields(target_base).get("状态") or ""
+    baseline_line = f"**基线需求状态**：{baseline}\n"
     report_rel = REPORT_PATHS[kind]
+    if kind == "需求变更":
+        new_item = _next_lineage_item_id(target_base)
+        item_rows = (f"| {new_item} | {report_rel} §2 | 关联需求 | "
+                     f"引用 {related}（正文唯一住址） |\n")
+        items_tail = "\n条目总数：1\n"
+    else:
+        item_rows = ""
+        items_tail = "\n条目总数：0（缺陷复用既有行为条款）\n"
+    dest_parent.mkdir(parents=True, exist_ok=True)
+    # 临时目录放 requirements/.tmp（同卷可 rename；崩溃残留不污染 changes/、bugs/）。
+    tmp_root = requirements / ".tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    temp = Path(tempfile.mkdtemp(prefix=f"{node_id}.", dir=str(tmp_root)))
     try:
         (temp / "work").mkdir()
         requirement = (
-            f"# {kind} {slug}\n\n"
+            f"# {kind} {node_id}\n\n"
             f"**类型**：{kind}\n"
             f"**关联需求**：{related}\n"
+            f"{baseline_line}"
             "**状态**：候选\n\n"
             f"> 审计台账：`record.json`；证据正文唯一住址：`{report_rel}`。\n"
         )
         items = (
             "# 落点条目表\n\n"
             "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
-            f"| {item} | {target.name}#{item} | 关联需求 | 引用 {target.name}#{item}（正文唯一住址） |\n"
+            f"{item_rows}"
+            f"{items_tail}"
         )
         report = report_text.rstrip() + "\n"
         (temp / REQUIREMENT_DOC_FILE).write_text(requirement, encoding="utf-8")
         (temp / REQUIREMENT_ROOT_ITEMS_FILE).write_text(items, encoding="utf-8")
         (temp / report_rel).write_text(report, encoding="utf-8")
-        record = new_record(slug, related, stage, sha256_bytes(report.encode("utf-8")),
+        record = new_record(node_id, related, stage, sha256_bytes(report.encode("utf-8")),
                             report_path=report_rel)
         findings = validate_record(record)
         if findings:
@@ -169,7 +247,6 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
         atomic_write_bytes(temp / RECORD_FILE,
                            json.dumps(record, ensure_ascii=False, indent=2,
                                       sort_keys=True).encode("utf-8") + b"\n")
-        destination = base / slug
         if destination.exists() or destination.is_symlink():
             raise BackflowError(f"落点已存在：{slug}", cause="bug_backflow_invalid")
         os.rename(temp, destination)
@@ -177,6 +254,10 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
     except Exception:
         shutil.rmtree(temp, ignore_errors=True)
         raise
+    finally:
+        # 成功（rename 后 temp 已不在）与异常（rmtree 后）都清掉空的 `.tmp/`；
+        # SIGKILL 无法执行 finally，残留由 validate_bug_ledger 排除 `.tmp/` 兜底。
+        _prune_empty_dir(tmp_root)
 
 
 def _raw_entries(root: Path, mode: str, base: str | None) -> list[dict]:
@@ -474,6 +555,16 @@ def _safe_document_path(root: Path, req_root: Path, rel: str) -> Path:
     return candidate
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """tmp + os.replace 原子写：进程被杀不留半截文档。"""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
 def _bump_version_and_change(path: Path, bug_id: str, change_ref: str) -> tuple[bool, str | None, str | None]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
@@ -504,7 +595,7 @@ def _bump_version_and_change(path: Path, bug_id: str, change_ref: str) -> tuple[
         text = text[:stop].rstrip() + "\n" + row + "\n\n" + text[stop:].lstrip("\n")
     else:
         text = text.rstrip() + "\n\n## 变更记录\n\n| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |\n|---|---|---|---|---|\n" + row + "\n"
-    path.write_text(text, encoding="utf-8")
+    _atomic_write_text(path, text)
     return True, before, after
 
 
@@ -587,8 +678,9 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
             old_bytes = targets[rel]
             assert old_bytes is not None
             if rel in replacement_paths:
-                path.write_text(simulated[rel], encoding="utf-8")
+                # 先记账后写（崩溃回滚面包含本路径），且原子写不留半截。
                 journal.append((path, old_bytes))
+                _atomic_write_text(path, simulated[rel])
                 supported, before_version, after_version = _bump_version_and_change(
                     path, record["id"], decision_by_path[rel])
                 action = "update"
@@ -788,7 +880,7 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -
     req_ref = task.get("requirement_root")
     if not req_ref:
         return {"applicable": False, "findings": [], "cause": "", "artifacts": {}}
-    req_root = resolve_defect_root(root, Path(str(req_ref)).name)
+    req_root = resolve_defect_root(root, str(req_ref))
     if req_root is None:
         return {"applicable": True, "findings": ["需求落点无法解析"], "cause": "bug_backflow_missing",
                 "artifacts": {}}
@@ -882,15 +974,23 @@ def dedupe_findings(root: Path, record: dict, req_root: Path) -> list[str]:
                 or _dedupe_fingerprint(other_identity) == fingerprint)
 
     base = load_layout(root).assets_root / "requirements"
+    archive = base / "archive"
+    candidates: list[Path] = []
+    if base.is_dir():
+        candidates.extend(sorted(base.glob("*/record.json")))
+        for container in INCREMENT_CONTAINERS:
+            candidates.extend(sorted(base.glob(f"*/{container}/*/record.json")))
+    if archive.is_dir():
+        candidates.extend(sorted(archive.glob("*/*/record.json")))
+        for container in INCREMENT_CONTAINERS:
+            candidates.extend(sorted(archive.glob(f"*/*/{container}/*/record.json")))
     duplicates: list[str] = []
-    for candidate in base.glob("*/record.json") if base.is_dir() else []:
+    for candidate in candidates:
         if candidate.parent == req_root:
             continue
         if same(read_record(candidate.parent)):
-            duplicates.append(candidate.parent.name)
-    for candidate in (base / "archive").glob("*/*/record.json") if (base / "archive").is_dir() else []:
-        if candidate.parent == req_root:
-            continue
-        if same(read_record(candidate.parent)):
-            duplicates.append(candidate.parent.parent.name + "/" + candidate.parent.name)
+            try:
+                duplicates.append(candidate.parent.relative_to(base).as_posix())
+            except ValueError:
+                duplicates.append(candidate.parent.name)
     return [f"dedupe_key 与其它变更/缺陷重复：{name}" for name in sorted(set(duplicates))]

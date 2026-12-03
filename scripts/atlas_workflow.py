@@ -50,6 +50,7 @@ from _support.workflow_plan import (  # noqa: E402
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_DOC_FILE, detect_requirement_root,
     requirement_pointer_text, requirement_relation_findings,
     logical_requirement_root_ref, resolve_requirement_root,
+    lineage_status, requirement_lineage_base,
     requirement_change_package_findings, requirement_change_package_summary,
     format_requirement_change_package_summary, write_requirements_index
 )
@@ -423,13 +424,13 @@ def _verify_target_requirement_root(root: Path, unit: str) -> Path | None:
     task = _change_task(root, unit)
     if not task or not task.get("requirement_root"):
         return None
-    return resolve_defect_root(root, Path(str(task["requirement_root"])).name)
+    return resolve_defect_root(root, str(task["requirement_root"]))
 
 
 def _change_kind(root: Path, task: dict | None) -> str | None:
     if not task or not task.get("requirement_root"):
         return None
-    req_root = resolve_defect_root(root, Path(str(task["requirement_root"])).name)
+    req_root = resolve_defect_root(root, str(task["requirement_root"]))
     if req_root is None:
         return None
     fields, findings = strict_requirement_fields(req_root)
@@ -469,8 +470,31 @@ def _change_pause(args: argparse.Namespace, tasks_root: Path, unit: str, *,
     return die(message, code=rc)
 
 
+def _increment_lineage_failures(root: Path, req_root: Path) -> list[dict]:
+    """verify 前置即时跑增量谱系门（RFC §7.1 触发面），只看本节点 FAIL。
+
+    只校验 req_root 自身，不扫全仓：同 base 的其它历史坏节点不连坐本卡。
+    """
+    from validators import validate_increment_lineage as lineage
+    result = lineage.validate_node(Path(root).resolve(), Path(req_root))
+    return [item for item in result.checks if item["status"] == "FAIL"]
+
+
 def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | None) -> int | None:
-    if args.dry_run or _change_kind(root, task) is None:
+    if args.dry_run:
+        return None
+    if task and task.get("requirement_root"):
+        req_root = resolve_defect_root(root, str(task["requirement_root"]))
+        if req_root is not None:
+            failures = _increment_lineage_failures(root, req_root)
+            if failures:
+                return _change_pause(
+                    args, _read_tasks_root(root), args.unit, cmd="verify",
+                    cause="increment_lineage_invalid",
+                    message="增量谱系门 FAIL：" + "；".join(
+                        item["detail"] for item in failures),
+                    code=1)
+    if _change_kind(root, task) is None:
         return None
     assert task is not None
     if not args.json:
@@ -687,6 +711,12 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         if json_req_root is not None:
             payload["requirement"] = requirement_change_package_summary(
                 root, json_req_root)
+            # RFC-20261202-01 §6.2：verify JSON 带谱系收口派生量。
+            try:
+                payload["lineage"] = lineage_status(
+                    requirement_lineage_base(json_req_root))
+            except (LayoutError, OSError):
+                pass
         print(json.dumps(payload, ensure_ascii=False))
     return rc
 

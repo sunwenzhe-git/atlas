@@ -329,7 +329,7 @@ def seal_bug_anchor(root: Path, unit: str, outdir: Path) -> None:
         return
     if checked["findings"]:
         raise BackflowError("；".join(checked["findings"]), cause=checked["cause"])
-    req_root = resolve_defect_root(root, Path(str(task["requirement_root"])).name)
+    req_root = resolve_defect_root(root, str(task["requirement_root"]))
     record = read_record(req_root) if req_root is not None else None
     if req_root is None or record is None:
         raise BackflowError("变更/缺陷台账缺失", cause="bug_backflow_missing")

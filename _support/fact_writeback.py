@@ -691,7 +691,8 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     返回 {status, skipped_reason?, domains, report, written_files, status_advanced, findings}。
     """
     from _support.workflow_plan import (
-        read_requirement_fields, resolve_requirement_root, normalize_requirement_ref,
+        lineage_status, read_requirement_fields, requirement_lineage_base,
+        resolve_requirement_root, normalize_requirement_ref,
     )
     from _support.workflow_finish import normalize_requirement_ref as _norm
     root = Path(root).resolve()
@@ -715,6 +716,24 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     if fields.get("状态") not in ("已拆", "已确认"):
         gate["skipped_reason"] = "state_not_ready"
         return gate
+    # RFC-20261202-01 §6.3：谱系 base 收口前先看 changes/、bugs/ 在途。
+    # 有增量未收口 ⇒ 不推进 base 状态行（增量先收口，base 才能收口）。
+    try:
+        if requirement_lineage_base(req_dir) == req_dir.resolve():
+            summary = lineage_status(req_dir)
+            pending = list(summary.get("open_changes") or []) + list(summary.get("open_bugs") or [])
+            if pending:
+                gate["skipped_reason"] = "increments_pending"
+                gate["findings"] = [
+                    "谱系有增量在途：changes="
+                    + (",".join(summary.get("open_changes") or []) or "—")
+                    + "；bugs="
+                    + (",".join(summary.get("open_bugs") or []) or "—")
+                    + "（增量先收口，base 才能收口；RFC-20261202-01 §6.3）"
+                ]
+                return gate
+    except (LayoutError, OSError):
+        pass
     if "affected_domains" not in fields or "fact_snapshot" not in fields:
         gate["skipped_reason"] = "change_package_incomplete"
         return gate

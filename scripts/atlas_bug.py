@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -25,7 +26,13 @@ from _support.bug_record import (
 )
 from _support.layout import LayoutError, load_layout
 from _support.workflow_causes import exit_code_for
-from _support.workflow_plan import PlanError, load_tasks, strip_fences
+from _support.workflow_plan import (
+    INCREMENT_CONTAINERS, NODE_ID_PATTERNS, REQUIREMENT_RELATED_RE, PlanError,
+    iter_increment_nodes, iter_requirement_bases, lineage_status, load_tasks,
+    read_requirement_fields, requirement_lineage_nodes,
+    requirement_type, resolve_requirement_root, resolve_requirement_root_by_slug,
+    strip_fences,
+)
 
 
 def _emit(payload: dict, as_json: bool) -> None:
@@ -73,6 +80,24 @@ def _report_field(req_root: Path, report_rel: str, keys: tuple[str, ...]) -> str
 def _stage_artifacts(root: Path, req_root: Path, record: dict) -> None:
     paths = sorted(artifact_paths(root, req_root, record))
     _run(root, ["git", "add", "--", *paths])
+
+
+def _increment_lineage_failures(root: Path, req_root: Path) -> list[dict]:
+    """落盘后即时跑增量谱系门（RFC §7.1 触发面），只看本节点 FAIL。
+
+    只校验 req_root 自身，不扫全仓：同 base 的其它历史坏节点不连坐本卡。
+    """
+    from validators import validate_increment_lineage as lineage
+    result = lineage.validate_node(Path(root).resolve(), Path(req_root))
+    return [item for item in result.checks if item["status"] == "FAIL"]
+
+
+def _assert_increment_lineage(root: Path, req_root: Path) -> None:
+    failures = _increment_lineage_failures(root, req_root)
+    if failures:
+        raise BackflowError(
+            "增量谱系门 FAIL：" + "；".join(item["detail"] for item in failures),
+            cause="increment_lineage_invalid")
 
 
 def _decision_replacements(root: Path, req_root: Path, record: dict,
@@ -136,8 +161,14 @@ def _confirmed_documents(record: dict) -> list[str]:
 def _scan_records(root: Path) -> list[tuple[Path, dict, list[str]]]:
     base = load_layout(root).assets_root / "requirements"
     paths = sorted(base.glob("*/record.json")) if base.is_dir() else []
-    if (base / "archive").is_dir():
-        paths.extend(sorted((base / "archive").glob("*/*/record.json")))
+    for container in INCREMENT_CONTAINERS:
+        if base.is_dir():
+            paths.extend(sorted(base.glob(f"*/{container}/*/record.json")))
+    archive = base / "archive"
+    if archive.is_dir():
+        paths.extend(sorted(archive.glob("*/*/record.json")))
+        for container in INCREMENT_CONTAINERS:
+            paths.extend(sorted(archive.glob(f"*/*/{container}/*/record.json")))
     rows = []
     for path in paths:
         req_root = path.parent
@@ -151,6 +182,64 @@ def _scan_records(root: Path) -> list[tuple[Path, dict, list[str]]]:
     return rows
 
 
+def _inventory(root: Path) -> dict:
+    """只读存量清单（RFC-20261202-01 §10.2）：不搬、不删、不改落点。"""
+    result = {
+        "status": "ok",
+        "top_level_changes": [],
+        "top_level_bugs": [],
+        "legacy_changes_dirs": [],
+        "legacy_bugs_dirs": [],
+        "orphan_links": [],
+    }
+    requirements = load_layout(root).assets_root / "requirements"
+    if not requirements.is_dir() or requirements.is_symlink():
+        return result
+    for base in iter_requirement_bases(root):
+        base_rel = base.relative_to(root).as_posix()
+        kind = requirement_type(base)
+        if kind == "需求变更":
+            result["top_level_changes"].append({"path": base_rel, "type": kind})
+        elif kind == "缺陷":
+            result["top_level_bugs"].append({"path": base_rel, "type": kind})
+        for container in INCREMENT_CONTAINERS:
+            container_dir = base / container
+            if not container_dir.is_dir() or container_dir.is_symlink():
+                continue
+            key = ("legacy_changes_dirs" if container == "changes"
+                   else "legacy_bugs_dirs")
+            for child in sorted(container_dir.iterdir()):
+                if child.is_symlink():
+                    continue
+                # RFC §4.4：直接放文件或放无 requirement.md 的子目录都算旧来源材料。
+                if child.is_file() or (child.is_dir()
+                                       and not (child / "requirement.md").is_file()):
+                    result[key].append({
+                        "path": child.relative_to(root).as_posix(),
+                        "type": "unknown",
+                    })
+        candidates = requirement_lineage_nodes(base)[1:]
+        if kind in ("需求变更", "缺陷"):
+            candidates = [base] + candidates
+        for node in candidates:
+            related = read_requirement_fields(node).get("关联需求")
+            match = REQUIREMENT_RELATED_RE.fullmatch(related or "")
+            orphan = match is None
+            if match is not None:
+                try:
+                    target = resolve_requirement_root_by_slug(root, match.group("slug"))
+                except (LayoutError, OSError):
+                    target = None
+                orphan = target is None
+            if orphan:
+                result["orphan_links"].append({
+                    "path": node.relative_to(root).as_posix(),
+                    "type": requirement_type(node),
+                    "related": related or "",
+                })
+    return result
+
+
 def run(args: argparse.Namespace, root: Path) -> int:
     root = root.resolve()
     action = args.action or "run"
@@ -158,24 +247,56 @@ def run(args: argparse.Namespace, root: Path) -> int:
         args.unit = args.slug
     if action == "list":
         target = args.target
-        rows = []
+        # `--target` 既可是产品影响面子串，也可是需求落点（RFC §6.2 谱系读面）。
+        lineage_root = None
+        if target:
+            try:
+                lineage_root = resolve_requirement_root(root, target)
+            except (LayoutError, OSError):
+                lineage_root = None
+        changes: list[dict] = []
+        bugs: list[dict] = []
         for req_root, record, findings in _scan_records(root):
             if not record:
                 continue
             impacts = record.get("impact") or []
-            if target and not any(target in str(item.get("target")) for item in impacts):
+            if (target and lineage_root is None
+                    and not any(target in str(item.get("target")) for item in impacts)):
                 continue
-            rows.append({
+            row = {
                 "id": record.get("id"), "status": record.get("backflow_status"),
                 "stage": record.get("stage"), "requirement_root": str(req_root.relative_to(root)),
                 "targets": [item.get("target") for item in impacts], "findings": findings,
-            })
-        _emit({"status": "ok", "changes": rows, "bugs": rows}, args.json)
+            }
+            kind = requirement_type(req_root)
+            container = ("changes" if kind == "需求变更" else
+                         "bugs" if kind == "缺陷" else req_root.parent.name)
+            (changes if container == "changes" else bugs).append(row)
+        payload: dict = {"status": "ok", "changes": changes, "bugs": bugs}
+        # RFC §6.2 机器读面：`--target <base>` 输出谱系收口派生量。
+        if lineage_root is not None:
+            try:
+                payload["lineage"] = lineage_status(lineage_root)
+            except (LayoutError, OSError):
+                pass
+        _emit(payload, args.json)
+        return 0
+
+    if action == "inventory":
+        _emit(_inventory(root), args.json)
         return 0
 
     if not args.unit:
         raise BackflowError("必须提供 --unit <slug>", cause="bug_backflow_missing")
     req_root = resolve_defect_root(root, args.unit)
+    if (req_root is None
+            and any(pattern.fullmatch(args.unit) for pattern in NODE_ID_PATTERNS.values())):
+        hits = iter_increment_nodes(root, node_id=args.unit)
+        if len(hits) > 1:
+            raise BackflowError(
+                "裸节点 ID 多命中：" + "、".join(str(hit.relative_to(root)) for hit in hits)
+                + "；请用 <base>/changes/<CHG-id> 或 <base>/bugs/<BUG-id>",
+                cause="bug_backflow_missing")
     inherited_task = None
     if req_root is None:
         tasks_root = root / ".atlas" / "tasks"
@@ -183,7 +304,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
             inherited_task = next((item for item in load_tasks(tasks_root, include_archived=True)
                                    if item.get("id") == args.unit), None)
         if inherited_task and inherited_task.get("requirement_root"):
-            req_root = resolve_defect_root(root, Path(str(inherited_task["requirement_root"])).name)
+            req_root = resolve_defect_root(root, str(inherited_task["requirement_root"]))
     if req_root is None:
         kind = getattr(args, "kind", None) or "缺陷"
         if action != "run" or not args.requirement or not args.report or not args.stage:
@@ -200,10 +321,16 @@ def run(args: argparse.Namespace, root: Path) -> int:
             raise BackflowError(f"报告不可读：{exc}", cause="bug_backflow_missing")
         req_root = bootstrap_defect(root, args.unit, args.requirement, report_text,
                                     args.stage, kind=kind)
-        record = read_record(req_root)
-        assert record is not None
-        if getattr(args, "auto_stage", False):
-            _stage_artifacts(root, req_root, record)
+        try:
+            record = read_record(req_root)
+            assert record is not None
+            _assert_increment_lineage(root, req_root)
+            if getattr(args, "auto_stage", False):
+                _stage_artifacts(root, req_root, record)
+        except Exception:
+            # --auto-stage 失败可重入：回滚刚创建的节点，避免“落点已存在”死锁。
+            shutil.rmtree(req_root, ignore_errors=True)
+            raise
         _emit({"status": "created", "unit": args.unit, "bug": args.unit,
                "requirement_root": str(req_root.relative_to(root)),
                "next": "确认 requirement.md 后运行 atlas workflow plan --requirement <root>"}, args.json)
@@ -415,6 +542,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     include_structure = any(item.get("kind") == "spec" for item in impacts)
     results, _after_hashes = _apply_transaction(
         root, req_root, record, replacements, confirmed, include_structure=include_structure)
+    _assert_increment_lineage(root, req_root)
     if args.commit or args.pr:
         changed = False
         if args.commit and args.commit not in record["links"]["commits"]:
@@ -440,7 +568,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
 
 def main(default_kind: str = "缺陷") -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", choices=("run", "show", "list", "link"), default="run")
+    parser.add_argument("action", nargs="?",
+                        choices=("run", "show", "list", "link", "inventory"), default="run")
     parser.add_argument("slug", nargs="?", help="show/link 的变更或缺陷 slug")
     parser.add_argument("--root", default=".")
     parser.add_argument("--unit")
@@ -454,6 +583,7 @@ def main(default_kind: str = "缺陷") -> int:
     parser.add_argument("--commit")
     parser.add_argument("--pr")
     parser.add_argument("--target")
+    parser.add_argument("--legacy", action="store_true")
     parser.add_argument("--auto-stage", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")

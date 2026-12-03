@@ -15,7 +15,10 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.bug_backflow import dedupe_findings, strict_requirement_fields
 from _support.bug_record import RECORD_FILE, read_record, report_ambiguities, validate_record
 from _support.layout import LayoutError, load_layout
-from _support.workflow_plan import PlanError, load_tasks, requirement_relation_findings
+from _support.workflow_plan import (
+    INCREMENT_CONTAINERS, NODE_ID_PATTERNS, PlanError, is_increment_node,
+    load_tasks, requirement_relation_findings,
+)
 
 LEGACY_VALUES = {"bug", "缺陷", "defect", "change", "需求变更", "requirement-change"}
 
@@ -106,6 +109,24 @@ def _ledger_like(path: Path) -> bool:
     return len(markers) >= 2
 
 
+def _allowed_increment_ledger(req_root: Path, path: Path) -> bool:
+    """增量节点根白名单：恰为 changes/<CHG>/record.json 或 bugs/<BUG>/record.json。"""
+    try:
+        parts = path.relative_to(req_root).parts
+    except ValueError:
+        return False
+    if (len(parts) != 3 or parts[0] not in INCREMENT_CONTAINERS
+            or parts[2] != RECORD_FILE):
+        return False
+    container = req_root / parts[0]
+    node = container / parts[1]
+    if container.is_symlink() or node.is_symlink():
+        return False
+    if NODE_ID_PATTERNS[parts[0]].fullmatch(parts[1]) is None:
+        return False
+    return is_increment_node(node, parts[0])
+
+
 def _nested_ledgers(req_root: Path) -> list[Path]:
     """req_root 根级以外的机器台账（大小写变体；symlink 目录只看目标顶层，防遍历逃逸）。"""
     found: list[Path] = []
@@ -127,11 +148,17 @@ def _nested_ledgers(req_root: Path) -> list[Path]:
                 if _ledger_like(candidate):
                     found.append(candidate)
         if cur == req_root:
+            # 根目录只认精确 `record.json`；`Record.json` 等大小写变体按嵌套台账 FAIL。
+            for name in files:
+                if name != RECORD_FILE and name.casefold() == RECORD_FILE.casefold():
+                    found.append(cur / name)
             continue
         for name in files:
             if name.casefold() != RECORD_FILE.casefold():
                 continue
             path = cur / name
+            if _allowed_increment_ledger(req_root, path):
+                continue
             if _ledger_like(path):
                 found.append(path)
     return sorted(found)
@@ -156,8 +183,10 @@ def validate(root: Path) -> Result:
             legacy.append(str(path.relative_to(root)))
     roots: list[Path] = []
     if requirements.is_dir() and not requirements.is_symlink():
+        # `.tmp/` 是 bootstrap 的崩溃残留容器（同卷 rename 用），不是需求根：
+        # 排除后 SIGKILL 留下的 `.tmp/<node>.<rand>/record.json` 不会被当嵌套台账。
         roots = [item for item in requirements.iterdir()
-                 if item.is_dir() and item.name != "archive"]
+                 if item.is_dir() and item.name not in ("archive", ".tmp")]
         archive = requirements / "archive"
         if archive.is_dir() and not archive.is_symlink():
             for month in archive.iterdir():
@@ -181,9 +210,19 @@ def validate(root: Path) -> Result:
 
     record_paths = sorted(requirements.glob(f"*/{RECORD_FILE}")) if requirements.is_dir() else []
     archive = requirements / "archive"
+    if requirements.is_dir():
+        for container in INCREMENT_CONTAINERS:
+            # 白名单位置才算台账：旧来源材料里的同名证据 JSON 不进台账校验。
+            for path in sorted(requirements.glob(f"*/{container}/*/{RECORD_FILE}")):
+                if is_increment_node(path.parent, container):
+                    record_paths.append(path)
     if archive.is_dir() and not archive.is_symlink():
         record_paths.extend(sorted(archive.glob(f"*/{RECORD_FILE}")))
         record_paths.extend(sorted(archive.glob(f"*/*/{RECORD_FILE}")))
+        for container in INCREMENT_CONTAINERS:
+            for path in sorted(archive.glob(f"*/*/{container}/*/{RECORD_FILE}")):
+                if is_increment_node(path.parent, container):
+                    record_paths.append(path)
     seen_keys: dict[str, str] = {}
     record_check_count = 0
     task_slugs: set[str] = set()
@@ -238,12 +277,24 @@ def validate(root: Path) -> Result:
                 root, req_root, require_report=False)
         except (LayoutError, OSError) as exc:
             relation_findings = [f"关联需求无法校验：{exc}"]
-        if relation_findings or ambiguity or not triage:
+        rel = str(req_root.relative_to(root))
+        # RFC §7.1 / §7.3 / §10.2：旧顶层变更/缺陷节点（requirements/ 直接子目录，
+        # 含归档月份子目录）的「缺台账 / 非合法分诊 / 关联需求缺失或非法 / 报告歧义」
+        # 一律永久 WARN，不阻断 atlas_check 与收口。真正非法内容仍 FAIL：重复权威字段
+        # 在本分支 FAIL；类型↔容器错配由 validate_increment_lineage 判；真实增量节点内
+        # 的台账 schema 非法由上方 record_paths 循环判。
+        if field_findings:
             record_check_count += 1
-            rel = str(req_root.relative_to(root))
-            detail = ("；".join(field_findings + relation_findings + ambiguity)
-                      or "变更/缺陷既非合法分诊关闭，也无 record.json")
-            res.add(f"record:{rel}", "FAIL", detail)
+            res.add(f"record:{rel}", "FAIL", "；".join(field_findings))
+        elif relation_findings or ambiguity:
+            record_check_count += 1
+            res.add(f"record:{rel}", "WARN",
+                    "旧顶层节点：" + "；".join(relation_findings + ambiguity))
+        elif not triage:
+            record_check_count += 1
+            # 旧顶层变更/缺陷既非合法分诊关闭，也无 record.json：只 WARN。
+            res.add(f"record:{rel}", "WARN",
+                    "旧顶层节点：变更/缺陷既非合法分诊关闭，也无 record.json")
     if record_check_count == 0:
         if not requirements.is_dir():
             res.add("defect_records", "SKIP", "无 requirements/ 资产根（未走到变更/缺陷台账）")
