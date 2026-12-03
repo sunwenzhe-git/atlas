@@ -505,28 +505,28 @@ product/prd/
 
 ### 12.1 落点与四件套
 
-`<assets_root>/requirements/<需求slug>/`（路径按 `layout.assets_root` 解析）：
+`<assets_root>/requirements/<base-slug>/`（路径按 `layout.assets_root` 解析）；初始需求在 `<base-slug>/`，需求变更在 `<base-slug>/changes/<CHG-id>/`，缺陷在 `<base-slug>/bugs/<BUG-id>/`（2026-12-02 增量节点归位，`RFC-20261202-01`）：
 
 | 件 | 内容 | 语义 |
 |---|---|---|
-| `requirement.md` | 确认稿 = **需求 PRD**；首部 `**类型**：初始需求/需求变更/缺陷`（缺省 = 初始需求）+ `**状态**：候选/已确认/已拆/已收口`；**变更包元数据**（2026-11-28，`RFC-20261128-01`）：`**primary_domain**：<域 slug>`（主域，只作导航与默认归属）+ `**affected_domains**：<域 slug>、…`（影响域，多域与单域同构）+ `**affects_global_fact**：是/否` + `**fact_snapshot**`（受影响域 → 事实路径 / commit·快照位置 / 内容 sha256）+ 子需求 `**parent_requirement**：<slug>#R-NN`；正文含**按域变更 delta** 节与 AC 责任列（字段表、delta 格式与生效矩阵见 §12.6） | 确认门产物 = **完整变更包**：背景与目标 / 范围·非范围 / 目标行为 / 影响的域与能力 / 按域变更 delta / 新增或修改的 Rule·AC / 依赖与风险 / 上线与验收边界 / 可选交付切片；**不复制未变功能全文**（未变行为引用当前域产品事实）；候选态允许不完整，已确认态元数据与按域 delta 必填（存量兼容见 §12.6 生效矩阵） |
-| `items.md` | **落点条目表** `ID \| 页码 \| 章节 \| 原文（逐字）` | **条目正文唯一住址**（#71 口径：逐字不改写、限定语保留、表行数 = 声明总数） |
-| `work/`（可选） | 初始需求 `需求PDF-全文.md`；需求变更 `变更请求.md`；缺陷 `缺陷报告.md` | 来源材料住址；需求变更/缺陷可改用落点根扁平报告（`变更请求.md` / `缺陷报告.md`）等价替代，二者并存判歧义。缺陷报告存现象、期望、实际、复现与环境证据，不复制进 `items.md` |
-| `archive/<YYYY-MM>/` | 可选归档镜像（搬入后仍可解析） | 不强制；任务归档以 `.atlas/tasks/archive/` 为准 |
+| `requirement.md` | 确认稿 = **需求 PRD**；首部 `**类型**：初始需求/需求变更/缺陷`（缺省 = 初始需求）+ `**状态**：候选/已确认/已拆/已收口`；**变更包元数据**（2026-11-28，`RFC-20261128-01`）：`**primary_domain**：<域 slug>`（主域，只作导航与默认归属）+ `**affected_domains**：<域 slug>、…`（影响域，多域与单域同构）+ `**affects_global_fact**：是/否` + `**fact_snapshot**`（受影响域 → 事实路径 / commit·快照位置 / 内容 sha256）+ 子需求 `**parent_requirement**：<slug>#R-NN`；增量节点 `**关联需求**：<base>#R-NN`，节点编号取目录名（CHG-id / BUG-id），另带 `**基线需求状态**` 创建时快照（之后只读）；正文含**按域变更 delta** 节与 AC 责任列（字段表、delta 格式与生效矩阵见 §12.6） | 确认门产物 = **完整变更包**：背景与目标 / 范围·非范围 / 目标行为 / 影响的域与能力 / 按域变更 delta / 新增或修改的 Rule·AC / 依赖与风险 / 上线与验收边界 / 可选交付切片；**不复制未变功能全文**（未变行为引用当前域产品事实）；候选态允许不完整，已确认态元数据与按域 delta 必填（存量兼容见 §12.6 生效矩阵） |
+| `items.md` | **节点条目表** `ID \| 页码 \| 章节 \| 原文（逐字）` | **该节点条目正文唯一住址**（#71 口径：逐字不改写、限定语保留、表行数 = 声明总数）；base 的 `items.md` 冻结后不追加、不改写；变更/缺陷节点各写自己的 delta，跨节点检索与覆盖对账按**谱系并集**（base + 全部变更 + 全部缺陷） |
+| `work/`（可选） | 初始需求 `需求PDF-全文.md`；需求变更 `变更请求.md`；缺陷 `缺陷报告.md` | 来源材料住址（相对**节点根**）；需求变更/缺陷可改用节点根扁平报告（`变更请求.md` / `缺陷报告.md`）等价替代，二者并存判歧义。缺陷报告存现象、期望、实际、复现与环境证据，不复制进 `items.md` |
+| `archive/<YYYY-MM>/` | 可选归档镜像（搬入后仍可解析） | 不强制；**归档单位 = base 整棵子树（含 `changes/` 与 `bugs/`）**；任务归档以 `.atlas/tasks/archive/` 为准 |
 | `work/目标态预览.md` | 可选派生件（`atlas workflow preview --out`） | **派生投影非真相源、不进 prd/**（2026-11-28 `RFC-20261128-01-B3` D7）；不撞报告路径分型门 |
-| `record.json`（仅缺陷） | 回推状态、影响面、文档前后哈希、签字决策、append-only 历史、diff 来源与 commit/PR | 机器台账；schema 见 `templates/bug/record.schema.json`，不复制需求/证据正文。**只允许落点根一份**，任意嵌套（含 `bugs/`、`changes/`、`work/bugs/`）即 FAIL |
+| `record.json`（需求变更/缺陷） | 回推状态、影响面、文档前后哈希、签字决策、append-only 历史、diff 来源与 commit/PR | 机器台账；schema 见 `templates/bug/record.schema.json`，不复制需求/证据正文。**每个节点根一份**：`<base>/record.json`（仅当 base 自身是旧顶层变更/缺陷）、`<base>/changes/<CHG-id>/record.json`、`<base>/bugs/<BUG-id>/record.json`；**更深嵌套**（`work/`、`bugs/<BUG>/bugs/`、`changes/<CHG>/changes/`）即 FAIL |
 
-来源材料可再分子目录（如 `bugs/`、`changes/`）；**目录名不构成第二落点判据**——只按机器台账事实判（`.atlas/bugs/`、资产根 `bugs/` 仍是并行落点，见 §12.5 第 7 条）。
+来源材料旧语义收口：`changes/`、`bugs/` 已保留给节点，**不再作来源材料子目录**；`changes/<项>/requirement.md` 且类型=需求变更才是变更节点，`bugs/<项>/requirement.md` 且类型=缺陷才是缺陷节点；有目录无节点 `requirement.md` ⇒ 旧来源材料 WARN 存量；symlink、类型与容器交叉 ⇒ FAIL（`.atlas/bugs/`、资产根 `bugs/` 仍是并行落点，见 §12.5 第 7 条）。
 
-登记 = `requirements/_index.md`（需求 slug / 类型 / 状态 / 关联需求 / 关联卡），**派生导航视图，非真相源、不作判据输入**；不进 `product/prd/README.md` 追溯总表——追溯总表行形态受参数 4⑥ 行形态硬约束（已覆盖 / 未覆盖二值），需求登记行两态都不像。
+登记 = `requirements/_index.md`（需求 slug / 类型 / 状态 / **父需求** / 关联需求 / 关联卡），**派生导航视图，非真相源、不作判据输入**；新增「父需求」列，变更节点与缺陷节点各占一行；不进 `product/prd/README.md` 追溯总表——追溯总表行形态受参数 4⑥ 行形态硬约束（已覆盖 / 未覆盖二值），需求登记行两态都不像。
 
 ### 12.2 类型、关联与证据
 
 1. **初始需求**：类型字段可省略，存量零迁移；显式非法类型不得按初始需求放行。
-2. **需求变更**：必须写 `**关联需求**：<slug>#R-NN`，指向既有需求落点；基线状态须为已确认/已拆/已收口。新建落点，不改写旧需求（旧需求不可变），并引用原需求与**新的事实快照**（`fact_snapshot`，§12.6）；确认后的纯澄清（无行为/范围/AC/文案影响）在同一需求内追加修订记录，不新建节点（§12.7）。`work/变更请求.md` 保存变更前后口径与来源。
-3. **缺陷**：必须关联既有需求落点中的行为条款；`work/缺陷报告.md` 是证据面，`items.md` 引用权威行为条款。没有既有行为依据的对象先登记初始需求落点或归类为需求变更，不冒充 bug。
-4. **稳定 slug 与路径**：slug 不复用；活跃与归档重名（含损坏归档）按复用告警。关联解析先找活跃 `requirements/<slug>/`，再唯一匹配 `requirements/archive/<YYYY-MM>/<slug>/`；路径须留在配置资产根与项目根内，symlink 逃逸、非法月份、多命中或条目 ID 不存在 ⇒ WARN，不静默解析。元数据与条目只取围栏外正文；旧归档实体路径与逻辑 slug 归一为同一身份，`plan --requirement` 可传逻辑 slug 并回落唯一归档实体；路径型落点引用解析失败必须报错，不得退成直填（普通文本文件直填保留）；卡正文指针只指 `work/` 来源材料。
-5. **单源领取**：任务卡 `requirement_root` 保存规范化逻辑路径；卡内 `来源` 必须与 `requirement_root` 指向同一落点，跨落点同 ID 不得冒领。任务卡归档只认 `archive/<合法 YYYY-MM>/<任务ID>`，目录名须等于 ID，重复 ID 拒绝且已归档 ID 禁止重建。
+2. **需求变更**：必须写 `**关联需求**：<base-slug>#R-NN`，指向既有需求落点；基线状态须为已确认/已拆/已收口；**候选态 base 不允许挂变更**。落点必须是 `<base>/changes/<CHG-id>/`（`<CHG-id>` = `CHG-YYYYMMDD-NN`，base 内当日序号、不复用），**不再新建同级需求目录**；不改写 base 的任何内容（base 不可变），并引用原需求与**新的事实快照**（`fact_snapshot`，§12.6）；确认后的纯澄清（无行为/范围/AC/文案影响）在同一节点内追加修订记录，不新建节点（§12.7）。`work/变更请求.md` 保存变更前后口径与来源。
+3. **缺陷**：必须写 `**关联需求**：<base-slug>#R-NN`，指向既有需求落点中的行为条款；基线状态须为已确认/已拆/已收口；**候选态 base 不允许挂缺陷**。落点必须是 `<base>/bugs/<BUG-id>/`（`<BUG-id>` = `BUG-YYYYMMDD-NN`，base 内当日序号、不复用）；`work/缺陷报告.md` 是证据面，`items.md` 引用权威行为条款。没有既有行为依据的对象先登记初始需求落点或归类为需求变更，不冒充 bug。
+4. **稳定 slug / CHG-id / BUG-id 与路径**：均不复用；活跃与归档重名（含损坏归档）按复用告警。关联解析先找活跃 `requirements/<base>/changes/<CHG>/` 或 `requirements/<base>/bugs/<BUG>/`，再唯一匹配 `requirements/archive/<YYYY-MM>/<base>/changes/<CHG>/` 或 `.../bugs/<BUG>/`；顶层 legacy `<slug>/` 仍可唯一解析；路径须留在配置资产根与项目根内，symlink 逃逸、非法月份、多命中或条目 ID 不存在 ⇒ WARN，不静默解析。元数据与条目只取围栏外正文；旧归档实体路径与逻辑 slug 归一为同一身份，`plan --requirement` 可传逻辑 slug 或节点路径并回落唯一归档实体；路径型落点引用解析失败必须报错，不得退成直填（普通文本文件直填保留）；卡正文指针只指 `work/` 来源材料。
+5. **单源领取**：任务卡 `requirement_root` 保存规范化逻辑路径（base、`<base>/changes/<CHG>` 或 `<base>/bugs/<BUG>`）；卡内 `来源` 必须与 `requirement_root` 指向同一节点，跨节点同 ID 不得冒领；条目存在性按谱系并集校验。任务卡归档只认 `archive/<合法 YYYY-MM>/<任务ID>`，目录名须等于 ID，重复 ID 拒绝且已归档 ID 禁止重建。
 
 ### 12.3 确认纪律（执行层 plan 前置）
 
@@ -537,24 +537,24 @@ product/prd/
 
 ### 12.4 收口与分诊关闭
 
-1. **有卡收口**：`finish` 只在同一落点的关联卡全部**归档且 completed** 后提示产品事实回写与落点状态推进；JSON 输出同步返回 `requirement_closeout`。非法类型、落点解析失败、需求文件或任务账本 IO 错误只返回 pending/unknown。
-2. **按类型回写**：初始需求/需求变更沉淀回产品事实；缺陷默认只恢复既有行为，仅当产品事实缺失或错误时回写。verify 的关闭提示使用同一类型分流。
-3. **无卡分诊关闭**：重复、非缺陷、不修项不造任务卡；在 `requirement.md` 写 `**结论**：重复/非缺陷/不修` 与非空 `**证据**：<路径#锚或 commit>`，状态直接置「已收口」并归档。此类关闭不跑覆盖矩阵与 bug-fix 七检查点，也不得用「已修复」冒充分诊结论。
-4. **索引非权威**：`_index.md` 只导航；状态以 `requirement.md` 为准，关联卡以 `task.json` 为准。verify 先校验全局任务账本；损坏卡、非法 UTF-8 或无落点重复 ID 均拒绝收口提示，finish 对跨落点冒领同样拒绝推进。归档命名空间内同 ID 一律保留（含缺 task.json 的目录），`requirements/archive` 根拒 symlink 改道。
+1. **有卡收口**：`finish` 只在同一**节点**（base、`changes/<CHG>` 或 `bugs/<BUG>`）的关联卡全部**归档且 completed** 后提示产品事实回写与节点状态推进；JSON 输出同步返回 `requirement_closeout`。非法类型、落点解析失败、需求文件或任务账本 IO 错误只返回 pending/unknown。
+2. **按类型回写**：初始需求/需求变更沉淀回产品事实；缺陷默认只恢复既有行为，仅当产品事实缺失或错误时回写。verify 的关闭提示使用同一类型分流。**增量节点收口不改写 base 状态行**；base 未收口时全部增量节点先收口，base 才能收口。
+3. **无卡分诊关闭**：重复、非缺陷、不修项不造任务卡；在 `requirement.md` 写 `**结论**：重复/非缺陷/不修` 与非空 `**证据**：<路径#锚或 commit>`，状态直接置「已收口」并归档。此类关闭不跑覆盖矩阵与 bug-fix 七检查点，也不得用「已修复」冒充分诊结论。缺陷节点可无卡分诊关闭，但仍必须有 `record.json` 且 `backflow_status = not_applicable`。
+4. **索引非权威**：`_index.md` 只导航（含「父需求」列）；状态以 `requirement.md` 为准，关联卡以 `task.json` 为准；**谱系收口是派生量**（base + 全部变更 + 全部缺陷都收口），不由 base 状态行单独断言。verify 先校验全局任务账本；损坏卡、非法 UTF-8 或无落点重复 ID 均拒绝收口提示，finish 对跨落点冒领同样拒绝推进。归档命名空间内同 ID 一律保留（含缺 task.json 的目录），`requirements/archive` 根拒 symlink 改道。
 
 ### 12.5 需求变更/缺陷回推与收口封印
 
-1. **统一入口**：`atlas change --unit <slug>` 负责需求变更/缺陷 canonical 落点、diff 影响面、文档回推与 `record.json`；`atlas bug` 是缺陷兼容别名，`show/list/link` 提供反查与提交后补链。
-2. **自动顺序**：实现暂存 → `workflow verify` 在独立评审前自动回推、校验并暂存 exact 产物 → 评审封存 `review.json.change_backflow` → `workflow finish` 复算指纹与锚。
+1. **统一入口**：`atlas change --unit <node-ref>` 负责需求变更/缺陷 canonical 节点落点、diff 影响面、文档回推与 `record.json`；`node-ref` 对需求变更为 `<base>/changes/<CHG-id>`，对缺陷为 `<base>/bugs/<BUG-id>`，旧顶层 `<slug>` 只读兼容。`atlas bug` 是缺陷兼容别名，`show/list/link` 提供反查与提交后补链。
+2. **自动顺序**：实现暂存 → `workflow verify` 在独立评审前自动回推、校验并暂存 exact 产物 → 评审封存 `review.json.change_backflow`（锚绑定节点引用）→ `workflow finish` 复算指纹与锚。
 3. **finish 补跑**：finish 发现记录缺失/过期会自动补跑；若产物变化，返回 `change_backflow_reverify_required`，必须重跑 verify，旧锚不得复用。
 4. **语义冲突**：可执行 hunk 默认待签字；只有注释/空白等价或注册 language adapter 的等价证明可自动确认。签字决策绑定 unit、source 摘要、conflict、文档摘要、签字人与时间。
-5. **finish 强制门**：需求变更/缺陷任务必须有 `record.json`、staged 实现指纹、index/worktree 一致、变化产物已暂存，以及 v4 审查锚；缺记录/待决策/过期/未暂存/分叉/range 模式均阻断，`--force` 不绕。
-6. **报告与类型守恒**：需求变更认 `work/变更请求.md` 或落点根 `变更请求.md`，缺陷认 `work/缺陷报告.md` 或落点根 `缺陷报告.md`（同类型二选一，并存判歧义）；dedupe key 绑定类型、报告路径、关联需求与报告哈希。旧缺陷 key/锚只读兼容，新旧锚并存或新锚缺版本即拒绝。
-7. **双落点拒绝**：`.atlas/bugs/` 与资产根 bugs 目录由 `validate_bug_ledger` 拒绝；`requirements/<slug>/bugs/`、`changes/` 作来源材料放行，但落点内嵌套 `record.json`（第二份机器台账）FAIL。历史文件不自动删除或搬迁。
+5. **finish 强制门**：需求变更/缺陷任务必须有**节点根** `record.json`、staged 实现指纹、index/worktree 一致、变化产物已暂存，以及 v4 审查锚；缺记录/待决策/过期/未暂存/分叉/range 模式均阻断，`--force` 不绕。
+6. **报告与类型守恒**：需求变更认 `work/变更请求.md` 或节点根 `变更请求.md`，缺陷认 `work/缺陷报告.md` 或节点根 `缺陷报告.md`（同类型二选一，并存判歧义；相对节点根解析，路径取值不变）；dedupe key 绑定类型、报告路径、关联需求与报告哈希。旧缺陷 key/锚只读兼容，新旧锚并存或新锚缺版本即拒绝。
+7. **双落点拒绝**：`.atlas/bugs/` 与资产根 bugs 目录由 `validate_bug_ledger` 拒绝；`requirements/<slug>/bugs/`、`changes/` 不再是来源材料容器——它们是节点容器，有合法节点 `requirement.md` 才放行；`<base>/record.json`、`<base>/changes/<CHG-id>/record.json`、`<base>/bugs/<BUG-id>/record.json` 各允许一份，**更深嵌套**（`work/`、`bugs/<BUG>/bugs/`、`changes/<CHG>/changes/`）FAIL。历史文件不自动删除或搬迁，旧顶层变更/缺陷与旧来源材料只出 WARN 清单。
 
 ### 12.6 需求变更包：多域影响、事实快照与按域 delta（2026-11-28，`RFC-20261128-01` 第一批；本节 = 需求模板契约正本）
 
-**关系模型**：需求是主体，域产品事实是当前已接受应然视图——需求**影响**域产品事实但**不属于**；一条需求可影响多个域，一个域可由多条需求累积，多对多非树。需求落点保持扁平（一份需求恰一个 `<slug>/`，不按域物理嵌套）；需求是**完整变更包**：本次方案决策齐全，**不复制未变域功能全文**（未变行为引用当前域产品事实）。
+**关系模型**：需求是主体，域产品事实是当前已接受应然视图——需求**影响**域产品事实但**不属于**；一条需求可影响多个域，一个域可由多条需求累积，多对多非树。**base 需求落点保持扁平**（一个 base 恰一个 `<base-slug>/`，不按域物理嵌套）；需求变更与缺陷是 base 内部节点（`changes/<CHG-id>/`、`bugs/<BUG-id>/`），不是第二份 base。需求是**完整变更包**：本次方案决策齐全，**不复制未变域功能全文**（未变行为引用当前域产品事实）。
 
 **元数据字段**（`requirement.md` 首部，与 `**类型**` / `**状态**` / `**关联需求**` 同族；候选态可缺省）：
 
@@ -564,6 +564,7 @@ product/prd/
 | `**affected_domains**` | 影响域（域 slug 列表） | 多域与单域同构；新功能无旧 AC 时必须显式填写，不得从空推断默认「通用」。**机器行格式**（2026-11-29，`RFC-20261128-01-B2`）：`<域 slug>、<域 slug>` 顿号分隔单行；多行书写机器只读首行余文（键在值空容忍，坑三） |
 | `**affects_global_fact**` | 是否影响全局产品事实 | `是` ⇒ 必须同时提供 `__global__` 事实快照与全局 delta，否则不得修改全局产品事实 |
 | `**fact_snapshot**` | 事实快照 | 受影响域（或 `__global__`）→ {事实路径, git commit 或只读快照位置, 内容 sha256}；保留到所有依赖需求收口 |
+| `**基线需求状态**` | 增量节点的基线快照 | 仅需求变更/缺陷节点；创建时写 base 的 `**状态**`（必须 ∈ 已确认/已拆/已收口），之后只读；候选态 base 不得挂增量 |
 | `**parent_requirement**` | 父需求引用（子需求必填） | 形态 `<slug>#R-NN`；父需求维护 `children` 与 `slice_order`（§12.9） |
 | `**slice_disposition**` | 切片处置（仅子需求） | `active / cancelled / superseded`；取消/替代须写原因、证据、确认无未关闭任务（§12.9 第 4 条） |
 
@@ -583,7 +584,7 @@ product/prd/
 | 存量落点需求 | 保持旧行为 | 下次 plan 时 WARN 提示补字段 | 下次 verify 时 WARN 提示补字段 | 不迁移 |
 | 直填模式 | 不适用 | 不适用 | 不适用 | 不适用 |
 
-缺陷默认只恢复既有行为，只有需要回写产品事实时才要求事实快照与按域 delta。**本批只立契约与模板：机器元数据解析与 WARN 软校验归第二批，快照登记/漂移检测/幂等写回归第三批——本批不设任何新机器门。**
+缺陷默认只恢复既有行为，只有需要回写产品事实时才要求事实快照与按域 delta。**增量节点（需求变更/缺陷）字段与 base 同族，但 `**状态**` 行只表达该节点自身生命周期；谱系收口 = base + 全部变更 + 全部缺陷都收口，是派生量，不写回任何 `requirement.md`。** `RFC-20261202-01` 已闭合：机器元数据解析、谱系条目并集、`validate_increment_lineage` FAIL 判据、`_index.md` 父需求列与存量 WARN 清单/豁免签认均已落地；本文与 `shared/layout.md`、`shared/single-source.md`、`shared/gates.md` 同源。
 
 ### 12.7 规范权威与 delta 语义（2026-11-28 改判，维护者拍板）
 
@@ -593,12 +594,12 @@ product/prd/
 4. **冲突**：确认稿与原文冲突时**不得静默二选一**——登记冲突并重新确认；只有纯转录错误可直接回原文裁决（旧「冲突时原文优先」口径退役）；登记与上报仍走 `global-rules.md` §15。
 5. **下位文档**：任务 PRD、设计文档与代码惯例**不得覆盖**已确认需求或当前域产品事实。
 
-**需求变更三分**（与 §12.2 第 2 条衔接）：确认前直接修订当前草稿；确认后无行为/范围/AC/文案影响的纯澄清在同一需求内追加修订记录；确认后影响行为/范围/AC/文案的新建需求变更节点（引用原需求与新事实快照，旧需求不可变）。
+**需求变更/缺陷三分**（与 §12.2 第 2/3 条衔接）：确认前直接修订当前草稿；确认后无行为/范围/AC/文案影响的纯澄清在同一节点内追加修订记录；确认后影响行为/范围/AC/文案的新建增量节点——需求变更落 `<base>/changes/<CHG-id>/`，缺陷落 `<base>/bugs/<BUG-id>/`（引用原需求与新事实快照，base 不可变）。
 
-### 12.8 收口回写与事实快照（契约面；机器面归第三批）
+### 12.8 收口回写与事实快照（契约面 + 机器面）
 
 1. **域级文件职责收敛为当前应然视图**：只保留长期生效的能力、规则、AC 与文案规范；记 `source_requirement_ids[]`（来源需求 ID 追溯）与 `revision_history[]`，**不复制需求正文**（§0 分界注同源）。**机器行格式**（2026-11-29，`RFC-20261128-01-B2`）：`**source_requirement_ids**：<slug>#R-NN、<slug>、…`（顿号分隔单行）；行缺省/值空 = 存量正常态不追溯，机器校验（`validators/validate_prd.py` 追溯行，全 WARN）只在行存在时核引用 slug 可解析（活跃优先、唯一归档回落）。
-2. **收口时序**：候选 / 已确认阶段不修改产品事实；`已拆` 且实现验证完成后按事实面应用 delta；**全部受影响事实面应用成功后才置 `已收口`**；随后追加修订记录与来源需求 ID，域产品事实进入新版本（vN+1 成为新的当前应然）。
+2. **收口时序**：候选 / 已确认阶段不修改产品事实；`已拆` 且实现验证完成后按事实面应用 delta；**全部受影响事实面应用成功后才置 `已收口`**；随后追加修订记录与来源需求 ID，域产品事实进入新版本（vN+1 成为新的当前应然）。**增量节点收口不改写 base 状态行**；base 已收口时增量节点独立收口，base 未收口时全部增量节点先收口、base 才能收口；谱系收口是派生量（base + 全部变更 + 全部缺陷），不由 base 状态行单独断言。
 3. **快照漂移**：收口时按域检查事实快照是否漂移——目标 ID 与操作可证明非重叠才自动 rebase；存在重叠或无法证明 ⇒ 生成冲突摘要并要求确认；语义冲突拒绝静默覆盖，退回需求变更流程（`RFC-20261128-01` §2.4）。
 4. **多域部分失败**：部分域成功、部分域失败时需求保持 `已拆`，不得置 `已收口`。**机器面（2026-11-29 落地，`RFC-20261128-01-B3`）**：`_support/fact_writeback.py` 写回引擎——收口门挂 `cmd_finish`（finish_task 返回后，主路径与 already 重跑路径都过门，幂等补域）；**宽车道**：元数据齐全（affected_domains/fact_snapshot 键 + delta 节可解析 + 三方闭包）走机器写回，不齐 ⇒ `skipped_reason` 走现有人工提示（不新增硬门，B2 WARN 不退役）；漂移裁决 = 逐 delta 行 before 匹配（全匹配 ⇒ 可证明非重叠 ⇒ 自动 rebase：新 attempt + 快照块刷新 + 旧 attempt superseded；任一失配 ⇒ 冲突摘要拦下）；按域行编辑（目标 ID 列锚定 + before 单元格序列比对 + add 列数 pre-check）+ **四联动**（version bump〔到期预检〕/ §七 变更记录 5 列行 / `**source_requirement_ids**` 幂等追加 / README 追溯总表计数行）+ retire 依赖闭包预检（候选文档基面；AC 结构类/不可验清单行 = 窄例外顺带删行）；先内存成文 → 差分校验（基线树物化 + 候选覆盖，仅新增 FAIL 记红、WARN 容忍）→ 过才 tmp+`os.replace` 落盘 + `git add`；**全部域 applied 才机器单行推进状态行**（现值 ∈ {已拆,已确认} → `已收口`；机器只推进不回退）；attempt 台账 = 落点根 `apply-attempts.jsonl`（幂等键 = attempt_id+requirement+domain+target_fact_hash+delta_hash；查表序台账先行）；重试路径写回暂存物并入新鲜度门 allowed_extra（NB1，与 bug_artifacts 同构）；**COPY 目标 ID = 复合锚 `<FN-ID>#<场景名>`**（文案表每功能一张，场景名结构性重复）；批内 (类型, ID) 重复 ⇒ fail-closed；**`__global__` 全局写回降范围**（登记快照 + 解析校验，写回 skipped: global_writeback_manual 留人工，下批按真实需求定义全局目标类型）；治理链（GDR P2）注册 `atlas_workflow_fact_writeback` 工具 + 授权集动态推导（`fact_writeback_allowed_files`）；verify 侧人工假收口 WARN（状态=已收口 ∧ 无 all-applied attempt）。
 
@@ -609,3 +610,15 @@ product/prd/
 3. **AC 唯一责任方与父收口**：每条 AC 有唯一 `owner_requirement`（§12.6）；父需求在全部子需求 `已收口`（或已合法取消/替代）前保持 `已拆`，不得提前收口。
 4. **切片处置**：`slice_disposition: active / cancelled / superseded`——取消/被替代不新增生命周期状态，但必须写原因、证据、确认无未关闭任务，并由父需求明确移除或转移对应验收义务。
 5. 机器切片提案归执行层后续批次；本节只立需求级契约，验收边界仍须人侧确认（机器只能提案，不能自动决定）。
+6. **与增量节点归属分界**：`parent_requirement` 只用于切片父子；`base -> changes/bugs` 是归属关系，不适用第 3 条「父需求保持已拆」——已收口 base 不因增量重开，base 未收口时按 §12.8 的增量先行规则处理。
+
+### 12.10 增量节点谱系与状态（2026-12-02，`RFC-20261202-01`）
+
+1. **谱系定义**：`lineage(base) = [base] + 合法变更节点（base/changes/<CHG-id>/）+ 合法缺陷节点（base/bugs/<BUG-id>/）`。节点类型与容器必须匹配：`changes/` 只放类型=需求变更，`bugs/` 只放类型=缺陷；交叉即 FAIL。
+2. **单节点四态**：base、需求变更、缺陷共用 `候选 → 已确认 → 已拆 → 已收口`；`**状态**` 行只表达该节点自身生命周期。缺陷可无卡分诊关闭（`**结论**：重复/非缺陷/不修` + 非空 `**证据**`），仍须有 `record.json` 且 `backflow_status = not_applicable`。
+3. **已收口 base 再加增量**：base 的 `**状态**` 行保持 `已收口`，不回退、不重开；增量节点在自己的 `requirement.md` 里走四态。谱系派生 `rollup = 全部节点已收口 ? 已收口 : 有增量在途`。
+4. **收口条件**：增量节点 `已拆` + 关联卡全部归档且 completed（无卡分诊除外）+ `record.json` 存在且 `backflow_status = applied`（分诊为 `not_applicable`）+ delta 已按域写回；随后节点状态才置 `已收口`。base 未收口时所有增量节点先收口，base 才能收口；base 已收口时增量收口只更新派生 rollup 与产品事实修订（vN+1），不写 base 文件。
+5. **候选态 base**：不允许挂变更或缺陷；增量节点的 `**基线需求状态**` 必须 ∈ {已确认, 已拆, 已收口}。
+6. **归档**：base 有在途增量时不得归档；归档单位 = base 整棵子树（含 `changes/`、`bugs/`）；归档 base 不接受新增量。解析先活跃、再唯一归档；多命中、symlink、非法月份 ⇒ 拒绝。
+7. **存量**：旧顶层需求变更与旧顶层缺陷永久 WARN、不搬迁、不设截止期；`atlas change inventory --legacy --json` 只出清单，`type` 区分变更/缺陷/unknown；豁免证据落 `<assets_root>/reviews/legacy-increment-landing.md`。
+8. **`_index.md`**：派生视图新增「父需求」列，变更节点与缺陷节点各占一行；新列追加在末尾，不移动旧列；不改写作何 `requirement.md`。
