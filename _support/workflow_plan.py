@@ -182,8 +182,18 @@ COVERAGE_MATRIX_FILE = "coverage-matrix.md"
 # 需求落点（RFC-20261122-03）：`<assets_root>/requirements/<slug>/`
 REQUIREMENT_DOC_FILE = "requirement.md"
 REQUIREMENT_TYPES = ("初始需求", "需求变更", "缺陷")
+# 增量节点容器（RFC-20261202-01）：changes/ = 需求变更，bugs/ = 缺陷。
+INCREMENT_CONTAINERS = ("changes", "bugs")
+NODE_ID_PATTERNS = {
+    "changes": re.compile(r"^CHG-\d{8}-\d{2}$"),
+    "bugs": re.compile(r"^BUG-\d{8}-\d{2}$"),
+}
+INCREMENT_KIND = {"changes": "需求变更", "bugs": "缺陷"}
+ARCHIVE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 REQUIREMENT_RELATED_RE = re.compile(
-    r"^(?P<slug>[A-Za-z0-9][A-Za-z0-9._-]{0,63})#(?P<item>R-\d{2,3})$")
+    r"^(?P<slug>[A-Za-z0-9][A-Za-z0-9._-]{0,63})"
+    r"(?:/(?P<container>changes|bugs)/(?P<node>[A-Za-z0-9][A-Za-z0-9._-]{0,63}))?"
+    r"#(?P<item>R-\d{2,3})$")
 CLAIM_NONE_MARKER = "不承接需求条目"
 
 
@@ -451,38 +461,45 @@ def write_requirements_index(root: Path) -> str | None:
                 continue
             if not _valid_requirement_dir(child, base, child.name):
                 continue
-            fields = read_requirement_fields(child)
-            domains = _parse_domain_list(fields.get("affected_domains"))
-            rows.append({
-                "slug": child.name,
-                "type": fields.get("类型") or "—",
-                "status": fields.get("状态") or "—",
-                "primary": fields.get("primary_domain") or "—",
-                "domains": "、".join(domains) if domains else "—",
-                "global": fields.get("affects_global_fact") or "—",
-                "slice": fields.get("slice_disposition") or "—",
-            })
-            listed: set[str] = set()
-            if fields.get("primary_domain"):
-                listed.add(fields["primary_domain"].strip())
-            listed.update(domains)
-            for slug in sorted(listed):
-                if not slug or slug == GLOBAL_FACT_KEY:
-                    continue  # __global__ 不得成为域节（合法性 WARN 由 validate_prd 面）
-                domain_map.setdefault(slug, []).append(child.name)
+            for node in requirement_lineage_nodes(child):
+                fields = read_requirement_fields(node)
+                domains = _parse_domain_list(fields.get("affected_domains"))
+                is_base = node.parent == base
+                label = (child.name if is_base
+                         else f"{child.name}/{node.parent.name}/{node.name}")
+                rows.append({
+                    "slug": label,
+                    "type": fields.get("类型") or "—",
+                    "status": fields.get("状态") or "—",
+                    "primary": fields.get("primary_domain") or "—",
+                    "domains": "、".join(domains) if domains else "—",
+                    "global": fields.get("affects_global_fact") or "—",
+                    "slice": fields.get("slice_disposition") or "—",
+                    "parent": "—" if is_base else child.name,
+                })
+                if not is_base:
+                    continue
+                listed: set[str] = set()
+                if fields.get("primary_domain"):
+                    listed.add(fields["primary_domain"].strip())
+                listed.update(domains)
+                for slug in sorted(listed):
+                    if not slug or slug == GLOBAL_FACT_KEY:
+                        continue  # __global__ 不得成为域节（合法性 WARN 由 validate_prd 面）
+                    domain_map.setdefault(slug, []).append(child.name)
     stamp = datetime.now().strftime("%Y-%m-%dT%H:%M")
     lines = [
         f"> 派生导航视图（机器生成 {stamp}，RFC-20261128-01-B2），非真相源、"
         "不作判据输入；权威 = requirement.md。",
         "> 状态列可能滞后：刷新只在 plan 落点模式触发，状态以 requirement.md 为准。",
         "",
-        "| slug | 类型 | 状态 | 主域 | 影响域 | 全局 | 切片态 |",
-        "|---|---|---|---|---|---|---|",
+        "| slug | 类型 | 状态 | 主域 | 影响域 | 全局 | 切片态 | 父需求 |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
         lines.append(
             f"| {row['slug']} | {row['type']} | {row['status']} | {row['primary']} "
-            f"| {row['domains']} | {row['global']} | {row['slice']} |")
+            f"| {row['domains']} | {row['global']} | {row['slice']} | {row['parent']} |")
     for slug in sorted(domain_map):
         lines.append("")
         lines.append(f"## 域：{slug}")
@@ -518,20 +535,21 @@ def write_requirements_index(root: Path) -> str | None:
     except OSError as exc:
         return f"需求索引刷新失败（不阻断 plan）：{exc}"
     return None
-    return "需求变更包：" + (" / ".join(parts) if parts else "元数据未登记")
 
 
 def _requirement_item_exists(req_root: Path, item_id: str) -> bool:
-    items = Path(req_root) / "items.md"
-    if not items.is_file() or items.is_symlink():
-        return False
-    try:
-        text = strip_fences(items.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        return False
-    return re.search(
-        rf"^\|\s*{re.escape(item_id)}\s*\|", text, re.MULTILINE,
-    ) is not None
+    """条目存在性 = 谱系并集（base + 全部变更 + 全部缺陷，RFC-20261202-01 批 1）。"""
+    for node in requirement_lineage_nodes(req_root):
+        items = node / "items.md"
+        if not items.is_file() or items.is_symlink():
+            continue
+        try:
+            text = strip_fences(items.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        if re.search(rf"^\|\s*{re.escape(item_id)}\s*\|", text, re.MULTILINE):
+            return True
+    return False
 
 
 def _requirements_base(root: Path) -> Path:
@@ -573,6 +591,186 @@ def _valid_requirement_dir(path: Path, base: Path, slug: str,
         return True
     except OSError:
         return False
+
+
+def _valid_increment_dir(path: Path, container: str, node_id: str) -> bool:
+    """增量节点目录判据（RFC-20261202-01）：目录名 / 容器 / requirement.md。"""
+    if container not in INCREMENT_CONTAINERS:
+        return False
+    if path.is_symlink() or not path.is_dir():
+        return False
+    if NODE_ID_PATTERNS[container].fullmatch(node_id) is None:
+        return False
+    if path.name != node_id or path.parent.name != container:
+        return False
+    if path.parent.is_symlink():
+        return False
+    doc = path / REQUIREMENT_DOC_FILE
+    if doc.is_symlink() or not doc.is_file():
+        return False
+    items = path / "items.md"
+    if items.exists() or items.is_symlink():
+        if items.is_symlink() or not items.is_file():
+            return False
+    try:
+        return doc.resolve().parent == path.resolve()
+    except OSError:
+        return False
+
+
+def is_increment_node(path: Path, container: str | None = None) -> bool:
+    """路径是否为合法增量节点；未给容器时按父目录名推断。"""
+    path = Path(path)
+    container = container or path.parent.name
+    if container not in INCREMENT_CONTAINERS:
+        return False
+    return _valid_increment_dir(path, container, path.name)
+
+
+def requirement_lineage_base(path: Path) -> Path:
+    """增量节点归到物理父 base；base 自身原样返回。"""
+    path = Path(path)
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    if (resolved.parent.name in INCREMENT_CONTAINERS
+            and _valid_increment_dir(resolved, resolved.parent.name, resolved.name)):
+        return resolved.parent.parent.resolve()
+    return resolved
+
+
+def requirement_lineage_nodes(path: Path) -> list[Path]:
+    """谱系并集：base + 全部合法变更节点 + 全部合法缺陷节点。"""
+    base = requirement_lineage_base(path)
+    nodes = [base]
+    for container in INCREMENT_CONTAINERS:
+        container_dir = base / container
+        if not container_dir.is_dir() or container_dir.is_symlink():
+            continue
+        for child in sorted(container_dir.iterdir()):
+            if is_increment_node(child, container):
+                nodes.append(child.resolve())
+    return nodes
+
+
+def iter_requirement_bases(root: Path) -> list[Path]:
+    """列出配置资产根内全部顶层 base（含唯一归档实体）。"""
+    base = _requirements_base(Path(root))
+    if not base.is_dir() or base.is_symlink():
+        return []
+    out: list[Path] = []
+    for item in sorted(base.iterdir()):
+        if item.name == "archive" or item.is_symlink() or not item.is_dir():
+            continue
+        if _valid_requirement_dir(item, base, item.name):
+            out.append(item.resolve())
+    archive = base / "archive"
+    if archive.is_dir() and not archive.is_symlink():
+        for month in sorted(archive.iterdir()):
+            if month.is_symlink() or not month.is_dir():
+                continue
+            if ARCHIVE_MONTH_RE.fullmatch(month.name) is None:
+                continue
+            for item in sorted(month.iterdir()):
+                if item.is_symlink() or not item.is_dir():
+                    continue
+                if _valid_requirement_dir(item, base, item.name, month.name):
+                    out.append(item.resolve())
+    return out
+
+
+def iter_increment_nodes(root: Path, node_id: str | None = None,
+                         container: str | None = None) -> list[Path]:
+    """全仓增量节点扫描；裸 CHG-id/BUG-id 的唯一性判定共用此入口。"""
+    containers = (container,) if container in INCREMENT_CONTAINERS else INCREMENT_CONTAINERS
+    out: list[Path] = []
+    for base in iter_requirement_bases(root):
+        for name in containers:
+            container_dir = base / name
+            if not container_dir.is_dir() or container_dir.is_symlink():
+                continue
+            for child in sorted(container_dir.iterdir()):
+                if node_id is not None and child.name != node_id:
+                    continue
+                if is_increment_node(child, name):
+                    out.append(child.resolve())
+    return out
+
+
+def resolve_related_requirement(root: Path, related: str) -> tuple[Path, str] | None:
+    """解析 `**关联需求**`：返回 (目标节点或 base, 条目 ID)；不支持节点引用时 None。"""
+    match = REQUIREMENT_RELATED_RE.fullmatch(related or "")
+    if not match:
+        return None
+    try:
+        base = resolve_requirement_root_by_slug(root, match.group("slug"))
+    except (LayoutError, OSError):
+        return None
+    if base is None:
+        return None
+    container = match.group("container")
+    node_id = match.group("node")
+    if container and node_id:
+        target = base / container / node_id
+        if not is_increment_node(target, container):
+            return None
+        return target.resolve(), match.group("item")
+    return base, match.group("item")
+
+
+def resolve_requirement_ref(root: Path, ref: str | Path) -> Path | None:
+    """解析完整路径 / requirements 相对路径 / 裸 CHG-id/BUG-id / legacy slug。"""
+    text = str(ref).strip()
+    if not text:
+        return None
+    if any(pattern.fullmatch(text) for pattern in NODE_ID_PATTERNS.values()):
+        hits = iter_increment_nodes(root, node_id=text)
+        legacy = resolve_requirement_root_by_slug(root, text)
+        if legacy is not None:
+            hits.append(legacy)
+        unique = list(dict.fromkeys(hits))
+        return unique[0] if len(unique) == 1 else None
+    candidates = [Path(text)]
+    if not Path(text).is_absolute():
+        try:
+            candidates.append(_requirements_base(root) / text)
+        except (LayoutError, OSError):
+            pass
+    for candidate in candidates:
+        try:
+            resolved = resolve_requirement_root(root, candidate)
+        except (LayoutError, OSError):
+            resolved = None
+        if resolved is not None:
+            return resolved
+    try:
+        return resolve_requirement_root_by_slug(root, text)
+    except (LayoutError, OSError):
+        return None
+
+
+def lineage_status(path: Path) -> dict:
+    """谱系收口派生量（不落文件）：base_status / open_changes / open_bugs。"""
+    base = requirement_lineage_base(path)
+    nodes = requirement_lineage_nodes(base)
+    open_changes: list[str] = []
+    open_bugs: list[str] = []
+    for node in nodes[1:]:
+        if read_requirement_fields(node).get("状态") == "已收口":
+            continue
+        if node.parent.name == "changes":
+            open_changes.append(node.name)
+        else:
+            open_bugs.append(node.name)
+    closed = all(read_requirement_fields(node).get("状态") == "已收口"
+                 for node in nodes)
+    return {
+        "base_status": read_requirement_fields(base).get("状态"),
+        "open_changes": sorted(open_changes),
+        "open_bugs": sorted(open_bugs),
+        "lineage_status": "已收口" if closed else "有增量在途",
+    }
 
 
 def _archived_slug_collisions(base: Path, slug: str) -> list[Path]:
@@ -639,7 +837,8 @@ def normalize_requirement_ref(root: Path, ref: str | Path | None) -> str:
 
 
 def resolve_requirement_root(root: Path, ref: str | Path) -> Path | None:
-    """只接受配置资产根下的 requirements/<slug> 或其唯一归档实体。"""
+    """接受 base 或增量节点：`requirements/<slug>`、`<slug>/changes/<CHG>`、
+    `<slug>/bugs/<BUG>` 及其唯一归档同构（RFC-20261202-01 批 1）。"""
     root = Path(root).resolve()
     base = _requirements_base(root)
     ref_path = Path(ref)
@@ -654,30 +853,71 @@ def resolve_requirement_root(root: Path, ref: str | Path) -> Path | None:
         logical = candidate.relative_to(base)
     except ValueError:
         return None
-    if len(logical.parts) == 1:
-        return resolve_requirement_root_by_slug(root, logical.name)
-    if (len(logical.parts) == 3 and logical.parts[0] == "archive"
-            and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", logical.parts[1])):
-        resolved = resolve_requirement_root_by_slug(root, logical.name)
+    parts = logical.parts
+    if len(parts) == 1:
+        return resolve_requirement_root_by_slug(root, parts[0])
+    if (len(parts) == 3 and parts[0] == "archive"
+            and ARCHIVE_MONTH_RE.fullmatch(parts[1])):
+        resolved = resolve_requirement_root_by_slug(root, parts[2])
         return resolved if resolved == candidate else None
+    if (len(parts) == 3 and parts[0] != "archive"
+            and parts[1] in INCREMENT_CONTAINERS):
+        base_dir = resolve_requirement_root_by_slug(root, parts[0])
+        if base_dir is None:
+            return None
+        node = base_dir / parts[1] / parts[2]
+        if node.resolve() != candidate:
+            return None
+        return (node.resolve()
+                if _valid_increment_dir(node, parts[1], parts[2]) else None)
+    if (len(parts) == 5 and parts[0] == "archive"
+            and ARCHIVE_MONTH_RE.fullmatch(parts[1])
+            and parts[3] in INCREMENT_CONTAINERS):
+        base_dir = resolve_requirement_root_by_slug(root, parts[2])
+        if base_dir is None:
+            return None
+        node = base_dir / parts[3] / parts[4]
+        if node.resolve() != candidate:
+            return None
+        return (node.resolve()
+                if _valid_increment_dir(node, parts[3], parts[4]) else None)
     return None
 
 
 def logical_requirement_root_ref(root: Path, req_root: Path) -> str:
-    """任务卡始终保存活跃形态逻辑路径，实体归档后仍可唯一回落。"""
+    """任务卡始终保存活跃形态逻辑路径，实体归档后仍可唯一回落。
+
+    增量节点回落为「活跃 base 逻辑路径 + /changes/<CHG> 或 /bugs/<BUG>」。
+    """
     root = Path(root).resolve()
     resolved = resolve_requirement_root(root, req_root)
     if resolved is None:
         raise LayoutError(f"非法需求落点：{req_root}")
     base = _requirements_base(root)
     logical = resolved.relative_to(base)
-    slug = logical.parts[2] if logical.parts[0] == "archive" else logical.parts[0]
-    return (base / slug).relative_to(root).as_posix()
+    parts = logical.parts
+    if parts[0] == "archive":
+        slug = parts[2]
+        rest = parts[3:]
+    else:
+        slug = parts[0]
+        rest = parts[1:]
+    target = base / slug
+    if rest:
+        if len(rest) != 2 or rest[0] not in INCREMENT_CONTAINERS:
+            raise LayoutError(f"非法需求落点：{req_root}")
+        target = target / rest[0] / rest[1]
+    return target.relative_to(root).as_posix()
 
 
 def requirement_relation_findings(root: Path, req_root: Path, *,
                                   require_report: bool = True) -> list[str]:
-    """需求变更/缺陷的基线关联检查，返回 WARN 文案。"""
+    """需求变更/缺陷的基线关联检查，返回 WARN 文案。
+
+    RFC-20261202-01 批 1：`关联需求` 支持节点引用
+    `<base>/changes/<CHG>#R-NN` / `<base>/bugs/<BUG>#R-NN`；
+    条目存在性按谱系并集（base + 全部变更 + 全部缺陷）。
+    """
     req_root = Path(req_root).resolve()
     fields = read_requirement_fields(req_root)
     declared_type = fields.get("类型")
@@ -704,49 +944,54 @@ def requirement_relation_findings(root: Path, req_root: Path, *,
         return findings
     match = REQUIREMENT_RELATED_RE.fullmatch(related)
     if not match:
-        findings.append(f"关联需求形态非法：{related!r}（须为 <slug>#R-NN）")
-        return findings
-    slug = match.group("slug")
-    item_id = match.group("item")
-    if slug == req_root.name:
-        findings.append("关联需求不得自引")
-        return findings
-    try:
-        target = resolve_requirement_root_by_slug(root, slug)
-    except LayoutError as exc:
-        return findings + [f"关联需求无法解析：{exc}"]
-    if target is None:
         findings.append(
-            f"关联需求找不到唯一落点（非法、slug 复用、归档歧义或路径越界）：{slug}")
+            f"关联需求形态非法：{related!r}（须为 <slug>#R-NN、"
+            "<slug>/changes/<CHG>#R-NN 或 <slug>/bugs/<BUG>#R-NN）")
         return findings
+    resolved = resolve_related_requirement(root, related)
+    if resolved is None:
+        findings.append(
+            f"关联需求找不到唯一落点（非法、slug 复用、归档歧义或路径越界）：{related}")
+        return findings
+    target, item_id = resolved
+    try:
+        if target.resolve() == req_root:
+            findings.append("关联需求不得自引")
+            return findings
+    except OSError:
+        pass
     target_status = read_requirement_fields(target).get("状态")
     if target_status not in ("已确认", "已拆", "已收口"):
         findings.append(
-            f"关联需求基线状态非法：{slug} 当前 {target_status or '缺失'}，"
+            f"关联需求基线状态非法：{related} 当前 {target_status or '缺失'}，"
             "须为已确认/已拆/已收口")
     if not _requirement_item_exists(target, item_id):
-        findings.append(f"关联需求条目不存在：{slug}#{item_id}")
+        findings.append(f"关联需求条目不存在：{related}")
         return findings
-    seen = [req_root.name, slug]
+    seen: list[str] = []
+    try:
+        seen.append(logical_requirement_root_ref(root, req_root))
+    except (LayoutError, OSError):
+        seen.append(str(req_root))
     current = target
     while True:
         next_ref = read_requirement_fields(current).get("关联需求")
         if not next_ref:
             break
-        next_match = REQUIREMENT_RELATED_RE.fullmatch(next_ref)
-        if not next_match:
+        if REQUIREMENT_RELATED_RE.fullmatch(next_ref) is None:
             break
-        next_slug = next_match.group("slug")
-        if next_slug in seen:
-            findings.append(f"关联需求循环：{' → '.join(seen + [next_slug])}")
+        next_resolved = resolve_related_requirement(root, next_ref)
+        if next_resolved is None:
             break
-        seen.append(next_slug)
+        next_root = next_resolved[0]
         try:
-            next_root = resolve_requirement_root_by_slug(root, next_slug)
-        except LayoutError:
+            key = logical_requirement_root_ref(root, next_root)
+        except (LayoutError, OSError):
+            key = str(next_root)
+        if key in seen:
+            findings.append(f"关联需求循环：{' → '.join(seen + [key])}")
             break
-        if next_root is None:
-            break
+        seen.append(key)
         current = next_root
     return findings
 

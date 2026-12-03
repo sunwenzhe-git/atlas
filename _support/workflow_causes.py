@@ -60,6 +60,7 @@ CAUSES: dict[str, bool] = {
     "receipt_stale": True,
     "bug_backflow_stale": True,       # finish：缺陷实现 diff 或回推产物已变化
     "bug_backflow_invalid": True,     # finish：缺陷台账/schema/决策/审查锚非法
+    "increment_lineage_invalid": True,  # change/verify：增量谱系门 FAIL（RFC-20261202-01）
     # 不扣预算：前置态 / 顺序 / 环境 / 留痕
     "migration_unverified": False,
     "contract_unverified": False,

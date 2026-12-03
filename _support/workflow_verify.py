@@ -37,8 +37,9 @@ from pathlib import Path
 
 from _support.layout import LayoutError
 from _support.workflow_plan import (
-    REQUIREMENT_TYPES, is_archived_task_dir, normalize_requirement_ref,
-    read_requirement_fields, requirement_relation_findings, requirement_type,
+    REQUIREMENT_TYPES, is_archived_task_dir, logical_requirement_root_ref,
+    normalize_requirement_ref, read_requirement_fields, requirement_lineage_base,
+    requirement_lineage_nodes, requirement_relation_findings, requirement_type,
     resolve_requirement_root, strip_fences,
 )
 
@@ -194,21 +195,19 @@ def coverage_matrix_findings(task_dir: Path) -> list[str]:
 def requirement_root_findings(root: Path) -> list[str]:
     """需求落点 ⇄ Σ卡领取 覆盖性对账 + 状态机一致性（RFC-20261122-03，WARN 纪律面）。
 
-    扫描 `.atlas/tasks/`（含 archive）全部 task.json 中带 `requirement_root` 的卡，
-    按落点聚合领取 ID 集合（只认语法合法的引用行；非法单元格由逐卡
-    `coverage_matrix_findings` 负责），再对每个落点判：items.md 缺席 / 零条目 /
-    漏领 / 幽灵引用 / 状态机不一致。损坏卡在此沉默（损坏本身由 load_tasks 面负责）。
+    RFC-20261202-01 批 1：条目索引与领取对账按谱系并集
+    （base + 全部变更 + 全部缺陷）；来源路径归一化后只要落在同一谱系内即认领。
     """
     root = Path(root)
     tasks_root = root / ".atlas" / "tasks"
     if not tasks_root.is_dir():
         return []
 
-    per_root: dict[str, dict] = {}
     ledger_findings: list[str] = []
     seen_ids: dict[str, str | None] = {}
     duplicate_roots: set[str] = set()
     ledger_invalid = False
+    cards: list[dict] = []
     for p in sorted(tasks_root.rglob("task.json")):
         try:
             meta = json.loads(p.read_text(encoding="utf-8"))
@@ -222,24 +221,40 @@ def requirement_root_findings(root: Path) -> list[str]:
             continue
         task_id = str(meta["id"])
         raw_root = meta.get("requirement_root")
-        req_root = (normalize_requirement_ref(root, raw_root)
-                    if isinstance(raw_root, str) and raw_root.strip() else None)
+        req_ref = (normalize_requirement_ref(root, raw_root)
+                   if isinstance(raw_root, str) and raw_root.strip() else None)
         if task_id in seen_ids:
             prior_root = seen_ids[task_id]
-            duplicate_roots.update(r for r in (prior_root, req_root) if r)
+            duplicate_roots.update(r for r in (prior_root, req_ref) if r)
             ledger_findings.append(
-                f"任务 ID 重复：{task_id}（{prior_root or '无落点'} / {req_root or '无落点'}），"
+                f"任务 ID 重复：{task_id}（{prior_root or '无落点'} / {req_ref or '无落点'}），"
                 "拒绝判定全部收口")
             ledger_invalid = True
         else:
-            seen_ids[task_id] = req_root
-        if req_root is None:
+            seen_ids[task_id] = req_ref
+        if req_ref is None:
             continue
-        entry = per_root.setdefault(
-            req_root, {"claimed": set(), "cards": [], "any_claim": False,
-                       "findings": []})
-        t_dir = p.parent
-        items_path = t_dir / ITEMS_FILE
+        try:
+            candidate = (root / req_ref).resolve()
+        except (OSError, RuntimeError) as exc:
+            ledger_findings.append(f"需求落点 {req_ref} 路径不可解析：{exc}")
+            continue
+        if root.resolve() not in candidate.parents and candidate != root.resolve():
+            ledger_findings.append(
+                f"需求落点 {req_ref} 路径越界（项目根外）：领取引用须指向项目根内落点")
+            continue
+        try:
+            req_dir = resolve_requirement_root(root, req_ref)
+        except (LayoutError, OSError) as exc:
+            ledger_findings.append(f"需求落点 {req_ref} 无法解析：{exc}")
+            continue
+        if req_dir is None:
+            ledger_findings.append(
+                f"需求落点 {req_ref} 非法或不存在（须为配置资产根内唯一 requirements/<slug>）："
+                "检查 slug 是否复用、归档是否完整或路径是否越界")
+            continue
+        claims: list[tuple[str, str]] = []
+        items_path = p.parent / ITEMS_FILE
         if items_path.is_file():
             rows = first_table(
                 strip_fences(items_path.read_text(encoding="utf-8", errors="replace")),
@@ -249,135 +264,158 @@ def requirement_root_findings(root: Path) -> list[str]:
                 for r in rows[1:]:
                     if not (r and r[0].strip()):
                         continue
-                    entry["any_claim"] = True
                     m = SOURCE_REF_RE.match(r[src_idx].strip() if len(r) > src_idx else "")
                     if m:
-                        source_root = normalize_requirement_ref(root, m.group("path"))
-                        if source_root == req_root:
-                            entry["claimed"].add(m.group("id"))
-                        else:
-                            entry["findings"].append(
-                                f"任务 {meta.get('id', '?')} 领取来源路径 {source_root!r} "
-                                f"与 requirement_root {req_root!r} 不一致：拒绝跨落点冒领")
+                        claims.append((m.group("path"), m.group("id")))
         archived = (is_archived_task_dir(tasks_root, p.parent)
                     and p.parent.name == meta.get("id"))
-        entry["cards"].append(
-            {"id": meta.get("id", "?"), "archived": archived,
-             "status": meta.get("status", "")})
+        cards.append({
+            "id": meta.get("id", "?"), "declared": req_ref, "dir": req_dir,
+            "archived": archived, "status": meta.get("status", ""), "claims": claims,
+        })
 
-    findings: list[str] = ledger_findings
-    for req_root_rel, entry in per_root.items():
+    findings: list[str] = list(ledger_findings)
+    groups: dict[str, dict] = {}
+    for card in cards:
+        base_dir = requirement_lineage_base(card["dir"])
         try:
-            candidate = (root / req_root_rel).resolve()
-        except (OSError, RuntimeError) as exc:
-            findings.append(f"需求落点 {req_root_rel} 路径不可解析：{exc}")
-            continue
-        if root.resolve() not in candidate.parents and candidate != root.resolve():
-            findings.append(
-                f"需求落点 {req_root_rel} 路径越界（项目根外）：领取引用须指向项目根内落点")
-            continue
-        try:
-            req_dir = resolve_requirement_root(root, req_root_rel)
-        except (LayoutError, OSError) as exc:
-            findings.append(f"需求落点 {req_root_rel} 无法解析：{exc}")
-            continue
-        if req_dir is None:
-            findings.append(
-                f"需求落点 {req_root_rel} 非法或不存在（须为配置资产根内唯一 requirements/<slug>）："
-                "检查 slug 是否复用、归档是否完整或路径是否越界")
-            continue
-        findings.extend(entry["findings"])
-        try:
-            relation_findings = requirement_relation_findings(root, req_dir)
+            base_ref = logical_requirement_root_ref(root, base_dir)
+        except (LayoutError, OSError):
+            base_ref = normalize_requirement_ref(root, base_dir)
+        group = groups.setdefault(base_ref, {
+            "base_dir": base_dir, "claimed": set(), "cards": [],
+            "cross": {}, "nodes": requirement_lineage_nodes(base_dir),
+        })
+        group["cards"].append(card)
+        lineage_refs = set()
+        for node in group["nodes"]:
+            try:
+                lineage_refs.add(logical_requirement_root_ref(root, node))
+            except (LayoutError, OSError):
+                lineage_refs.add(normalize_requirement_ref(root, node))
+        # RFC-20261202-01 §12.10 #5：来源必须与 requirement_root 指向**同一节点**，
+        # 不是在谱系并集内的任一节点（否则 base 卡可把变更/缺陷条目算作已覆盖）。
+        card_node_ref = normalize_requirement_ref(root, card["dir"])
+        for source_path, item_id in card["claims"]:
+            try:
+                source_dir = resolve_requirement_root(
+                    root, normalize_requirement_ref(root, source_path))
+            except (LayoutError, OSError):
+                source_dir = None
+            source_ref = (normalize_requirement_ref(root, source_dir)
+                          if source_dir is not None else source_path)
+            if source_dir is None or source_ref not in lineage_refs:
+                group["cross"].setdefault(card["id"], []).append(
+                    f"任务 {card['id']} 领取来源路径 {source_ref!r} "
+                    f"与 requirement_root {card['declared']!r} 不一致：拒绝跨落点冒领")
+            elif source_ref != card_node_ref:
+                group["cross"].setdefault(card["id"], []).append(
+                    f"任务 {card['id']} 领取来源 {source_ref!r} 与 requirement_root "
+                    f"{card_node_ref!r} 不是同一节点：拒绝同谱系跨节点冒领")
+            else:
+                group["claimed"].add(item_id)
+
+    for base_ref, group in groups.items():
+        nodes = group["nodes"]
+        for node in nodes:
+            try:
+                node_ref = logical_requirement_root_ref(root, node)
+            except (LayoutError, OSError):
+                node_ref = normalize_requirement_ref(root, node)
+            node_cards = [c for c in group["cards"] if c["dir"] == node]
+            items_file = node / REQUIREMENT_ROOT_ITEMS_FILE
+            if node_cards and not items_file.is_file():
+                findings.append(
+                    f"需求落点 {node_ref} 缺 {REQUIREMENT_ROOT_ITEMS_FILE}："
+                    "条目正文唯一住址未建（RFC-20261122-03）")
+            if not node_cards:
+                continue
+            try:
+                relation_findings = requirement_relation_findings(root, node)
+            except OSError as exc:
+                findings.append(f"需求落点 {node_ref} 元数据不可读：{exc}")
+                continue
             findings.extend(relation_findings)
-        except OSError as exc:
-            findings.append(f"需求落点 {req_root_rel} 元数据不可读：{exc}")
-            continue
-        items_file = req_dir / REQUIREMENT_ROOT_ITEMS_FILE
-        if not items_file.is_file():
-            findings.append(
-                f"需求落点 {req_root_rel} 缺 {REQUIREMENT_ROOT_ITEMS_FILE}："
-                "条目正文唯一住址未建（RFC-20261122-03）")
-            continue
-        try:
-            rows = first_table(
-                strip_fences(items_file.read_text(encoding="utf-8", errors="replace")),
-                ("原文",))
-        except OSError as exc:
-            findings.append(f"需求落点 {req_root_rel} 条目表不可读：{exc}")
-            continue
-        root_ids = [r[0].strip() for r in rows[1:] if r and r[0].strip()] if rows else []
-        if not root_ids:
-            findings.append(
-                f"需求落点 {req_root_rel} 的 {REQUIREMENT_ROOT_ITEMS_FILE} 零条目："
-                "先在落点逐条枚举（items.md 是条目正文唯一住址）")
-            continue
-        claimed = entry["claimed"]
+            cross = [msg for card in node_cards
+                     for msg in group["cross"].get(card["id"], [])]
+            findings.extend(cross)
+            try:
+                status = read_requirement_status(node)
+                kind = requirement_type(node)
+            except OSError as exc:
+                findings.append(f"需求落点 {node_ref} 元数据不可读：{exc}")
+                continue
+            valid_type = kind in REQUIREMENT_TYPES
+            if not valid_type:
+                findings.append(f"需求落点 {node_ref} 类型非法：{kind!r}，不推进收口")
+            if status not in ("已确认", "已拆", "已收口"):
+                findings.append(
+                    f"需求落点 {node_ref} 状态 = {status or '缺失'} 但已有卡领取："
+                    "先过确认门（候选 → 已确认）")
+            all_done = (valid_type and not ledger_invalid and not cross
+                        and not relation_findings and node_ref not in duplicate_roots
+                        and bool(node_cards) and all(
+                            c["archived"] and c["status"] == "completed"
+                            for c in node_cards))
+            if status == "已收口" and valid_type and kind != "缺陷":
+                try:
+                    from _support.workflow_plan import read_requirement_fields as _rrf
+                    _fields = _rrf(node)
+                    _meta_ok = ("affected_domains" in _fields
+                                and "fact_snapshot" in _fields)
+                    from _support.fact_writeback import attempts_load
+                    _rows = attempts_load(node)
+                    _machine_seen = any(
+                        (r.get("domains") or {})
+                        and all((d or {}).get("status") == "applied"
+                                for d in (r.get("domains") or {}).values()
+                                if (d or {}).get("status") != "skipped")
+                        for r in _rows)
+                    if _meta_ok and not _machine_seen:
+                        findings.append(
+                            f"需求落点 {node_ref} 状态 = 已收口 但无机器写回 attempt "
+                            "（RFC-20261128-01-B3）：疑似人工假收口——按域应用无机器见证，"
+                            "请核对域产品事实是否已按 delta 沉淀")
+                except Exception:  # noqa: BLE001 —— 软校验失败静默（不咬主判据）
+                    pass
+            if all_done and status != "已收口":
+                if kind == "缺陷":
+                    findings.append(
+                        f"需求落点 {node_ref} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
+                        "推进为「已收口」；仅当产品事实缺失或错误时回写")
+                else:
+                    findings.append(
+                        f"需求落点 {node_ref} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
+                        "推进为「已收口」并按域沉淀回产品事实（RFC-20261122-03 B5）")
+        root_ids: list[str] = []
+        for node in nodes:
+            items_file = node / REQUIREMENT_ROOT_ITEMS_FILE
+            if not items_file.is_file():
+                continue
+            try:
+                rows = first_table(
+                    strip_fences(items_file.read_text(encoding="utf-8", errors="replace")),
+                    ("原文",))
+            except OSError:
+                continue
+            if rows:
+                root_ids.extend(r[0].strip() for r in rows[1:]
+                                if r and r[0].strip())
+        claimed = group["claimed"]
         if not claimed:
-            findings.append(
-                f"需求落点 {req_root_rel} 无任何卡领取条目（共 {len(root_ids)} 条）："
-                "先拆卡并写领取引用行")
+            if root_ids:
+                findings.append(
+                    f"需求落点 {base_ref} 无任何卡领取条目（共 {len(root_ids)} 条）："
+                    "先拆卡并写领取引用行")
         else:
             missing = [i for i in root_ids if i not in claimed]
             if missing:
                 findings.append(
-                    f"需求落点 {req_root_rel} 漏领条目（无任何卡领取）：{'、'.join(missing)}")
+                    f"需求落点 {base_ref} 漏领条目（无任何卡领取）：{'、'.join(missing)}")
             ghost = sorted(claimed - set(root_ids))
             if ghost:
                 findings.append(
-                    f"需求落点 {req_root_rel} 幽灵引用（ID 不在 items.md）：{'、'.join(ghost)}")
-        try:
-            status = read_requirement_status(req_dir)
-            kind = requirement_type(req_dir)
-        except OSError as exc:
-            findings.append(f"需求落点 {req_root_rel} 元数据不可读：{exc}")
-            continue
-        valid_type = kind in REQUIREMENT_TYPES
-        if not valid_type:
-            findings.append(f"需求落点 {req_root_rel} 类型非法：{kind!r}，不推进收口")
-        if status not in ("已确认", "已拆", "已收口"):
-            findings.append(
-                f"需求落点 {req_root_rel} 状态 = {status or '缺失'} 但已有卡领取："
-                "先过确认门（候选 → 已确认）")
-        cards = entry["cards"]
-        all_done = (valid_type and not ledger_invalid and not entry["findings"]
-                    and not relation_findings and req_root_rel not in duplicate_roots
-                    and bool(cards) and all(
-                        c["archived"] and c["status"] == "completed" for c in cards))
-        # B3（RFC-20261128-01-B3 D6 ⑦）人工假收口软校验：状态已是「已收口」
-        # 而机器无 all-applied 写回 attempt ⇒ 疑似人工手推——WARN 可见化，不新增硬门。
-        if status == "已收口" and valid_type and kind != "缺陷":
-            try:
-                from _support.workflow_plan import read_requirement_fields as _rrf
-                _fields = _rrf(req_dir)
-                _meta_ok = ("affected_domains" in _fields
-                            and "fact_snapshot" in _fields)
-                from _support.fact_writeback import attempts_load
-                _rows = attempts_load(req_dir)
-                # 豁免基（复评 B-2 NF-A）：非 skipped 域全部 applied ⇒ 不告警
-                # （skipped 域 = 已列人工义务清单的面，人工补齐后合法收口不误报）
-                _machine_seen = any(
-                    (r.get("domains") or {})
-                    and all((d or {}).get("status") == "applied"
-                            for d in (r.get("domains") or {}).values()
-                            if (d or {}).get("status") != "skipped")
-                    for r in _rows)
-                if _meta_ok and not _machine_seen:
-                    findings.append(
-                        f"需求落点 {req_root_rel} 状态 = 已收口 但无机器写回 attempt "
-                        "（RFC-20261128-01-B3）：疑似人工假收口——按域应用无机器见证，"
-                        "请核对域产品事实是否已按 delta 沉淀")
-            except Exception:  # noqa: BLE001 —— 软校验失败静默（不咬主判据）
-                pass
-        if all_done and status != "已收口":
-            if kind == "缺陷":
-                findings.append(
-                    f"需求落点 {req_root_rel} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
-                    "推进为「已收口」；仅当产品事实缺失或错误时回写")
-            else:
-                findings.append(
-                    f"需求落点 {req_root_rel} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
-                    "推进为「已收口」并按域沉淀回产品事实（RFC-20261122-03 B5）")
+                    f"需求落点 {base_ref} 幽灵引用（ID 不在 items.md）：{'、'.join(ghost)}")
     return findings
 
 

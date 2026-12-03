@@ -43,7 +43,8 @@ from _support.governance_schema import canonical_digest
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
     load_tasks,
-    atomic_write_json, normalize_requirement_ref, requirement_relation_findings,
+    atomic_write_json, lineage_status, normalize_requirement_ref,
+    requirement_lineage_base, requirement_relation_findings,
     requirement_type, resolve_requirement_root, strip_fences, UNIT_RE,
     read_requirement_fields, _parse_domain_list,
 )
@@ -805,8 +806,22 @@ def requirement_closeout(root: Path, req_root_rel: str) -> dict:
                     f"任务 {task.get('id')} 领取来源 {match.group('path')!r} "
                     f"与 {req_root_rel!r} 不一致：拒绝跨落点冒领")
     findings.extend(claim_findings)
+    # RFC-20261202-01 §6.3：base 收口必须等谱系内全部增量先收口。
+    # 仅当本落点就是谱系 base 时计入 changes/、bugs/ 在途；增量节点自身不受影响。
+    lineage_pending: list[str] = []
+    if req_dir is not None:
+        try:
+            if requirement_lineage_base(req_dir) == req_dir.resolve():
+                summary = lineage_status(req_dir)
+                lineage_pending = (list(summary.get("open_changes") or [])
+                                   + list(summary.get("open_bugs") or []))
+        except (LayoutError, OSError):
+            lineage_pending = []
+    if lineage_pending:
+        findings.append("谱系有增量在途：" + "、".join(sorted(lineage_pending))
+                        + "（增量先收口，base 才能收口）")
     all_closed = (bool(req_dir) and valid_type and not load_error and not relation_findings
-                  and not claim_findings and bool(related) and all(
+                  and not claim_findings and not lineage_pending and bool(related) and all(
                       t.get("_archived") and t.get("status") == "completed" for t in related))
     if not all_closed:
         writeback = "pending"
