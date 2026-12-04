@@ -78,9 +78,11 @@ cases 5  pass2pass=5 pass2fail=0 ... gate_green 14→14
 ## 3. 改动面清单 (Affected Surface)
 
 - [x] **契约/文档**：`skills/atlas-onegate/SKILL.md`（§1 术语前置 + 目标两档；§2 自证清单）、`proposals/README.md` §2（skill 契约测试规则 + 生效证明收窄）
-- [x] **测试防线**：`tests/test_skill_onegate.py`（1 条正断言 + 12 条定向变异，含移动变异；违反码精确匹配）
+- [x] **测试防线**：`tests/test_skill_onegate.py`（1 条正断言 + 15 条定向变异，含移动变异；违反码精确匹配）
 - [x] **证据台账**：`research/2026-12-04-onegate-skill-eval.md`（5 cases / 20 triggers / 未跑记录 / schema 登记表）
 - [x] **文档口径**：`docs/ecosystem/skills.md`（判据纠正为「缺信息 / 缺权限 / 真取舍」）
+- [x] **术语落点纠错（2026-12-04 补记，`04d4bf1`）**：`skills/atlas-e2e/SKILL.md` §先读 3、`skills/atlas-apply/SKILL.md` §先读 4 原写「域级 PRD §九『禁用别名』」，但域级模板只有一至八节、无术语表 ⇒ 改为全局 PRD §九（域内术语以域级正文显式声明为准）。
+  **流程补记**：此项由作者直接提交推送，未按 `SKILL.md` §1 判全档，属档位误判与零评审；事后并行双评审结论 = 方向正确、流程违规；已补 `tests/test_skill_e2e.py` / `tests/test_skill_apply.py` 契约测试与全量测试。
 - [x] **派生数字**：`shared/gates.md`、`docs/map/gates.md`、`docs/map/index.md`、`docs/map/atlas-map.html`（出厂测试文件计数）
 - [ ] **留出验证（§4.5）**：不适用（非改门 / 校验器 / 契约判据）；触发面核对见下
 - [ ] **版本装配**：不涉及
