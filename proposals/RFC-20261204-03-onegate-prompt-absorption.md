@@ -92,7 +92,7 @@ cases 5  pass2pass=5 pass2fail=0 ... gate_green 14→14
 ## 4. 验证与测试结果 (Verification)
 
 ```bash
-pytest tests/test_skill_onegate.py -q            # 14 passed
+pytest tests/test_skill_onegate.py -q            # 16 passed
 pytest tests/ -q                                 # 2824 passed, 10 skipped
 python3 scripts/atlas_check.py --fast            # OK
 ```
@@ -106,3 +106,4 @@ python3 scripts/atlas_check.py --fast            # OK
   - (a) RFC §1 引子族锚 / ≥3 条独立审查重复 finding：本轮为新增纪律，不是缺陷族归纳；
   - (b) 路径交叉检查：`git diff --name-only 3136c44..5308580` 仅含 `skills/`、`tests/`、`proposals/`、`research/`、`docs/`、`shared/gates.md`（派生数字），不含 `validators/`、`rings/`、`apply/` 等 DR4 段级锚路径族 ⇒ 不触发。
 * **Tier A（§2.1 触及 skills 必跑）**：`atlas eval host --cases eval-cases.json --harness-base 3136c44 --harness-cand 5308580 --strict` ⇒ `cases 5 pass2pass=5 pass2fail=0 fail2pass=0 anchor_missing=0 new_red=0 flaky_fail=0 gate_green 14→14`，绿灯。
+* **纠错批复验（2026-12-04，候选 `808aaaf`）**：同一命令复跑 ⇒ `cases 5 pass2pass=5 pass2fail=0 fail2pass=0 fail2fail=0 anchor_missing=0 new_red=0 flaky_fail=0 gate_green 14→14`；全量 `pytest tests/` 在 `b79fceb` ⇒ `2886 passed, 10 skipped, 14 subtests passed`；`atlas_check --fast` ⇒ `OK`。术语纠错批的三条契约测试 = `test_skill_onegate/e2e/apply` 共 28 passed。
