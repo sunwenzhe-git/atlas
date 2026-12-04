@@ -2,8 +2,9 @@
 
 > 提案编号：`RFC-20261204-06`
 > 提案作者：@maintainer
-> 关联状态：已拍板（维护者选定「三层全建」）
+> 关联状态：已定案 (Accepted)（维护者选定「三层全建」）
 > 影响范围：脚本工具 (scripts) | 核心契约 (shared) | 文档 (docs)
+> 评审留痕：`REVIEW-20261204-06-repo-surface-governance.md`
 
 ---
 
@@ -115,6 +116,10 @@ python3 tests/test_map_anchors.py -q      # docs/map 锚门：全绿
 ```
 
 * **测试结果**：`73 passed, 0 failed`（上述合并口径）
+* **Tier A（`skills/` 改动）**：已取得。`atlas eval host`（`--strict`，retries=1）在
+  `atlas-playground` 上实跑 `3136c44` → `808aaaf`（`808aaaf` 已含本提案 `4a57399`）：
+  `pass2pass=5 / pass2fail=0 / fail2fail=0 / new_red=0`，`gate_green 14 → 14`（两侧 rc=0）。
+  证据：`atlas-playground/.atlas/runs/eval-host/{summary.md,ledger.json}`（2026-12-04T17:34:18+08:00）。
 * **自检结论**：`OK`
 
 ### 4.5 留出验证（系统性修复必填；`RFC-20261026-03`）
