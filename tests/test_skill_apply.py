@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""`skills/atlas-apply/SKILL.md` 术语消费口径的契约测试集。
+
+与 `tests/test_skill_e2e.py` 同源：`04d4bf1` 纠正术语落点后，apply 环的「先读」
+区同样漏改，事后评审 P1 补齐。本文件钉住「消费口径 = 全局 PRD §九」，并禁止
+回退成不存在的「域级 PRD §九」。
+
+证明力边界：只做字面与位置匹配，不证明模型会遵守；行为面证据见
+`research/2026-12-04-onegate-skill-eval.md`（Tier B）。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+SKILL = PKG_ROOT / "skills" / "atlas-apply" / "SKILL.md"
+ASSEMBLED = (PKG_ROOT / "VERSION").is_file() or (PKG_ROOT / "MANIFEST.json").is_file()
+
+E_TERM_SOURCE = "E_TERM_SOURCE"
+E_TERM_DOMAIN = "E_TERM_DOMAIN"
+E_TERM_CARRIER = "E_TERM_CARRIER"
+E_TERM_BAD_TARGET = "E_TERM_BAD_TARGET"
+E_TERM_POSITION = "E_TERM_POSITION"
+
+_MARKERS = ("全局 PRD §九", "域级 PRD 无术语表", "域内术语以域级正文的显式声明为准")
+
+
+def _read_skill() -> str:
+    """源包态缺件 fail-closed；仅装配副本态 skip。"""
+    if SKILL.is_file():
+        return SKILL.read_text(encoding="utf-8")
+    if ASSEMBLED:
+        pytest.skip("装配副本态：被审对象只在源包")
+    pytest.fail("源包态缺 skills/atlas-apply/SKILL.md —— 判据失效，fail-closed")
+
+
+def _violations(text: str) -> list[str]:
+    bad: list[str] = []
+    if "全局 PRD §九" not in text:
+        bad.append(E_TERM_SOURCE)
+    if "域级 PRD 无术语表" not in text:
+        bad.append(E_TERM_DOMAIN)
+    if "域内术语以域级正文的显式声明为准" not in text:
+        bad.append(E_TERM_CARRIER)
+    if "域级 PRD §九" in text:
+        bad.append(E_TERM_BAD_TARGET)
+
+    sec = text.find("## 先读")
+    end = text.find("## 路径")
+    if sec == -1 or end == -1 or not all(k in text[sec:end] for k in _MARKERS):
+        bad.append(E_TERM_POSITION)
+    return bad
+
+
+def test_apply_term_contract_holds() -> None:
+    bad = _violations(_read_skill())
+    assert bad == [], "atlas-apply 术语契约违规：" + "、".join(bad)
+
+
+def _drop(needle: str) -> Callable[[str], str]:
+    return lambda text: text.replace(needle, "", 1)
+
+
+def _relocate(text: str, needle: str, before: str) -> str:
+    moved = text.replace(needle, f"MOVED_{abs(hash(needle))}", 1)
+    return moved.replace(before, f"{needle}\n{before}", 1)
+
+
+_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop("全局 PRD §九"), E_TERM_SOURCE),
+    (_drop("域级 PRD 无术语表"), E_TERM_DOMAIN),
+    (_drop("域内术语以域级正文的显式声明为准"), E_TERM_CARRIER),
+    (lambda t: t.replace("域内术语以域级正文的显式声明为准",
+                         "域内术语见域级 PRD §九", 1), E_TERM_BAD_TARGET),
+    (lambda t: _relocate(t, "全局 PRD §九", "## 边界"), E_TERM_POSITION),
+]
+
+
+@pytest.mark.parametrize("mutate,expected", _MUTATIONS,
+                         ids=[f"m{i:02d}->{code}" for i, (_, code) in enumerate(_MUTATIONS)])
+def test_apply_term_contract_has_signal(mutate: Callable[[str], str], expected: str) -> None:
+    text = _read_skill()
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    codes = _violations(mutated)
+    assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"

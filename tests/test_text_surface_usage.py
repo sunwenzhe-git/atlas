@@ -68,8 +68,8 @@ def test_inventory_bytes_match_disk_and_mirror_class(tmp_path):
 def test_enforceable_follows_code_block_ratio(tmp_path):
     mod = _load()
     root = tmp_path / "repo"
-    _write(root / "install.py", 'c("代码契约", f"{atlas_dest}/shared/code.md")\n')
-    _write(root / "shared/code.md",
+    _write(root / "install.py", 'c("代码契约", f"{atlas_dest}/shared/global-rules.md")\n')
+    _write(root / "shared/global-rules.md",
            "```text\na\nb\nc\n```\n\n```text\nd\ne\nf\n```\n")
     row = mod.build_inventory(root, mod.build_manifest(root))[0]
     assert row["class"] == "enforceable"

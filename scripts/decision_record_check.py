@@ -44,7 +44,7 @@ class RecordError(Exception):
     pass
 
 
-def parse_block(text: str) -> dict[str, str]:
+def parse_yaml_block(text: str) -> dict[str, str]:
     """取首个 ```yaml 块，返回 key -> 去行内注释后的字符串值。"""
     match = BLOCK_RE.search(text)
     if not match:
@@ -90,7 +90,7 @@ def check_record(text: str) -> list[str]:
     """返回违规码清单；空 = 通过。纯函数，便于变异测试复用。"""
     violations: list[str] = []
     try:
-        fields = parse_block(text)
+        fields = parse_yaml_block(text)
     except RecordError:
         return ["E_NO_BLOCK"]
 

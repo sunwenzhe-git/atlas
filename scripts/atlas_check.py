@@ -913,6 +913,40 @@ def check_ablation_residue(root: Path, rows: Row) -> None:
              duration_ms=_elapsed_ms(started))
 
 
+def check_repo_surface(root: Path, rows: Row) -> None:
+    """仓库面治理（`RFC-20261204-06`）：顶层白名单 + 重复正文。**shadow：只报 WARN**。
+
+    源仓专用（登记表 `docs/governance/repo-surface.json` 在才跑）；采纳仓装配态无此表
+    ⇒ SKIP，不假装通过。判据与检查器单源在 `scripts/repo_surface.py`，本处只做编排。
+    """
+    if not (root / "docs" / "governance" / "repo-surface.json").is_file():
+        rows.add("仓库面治理", "SKIP",
+                 "前置未声明（未就绪，非失败）：无 docs/governance/repo-surface.json（非源仓）")
+        return
+    started = time.monotonic()
+    try:
+        result = load_module("repo_surface").check(root)
+    except Exception as exc:  # 观测面坏了不能反过来把检查判红
+        rows.add("仓库面治理", "WARN", f"检查器执行失败（shadow，不阻断）：{exc}",
+                 duration_ms=_elapsed_ms(started))
+        return
+    top = result["top_level"]
+    issues: list[str] = []
+    if top["unregistered"]:
+        issues.append("未登记 " + "、".join(top["unregistered"]))
+    if top["missing"]:
+        issues.append("登记未落地 " + "、".join(top["missing"]))
+    issues.extend(top["kind_mismatch"])
+    if result["duplicates"]:
+        issues.append(f"重复正文 {len(result['duplicates'])} 组")
+    if issues:
+        rows.add("仓库面治理", "WARN", "；".join(issues) + "（shadow：不阻断）",
+                 duration_ms=_elapsed_ms(started))
+    else:
+        rows.add("仓库面治理", "ok", "顶层白名单与重复正文均无未登记项",
+                 duration_ms=_elapsed_ms(started))
+
+
 # E2E 就绪归因（RFC-20261103-07 D1）：机读分类，用于区分「设计不接 / 缺决策 /
 # 缺工作 / 环境未起」——这四者在人读输出里同为 SKIP，读不出归因。
 E2E_SKIP_REASONS = (
@@ -1247,6 +1281,8 @@ def main() -> int:
 
     # 消融残留读项目外状态，不依赖项目布局；布局缺失也要可见。
     check_ablation_residue(root, rows)
+    # 仓库面治理是源仓自身的观测面，同样不依赖目标项目布局。
+    check_repo_surface(root, rows)
 
     _write_check_event(root, rows, fast=args.fast, page=args.page)
 

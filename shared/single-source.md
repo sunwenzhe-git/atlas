@@ -34,6 +34,7 @@
 | **项目级长效架构决策 (ADR)** | `product/adr/`（唯一权威，按 `NNNN-<slug>.md` 编号） | 域级 PRD 引用架构决策编号；单需求内微观取舍归域级 PRD；修订批次细节归 `product/reviews/` |
 | **独立审查校准账本** | `product/reviews/calibration.jsonl`（**append-only**，跨实例共用） | 三条指标：一致率 / 漏报率 / 分歧率；形态与回退规则见 `shared/independent-review.md` §7 |
 | **运行目录（`.atlas-run/`）文件归属清单** | `rings/e2e/reference.md` §7.1「运行目录二分」表 | `shared/global-rules.md` §17 只写通则、不复制清单；改进 / 诊断 / 执行类消费者按表定读取面 |
+| **仓库面（顶层目录/文件白名单 + 重复正文登记）** | `docs/governance/repo-surface.json`（`RFC-20261204-06`） | `scripts/repo_surface.py` 只读 shadow 检查：未登记顶层条目 / `kind` 不符 / 未登记的两处正文；人读职责在 `purpose` 字段，`duplicate_allow` 登记已判定保留的重复对 |
 
 ## 3. 迁移纪律（真相源搬家 = 一等事件）
 
@@ -42,6 +43,21 @@
 - **旧源不得同时被消费**：迁移完成后，旧源若仍被 atlas 读 ⇒ 判为漂移（与 §2 的「同一信息两处正文」同罪）。
 - **存量豁免条款（`RFC-20261122-03`，2026-11-22）**：#71 需求原文真相源（卡目录 `work/需求PDF-全文.md`）迁往需求条目的迁移按**需求增量切换**——迁移基线集 = 改判日后开工的需求；**存量卡级源随卡 archive 归档自然清退，清退完成前该卡条目以卡内源为权威**（verify 判据双词表显式识别旧格式卡并按旧判据处理），并存期为有边界的例外而非漂移。
 - **待迁项（未完成）**：**E0 产物面残留**（`product/e2e/scripts/` 的 `_ATLAS_TARGET_IS_PROTOTYPE`/`_MOCK_NS`、已删功能的 testid、索引存量行仍 `prototype-pass`）—— 绑定**真跑准备日**（= 协议定形首跑准备日，升档规则见 `shared/gates.md` 上限声明与 `DESIGN.md` D79 ①）重生成一次清（`3509 §B115`）。**已完成**：`product/prototype/` 于 2026-09-30 删除（`3507 AT`）。
+
+### 3.1 代码级重复：登记与判据（`RFC-20261204-06`）
+
+`§1` 管「信息（正文）的唯一落点」；本节管**代码/命令形态的重复**——同一段实现或同一原语出现在多处，
+不是天然的漂移，但**必须登记**：未登记 ⇒ 视为待判定；判定为保留 ⇒ 在此写理由；判定为漂移 ⇒ 改为引用或删除。
+
+判据：正文级重复由 `scripts/repo_surface.py` 机器扫（未登记即 `WARN`）；代码级重复**不自动判**，
+按下列已核清单人工复核（新增第 N 处时重新评估是否该抽公共实现）。
+
+| 重复形态 | 已核事实 | 处置与理由 |
+|---|---|---|
+| `git checkout-index --all` 工作树快照 | `_support/semantic_contracts.py:283`、`_support/workflow_finish.py:878` 与 `:903`、`_support/workflow_receipt.py:550`、`_support/fact_writeback.py:657`、`scripts/atlas_workflow.py:408` | **保留**：同一 git 原语、`--prefix` 目标各不相同，调用窗窄；抽公共函数会把 git 细节耦合进内核。出现第 7 处时先评估抽 `_support/git_worktree.py` |
+| `sys.path` 随包引导前缀 | `scripts/`、`validators/`、`adapters/` 多文件同形 | **保留**：三行引导样板，不是判据；真正的加载单源是 `_support/siblings.py::load_module`（重复的是 import 前置，不是实现） |
+| 校验器结果对象的 `status` 属性 | `validators/` 内多份同形 | **保留**：各校验器局部结果塑形，非共享契约；若将来要统一，另立 RFC 抽 `_support` 结果类型 |
+
 
 ## 4. 约束
 
