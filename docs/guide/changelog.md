@@ -6,6 +6,13 @@
 
 ---
 
+## [v0.4.0-beta.24] - 2026-12-04
+
+- feat(workflow): 需求变更/缺陷节点下沉 `<base>/changes|bugs/<ID>/`（`RFC-20261202-01` 批 1–4）：解析器两层化、谱系条目并集、`validate_increment_lineage` FAIL 闭合、存量 WARN 清单与 `reviews/legacy-increment-landing.md` 豁免签认、`atlas change|bug inventory --legacy`。
+- test: 补齐增量下沉回归与评审假绿用例；`docs(contract)`/`docs(proposals)` 同步下沉契约并落档父案 RFC 与独立评审记录，`docs(map)` 同步校验器计数与地图锚。
+- docs(research): 落盘「不采用减少 AI Review 路线」负向决策记录（2026-12-03）。
+- docs(archive)/docs(ops): 口播稿人名统一为中文译名；duty-review 巡检状态行更新。
+
 ## [v0.4.0-beta.23] - 2026-12-02
 
 - fix(kernel): BOM/CRLF 解析、hash 守卫值与 Windows 反斜杠路径统一（`_support/case_block.py` / `stack_profile.py` / `gen_e2e_scripts.py` / `validate_e2e_index.py`）。

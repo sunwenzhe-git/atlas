@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.4.0-beta.24] - 2026-12-04
 
 - feat(workflow): 需求变更/缺陷节点下沉 `<base>/changes|bugs/<ID>/`（`RFC-20261202-01` 批 1–4）：解析器两层化、谱系条目并集、`validate_increment_lineage` FAIL 闭合、存量 WARN 清单与 `reviews/legacy-increment-landing.md` 豁免签认、`atlas change|bug inventory --legacy`。
 - test: 补齐增量下沉回归与评审假绿用例；`docs(contract)`/`docs(proposals)` 同步下沉契约并落档父案 RFC 与独立评审记录，`docs(map)` 同步校验器计数与地图锚。
