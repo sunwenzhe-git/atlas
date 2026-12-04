@@ -914,7 +914,7 @@ def check_ablation_residue(root: Path, rows: Row) -> None:
 
 
 def check_repo_surface(root: Path, rows: Row) -> None:
-    """仓库面治理（`RFC-20261204-06`）：顶层白名单 + 重复正文。**shadow：只报 WARN**。
+    """仓库面治理（`RFC-20261204-06` / `RFC-20261204-07`）：顶层白名单 + 重复正文。**FAIL 门**。
 
     源仓专用（登记表 `docs/governance/repo-surface.json` 在才跑）；采纳仓装配态无此表
     ⇒ SKIP，不假装通过。判据与检查器单源在 `scripts/repo_surface.py`，本处只做编排。
@@ -926,8 +926,8 @@ def check_repo_surface(root: Path, rows: Row) -> None:
     started = time.monotonic()
     try:
         result = load_module("repo_surface").check(root)
-    except Exception as exc:  # 观测面坏了不能反过来把检查判红
-        rows.add("仓库面治理", "WARN", f"检查器执行失败（shadow，不阻断）：{exc}",
+    except Exception as exc:  # fail-closed：登记表在而检查器坏掉，不能退化成 WARN 假绿
+        rows.add("仓库面治理", "FAIL", f"检查器执行失败：{exc}",
                  duration_ms=_elapsed_ms(started))
         return
     top = result["top_level"]
@@ -940,7 +940,7 @@ def check_repo_surface(root: Path, rows: Row) -> None:
     if result["duplicates"]:
         issues.append(f"重复正文 {len(result['duplicates'])} 组")
     if issues:
-        rows.add("仓库面治理", "WARN", "；".join(issues) + "（shadow：不阻断）",
+        rows.add("仓库面治理", "FAIL", "；".join(issues),
                  duration_ms=_elapsed_ms(started))
     else:
         rows.add("仓库面治理", "ok", "顶层白名单与重复正文均无未登记项",

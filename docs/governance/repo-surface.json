@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "仓库面治理登记表（RFC-20261204-06）。top_level = 顶层目录/文件白名单，purpose 是给人读的职责；新增顶层条目必须在此登记，否则 scripts/repo_surface.py 报『未登记』（shadow WARN，不阻断）。scan 段只扫活契约面的 Markdown 正文块，找未登记的两处重复正文（L3）。",
+  "note": "仓库面治理登记表（RFC-20261204-06；RFC-20261204-07 升 FAIL）。top_level = 顶层目录/文件白名单，purpose 是给人读的职责；新增顶层条目必须在此登记，否则 scripts/repo_surface.py 报『未登记』，atlas_check 判 FAIL（阻断）。scan 段只扫活契约面的 Markdown 正文块，找未登记的两处重复正文（L3）。",
   "top_level": {
     "_support": {"kind": "dir", "purpose": "共享内核：解析/复用实现的唯一落点，随装配分发到采纳仓"},
     "adapters": {"kind": "dir", "purpose": "业务代码事实抽取适配器（路由/API/模型/测试）"},

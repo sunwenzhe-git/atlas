@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""仓库面治理（`RFC-20261204-06`）：顶层白名单与重复正文扫描的行为钉。
+"""仓库面治理（`RFC-20261204-06` / `RFC-20261204-07`）：顶层白名单与重复正文扫描的行为钉。
 
-本器是 **shadow（只报 WARN、不阻断）**，所以这里不挂 M 系列门钉，只保证机制有齿：
-注入未登记条目 / 重复正文 ⇒ 必须被报出；登记齐全 ⇒ 必须绿。删掉对应守卫代码，
-本文件相应用例即红（变异证明），避免「有检查器但从不咬」。
+`atlas_check` 行已由 shadow 升级为 **FAIL 门**（`RFC-20261204-07`），因此本文件挂 M 系列钉：
+M291 摘掉 FAIL 分支 / M292 摘掉 `--strict` ⇒ 各自红；注入未登记条目 / 重复正文 ⇒ 必须被报出；
+登记齐全 ⇒ 必须绿。删掉对应守卫代码，本文件相应用例即红（变异证明），避免「有检查器但从不咬」。
 """
 from __future__ import annotations
 
@@ -164,7 +164,24 @@ def test_atlas_check_wiring_emits_row(tmp_path) -> None:
     assert rows2.rows[0]["status"] == "SKIP"
 
 
+def test_violation_is_fail_not_warn(tmp_path) -> None:
+    """M291：未登记顶层条目 ⇒ `atlas_check` 行必须 FAIL（不是 WARN/ok）并置 `rows.failed`；
+    变异：删掉 FAIL 分支（改回 WARN）⇒ 本用例红。"""
+    from scripts import atlas_check
+
+    repo = _mk_repo(tmp_path, _registry({"scripts": "dir"}))
+    (repo / "scripts").mkdir()
+    (repo / "rogue").mkdir()
+    rows = atlas_check.Row()
+    atlas_check.check_repo_surface(repo, rows)
+    assert rows.rows[0]["status"] == "FAIL", rows.rows[0]
+    assert rows.failed is True
+    assert "rogue" in rows.rows[0]["detail"]
+
+
 def test_shadow_exits_zero_and_strict_exits_one(tmp_path, capsys) -> None:
+    """M292：`repo_surface.py` 默认 shadow exit 0、`--strict` 遇违规 exit 1；
+    变异：删掉 `--strict` 分支（恒 exit 0）⇒ 本用例红。"""
     repo = _mk_repo(tmp_path, _registry({"scripts": "dir"}))
     (repo / "scripts").mkdir()
     (repo / "rogue").mkdir()
