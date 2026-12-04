@@ -975,6 +975,33 @@ def _load_gen():
     return mod
 
 
+E2E_VALIDATOR = PKG_ROOT / "validators" / "validate_e2e_index.py"
+
+
+def _load_e2e_validator():
+    spec = importlib.util.spec_from_file_location("atlas_validate_e2e_under_test", E2E_VALIDATOR)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_verb_tables_agree_between_generator_and_validator() -> None:
+    """动词词表唯一真相源 = `rings/e2e/reference.md` §5.5，但生成器与校验器各持一份
+    实现副本。两份不相等时，生成器能产出校验器拒收的脚本（或反之），而两边各自的
+    样例表钉子仍全绿——属静默漂移。本钉把「两处相等」变成可复现的红。
+    """
+    gn = _load_gen()
+    validator = _load_e2e_validator()
+    for name in ("ACTION_VERBS", "ASSERT_VERBS"):
+        gen_verbs = set(getattr(gn, name))
+        val_verbs = set(getattr(validator, name))
+        assert gen_verbs == val_verbs, (
+            f"{name} 生成器与校验器不一致：生成器独有={sorted(gen_verbs - val_verbs)} "
+            f"校验器独有={sorted(val_verbs - gen_verbs)}"
+            " —— 词表唯一真相源 = rings/e2e/reference.md §5.5"
+        )
+
+
 def test_every_assert_verb_renders() -> None:
     """① 词表里出现新动词而没有样例 ⇒ 红（逼作者为渲染想清楚）；
     ② 样例表与词表不一致 ⇒ 红；③ 每个动词都要渲染成功（未知动词 `raise ValueError`）。
