@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "仓库面治理登记表（RFC-20261204-06；RFC-20261204-07 升 FAIL）。top_level = 顶层目录/文件白名单，purpose 是给人读的职责；新增顶层条目必须在此登记，否则 scripts/repo_surface.py 报『未登记』，atlas_check 判 FAIL（阻断）。scan 段只扫活契约面的 Markdown 正文块，找未登记的两处重复正文（L3）。",
+  "note": "仓库面治理登记表（RFC-20261204-06；RFC-20261204-07 升 FAIL）。top_level = 顶层目录/文件白名单，purpose 是给人读的职责；新增顶层条目必须在此登记，否则 scripts/repo_surface.py 报『未登记』，atlas_check 判 FAIL（阻断）。local_only=true 表示仅维护者本机存在、不入库的条目（如 handoff/），干净检出允许缺席。scan 段只扫活契约面的 Markdown 正文块，找未登记的两处重复正文（L3）。",
   "top_level": {
     "_support": {"kind": "dir", "purpose": "共享内核：解析/复用实现的唯一落点，随装配分发到采纳仓"},
     "adapters": {"kind": "dir", "purpose": "业务代码事实抽取适配器（路由/API/模型/测试）"},
@@ -11,7 +11,7 @@
     "docs": {"kind": "dir", "purpose": "文档站与创造者实现地图（map/ 不进公开站点）"},
     "duty-review": {"kind": "dir", "purpose": "每日巡检与 QUEUE 运营面"},
     "extensions": {"kind": "dir", "purpose": "pi 扩展与外部接线"},
-    "handoff": {"kind": "dir", "purpose": "会话交接产物"},
+    "handoff": {"kind": "dir", "purpose": "会话交接产物（仅维护者本机，不入库）", "local_only": true},
     "patches": {"kind": "dir", "purpose": "锚点式版本化接线补丁（可重放）"},
     "proposals": {"kind": "dir", "purpose": "RFC / 评审 / 分析记录（历史与决策留痕）"},
     "research": {"kind": "dir", "purpose": "研究台账与立项决策记录"},

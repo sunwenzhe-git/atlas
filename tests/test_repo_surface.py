@@ -65,6 +65,31 @@ def test_missing_registered_entry_is_reported(tmp_path) -> None:
     assert not result["ok"]
 
 
+def test_local_only_entry_may_be_absent(tmp_path) -> None:
+    """local_only（如 handoff/）：仅维护者本机存在，干净检出缺席不算违规。"""
+    registry = _registry({"scripts": "dir"})
+    registry["top_level"]["handoff"] = {"kind": "dir", "purpose": "fixture",
+                                        "local_only": True}
+    repo = _mk_repo(tmp_path, registry)
+    (repo / "scripts").mkdir()
+    result = repo_surface.check(repo)
+    assert result["top_level"]["missing"] == []
+    assert result["ok"]
+
+
+def test_local_only_entry_kind_still_checked(tmp_path) -> None:
+    """local_only 只豁免缺席，不豁免 kind：本机若变成文件仍要报。"""
+    registry = _registry({"scripts": "dir"})
+    registry["top_level"]["handoff"] = {"kind": "dir", "purpose": "fixture",
+                                        "local_only": True}
+    repo = _mk_repo(tmp_path, registry)
+    (repo / "scripts").mkdir()
+    (repo / "handoff").write_text("x", encoding="utf-8")
+    result = repo_surface.check(repo)
+    assert result["top_level"]["kind_mismatch"], result["top_level"]
+    assert not result["ok"]
+
+
 def test_kind_mismatch_is_reported(tmp_path) -> None:
     repo = _mk_repo(tmp_path, _registry({"scripts": "file"}))
     (repo / "scripts").mkdir()

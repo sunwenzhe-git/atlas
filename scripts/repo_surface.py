@@ -11,6 +11,7 @@
 
 设计边界：
 * **L1** 顶层白名单：新增未登记顶层目录/文件、登记项已不存在、kind 不符 ⇒ 报出。
+  登记项可标 `local_only: true`（仅维护者本机存在、不入库），干净检出允许缺席。
 * **L3** 重复正文：只扫活契约面的 `.md`，**先去 fenced code、再按空行切段**，
   归一后比对 ≥ `min_block_chars` 的段落；`duplicate_allow` 按「文件集合 + 正文指纹」
   登记已判定保留的重复。
@@ -70,7 +71,9 @@ def check_top_level(root: Path, registry: dict) -> dict[str, list[str]]:
     registered: dict[str, dict] = registry["top_level"]
     actual = top_level(root)
     unregistered = sorted(set(actual) - set(registered))
-    missing = sorted(set(registered) - set(actual))
+    # local_only：仅维护者本机存在、不入库的条目（如 handoff/），干净检出允许缺席。
+    missing = sorted(name for name in set(registered) - set(actual)
+                     if not registered[name].get("local_only"))
     kind_mismatch = [
         f"{name}: 登记 {registered[name].get('kind')} ≠ 实况 {actual[name]}"
         for name in sorted(set(actual) & set(registered))
