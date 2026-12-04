@@ -1,7 +1,7 @@
 {
   "name": "atlas-project-harness",
   "version": "0.4.0-beta.24",
-  "description": "A full-lifecycle workflow governance engine for AI-assisted coding, built on the Project Harness model.",
+  "description": "Project Harness: a full-lifecycle workflow governance engine for AI-assisted coding.",
   "bin": {
     "atlas": "bin/atlas.js"
   },
@@ -43,6 +43,10 @@
     "vitepress": "^1.6.4"
   },
   "keywords": [
+    "project-harness",
+    "agent-harness",
+    "harness-engineering",
+    "ai-coding-governance",
     "pi-package",
     "pi-extension",
     "pi-coding-agent",

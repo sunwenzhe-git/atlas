@@ -7,6 +7,9 @@ export default defineConfig({
   base: '/atlas/',
   cleanUrls: true,
   lastUpdated: true,
+  sitemap: {
+    hostname: 'https://sunwenzhe-git.github.io/atlas/'
+  },
   // docs/map = 创造者内幕文档（含 atlas-map.html），不进公开站点（2026-10-25 用户拍板：私有）
   srcExclude: ['map/**'],
 
@@ -17,6 +20,27 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: 'https://sunwenzhe-git.github.io/atlas/images/e2e-console.png' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: 'https://sunwenzhe-git.github.io/atlas/images/e2e-console.png' }],
+    ['script', { type: 'application/ld+json' }, JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'SoftwareApplication',
+          name: 'Atlas (atlas-project-harness)',
+          alternateName: 'Project Harness',
+          applicationCategory: 'DeveloperApplication',
+          operatingSystem: 'Cross-platform',
+          url: 'https://sunwenzhe-git.github.io/atlas/',
+          codeRepository: 'https://github.com/sunwenzhe-git/atlas',
+          description: 'Project Harness: a full-lifecycle workflow governance engine for AI-assisted coding, coined and implemented by Atlas (atlas-project-harness).'
+        },
+        {
+          '@type': 'DefinedTerm',
+          name: 'Project Harness',
+          description: 'A repository-level AI engineering governance model coined by Atlas (atlas-project-harness) that complements Agent Harness across the full software lifecycle.',
+          url: 'https://sunwenzhe-git.github.io/atlas/en/project-harness'
+        }
+      ]
+    })],
   ],
 
   transformHead({ pageData }) {
@@ -95,6 +119,8 @@ export default defineConfig({
         text: '🏛️ 核心架构',
         collapsed: false,
         items: [
+          { text: '什么是 Project Harness', link: '/concepts/project-harness' },
+          { text: 'What is Project Harness? (EN)', link: '/en/project-harness' },
           { text: '践行 Project Harness (双线束)', link: '/concepts/architecture' },
           { text: '三环资产体系', link: '/concepts/rings' },
           { text: '唯一编排件 (apply)', link: '/concepts/apply' },

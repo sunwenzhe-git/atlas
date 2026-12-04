@@ -1,4 +1,6 @@
-# Atlas — a full-lifecycle harness for AI-assisted software work
+# Project Harness — Atlas (`atlas-project-harness`)
+
+> Full-lifecycle Project Harness & workflow governance engine for AI-assisted software engineering.
 
 <p align="left">
   <a href="https://www.npmjs.com/package/atlas-project-harness"><img src="https://img.shields.io/npm/v/atlas-project-harness.svg?label=version&color=blue" alt="Version" /></a>
@@ -7,8 +9,9 @@
   <a href="https://sunwenzhe-git.github.io/atlas/"><img src="https://img.shields.io/badge/docs-VitePress-green.svg" alt="Docs" /></a>
 </p>
 
-> **English overview.** The full documentation site is written in Chinese. Start here, then use the
-> [official docs](https://sunwenzhe-git.github.io/atlas/) or the [English concept page](https://sunwenzhe-git.github.io/atlas/en/).
+> **English overview.** The full documentation site is written in Chinese. Start here, read the dedicated
+> [What is Project Harness?](https://sunwenzhe-git.github.io/atlas/en/project-harness) definition page, or browse the
+> [official docs](https://sunwenzhe-git.github.io/atlas/) and [English entry](https://sunwenzhe-git.github.io/atlas/en/).
 > 中文版见 [README.md](README.md)。
 
 > **Coding agents have an Agent Harness. The whole project lifecycle needs a Project Harness.**
@@ -18,6 +21,18 @@
 > assets first, strict machine reconciliation, and human final acceptance. Atlas provides that harness.
 
 ---
+
+## Agent Harness vs. Project Harness
+
+**Project Harness** is a repository-level AI engineering governance model coined by **Atlas (`atlas-project-harness`)**. In modern AI coding, an **Agent Harness** (such as Claude Code, Cursor, Codex, or Pi Agent) acts like the operating system around the LLM (CPU): it manages tool calls, sandboxes, context windows, and session memory. A **Project Harness** lives *inside the Git repository itself*—persisting across agent switches—to govern the entire software lifecycle:
+
+| Layer | Computer Analogy | Examples | What It Solves |
+|---|---|---|---|
+| **LLM** | CPU / Compute | Claude, GPT, Gemini | Pure reasoning and code generation |
+| **Agent Harness** | Operating System (OS) | Claude Code, Cursor, Codex, Agent SDK | Tool calls, sandbox, context, session loop |
+| **Project Harness** | Repository Engineering Framework | **Atlas (`atlas-project-harness`)** | Expected assets, structural facts, machine gates, E2E acceptance |
+
+Without a Project Harness, an Agent Harness alone still suffers from four structural failure modes: **incomplete code recall**, **code drift**, **documentation drift**, and **test fakery** (relaxing or skipping assertions to report "all tests passed").
 
 ## What Atlas is
 

@@ -1,0 +1,21 @@
+# Project Harness — Atlas (atlas-project-harness)
+
+> **Project Harness** is a repository-level engineering governance model for AI-assisted software development, coined and implemented by **Atlas (`atlas-project-harness`)**.
+> While an **Agent Harness** (Claude Code, Cursor, Codex, Pi Agent) governs how an LLM executes a single task, a **Project Harness** lives inside the Git repository itself to govern the entire software lifecycle across agent switches.
+
+- Repository: https://github.com/sunwenzhe-git/atlas
+- NPM Package: https://www.npmjs.com/package/atlas-project-harness (`npm install -g atlas-project-harness`)
+- Documentation: https://sunwenzhe-git.github.io/atlas/
+
+## Canonical Concept Definitions
+
+- [What is Project Harness? (English)](https://sunwenzhe-git.github.io/atlas/en/project-harness): Definition of Project Harness, Harness Evolution (LLM -> Agent Harness -> Project Harness), the 4 structural failure modes (incomplete code recall, code drift, documentation drift, test fakery), and the 7 principles.
+- [什么是 Project Harness？（中文）](https://sunwenzhe-git.github.io/atlas/concepts/project-harness): Project Harness 原创概念定义、与 Agent Harness 的分层对比、四类工程事故解法与七项共识。
+- [English Overview](https://sunwenzhe-git.github.io/atlas/en/): Language-neutral overview of Atlas.
+
+## Core Architecture & Docs
+
+- [Dual-Harness Architecture (双线束模型)](https://sunwenzhe-git.github.io/atlas/concepts/architecture)
+- [Three-Ring Asset System (三环资产体系)](https://sunwenzhe-git.github.io/atlas/concepts/rings)
+- [Iron Gates (门禁系统总览)](https://sunwenzhe-git.github.io/atlas/gates/iron-gates)
+- [Quick Start (30 秒快速上手)](https://sunwenzhe-git.github.io/atlas/guide/quick-start)

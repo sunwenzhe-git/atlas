@@ -7,7 +7,7 @@
   <a href="https://sunwenzhe-git.github.io/atlas/"><img src="https://img.shields.io/badge/docs-VitePress-green.svg" alt="Docs" /></a>
 </p>
 
-> 📖 **官方文档与官网**：[https://sunwenzhe-git.github.io/atlas/](https://sunwenzhe-git.github.io/atlas/)
+> 📖 **官方文档与官网**：[https://sunwenzhe-git.github.io/atlas/](https://sunwenzhe-git.github.io/atlas/) · [Project Harness 概念定义](https://sunwenzhe-git.github.io/atlas/concepts/project-harness) · [English](README.en.md)
 
 > **Coding Agent 有 Agent Harness，而项目全生命周期更需要 Project Harness。**  
 > 

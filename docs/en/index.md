@@ -75,6 +75,7 @@ that should have been reviewed.
 
 ## Where to go next
 
+- [What is Project Harness?](/en/project-harness)
 - [Install and run the quick start](https://sunwenzhe-git.github.io/atlas/guide/quick-start)
 - [Read the architecture overview](https://sunwenzhe-git.github.io/atlas/concepts/architecture)
 - [Understand the gate system](https://sunwenzhe-git.github.io/atlas/gates/iron-gates)
