@@ -2,7 +2,7 @@
 
 > 提案编号：RFC-20261204-05
 > 提案作者：@sunwenzhe
-> 关联状态：Phase 0 已落地（playground `dogfood` 分支）· Phase 1 暂不立项
+> 关联状态：Phase 0 完成（Tier A + T7 Tier B 均已跑）· Phase 1 暂不立项
 > 影响范围：`atlas-playground` 资产与 eval cases（Phase 0）| 新仓 `atlas-dogfood`（Phase 1，暂不立项）
 >
 > 评审留痕：§6（r1 双评 FAIL，处置已合流）
@@ -165,3 +165,10 @@ r2 复审：两份均 PASS WITH FINDINGS，high 项处置：
 fail2pass=0、anchor_missing=0、new_red=0、gate_green 13→13；fast 0 FAIL；
 Tier B（T7/§12/E2E）未跑。需求种子实际落 `product/requirements/`（`assets_root=product`），
 归档副本 `archive/2026-11/home-app/`，CHG-001/BUG-001 为兄弟落点。
+
+**Tier B（T7-FAQ）**：全链 plan → §12.6 E2E 审查 → 实现 → 实现审查 → verify → finish。
+Playwright `8 passed`（7 用例 + 零步基线），fast `0 FAIL`；T7 后 Tier A 回归
+cases 10 / pass2pass=10 / gate_green 13→13。抓到 4 个采纳面缺陷：① verify 在 round≥4
+要求升级登记但自身不暴露 `--escalate-*`；② finish 要求未改动文件进暂存索引；
+③ E2E teardown 依赖 cwd=config 目录；④ finish 归档后索引残留活跃卡导致重复 ID。
+已按 §2.5 达到「扩语料并复评 Phase 1」触发条件，复评留待下一窗口，不自动立项。
