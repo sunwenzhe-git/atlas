@@ -42,6 +42,7 @@ E_EXP_POSITION = "E_EXP_POSITION"
 E_GOAL_BANDS = "E_GOAL_BANDS"
 E_GOAL_ACCEPT = "E_GOAL_ACCEPT"
 E_GOAL_POSITION = "E_GOAL_POSITION"
+E_SKIP_EXAMPLE = "E_SKIP_EXAMPLE"
 
 _TERM_MARKERS = ("术语定稿唯一落点", "8–12", "不另立词表节")
 _GOAL_MARKERS = ("野心目标", "兜底线", "验收边界")
@@ -100,6 +101,12 @@ def _violations(text: str) -> list[str]:
             k in text[readback:next_item] for k in _GOAL_MARKERS):
         bad.append(E_GOAL_POSITION)
 
+    # 问题四：负样本对提示敏感 —— §0 须把「单文件单符号改名」写进显式跳过项。
+    sec0 = text.find("## 0. 零口令")
+    skip = text.find("单文件单符号改名")
+    if not (sec0 != -1 and sec1 != -1 and skip != -1 and sec0 < skip < sec1):
+        bad.append(E_SKIP_EXAMPLE)
+
     return bad
 
 
@@ -134,6 +141,8 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (_drop("验收边界"), E_GOAL_ACCEPT),
     (lambda t: _relocate(t, "野心目标 + 兜底线", "## 3. 意见处置"), E_GOAL_POSITION),
     (lambda t: _relocate(t, "验收边界", "## 3. 意见处置"), E_GOAL_POSITION),
+    (_drop("单文件单符号改名"), E_SKIP_EXAMPLE),
+    (lambda t: _relocate(t, "单文件单符号改名", "## 3. 意见处置"), E_SKIP_EXAMPLE),
 ]
 
 
