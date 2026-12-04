@@ -39,9 +39,10 @@ L3 归一顺序（真 bug）、`duplicate_allow` 只按文件集合豁免、门�
   `atlas-playground/.atlas/runs/eval-host/{summary.md,ledger.json}`（2026-12-04T17:34:18+08:00）。
 * **盲复述未做**：`KICKOFF-requirement-protocol.md` §4.1 对「全档设计提案」要求独立复述；
   本轮为定向复核（给定文件清单 + 设计摘要），未做盲复述，属方法偏离。
-* **全量套件**：首轮 `pytest tests/` = `2878 passed / 1 failed`，失败项
-  `test_ablate_all::test_catalog_enumerates_full_surface_and_excludes_dispatcher`
-  （inline 计数 10→11）系跑在旧树上、并发提交 `df253e2` 已修；最终树重跑结果回填本节。
+* **全量套件（最终树 `5b089c2`）**：`2885 passed / 1 failed / 10 skipped`。唯一失败
+  `test_guarded_continuation::test_gc_bun_fake_host_full_loop`（`AUDIT_FAILED`）仅在三套并发全量时出现，
+  单跑 **3/3 通过**（12–14s），判 **flaky**（fake-host 时序敏感），与本提案无因果关系。
+  先前旧树上的 `test_ablate_all` 计数失败已由并发提交 `df253e2` 修复。
 
 ## 4. 复现命令
 

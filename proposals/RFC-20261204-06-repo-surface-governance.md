@@ -116,6 +116,8 @@ python3 tests/test_map_anchors.py -q      # docs/map 锚门：全绿
 ```
 
 * **测试结果**：`73 passed, 0 failed`（上述合并口径）
+* **全量套件（最终树 `5b089c2`）**：`pytest tests/` = `2885 passed / 1 flaky`；唯一失败
+  `test_guarded_continuation::test_gc_bun_fake_host_full_loop` 单跑 3/3 通过，判 flaky（详见 REVIEW §3）。
 * **Tier A（`skills/` 改动）**：已取得。`atlas eval host`（`--strict`，retries=1）在
   `atlas-playground` 上实跑 `3136c44` → `808aaaf`（`808aaaf` 已含本提案 `4a57399`）：
   `pass2pass=5 / pass2fail=0 / fail2fail=0 / new_red=0`，`gate_green 14 → 14`（两侧 rc=0）。
