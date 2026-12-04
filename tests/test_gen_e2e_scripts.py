@@ -3823,6 +3823,36 @@ def test_config_run_dir_esm_uses_import_meta_for_repo_root() -> None:
         assert "__dirname" not in cfg, "ESM 仓不得出现 __dirname"
 
 
+def test_teardown_here_is_module_dir_not_process_cwd() -> None:
+    """T7 dogfood 缺陷钉：teardown 以**本文件目录**（config 目录）定位仓根。
+
+    用 `process.cwd()` 推仓根时，从仓根起跑会把 `../../..` 算到仓外（实测 /Users/.atlas）。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root)
+        assert run(root, "--apply").returncode == 0
+        ts = (root / "product" / "e2e" / "scripts" /
+              "atlas-evidence-teardown.ts").read_text(encoding="utf-8")
+        assert "const here = __dirname;" in ts, ts[:600]
+        assert "process.cwd()" not in ts, "仓根不得依赖执行 cwd"
+
+
+def test_teardown_esm_uses_import_meta_for_here() -> None:
+    """D123 同构：ESM 仓 teardown 无 `__dirname` ⇒ `dirname(fileURLToPath(import.meta.url))`。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root)
+        (root / "package.json").write_text(
+            json.dumps({"name": "esm-fixture", "type": "module"}), encoding="utf-8")
+        assert run(root, "--apply").returncode == 0
+        ts = (root / "product" / "e2e" / "scripts" /
+              "atlas-evidence-teardown.ts").read_text(encoding="utf-8")
+        assert "const here = dirname(fileURLToPath(import.meta.url));" in ts, ts[:600]
+        assert "import { fileURLToPath } from 'node:url';" in ts, ts[:600]
+        assert "__dirname" not in ts, "ESM 仓不得出现 __dirname"
+
+
 def test_teardown_honors_run_and_evidence_dir_env() -> None:
     """D194 钉：teardown 归档使用控制台注入的仓库外 run/evidence 目录。
 
@@ -3843,6 +3873,38 @@ def test_teardown_honors_run_and_evidence_dir_env() -> None:
         assert "resolve(repoRoot, '.atlas-evidence')" not in ts, "不得再回退仓内证据目录"
         assert "Abs.startsWith" not in ts and "abs.startsWith(repoRoot + '/')" in ts
         assert "process.env.ATLAS_EVIDENCE_DIR = evidenceDir;" in ts
+        assert "process.cwd()" not in ts, "仓根基准不得依赖执行 cwd"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node 不在 PATH")
+def test_teardown_repo_root_is_module_location_not_cwd() -> None:
+    """T7 dogfood 缺陷钉：从**仓根**起跑时归档根仍是仓根（修复前算到仓外 /Users）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root)
+        assert run(root, "--apply").returncode == 0
+        scripts = root / "product" / "e2e" / "scripts"
+        (scripts / "atlas-evidence-teardown.mjs").write_text(
+            (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
+        (scripts / "teardown-driver.mjs").write_text(
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
+        args_file = root / "args.txt"
+        fake = root / "fake-python.sh"
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args_file}'\n", encoding="utf-8")
+        fake.chmod(0o755)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ATLAS_RUN_DIR", "ATLAS_EVIDENCE_DIR")}
+        env["ATLAS_PYTHON"] = str(fake)
+        p = subprocess.run([shutil.which("node"), str(scripts / "teardown-driver.mjs")],
+                           cwd=str(root), capture_output=True, text=True, timeout=120, env=env)
+        assert p.returncode == 0, (p.stdout[-400:], p.stderr[-400:])
+        args = args_file.read_text(encoding="utf-8").splitlines()
+        assert args[args.index("--root") + 1] == str(root.resolve()), args
+        assert args[args.index("--run-dir") + 1].startswith(f"/tmp/atlas-e2e/{root.name}/"), args
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node 不在 PATH")
@@ -3861,7 +3923,12 @@ def test_teardown_defaults_outside_and_reroutes_repo_env_but_keeps_injection() -
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
-            "import td from './atlas-evidence-teardown.mjs';\nawait td();\n", encoding="utf-8")
+            # 发射物按 CJS 生成（无 __dirname 的 ESM 驱动器里注入等价目录后调用）
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
         args_file = root / "args.txt"
         fake = root / "fake-python.sh"
         fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args_file}'\n", encoding="utf-8")
@@ -3959,7 +4026,12 @@ def test_teardown_warns_on_missing_python_and_stays_zero() -> None:
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
-            "import td from './atlas-evidence-teardown.mjs';\nawait td();\n", encoding="utf-8")
+            # 发射物按 CJS 生成（无 __dirname 的 ESM 驱动器里注入等价目录后调用）
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
         env = dict(os.environ, ATLAS_PYTHON="/nonexistent/atlas-python")
         p = subprocess.run([shutil.which("node"), "teardown-driver.mjs"],
                            cwd=str(scripts), capture_output=True, text=True, timeout=120, env=env)
@@ -3989,7 +4061,12 @@ def test_teardown_warns_last_stderr_line_on_child_exit_one() -> None:
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
-            "import td from './atlas-evidence-teardown.mjs';\nawait td();\n", encoding="utf-8")
+            # 发射物按 CJS 生成（无 __dirname 的 ESM 驱动器里注入等价目录后调用）
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
         env = dict(os.environ, ATLAS_PYTHON=str(fake))
         p = subprocess.run([shutil.which("node"), "teardown-driver.mjs"],
                            cwd=str(scripts), capture_output=True, text=True, timeout=120, env=env)
@@ -4017,7 +4094,12 @@ def test_teardown_timeout_bounds_hanging_python_and_stays_zero() -> None:
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
-            "import td from './atlas-evidence-teardown.mjs';\nawait td();\n", encoding="utf-8")
+            # 发射物按 CJS 生成（无 __dirname 的 ESM 驱动器里注入等价目录后调用）
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
         env = dict(os.environ, ATLAS_PYTHON=str(fake), ATLAS_EVIDENCE_TIMEOUT_MS="300")
         started = time.monotonic()
         p = subprocess.run([shutil.which("node"), "teardown-driver.mjs"],
@@ -4050,7 +4132,12 @@ def test_teardown_illegal_timeout_falls_back_and_still_archives(raw: str) -> Non
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
-            "import td from './atlas-evidence-teardown.mjs';\nawait td();\n", encoding="utf-8")
+            # 发射物按 CJS 生成（无 __dirname 的 ESM 驱动器里注入等价目录后调用）
+            "import { dirname } from 'node:path';\n"
+            "import { fileURLToPath } from 'node:url';\n"
+            "globalThis.__dirname = dirname(fileURLToPath(import.meta.url));\n"
+            "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
+            "await td();\n", encoding="utf-8")
         env = dict(os.environ, ATLAS_PYTHON=str(fake), ATLAS_EVIDENCE_TIMEOUT_MS=raw)
         p = subprocess.run([shutil.which("node"), "teardown-driver.mjs"],
                            cwd=str(scripts), capture_output=True, text=True, timeout=120, env=env)

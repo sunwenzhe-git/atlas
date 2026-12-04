@@ -8,6 +8,8 @@
   atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点>]
   atlas workflow dispatch [--unit <ID>]
   atlas workflow verify --unit <ID> [--staged] [--check-cmd <CMD>]
+                        [--round N] [--resolves <FILE>]
+                        [--escalate-to <人/团队> --escalate-reason <理由>]
   atlas workflow finish --unit <ID>
   atlas workflow status [--unit <ID>] [--all]
   atlas workflow progress --unit <ID>   # 只读进度探针（RFC-20261122-02，不写盘不改状态）
@@ -522,6 +524,31 @@ def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | N
     return None
 
 
+def build_verify_review_cmd(args: argparse.Namespace, root: Path, round_no: int,
+                            review_script: Path) -> list[str]:
+    """组装 verify → review 的子进程命令（升级登记等参数一律透传）。"""
+    cmd = [
+        sys.executable, str(review_script),
+        "--root", str(root),
+        "--unit", args.unit,
+        "--staged",
+        "--round", str(round_no),
+    ]
+    if args.check_cmd:
+        cmd.extend(["--check-cmd", args.check_cmd])
+    if getattr(args, "resolves", None):
+        cmd.extend(["--resolves", args.resolves])
+    # round ≥ 4 的升级登记由 review 强制要求（shared/independent-review.md）；verify 是
+    # 常规闭环入口，须原样透传，否则多轮修复只能 finish --force 绕过（T7 dogfood 实测）。
+    if getattr(args, "escalate_to", None):
+        cmd.extend(["--escalate-to", args.escalate_to])
+    if getattr(args, "escalate_reason", None):
+        cmd.extend(["--escalate-reason", args.escalate_reason])
+    if args.dry_run:
+        cmd.append("--dry-run")
+    return cmd
+
+
 def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not args.unit:
         return die("verify 步骤必须指定 --unit <ID>")
@@ -640,19 +667,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             for finding in result["findings"]:
                 print(f"FAIL（{result.get('module', 'Governance')}）: {finding['message']}", file=sys.stderr)
             return result["rc"]
-    cmd = [
-        sys.executable, str(review_script),
-        "--root", str(root),
-        "--unit", args.unit,
-        "--staged",
-        "--round", str(round_no),
-    ]
-    if args.check_cmd:
-        cmd.extend(["--check-cmd", args.check_cmd])
-    if getattr(args, "resolves", None):
-        cmd.extend(["--resolves", args.resolves])
-    if args.dry_run:
-        cmd.append("--dry-run")
+    cmd = build_verify_review_cmd(args, root, round_no, review_script)
 
     if not args.json:
         print(f"atlas workflow verify @ {args.unit} 启动独立质检管线（round {round_no}）...")
@@ -1181,6 +1196,8 @@ def main() -> int:
     p_ver.add_argument("--check-cmd", help="执行确定性测试命令（如 pytest/npm test）")
     p_ver.add_argument("--round", type=int, help="审查轮次（缺省按已有 findings 自动递增）")
     p_ver.add_argument("--resolves", help="跨轮关闭声明文件（上一轮 findings 的处置）")
+    p_ver.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队（透传 review）")
+    p_ver.add_argument("--escalate-reason", help="round ≥ 4 升级复议理由（透传 review）")
 
     # finish
     p_fin = sub.add_parser("finish", help="检验审查证明并收口任务", parents=[common])
@@ -1214,6 +1231,8 @@ def main() -> int:
     p_run.add_argument("--check-cmd", help="确定性检查命令")
     p_run.add_argument("--round", type=int, help="审查轮次（缺省自动递增）")
     p_run.add_argument("--resolves", help="跨轮关闭声明文件")
+    p_run.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队（透传 review）")
+    p_run.add_argument("--escalate-reason", help="round ≥ 4 升级复议理由（透传 review）")
     p_run.add_argument("--force", action="store_true", help="允许无报告强制收口（测试用）")
 
     # fact-snapshot（RFC-20261128-01-B3 D1：变更包事实快照登记，mutating 写落点元数据块）

@@ -172,3 +172,11 @@ cases 10 / pass2pass=10 / gate_green 13→13。抓到 4 个采纳面缺陷：①
 要求升级登记但自身不暴露 `--escalate-*`；② finish 要求未改动文件进暂存索引；
 ③ E2E teardown 依赖 cwd=config 目录；④ finish 归档后索引残留活跃卡导致重复 ID。
 已按 §2.5 达到「扩语料并复评 Phase 1」触发条件，复评留待下一窗口，不自动立项。
+
+**缺陷处置（2026-12-04，源包）**：4 项已修并补定向回归钉——① `verify` 新增
+`--escalate-to/--escalate-reason` 并经 `build_verify_review_cmd` 透传 review；
+② `_scope_matches` 对「tracked 且与 HEAD 无差异」的实审文件放行（内容摘要仍须一致）；
+③ 发射物 teardown 以 `__dirname`（ESM 仓 `import.meta.url`）定位 config 目录，
+不再用执行 cwd 推仓根；④ `finish_task` 归档后 `_reindex_archived_card` 把索引从
+活跃卡路径迁到归档路径。定向 pytest：`test_atlas_workflow.py` 208 passed、
+`test_gen_e2e_scripts.py` 177 passed。

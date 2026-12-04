@@ -269,6 +269,28 @@ def test_next_review_round_autoincrements(tmp_path: Path) -> None:
     assert mod._next_review_round(tmp_path, "V") == 1
 
 
+def test_verify_review_cmd_forwards_escalation_args(tmp_path: Path) -> None:
+    """T7 dogfood 缺陷钉：verify 须把 --escalate-to/--escalate-reason 透传给 review。
+
+    缺透传时 round ≥ 4 的闭环只能 `finish --force` 绕过（cli_review_convert 强制登记）。
+    """
+    import argparse
+
+    spec = importlib.util.spec_from_file_location("atlas_workflow_esc", SCRIPT)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    args = argparse.Namespace(
+        unit="T-ESC", check_cmd=None, resolves=None, dry_run=True,
+        escalate_to="arch-lead", escalate_reason="round4 收敛争议复议",
+    )
+    cmd = mod.build_verify_review_cmd(args, tmp_path, 4, tmp_path / "atlas_review.py")
+    assert cmd[cmd.index("--escalate-to") + 1] == "arch-lead"
+    assert cmd[cmd.index("--escalate-reason") + 1] == "round4 收敛争议复议"
+    assert "--dry-run" in cmd
+
+
 def test_status_presents_task_list(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     run(root, "plan", "--unit", "T-06", "--requirement", "查看状态")
@@ -678,6 +700,72 @@ def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path) ->
     assert not ok
     assert "git restore --staged product/reviews/2026-11-21-impl-review-X/review.json" in why
     assert "重跑 verify 无效" in why
+
+
+def test_scope_accepts_tracked_unchanged_reviewed_file(tmp_path: Path) -> None:
+    """T7 dogfood 缺陷钉：实审集里的 tracked 只读文件（HEAD 无差异）不得永久阻断收口。
+
+    这类文件 `git add` 不产生暂存条目；旧判据把它们算「未暂存」⇒ 每轮 finish 必红。
+    """
+    from _support import review_scope_core as scope_core
+    from _support.workflow_finish import _scope_matches
+
+    root = _git_repo(tmp_path)
+    (root / "app.txt").write_text("v1", encoding="utf-8")
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    _commit_all(root, "base")
+    (root / "app.txt").write_text("v2", encoding="utf-8")
+    subprocess.run(["git", "add", "app.txt"], cwd=root, check=True)
+    manifest = scope_core.build_manifest(root, ["app.txt", "README.md"], hash_source="index")
+    data = {"schema_version": 4, "review_scope": {
+        "sha256": manifest["scope_sha256"], "hash_source": "index",
+        "files": manifest["files"]}}
+    ok, why = _scope_matches(root, data)
+    assert ok, why
+
+
+def test_scope_still_flags_missing_when_content_differs(tmp_path: Path) -> None:
+    """放行只限「与 HEAD 无差异」：tracked 但工作树已改且未暂存 ⇒ 仍判未暂存。"""
+    from _support import review_scope_core as scope_core
+    from _support.workflow_finish import _scope_matches
+
+    root = _git_repo(tmp_path)
+    (root / "app.txt").write_text("v1", encoding="utf-8")
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    _commit_all(root, "base")
+    (root / "app.txt").write_text("v2", encoding="utf-8")
+    subprocess.run(["git", "add", "app.txt"], cwd=root, check=True)
+    manifest = scope_core.build_manifest(root, ["app.txt", "README.md"], hash_source="index")
+    data = {"schema_version": 4, "review_scope": {
+        "sha256": manifest["scope_sha256"], "hash_source": "index",
+        "files": manifest["files"]}}
+    (root / "README.md").write_text("changed but unstaged", encoding="utf-8")
+    ok, why = _scope_matches(root, data)
+    assert not ok
+    assert "实审文件未暂存" in why or "内容已变" in why
+
+
+def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:
+    """T7 dogfood 缺陷钉：归档后索引跟随迁移，避免 active + archive 双份同 ID 卡同树。"""
+    import shutil as _shutil
+
+    from _support.workflow_finish import _reindex_archived_card
+
+    root = _git_repo(tmp_path)
+    card = root / ".atlas" / "tasks" / "T-ARC"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text("{}", encoding="utf-8")
+    subprocess.run(["git", "add", ".atlas/tasks/T-ARC"], cwd=root, check=True)
+    _commit_all(root, "card")
+    dest = root / ".atlas" / "tasks" / "archive" / _month() / "T-ARC"
+    dest.parent.mkdir(parents=True)
+    _shutil.move(str(card), str(dest))
+    _reindex_archived_card(root, card, {"status": "moved",
+                                        "path": dest.relative_to(root).as_posix()})
+    tracked = set(subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True,
+                                 text=True).stdout.split("\0"))
+    assert f".atlas/tasks/archive/{_month()}/T-ARC/task.json" in tracked
+    assert ".atlas/tasks/T-ARC/task.json" not in tracked
 
 
 def write_spec(root: Path, rel: str, globs: list[str], body: str) -> None:

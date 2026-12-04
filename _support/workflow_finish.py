@@ -123,6 +123,24 @@ def staged_files(root: Path) -> list[str] | None:
     return [item for item in pr.stdout.split("\0") if item]
 
 
+def _tracked_unchanged(root: Path, path: str) -> bool:
+    """已 tracked 且索引/工作树与 HEAD 无差异（这类文件 `git add` 不会产生暂存条目）。"""
+    try:
+        tracked = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", "--", path],
+            cwd=str(root), capture_output=True, text=True, timeout=15,
+        )
+        if tracked.returncode != 0:
+            return False
+        diff = subprocess.run(
+            ["git", "diff", "--quiet", "HEAD", "--", path],
+            cwd=str(root), capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return diff.returncode == 0
+
+
 def _scope_matches(root: Path, data: dict, *,
                    allowed_extra: set[str] | None = None) -> tuple[bool, str]:
     """检查报告落盘后暂存区内容未被替换（v4 内容封口）。
@@ -177,6 +195,24 @@ def _scope_matches(root: Path, data: dict, *,
     extra_review = [q for q in extra if q.startswith(review_prefixes)]
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
     extra_other = [q for q in extra if not q.startswith(review_prefixes) and q not in (allowed_extra or set())]
+    # 未改动的 tracked 文件进不了暂存面（`git add` 不产生条目）：索引/工作树与 HEAD
+    # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。否则「实审集含只读文件」会在每轮
+    # 收口被永久阻断（T7 dogfood 实测：product/prd/README.md）。
+    still_missing = []
+    for p in missing:
+        if not _tracked_unchanged(root, p):
+            still_missing.append(p)
+            continue
+        try:
+            m = scope_core.build_manifest(root, [p], head=head_ref, hash_source=hash_source)
+        except Exception:  # noqa: BLE001
+            still_missing.append(p)
+            continue
+        entry = (m.get("files") or [{}])[0]
+        if entry.get("sha256") != recorded.get(p):
+            changed.append(p)
+    missing = still_missing
+    absorbed = bool(set(recorded) - set(staged)) and not missing
     parts = []
     if extra_review:
         parts.append("审查产物不得进暂存面：`git restore --staged "
@@ -191,6 +227,9 @@ def _scope_matches(root: Path, data: dict, *,
         parts.append("实审文件内容已变（" + " ".join(changed)
                      + "）：须重新审查（fresh review）后重跑 verify")
     if not parts and extra_bug:
+        return True, ""
+    if not parts and absorbed:
+        # 差额全部来自「tracked 且与 HEAD 无差异」的实审文件（不可能进暂存面）⇒ 放行
         return True, ""
     if not parts:
         parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重跑 verify")
@@ -750,6 +789,36 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
             return {"status": "moved", "path": str(dest.relative_to(root))}
     except WriteLockError as exc:
         raise FinishError(f"写链互斥锁冲突：{exc}", cause="environment") from exc
+
+
+def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
+    """归档后让暂存索引跟随迁移：旧活跃卡路径移出索引、归档路径补登。
+
+    缺陷（T7 dogfood 实测）：归档只动工作树；若活跃卡曾被暂存，随后 commit 会把
+    活跃 + 归档两份同 ID 卡同时写进树（eval host 报「任务 ID 重复」）。仅当旧路径
+    本来就在索引里才迁移（从未 tracked 的账本保持原样）；best-effort，不阻断收口。
+    """
+    if archived.get("status") != "moved":
+        return
+    try:
+        old_rel = t_dir.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return
+    new_rel = str(archived.get("path") or "").strip().rstrip("/")
+    if not new_rel:
+        return
+    try:
+        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", old_rel],
+                                 cwd=str(root), capture_output=True, text=True, timeout=15)
+        if tracked.returncode != 0:
+            return
+        subprocess.run(["git", "rm", "-r", "--cached", "-f", "--quiet",
+                        "--ignore-unmatch", "--", old_rel],
+                       cwd=str(root), capture_output=True, text=True, timeout=30)
+        subprocess.run(["git", "add", "-A", "--", new_rel],
+                       cwd=str(root), capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return
 
 
 def requirement_closeout(root: Path, req_root_rel: str) -> dict:
@@ -1347,6 +1416,7 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
 
             # 归档（issue #70）：completed 任务移出活跃区；幂等，失败显式报错
             archived = archive_task(root, tasks_root, t_dir, t_id, _lock_held=True)
+            _reindex_archived_card(root, t_dir, archived)
             if reconcile_info and reconcile_info.get("report") and archived.get("status") == "moved":
                 old_report = Path(reconcile_info["report"])
                 if not old_report.is_file():
