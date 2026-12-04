@@ -48,3 +48,16 @@ owner: maintainer
 ## 5. 非目标
 
 不建 `atlas-dogfood` 仓、不改源包代码与门、不新增遥测。
+
+## 6. 复评（2026-12-04，维护者拍板）
+
+T7 Tier B 首代抓到 4 个采纳面缺陷，触发 RFC-05 §2.5「扩语料并复评 Phase 1」。复评结论：
+**维持「暂不立项」**。
+
+- §2.3 重开条件均未命中：① 资产仍在 `dogfood` 分支/worktree 隔离，未与 ablate 抢任务；
+  ② 4 个缺陷均为源包采纳面（参数透传 / 门判据 / teardown 路径 / 索引残留），不是
+  「playground 单仓无法隔离」，且已全部在源包修复并补单测。
+- G1 双证据仍为 `sample_n=1`（仅 T7 一代），不满足 n≥3 或成本份额 >5%。
+- 行动：扩语料——3 条零 LLM 的 Tier A case（verify-escalate / finish-unchanged /
+  archive-reindex），把本轮 LLM 发现转为确定性回归；teardown 归源包生成器行为钉。
+- 3 代证伪窗口继续计时，本代记为第 1 代；窗口内不启动 Phase 1。

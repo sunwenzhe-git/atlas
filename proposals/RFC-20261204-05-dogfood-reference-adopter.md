@@ -2,7 +2,7 @@
 
 > 提案编号：RFC-20261204-05
 > 提案作者：@sunwenzhe
-> 关联状态：Phase 0 完成（Tier A + T7 Tier B 均已跑）· Phase 1 暂不立项
+> 关联状态：Phase 0 完成（Tier A + T7 Tier B 均已跑）· Phase 1 复评维持暂不立项（2026-12-04）
 > 影响范围：`atlas-playground` 资产与 eval cases（Phase 0）| 新仓 `atlas-dogfood`（Phase 1，暂不立项）
 >
 > 评审留痕：§6（r1 双评 FAIL，处置已合流）
@@ -88,6 +88,13 @@ atlas-playground/eval-cases.json 仅 5 条：
 r1 的「观察期先建最小种子」已撤销：不在非立项态投入新仓。
 决策记录：`research/decisions/2026-12-04-dogfood-reference-adopter.md`。
 
+**复评结论（2026-12-04，维护者拍板）**：T7 触发 §2.5 反向升格后复评，Phase 1 **维持暂不立项**
+——§2.3 两条重开条件均未命中（4 个缺陷属源包采纳面，不是「单仓无法隔离」问题，且已在
+源包修复）；G1 双证据仍为 n=1（T7 单代）。行动 = 扩语料：把缺陷固化为 3 条零 LLM 的
+Tier A case（`PG-WORKFLOW-VERIFY-ESCALATE` / `PG-WORKFLOW-FINISH-UNCHANGED` /
+`PG-WORKFLOW-ARCHIVE-REINDEX`）；teardown 一项归源包生成器行为钉，不引入 node 运行时依赖。
+3 代证伪窗口继续（本代为第 1 代）。
+
 ### 2.5 成本上界与证伪
 
 * **Tier A**：新增 4 条 case，CI 增量 ≤ 5 分钟；无 LLM。
@@ -107,7 +114,7 @@ r1 的「观察期先建最小种子」已撤销：不在非立项态投入新�
 ## 3. 改动面清单 (Affected Surface)
 
 - [x] **playground 资产**：`requirements/` 种子、`site/index.html`（localStorage 计数）、
-  `eval-cases.json`（+3 case）、`TASKS.md` / `EXPERIMENTS.md`
+  `eval-cases.json`（+3 计划 case + 3 条 T7 缺陷回归 case）、`TASKS.md` / `EXPERIMENTS.md`
 - [ ] **源包**：不改代码、不改门；Phase 1 才加 `eval-cases.json` 指针
 - [x] **文档**：本 RFC + 决策记录（Phase 1 暂不立项）
 - [ ] **测试**：源包不涉及；playground 内用既有 `atlas_check` 与 eval case
