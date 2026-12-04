@@ -24,7 +24,7 @@ import preflight  # noqa: E402
 NARROW = ("test_canonical_consistency.py", "test_map_anchors.py",
           "test_ledger_snapshot.py", "test_gate_registry.py",
           "test_assembly_surface.py", "test_cli_commands.py",
-          "test_project_wiring.py")
+          "test_project_wiring.py", "test_orchestrator_rehearsal.py")
 
 
 def _mk_root(tmp: Path) -> Path:
@@ -60,7 +60,8 @@ def test_maps_module_name_and_path_references(tmp_path):
     assert mapping["scripts/foo.py"] == ["tests/test_a.py"]
     # validators/* 是派生键的源（复盘 R4）：不再走字面量回退，直接进账本窄集
     ledger = ["tests/test_canonical_consistency.py", "tests/test_gate_registry.py",
-              "tests/test_ledger_snapshot.py", "tests/test_map_anchors.py"]
+              "tests/test_ledger_snapshot.py", "tests/test_map_anchors.py",
+              "tests/test_orchestrator_rehearsal.py"]
     assert mapping["validators/bar.py"] == ledger
     assert uncovered == []
 
@@ -79,9 +80,10 @@ def test_ledger_and_assembly_narrow_sets(tmp_path):
                "scripts/atlas_check.py", "validators/validate_x.py",
                "install.py", ".github/workflows/tests.yml"])
     ledger = ["tests/test_canonical_consistency.py", "tests/test_ledger_snapshot.py",
-              "tests/test_map_anchors.py", "tests/test_gate_registry.py"]
+              "tests/test_map_anchors.py", "tests/test_gate_registry.py",
+              "tests/test_orchestrator_rehearsal.py"]
     assembly = ["tests/test_assembly_surface.py", "tests/test_cli_commands.py",
-                "tests/test_project_wiring.py"]
+                "tests/test_project_wiring.py", "tests/test_orchestrator_rehearsal.py"]
     assert mapping["DESIGN.md"] == sorted(ledger)
     assert mapping["shared/gates.md"] == sorted(ledger)
     # 派生源改动必须触发账本测试（复盘 R4/C4/B2：改源必改派生值）
@@ -89,6 +91,17 @@ def test_ledger_and_assembly_narrow_sets(tmp_path):
     assert mapping["validators/validate_x.py"] == sorted(ledger)
     assert mapping["install.py"] == sorted(assembly)
     assert mapping[".github/workflows/tests.yml"] == sorted(assembly)
+
+
+def test_t3_hint_on_judgement_surface(tmp_path, capsys):
+    """判据面改动打印非阻断 T3 提示；普通测试改动不打印（RFC-20261204-02 §6）。"""
+    root = _mk_root(tmp_path)
+    assert preflight.main(["--root", str(root), "--files", "validators/bar.py",
+                           "--list"]) == 0
+    assert "[T3]" in capsys.readouterr().out
+    assert preflight.main(["--root", str(root), "--files", "tests/test_b.py",
+                           "--list"]) == 0
+    assert "[T3]" not in capsys.readouterr().out
 
 
 def test_uncovered_file_is_explicit(tmp_path, capsys):

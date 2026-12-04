@@ -38,11 +38,13 @@ LEDGER_TESTS = (
     "tests/test_map_anchors.py",
     "tests/test_ledger_snapshot.py",
     "tests/test_gate_registry.py",
+    "tests/test_orchestrator_rehearsal.py",
 )
 ASSEMBLY_TESTS = (
     "tests/test_assembly_surface.py",
     "tests/test_cli_commands.py",
     "tests/test_project_wiring.py",
+    "tests/test_orchestrator_rehearsal.py",
 )
 
 LEDGER_FILES = {"DESIGN.md", "scripts/atlas_check.py"}
@@ -127,6 +129,20 @@ def select(root: Path, changed: list[str]) -> tuple[dict[str, list[str]], list[s
     return mapping, uncovered
 
 
+T3_HINT_FILES = {"scripts/atlas_check.py"}
+T3_HINT_PREFIXES = ("validators/",)
+
+
+def _t3_hint(changed: list[str]) -> str | None:
+    """判据面改动 ⇒ 一行非阻断 T3 兼容提示（`RFC-20261204-02` §6）。"""
+    hits = [rel for rel in changed
+            if rel in T3_HINT_FILES or rel.startswith(T3_HINT_PREFIXES)]
+    if not hits:
+        return None
+    return ("[T3] 本批触及判据面（" + ", ".join(hits)
+            + "）：请核对上一发布版资产兼容；不阻断。")
+
+
 def _print_plan(root: Path, changed: list[str], mapping: dict[str, list[str]],
                 uncovered: list[str], selected: list[str]) -> None:
     print(f"批次改动：{len(changed)} 个文件")
@@ -176,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     mapping, uncovered = select(root, changed)
     selected = sorted({t for hits in mapping.values() for t in hits})
     _print_plan(root, changed, mapping, uncovered, selected)
+    hint = _t3_hint(changed)
+    if hint:
+        print(hint)
 
     if args.list:
         return 0

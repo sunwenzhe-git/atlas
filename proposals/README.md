@@ -60,6 +60,10 @@ proposals/RFC-YYYYMMDD-序号-<短横线英文主题>.md
 >
 > **规范要求不等于 CI 已执行**（`RFC-20261127-03` §6.2）：本表是 PR/RFC 准入验收规范；CI（`.github/workflows/tests.yml`）当前只跑 preflight，release 不强制 `atlas eval host` Tier A——发布/评审时须由人按本表补跑并留证据。
 
+> **新增必填前置的旧资产兼容（`RFC-20261204-02` §6，T3）**：慢车道改动若在 `validators/`
+> 或 `atlas_check.py` 的 `_gate_preconditions` 新增必填字段 / 必填前置，RFC §2.3 必须回答
+> 「上一发布版资产是否满足」；不满足 ⇒ 评估 P2（触发与登记见该 RFC §6）。
+
 ### 3. 一键审批体验
 当维护者打开你的 PR 时，通过查看 `proposals/` 中的提案记录，可以一秒看懂：
 * **前因后果**：你在什么场景下报了什么错；
