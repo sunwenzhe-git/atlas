@@ -24,7 +24,7 @@
 
 ## Agent Harness vs. Project Harness
 
-**Project Harness** is a repository-level AI engineering governance model coined by **Atlas (`atlas-project-harness`)**. In modern AI coding, an **Agent Harness** (such as Claude Code, Cursor, Codex, or Pi Agent) acts like the operating system around the LLM (CPU): it manages tool calls, sandboxes, context windows, and session memory. A **Project Harness** lives *inside the Git repository itself*—persisting across agent switches—to govern the entire software lifecycle:
+**Project Harness** is a repository-level AI engineering governance model defined and engineered into executable gates by **Atlas (`atlas-project-harness`)**. In modern AI coding, an **Agent Harness** (such as Claude Code, Cursor, Codex, or Pi Agent) acts like the operating system around the LLM (CPU): it manages tool calls, sandboxes, context windows, and session memory. A **Project Harness** lives *inside the Git repository itself*—persisting across agent switches—to govern the entire software lifecycle:
 
 | Layer | Computer Analogy | Examples | What It Solves |
 |---|---|---|---|

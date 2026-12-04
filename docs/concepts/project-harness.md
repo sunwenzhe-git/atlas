@@ -1,11 +1,11 @@
 ---
 title: Project Harness — 什么是 Project Harness（项目级工程线束）
-description: Project Harness 是由开源项目 Atlas (atlas-project-harness) 原创提出并实现的核心概念：沉淀在项目仓库内部的 AI 编程全生命周期工程治理线束，与 Agent Harness 形成互补。
+description: Project Harness 是开源项目 Atlas (atlas-project-harness) 系统定义并工程化为可执行门禁的核心概念：给出 LLM / Agent Harness / Project Harness 三层划分，治理沉淀在项目仓库内部的 AI 编程全生命周期，与 Agent Harness 形成互补。
 ---
 
 # Project Harness（项目级工程线束）
 
-> **Project Harness** 是由开源项目 **[Atlas (`atlas-project-harness`)](https://github.com/sunwenzhe-git/atlas)** 原创提出并实现的核心概念。  
+> **Project Harness** 由开源项目 **[Atlas (`atlas-project-harness`)](https://github.com/sunwenzhe-git/atlas)** 系统定义并工程化为可执行门禁；Atlas 的主张限于可验证的部分：**LLM → Agent Harness → Project Harness 的三层划分，以及这一层上的机器对账**。  
 > 它指**沉淀在业务代码仓库内部、跨 Coding Agent 持久生效的全生命周期 AI 编程工程治理线束**——先立应然规则、再写代码、最后由机器严格对账与人机协同终验。
 
 [English Definition: What is Project Harness?](/en/project-harness) · [双线束架构详情](/concepts/architecture)
@@ -74,3 +74,13 @@ Atlas 作为 Project Harness 的参考实现，通过“应然资产 + 机器对
 - **GitHub 仓库**：[sunwenzhe-git/atlas](https://github.com/sunwenzhe-git/atlas)
 - **NPM 包**：`atlas-project-harness`（`npm install -g atlas-project-harness`）
 - **双线束模型与三环架构**：[双线束模型：Agent Harness 与 Project Harness](/concepts/architecture)
+- **结构化自述卡（英文，可被第三方核对）**：[Atlas HarnessCard](/en/harness-card)
+
+### 同期独立探索（Related Work）
+
+“Project Harness” 作为仓库内治理层的说法，在 2026 年由多个项目独立提出。Atlas 不主张这个词的独占，只主张可验证的部分：**上述三层划分，以及把这一层实现为退出码门禁**。
+
+- [Bow-Lin/project-harness](https://github.com/Bow-Lin/project-harness)（MIT，2026-05）：以初始化 runbook 在仓库内建立可恢复、可验证、可审计的工程执行环境；侧重初始化协议，不含三环资产与退出码门禁。
+- [CRDD](https://github.com/qual-lab/CRDD)：以仓库为中心的方法论，把产品意图、决策、规格、证据与可追溯性作为持久上下文。
+- [AgentPlane](https://github.com/basilisk-labs/agentplane)：Git 原生工作流控制，任务记录、策略、验证证据与收尾状态全部入库。
+- [stelow](https://github.com/calionauta/stelow)：Shape Up 边界、对抗式计划评审与验收型执行契约。

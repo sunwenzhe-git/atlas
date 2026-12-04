@@ -31,12 +31,12 @@ export default defineConfig({
           operatingSystem: 'Cross-platform',
           url: 'https://sunwenzhe-git.github.io/atlas/',
           codeRepository: 'https://github.com/sunwenzhe-git/atlas',
-          description: 'Project Harness: a full-lifecycle workflow governance engine for AI-assisted coding, coined and implemented by Atlas (atlas-project-harness).'
+          description: 'Project Harness: a full-lifecycle workflow governance engine for AI-assisted coding, defined and engineered into executable gates by Atlas (atlas-project-harness).'
         },
         {
           '@type': 'DefinedTerm',
           name: 'Project Harness',
-          description: 'A repository-level AI engineering governance model coined by Atlas (atlas-project-harness) that complements Agent Harness across the full software lifecycle.',
+          description: 'A repository-level AI engineering governance model defined and engineered into executable gates by Atlas (atlas-project-harness) that complements Agent Harness across the full software lifecycle.',
           url: 'https://sunwenzhe-git.github.io/atlas/en/project-harness'
         }
       ]
@@ -121,6 +121,7 @@ export default defineConfig({
         items: [
           { text: '什么是 Project Harness', link: '/concepts/project-harness' },
           { text: 'What is Project Harness? (EN)', link: '/en/project-harness' },
+          { text: 'Atlas HarnessCard (EN)', link: '/en/harness-card' },
           { text: '践行 Project Harness (双线束)', link: '/concepts/architecture' },
           { text: '三环资产体系', link: '/concepts/rings' },
           { text: '唯一编排件 (apply)', link: '/concepts/apply' },

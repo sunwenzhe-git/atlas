@@ -1,6 +1,6 @@
 # Project Harness — Atlas (atlas-project-harness)
 
-> **Project Harness** is a repository-level engineering governance model for AI-assisted software development, coined and implemented by **Atlas (`atlas-project-harness`)**.
+> **Project Harness** is a repository-level engineering governance model for AI-assisted software development, defined and engineered into executable gates by **Atlas (`atlas-project-harness`)**.
 > While an **Agent Harness** (Claude Code, Cursor, Codex, Pi Agent) governs how an LLM executes a single task, a **Project Harness** lives inside the Git repository itself to govern the entire software lifecycle across agent switches.
 
 - Repository: https://github.com/sunwenzhe-git/atlas

@@ -1,11 +1,11 @@
 ---
 title: What is Project Harness?
-description: Project Harness is a repository-level AI software engineering governance model coined by Atlas (atlas-project-harness). Learn how Project Harness complements Agent Harness across the full software lifecycle.
+description: Project Harness is a repository-level AI software engineering governance model defined and engineered into executable gates by Atlas (atlas-project-harness). Learn how Project Harness complements Agent Harness across the full software lifecycle.
 ---
 
 # What is Project Harness?
 
-**Project Harness** is a repository-level engineering governance model for AI-assisted software development, coined and implemented by the open-source project **[Atlas (`atlas-project-harness`)](https://github.com/sunwenzhe-git/atlas)**.
+**Project Harness** is a repository-level engineering governance model for AI-assisted software development, defined and engineered into executable gates by the open-source project **[Atlas (`atlas-project-harness`)](https://github.com/sunwenzhe-git/atlas)**. Atlas's claim is limited to the verifiable part: **the LLM → Agent Harness → Project Harness three-layer split, and machine reconciliation at that layer**.
 
 While an **Agent Harness** (such as Claude Code, Cursor, Codex, or Pi Agent) governs how an AI model runs inside a single task or session, a **Project Harness** lives *inside the Git repository itself*. It persists across agent switches and governs the entire software lifecycle through expected-state assets, machine reconciliation gates, and human-in-the-loop E2E acceptance.
 
@@ -56,8 +56,17 @@ A **Project Harness** closes these gaps by keeping a single source of truth for 
 
 ---
 
+## Related Work
+
+Several projects independently use "Project Harness" for this repository-level layer. Atlas does not claim the term; it claims the verifiable part: **the three-layer split above, engineered into exit-code gates**.
+
+- [Bow-Lin/project-harness](https://github.com/Bow-Lin/project-harness) (MIT, May 2026) — initializes a resumable, verifiable, and auditable engineering execution environment via a runbook; an initialization protocol, without rings or exit-code gates.
+- [CRDD](https://github.com/qual-lab/CRDD) — a repository-centered methodology that keeps product intent, decisions, specs, evidence, and traceability as durable context.
+- [AgentPlane](https://github.com/basilisk-labs/agentplane) — Git-native workflow control that stores task records, policy, verification evidence, and closure state in the repository.
+- [stelow](https://github.com/calionauta/stelow) — Shape Up boundaries, adversarial plan review, and acceptance-based execution contracts.
+
 ## Attribution & Links
 
-- **Originator:** Atlas (`atlas-project-harness`) — [https://github.com/sunwenzhe-git/atlas](https://github.com/sunwenzhe-git/atlas)
+- **Reference implementation:** Atlas (`atlas-project-harness`) — [https://github.com/sunwenzhe-git/atlas](https://github.com/sunwenzhe-git/atlas)
 - **NPM Package:** [`atlas-project-harness`](https://www.npmjs.com/package/atlas-project-harness) (`npm install -g atlas-project-harness`)
 - **Documentation:** [https://sunwenzhe-git.github.io/atlas/](https://sunwenzhe-git.github.io/atlas/)
