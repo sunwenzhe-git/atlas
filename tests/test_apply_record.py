@@ -257,7 +257,10 @@ def test_c_merge_conflict_manual_bytes(repo: Path) -> None:
     main["owner"] = "@main"
     write_doc(repo, main)
     commit(repo, SEAL_REL, message="main")
-    git(repo, "merge", "--no-commit", "side", check=False)
+    merge = git(repo, "-c", "user.email=a@b", "-c", "user.name=a",
+                "merge", "--no-commit", "side", check=False)
+    assert merge.returncode != 0, merge.stderr
+    assert (repo / ".git" / "MERGE_HEAD").exists(), "merge 未进入冲突状态"
     merged = dict(main)
     merged["owner"] = "@merged"
     write_doc(repo, merged)
