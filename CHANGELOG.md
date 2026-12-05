@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.4.0-beta.27] - 2026-12-05
 
 - feat(install): 升级前副本漂移前置清单（`RFC-20261205-03`）——`atlas update` 在整包覆盖前用 `.atlas/MANIFEST.json` 基线比对副本现状，手改/删/增逐文件指名并 exit 2（`--force` 越过；旧装配/半态 WARN 放行）；装配自检改为遍历全部平台目录；新增 `copy_drift` 单源与 8 条回归用例。
 - feat(check): 「装配版本」门增加副本侧漂移复算（`QUEUE.md:79` 另一半）——源包健康但 `.atlas` 副本手改时 WARN 逐文件指名；源包已漂移时在既有 WARN 尾追加；`--fast` 不做副本全量复算，不改退出码。
