@@ -4,6 +4,11 @@
 
 ---
 
+## [v0.4.0-beta.26] - 2026-12-05
+
+- fix(validators): 任务状态词表单源化为 `todo`，`planning` 降可见遗留态（`RFC-20261205-02` / `REVIEW-20261205-01`）——走查门主扫集改 `{todo, in_progress}`，「已跑 apply、尚未派发」的 `todo` 任务不再被 SKIP；`planning` 仍扫 + WARN 迁移、`completed` 不扫；DESIGN（D218）/ apply / 实现地图 / 门册 / apply skill 同步，历史裁决行不改写；新增状态矩阵与 skill 契约钉（M293/M294），D156 三态 = 单案修复 + QUEUE 观察。
+- docs(duty-review): 12-05 Trending 周扫批收口——agent-beacon / OpenWorker / gortex 三份 ANALYSIS 判不立项（三路对抗评审修后通过），QUEUE 三行、三并注、一更正，双评审实核锚点条款落周扫提示词 §4。
+
 ## [v0.4.0-beta.25] - 2026-12-05
 
 - feat(gate): 仓库面治理落地（顶层白名单 + 重复正文 shadow 扫描，`RFC-20261204-07`），随后由 shadow 升为 FAIL；单源登记与检查器说明同步，仓库面治理用例计数同步至 17。
