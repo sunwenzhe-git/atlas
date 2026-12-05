@@ -74,7 +74,7 @@ Atlas 的核心结构是**两层正交**（也常被称作**双线束模型**：
    ↓   按需增量：PRD 章节 → E2E 用例分片与索引（新用例先标 red）
    ↓   机器校验全跑（validate_prd / validate_testids / validate_e2e_index）
    ↓   报告 → .atlas/tasks/<需求ID>/atlas-apply.md
-   ↓   任一环失败 / 影响面定不下来 ⇒ 停在 planning，不得进入实现
+   ↓   任一环失败 / 影响面定不下来 ⇒ 停在 todo（未开工态），不得进入实现
    ↓
 ② 执行层实现（按 `atlas workflow dispatch` 派工单；写码动作由宿主 agent 执行，Atlas 不产需要创造判断的业务实现；实现期机器面三分见 `global-rules.md` §18〔D210〕：内容面契约 + check 行为者 / 过程门 / lint 归项目）
    ↓   需求变更/缺陷：`workflow verify` 在评审前自动回推 PRD/AC/E2E/spec、写 `record.json` 并暂存 exact 产物

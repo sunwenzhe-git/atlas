@@ -7,7 +7,7 @@
 
 - 不产 PRD 正文 / 用例 / 结构事实 / 业务代码——越界即失败(契约 §11)。
 - 不重实现环内步骤:prd / e2e 的增量规程归 `rings/*/reference.md`。
-- 不新增 执行层 状态:只用 planning / in_progress / completed 三态(D64)。
+- 不新增 执行层 状态:只用 todo / in_progress / completed 三态(D64)。
 
 ## 文件清单
 
@@ -54,7 +54,7 @@ agent 语义判断为主 + 结构证据约束;产出结构化清单(`affected_do
 
 ### 5. 执行层 挂接(§7,`apply/reference.md:265`)
 
-挂载点 = `atlas workflow plan` 写进任务卡的 `#### 1.6 项目级资产更新(atlas apply)` 步骤 + `dispatch` 写进 `dispatch.md` 的 enforcement 行;不向宿主模板打补丁。失败 ⇒ 停在 planning 输出结构化报告,不得进实现。
+挂载点 = `atlas workflow plan` 写进任务卡的 `#### 1.6 项目级资产更新(atlas apply)` 步骤 + `dispatch` 写进 `dispatch.md` 的 enforcement 行;不向宿主模板打补丁。失败 ⇒ 停在 todo(未开工态)输出结构化报告,不得进实现。
 
 ### 6. 回写与报告(§8)
 

@@ -251,7 +251,7 @@ red ──(真实应用单段通过)──> green
 - **增量边界与覆盖（D62）**：各环只落受影响增量（PRD 受影响域章节 + 追溯总表行 / E2E 受影响分片 + 索引行 + 页面表行）；单页单域增量常规，整页重建 / 删页 / 全量重生成 / 删既有产物 / 改 profile ⇒ 过确认门。
 - **`all`（D63）**：顺序固定、幂等、断点续跑（失败 / 门控停在该环，下游不静默跳过；重跑按产物存在跳过）、门控态不判失败。
 - **回写与报告（D65）**：执行记录 = `.atlas/tasks/<需求ID>/atlas-apply.md`；apply 在实现前跑，**不回写** E2E 执行状态（新用例置 `red`）；不改需求卡 `prd.md`。
-- **挂载（D64）**：`atlas workflow plan` 把 `#### 1.6 项目级资产更新` 写进任务卡（`[required · once]`），`dispatch` 写进派工单；不新增旁路状态；失败停在 planning。
+- **挂载（D64）**：`atlas workflow plan` 把 `#### 1.6 项目级资产更新` 写进任务卡（`[required · once]`），`dispatch` 写进派工单；不新增旁路状态；失败停在未开工态 `todo`。
 - **patches（D66，2026-11-19 起由 `atlas workflow` 取代）**：不再向宿主模板打补丁；步骤由执行层生成，无版本对齐前置。
 
 ---
@@ -292,7 +292,7 @@ red ──(真实应用单段通过)──> green
 
 - `plan` 在任务卡里固定写入「项目级资产更新」步骤，内容 = 调 `atlas apply`。
 - `dispatch` 在 `dispatch.md` 写入同一指令与 enforcement 行，使其**每轮可见**。
-- **状态机**：`task.json.status ∈ {planning, in_progress, completed}`；不新增旁路状态。
+- **状态机**：`task.json.status ∈ {todo, in_progress, completed}`；不新增旁路状态。`planning` 是本态的旧名（已废弃，历史裁决行中的写法见 `RFC-20261205-02`）。
 - `finish` 负责收口与账本落盘；结构事实刷新保持显式动作，不做隐式 hook。
 
 ---
@@ -318,7 +318,7 @@ red ──(真实应用单段通过)──> green
 
 ### 8.3 硬编码点
 
-- 任务状态只认 `planning / in_progress / completed`；`finish` 只把它们推进到终态。
+- 任务状态只认 `todo / in_progress / completed`；`finish` 只把它们推进到终态。
 - 任务卡字段（`task.json`）由 `_support/workflow_plan.py` 定义，扩展字段走 `meta`。
 - 结构事实刷新是显式命令，不依赖隐式 hook。
 
@@ -684,6 +684,7 @@ adapters:
 | D216 | **跨仓宿主沙箱对照（`atlas eval host`）与自进化巡检轨迹/车道对齐（`RFC-20261126-03`，独立对抗评审两轮通过）**（2026-11-26；`scripts/atlas_eval.py`、`bin/atlas.js`、`scripts/duty_signals.sh`、`duty-review/README.md`、`proposals/README.md`、`shared/gates.md` §2.1、`tests/test_atlas_eval.py`、`tests/test_duty_signals.py`） | ① **病灶**：`atlas eval run` 仅支持单仓两 commit 对照，无法将源仓版本装配进外部自养宿主 `atlas-playground` 跑端到端验证；`bin/atlas.js` `case 'eval'` 优先执行宿主旧 `.atlas/scripts/atlas_eval.py`；`duty_signals.sh` 未消费 `check-events.jsonl` 且受源仓全 `SKIP` 与 `N/A` 噪声污染；`proposals/README.md` 缺分层验收车道。② **定案**：新增 `atlas eval host`（双仓 worktree 最外层统一 `try...finally` 清理、`install.py --update --force` 默认启用 skills 与接线写隔离 `<host_wt>`、`WORKTREE` 通过 `pkg_digest`+`install.py` sha256 拒绝同态空跑、在 `measure_gate` 前截取 `check-events.jsonl` 增量并产出兼容 `gate` 的 `ledger.json` + `summary.md`）；`bin/atlas.js` 对 `host` 直走 `PKG_ROOT`；`duty_signals.sh` 用 `git-common-dir` 定位同级 `atlas-playground`（防源仓自影），剔除 `ablation_id`/`SKIP`/`N/A`/`duration_ms=null` 并分列 `clean`/`dirty`；`proposals/README.md` 补全全仓库快慢车道且不免除既有单测，区隔 Tier A（确定性回归门）与 Tier B（随机模型对照）；`atlas-playground` 打 `baseline-pre-tasks`/`baseline-post-t5` tag 并配 `eval-cases.json`。③ **被否**：默认加 `--no-skill --no-wiring`（屏蔽快车道被测面，假绿）；塞入 `cmd_run`（污染单仓回归钉）；源仓/消融噪声混入日常信号。④ **钉与变异**：`tests/test_atlas_eval.py` 增 `host` 5 钉（**M257** 同态拒 / **M258** skills+wiring 真入宿主）；`tests/test_duty_signals.py` 3 钉（**M259** 源仓防遮蔽与噪声过滤）。 |
 
 | D217 | **需求条目判据改为台账事实 + 报告路径扁平等价（issues #79）**（2026-11-27；`validators/validate_bug_ledger.py`、`_support/bug_record.py`、`_support/bug_backflow.py`、`_support/workflow_plan.py`、`scripts/atlas_bug.py`、`templates/bug/record.schema.json`、`tests/test_validate_bug_ledger.py`、`tests/test_bug_record_schema.py`） | ① **病灶**：校验器对 `requirements/<slug>/bugs/` 非空即 FAIL，同级 `changes/` 不查（判据不自洽）；真风险是第二份机器台账，却被 `work/bugs/` 套娃绕过；报告路径写死 `work/` 多套一层；`requirements/archive` 二次归档只在文档、不强制。② **定案**：落点内只允许根级一份 `record.json`，任意嵌套（含 `bugs/`、`changes/`、`work/bugs/`、大小写与 symlink）即 `canonical_ledger` FAIL（同名但不像台账的证据 JSON 不误伤）；`bugs/`、`changes/` 作来源材料放行；报告路径 `work/` 与落点根扁平二选一（同类型并存判歧义），默认写路径仍 `work/`；`requirements/archive` 降为可选镜像，任务归档以 `.atlas/tasks/archive/` 为准。③ **不动**：D211 一变更/缺陷一 slug 落点、record 键集/状态机、`.atlas/bugs`/资产根 bugs legacy 判据、任务归档机制。④ **钉**：`test_validate_bug_ledger.py` material dirs PASS / nested record FAIL（含 `work/bugs/`、大小写、symlink）/ 同名证据 JSON 不误伤 / 扁平落点 PASS 与歧义 FAIL；`test_bug_record_schema.py` 四路径 enum、dedupe 错配反例、resolver 三态。 |
+| D218 | **任务状态词表单源化：`todo` 权威、`planning` 降可见遗留态**（2026-12-05；`RFC-20261205-02` / `REVIEW-20261205-01`；`validators/validate_walkthrough.py`、`shared/gates.md`、`DESIGN.md`、`apply/reference.md`、`docs/`、`skills/atlas-apply/SKILL.md`、`tests/test_validate_walkthrough.py`、`tests/test_workflow_state_matrix.py`、`tests/test_skill_apply.py`、`duty-review/QUEUE.md`） | ① **病灶**：运行期 `workflow plan` 写 `todo`，走查门只认 `planning / in_progress` ⇒ 「已跑 apply、尚未派发」的 todo 任务被 SKIP，门在该窗口失效；DESIGN/apply 的 `planning` 与 D204 的 `todo` 长期并存。② **定案**：`todo` 为唯一权威词；`ACTIVE_STATUSES={todo,in_progress}`、`LEGACY_STATUSES={planning}`（仍扫 + WARN 迁移）、`completed` 不扫；当前时态文档与门册同步，历史裁决行（D64/D138）不改写；`dispatch` 不给 `planning` 加读取别名。③ **被否**：以 `planning` 为权威改运行期（推翻 D204 + `RFC-20261122-07` N1）；P2 升级兼容臂（只能放行未确认走查，重开假绿）。④ **钉**：**M293**（摘 `todo` ⇒ todo+apply+缺走查退回 SKIP 红）/ **M294**（删 LEGACY 分支 ⇒ planning WARN 消失红），均四段协议逐字节还原；`tests/test_workflow_state_matrix.py` 锁 6 状态 × dispatch + 词表一致性。⑤ **留出**：D156 三态 = 单案修复（无留出集），QUEUE 观察至 2027-01-05。 |
 
 ---
 

@@ -9,7 +9,8 @@
           域级 PRD 不存在 ⇒ FAIL / 重派生只留说明行 ⇒ FAIL；
   解析面：第 2 问不可解析 ⇒ WARN（不是 SKIP——防写歪措辞静默旁路）/ 无第 2 问行 ⇒ WARN /
           是但受影响域解析不到 ⇒ WARN；
-  时空域：已归档任务不扫 / 无 apply 记录 ⇒ SKIP / 第 2 问否 ⇒ SKIP / task 记录损坏 ⇒ SKIP。
+  时空域：已归档任务不扫 / 无 apply 记录 ⇒ SKIP / 第 2 问否 ⇒ SKIP / task 记录损坏 ⇒ SKIP；
+          旧词表 `planning` 仍扫 + WARN（2026-12-05 词表统一，`RFC-20261205-02`）。
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ def _load():
 MOD = _load()
 
 
-def _task(root: Path, tid: str = "T1", status: str = "planning") -> Path:
+def _task(root: Path, tid: str = "T1", status: str = "todo") -> Path:
     d = root / ".atlas" / "tasks" / tid
     d.mkdir(parents=True, exist_ok=True)
     (d / "task.json").write_text(
@@ -179,6 +180,10 @@ def test_missing_walkthrough_section_fails(tmp_path) -> None:
 
 
 def test_missing_domain_prd_fails(tmp_path) -> None:
+    """M293：从 ACTIVE_STATUSES 摘除 `todo` ⇒ 本用例（todo + apply + 缺域 PRD）退回 SKIP ⇒ 红。
+
+    还原后复绿；注入面 = `validators/validate_walkthrough.py:55`。
+    """
     d = _task(tmp_path)
     _apply(d, APPLY_YES)
     # 不建 demo-prd.md
@@ -266,6 +271,32 @@ def test_broken_task_record_skips_loudly_and_other_task_still_checked(tmp_path) 
     fails = [c for c in res.checks if c["status"] == "FAIL" and "GOOD" in c["check"]]
     assert skips and "不可解析" in skips[0]["detail"], _checks(res)
     assert fails, _checks(res)  # 坏记录不吞掉健康任务的红色
+
+
+def test_legacy_planning_is_scanned_with_migration_warn(tmp_path) -> None:
+    """M294：删除 LEGACY_STATUSES 分支 ⇒ `planning` 退回未知 SKIP、WARN 消失 ⇒ 红。
+
+    旧词表 `planning`：走查齐全时唯一结论 = 迁移 WARN（仍扫、不静默）；还原后复绿。
+    """
+    d = _task(tmp_path, status="planning")
+    _apply(d, APPLY_YES)
+    _prd(tmp_path)
+    res = MOD.run(tmp_path)
+    assert res.status == "WARN", _checks(res)
+    warn = [c for c in res.checks if c["status"] == "WARN" and "旧词表" in c["detail"]]
+    assert warn and "planning" in warn[0]["detail"], _checks(res)
+    assert MOD.main(["--root", str(tmp_path)]) == 0  # WARN 不置红
+
+
+def test_legacy_planning_still_fails_when_walkthrough_missing(tmp_path) -> None:
+    """旧词表不得因迁移提示而放过真实缺走查：WARN + FAIL 并存。"""
+    d = _task(tmp_path, status="planning")
+    _apply(d, APPLY_YES)
+    _prd(tmp_path, confirm=None)
+    res = MOD.run(tmp_path)
+    assert res.status == "FAIL", _checks(res)
+    assert any(c["status"] == "WARN" and "旧词表" in c["detail"] for c in res.checks)
+    assert any(c["status"] == "FAIL" for c in res.checks)
 
 
 def test_no_tasks_dir_skips(tmp_path) -> None:

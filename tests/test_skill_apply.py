@@ -24,6 +24,7 @@ E_TERM_DOMAIN = "E_TERM_DOMAIN"
 E_TERM_CARRIER = "E_TERM_CARRIER"
 E_TERM_BAD_TARGET = "E_TERM_BAD_TARGET"
 E_TERM_POSITION = "E_TERM_POSITION"
+E_STATE_VOCAB = "E_STATE_VOCAB"
 
 _MARKERS = ("全局 PRD §九", "域级 PRD 无术语表", "域内术语以域级正文的显式声明为准")
 
@@ -47,6 +48,8 @@ def _violations(text: str) -> list[str]:
         bad.append(E_TERM_CARRIER)
     if "域级 PRD §九" in text:
         bad.append(E_TERM_BAD_TARGET)
+    if "停在 todo（未开工态）" not in text or "停在 planning" in text:
+        bad.append(E_STATE_VOCAB)
 
     sec = text.find("## 先读")
     end = text.find("## 路径")
@@ -76,6 +79,7 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (lambda t: t.replace("域内术语以域级正文的显式声明为准",
                          "域内术语见域级 PRD §九", 1), E_TERM_BAD_TARGET),
     (lambda t: _relocate(t, "全局 PRD §九", "## 边界"), E_TERM_POSITION),
+    (_drop("停在 todo（未开工态）"), E_STATE_VOCAB),
 ]
 
 

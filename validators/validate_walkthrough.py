@@ -8,10 +8,12 @@
   契约正文 = `shared/gates.md` §2.5「走查单确认门」+ `rings/prd/reference.md` §4·八；
   确认门本体是人侧门（内容对不对归人），本器只判**声明与凭据对得上**。
 
-时空域（评审 P1-2）：
-  - 只扫 `.atlas/tasks/*/` 中 `task.json.status ∈ {planning, in_progress}` 的任务；
+时空域（评审 P1-2；2026-12-05 词表统一，`RFC-20261205-02`）：
+  - 主扫集 = `.atlas/tasks/*/` 中 `task.json.status ∈ {todo, in_progress}` 的任务；
+  - `planning` 为**旧词表遗留态**：仍扫，但先落一条 WARN 要求迁移为 `todo`
+    （不静默出域，也不把旧卡整体放过）；
   - 已归档（completed 等）不扫——「重派生删行」的合法失效与老记录不挂永久红账；
-  - task 记录缺失 / 不可解析 ⇒ 该任务 **SKIP + 原因**（响亮，不假红）。
+  - task 记录缺失 / 不可解析 / 其余未知值 ⇒ 该任务 **SKIP + 原因**（响亮，不假红）。
 
 判据（四态出口，评审 P1-1）：
   - 第 2 问 =「是」⇒ 受影响域级 PRD（`资产根/prd/<domain>-prd.md`，资产根默认
@@ -46,7 +48,10 @@ from _support.layout import LayoutError, load_layout  # noqa: E402
 
 TASKS_RELPATH = Path(".atlas") / "tasks"
 APPLY_RECORD = "atlas-apply.md"
-ACTIVE_STATUSES = {"planning", "in_progress"}
+# 权威词表 = 自建执行层三态（D204 / RFC-20261122-07 N1）；`planning` 是
+# 旧执行层遗留词，降为「仍扫 + WARN」，避免存量卡整体绕过走查锁。
+ACTIVE_STATUSES = {"todo", "in_progress"}
+LEGACY_STATUSES = {"planning"}
 # 任务三态里的归档态；其余未知值（`in-progress` 手滑 / `blocked` 一类）
 # 必须**显式 SKIP 指名**，不得静默出域（评审 P1-1：静默继续 = 门失效）
 ARCHIVED_STATUSES = {"completed"}
@@ -181,13 +186,19 @@ def check_task(root: Path, res: Result, task_dir: Path, lay) -> None:
     if status is None:
         res.add(f"task:{name}", "SKIP", f"任务记录不可判定（{why}）——不假红，人工核对")
         return
-    if status not in ACTIVE_STATUSES:
+    if status in LEGACY_STATUSES:
+        # 旧词表：仍按在办任务扫描，但先响亮提示迁移（WARN 不阻断收口）
+        res.add(f"task:{name}", "WARN",
+                f"status={status!r} 为旧词表（权威词表 = todo / in_progress / completed）"
+                "——已按在办任务扫描，请迁移为 'todo'")
+    elif status not in ACTIVE_STATUSES:
         if status in ARCHIVED_STATUSES:
             return  # 时空域：已归档不扫
         # 未知 / 变体状态（`in-progress`、`Planning`、`blocked`…）必须可见跳过：
         # 静默出域 = 该任务整体绕过走查锁，正好是本 RFC 要防的「接线断」
         res.add(f"task:{name}", "SKIP",
-                f"status={status!r} 不在已知集 {sorted(ACTIVE_STATUSES | ARCHIVED_STATUSES)}"
+                f"status={status!r} 不在已知集 "
+                f"{sorted(ACTIVE_STATUSES | LEGACY_STATUSES | ARCHIVED_STATUSES)}"
                 "——不扫但不静默，请核对任务记录")
         return
 
