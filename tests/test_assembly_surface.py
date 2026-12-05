@@ -128,3 +128,81 @@ def test_cleanup_factory_tests_foreign_content_blocks(tmp_path) -> None:
     (tests_dir / "test_ok.py").write_text("TAMPERED", encoding="utf-8")
     residual = pd.factory_tests_residual(atlas, atlas / "MANIFEST.json")
     assert residual == ["tests/test_ok.py（hash 不符）"], residual
+
+
+# ---------------------------------------------------------------- .atlas/package.json 进摘要（另批）
+#
+# install.py [6] 步把源包 package.json 拷成 `.atlas/package.json`（工具版本来源，
+# RFC-20261111-03 §5.3）。此件与 LICENSE/NOTICE 同档纳入装配摘要，副本手改才对
+# 「装配版本」门可见。
+
+
+def test_package_json_in_assembly_cover_files() -> None:
+    """`package.json` 必须与 LICENSE/NOTICE 同档进装配摘要覆盖集。
+
+    变异：从 `ASSEMBLY_COVER_FILES` 摘掉 `package.json` ⇒ 本用例红。
+    """
+    assert "package.json" in pd.ASSEMBLY_COVER_FILES, pd.ASSEMBLY_COVER_FILES
+
+
+def test_stamp_manifest_covers_package_json_and_tracks_edit(tmp_path) -> None:
+    """`stamp_file` 生成的 MANIFEST 含 `package.json` 的 sha256；手改后指纹与摘要同时变。"""
+    src = tmp_path / "src"
+    (src / "scripts").mkdir(parents=True)
+    (src / "scripts" / "a.py").write_text("a\n", encoding="utf-8")
+    (src / "package.json").write_text('{"version": "1.0.0"}\n', encoding="utf-8")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+
+    d1 = pd.stamp_file(src, proj / ".atlas" / "VERSION")
+    m1 = json.loads((proj / ".atlas" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert "package.json" in m1["files"], m1["files"]
+    assert m1["files"]["package.json"] == hashlib.sha256(
+        (src / "package.json").read_bytes()).hexdigest()
+    assert m1["digest"] == d1
+
+    (src / "package.json").write_text('{"version": "2.0.0"}\n', encoding="utf-8")
+    d2 = pd.stamp_file(src, proj / ".atlas" / "VERSION")
+    m2 = json.loads((proj / ".atlas" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert m2["files"]["package.json"] != m1["files"]["package.json"]
+    assert m2["digest"] == d2 != d1, (m1["digest"], m2["digest"])
+
+
+def test_legacy_manifest_without_package_json_key_is_one_time_added_detail(tmp_path) -> None:
+    """旧基线（无 `package.json` 键）+ 新实际 ⇒ 只在既有「源包前进」WARN 的增项里出现一次。
+
+    「旧基线 + 新实际」不得被伪造成基线：核对只读，不回写 MANIFEST；该提示沿用既有
+    WARN 语义（不新增门、不置红），下次重跑 install.sh 落戳即消失。
+    """
+    src = tmp_path / "src"
+    (src / "scripts").mkdir(parents=True)
+    (src / "scripts" / "a.py").write_text("a\n", encoding="utf-8")
+    proj = tmp_path / "proj"
+    (proj / ".atlas").mkdir(parents=True)
+
+    # 旧基线 = 同一算法下「装配集不含 package.json」的状态（模拟历史戳）
+    legacy_files = {"scripts/a.py": hashlib.sha256(b"a\n").hexdigest()}
+    h = hashlib.sha256()
+    for rel, fh in sorted(legacy_files.items()):
+        h.update(f"{rel}\0{fh}\n".encode("utf-8"))
+    legacy_digest = h.hexdigest()[:16]
+    (proj / ".atlas" / "VERSION").write_text(
+        f"{legacy_digest}\n2026-12-05T00:00:00+08:00\n{src.resolve()}\n", encoding="utf-8")
+    manifest_file = proj / ".atlas" / "MANIFEST.json"
+    manifest_file.write_text(
+        json.dumps({"digest": legacy_digest, "files": legacy_files}, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    before = manifest_file.read_bytes()
+
+    # 新实际：源包多出 package.json
+    (src / "package.json").write_text('{"version": "1.0.0"}\n', encoding="utf-8")
+
+    ck = load("atlas_check", "scripts/atlas_check.py")
+    rows = ck.Row()
+    ck.check_version(proj, rows)          # 旧基线缺该键 ⇒ 不得抛错
+    row = {r["name"]: r for r in rows.rows}["装配版本"]
+    assert row["status"] == "WARN", row   # 既有 WARN，不是新门/不置红
+    assert "增=package.json" in row["detail"], row
+    assert "改 0 / 增 1 / 删 0" in row["detail"], row
+    assert manifest_file.read_bytes() == before, "核对不得回写/伪造旧基线"
+

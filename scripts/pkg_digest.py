@@ -20,7 +20,9 @@ VERSION 在场而 manifest 缺/空 = 干净的「旧装配」语义（半态协�
 **算法（F30，2026-10-15）**：摘要只遍历**装配集**——install.sh 实际拷入 `.atlas/`
 的目录白名单（以 `ASSEMBLY_COVER_DIRS` 常量为准：包内 `shared`、`rings`、`apply`、
 `scripts`、`templates`、`adapters`、`validators`、`patches`、`tests`、`_support`、
-`extensions` 十一目录 + `LICENSE` 顶层文件 + `skills/*`；`agents/` 属退役清理项，不在拷集）。
+`extensions` 十一目录 + `LICENSE`/`NOTICE`/`package.json` 顶层文件 + `skills/*`；
+`agents/` 属退役清理项，不在拷集）。`package.json` 与 `LICENSE`/`NOTICE` 同档：
+install.py 第 [6] 步把它拷成 `.atlas/package.json`（工具版本来源），故纳入摘要。
 旧口径遍历整个工作目录 ⇒ 源包只改 CHANGELOG/README/docs 等非装配文件也会让
 「装配版本」门 WARN（R6 现场实证：每次 CHANGELOG 变更装配戳全变）。
 **白名单 ⇔ install.sh 拷贝列表双向同步钉**见 `tests/test_tools.py` 的
@@ -50,11 +52,13 @@ from pathlib import Path
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".venv", "node_modules"}
 SKIP_SUFFIXES = (".pyc", ".DS_Store")
 # 装配集白名单（F30）：与 install.py 的 pkg_dirs 白名单 + [2]/[6] 步拷集 对齐；
-# 目前口径 = 这些目录外的 CHANGELOG/README/docs/package.json 等不进摘要。
+# 目前口径 = 这些目录/顶层件之外的 CHANGELOG/README/docs 等不进摘要。
+# package.json 与 LICENSE/NOTICE 同档：install.py [6] 步拷成 `.atlas/package.json`
+# （工具版本来源），不纳入摘要则副本手改该文件对「装配版本」门不可见。
 # RFC-20261114-01：不含出厂测试目录 tests/（出厂测试回归源包验收面）。
 ASSEMBLY_COVER_DIRS = ("shared", "rings", "apply", "scripts", "templates", "adapters",
                        "validators", "patches", "_support", "skills", "extensions")
-ASSEMBLY_COVER_FILES = ("LICENSE", "NOTICE")
+ASSEMBLY_COVER_FILES = ("LICENSE", "NOTICE", "package.json")
 
 # 缓存类豁免（与 SKIP_DIRS/SKIP_SUFFIXES 同口径）：清理基线闸不把运行态产物当采纳方内容。
 _CLEANUP_SKIP_DIRS = {"__pycache__", ".pytest_cache"}

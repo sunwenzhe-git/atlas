@@ -21,7 +21,7 @@
 | `_support/bug_backflow.py` | 996 | 变更/缺陷回推内核：OID 指纹、影响面分析、精确写入集、claim+rollback 事务、校验器编排、v2 review/finish 锚 |
 | `_support/bug_record.py` | 613 | 变更/缺陷台账 schema 运行时校验、typed/legacy dedupe、canonical JSON 哈希、append-only history 与原子存储 |
 | `validators/validate_bug_ledger.py` | 324 | canonical 变更/缺陷根/record schema/dedupe/history 与 legacy 双落点守卫 |
-| `scripts/pkg_digest.py` | — | 内容摘要算法单点(`ASSEMBLY_COVER_DIRS`,`scripts/pkg_digest.py:52`):装配版本门两侧共用,防双端漂移 |
+| `scripts/pkg_digest.py` | — | 内容摘要算法单点(`ASSEMBLY_COVER_DIRS`,`scripts/pkg_digest.py:59`):装配版本门两侧共用,防双端漂移 |
 | `scripts/backflow.py` | — | 副本 ⇄ 源包三态回灌(`diff_trees`,`scripts/backflow.py:60`;`apply`,`scripts/backflow.py:97`) |
 | `patches/`(1 族) | — | 项目接线补丁:project-wiring(AGENTS.md 指针 / 测试配置 / pi 扩展 / .gitignore) |
 
