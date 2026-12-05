@@ -121,7 +121,16 @@ def seal_history(root: Path, path: str) -> dict:
         rc2, out2, _ = _git(root, "show", "--no-renames", "--format=",
                             "--name-status", commit, "--", path)
         text = out2.strip()
-        if rc2 != 0 or not text:
+        if rc2 != 0:
+            continue
+        if not text:
+            # 部分 git 版本对 merge 的 `show --name-status` 不出行。若封条字节
+            # 与所有父都不同，说明是冲突解决型 merge，必须留在 L 里，
+            # 否则 merge_conflicts 漏判、退化成链长度错误。
+            parents = _parents(root, commit)
+            if len(parents) >= 2 and _differs_from_all(root, commit, parents, path):
+                statuses[commit] = ""
+                kept.append(commit)
             continue
         letters = "".join(line.split("\t", 1)[0].strip()
                           for line in text.splitlines() if line.strip())
@@ -135,6 +144,16 @@ def seal_history(root: Path, path: str) -> dict:
             "N": len(kept), "A": a_count, "D": d_count, "L_pre": pre}
 
 
+def _differs_from_all(root: Path, commit: str, parents: list[str],
+                      path: str) -> bool:
+    """该提交的封条字节是否与所有父都不同（冲突解决型 merge 的判据）。"""
+    for parent in parents:
+        rc, _, _ = _git(root, "diff", "--quiet", parent, commit, "--", path)
+        if rc == 0:
+            return False
+    return True
+
+
 def merge_conflicts(root: Path, path: str, commits: list[str]) -> list[str]:
     """`L` 中封条字节与所有父都不同的 merge（§3.2 冲突解决型 merge）。"""
     bad: list[str] = []
@@ -142,13 +161,7 @@ def merge_conflicts(root: Path, path: str, commits: list[str]) -> list[str]:
         parents = _parents(root, commit)
         if len(parents) < 2:
             continue
-        differs = True
-        for parent in parents:
-            rc, _, _ = _git(root, "diff", "--quiet", parent, commit, "--", path)
-            if rc == 0:
-                differs = False
-                break
-        if differs:
+        if _differs_from_all(root, commit, parents, path):
             bad.append(commit)
     return bad
 

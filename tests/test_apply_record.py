@@ -350,6 +350,13 @@ def test_c_reanchor_writer_advances_epoch(tmp_path: Path) -> None:
     git(rewritten, "-c", "user.email=a@b", "-c", "user.name=a",
         "commit", "-qm", "rewritten root")
     git(rewritten, "branch", "-M", "main")
+    # 只保留重写后的历史：首次 clone 残留的旧默认分支/远端引用会让 fresh 仍取到旧提交
+    # （git 2.56 下 init 默认分支为 master，旧历史随 refs/heads/master 一起被 clone 走）。
+    git(rewritten, "remote", "remove", "origin")
+    for ref in git(rewritten, "for-each-ref", "--format=%(refname:short)",
+                   "refs/heads").stdout.split():
+        if ref != "main":
+            git(rewritten, "branch", "-D", ref)
     fresh = tmp_path / "fresh"
     subprocess.run(["git", "clone", "-q", "file://" + str(rewritten), str(fresh)],
                    check=True)
