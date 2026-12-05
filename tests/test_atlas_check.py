@@ -1106,6 +1106,121 @@ def test_rfc20261023_02_manifest_missing_is_legacy_ok_with_footnote() -> None:
         assert stamped in row["detail"], row
 
 
+# ---- RFC-20261205-03 check 侧：副本侧漂移复算（QUEUE.md:79 另一半）----
+# 变异钉：摘掉 check_version 里的 `_copy_drift` 调用 ⇒ 「手改/删/增」三条 WARN 用例退回
+# ok 而红；健康/旧装配/半态三条正钉保证不误报。
+
+
+def _copy_assembly(src: Path, root: Path) -> None:
+    """模拟 install.py 的 `.atlas` 装配（只拷夹具用到的包面目录 + 顶层许可文件）。"""
+    dst = root / ".atlas"
+    dst.mkdir(parents=True, exist_ok=True)
+    for d in ("shared", "scripts", "validators", "rings"):
+        if (src / d).is_dir():
+            shutil.copytree(src / d, dst / d)
+    for f in ("LICENSE", "NOTICE"):
+        if (src / f).is_file():
+            shutil.copy2(src / f, dst / f)
+
+
+def _healthy_assembly(td: str) -> tuple[Path, Path]:
+    src, root = Path(td) / "atlas", Path(td) / "proj"
+    (src / "scripts").mkdir(parents=True)
+    (src / "scripts" / "a.py").write_text("a1\n", encoding="utf-8")
+    (src / "shared").mkdir()
+    (src / "shared" / "g.txt").write_text("g1\n", encoding="utf-8")
+    root.mkdir()
+    _copy_assembly(src, root)                      # 副本现状 == 源包
+    _stamp(src, root)                              # 基线 = 源包逐文件摘要
+    return src, root
+
+
+def test_check_version_copy_drift_healthy_keeps_ok() -> None:
+    """健康装配（副本与自带基线一致）⇒ 保持 ok，无副本漂移 WARN。"""
+    with tempfile.TemporaryDirectory() as td:
+        _, root = _healthy_assembly(td)
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "ok", row
+        assert "副本" not in row["detail"], row
+
+
+def test_check_version_copy_drift_modified_names_file() -> None:
+    """副本手改 ⇒ WARN 指名 + 「升级会覆盖 / 回灌 / --force」文案（承重变异钉）。"""
+    with tempfile.TemporaryDirectory() as td:
+        _, root = _healthy_assembly(td)
+        (root / ".atlas" / "scripts" / "a.py").write_text("hand edit\n", encoding="utf-8")
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "WARN", row
+        assert "scripts/a.py" in row["detail"] and "改=" in row["detail"], row
+        assert "副本手改" in row["detail"], row
+        assert "回灌" in row["detail"] and "强制覆盖" in row["detail"], row
+
+
+def test_check_version_copy_drift_deleted_and_added_named() -> None:
+    """手删/手加 ⇒ 分别以「删=」「增=」指名。"""
+    with tempfile.TemporaryDirectory() as td:
+        _, root = _healthy_assembly(td)
+        (root / ".atlas" / "shared" / "g.txt").unlink()
+        (root / ".atlas" / "scripts" / "extra.py").write_text("x\n", encoding="utf-8")
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "WARN", row
+        assert "删=" in row["detail"] and "shared/g.txt" in row["detail"], row
+        assert "增=" in row["detail"] and "scripts/extra.py" in row["detail"], row
+
+
+def test_check_version_copy_drift_caps_named_files() -> None:
+    """同类超 10 只点名前 10 + 「等 N 项」（cap 不上限即失去可读性）。"""
+    with tempfile.TemporaryDirectory() as td:
+        src, root = Path(td) / "atlas", Path(td) / "proj"
+        (src / "scripts").mkdir(parents=True)
+        for i in range(12):
+            (src / "scripts" / f"f{i:02d}.py").write_text("v1\n", encoding="utf-8")
+        root.mkdir()
+        _copy_assembly(src, root)
+        _stamp(src, root)
+        for i in range(12):
+            (root / ".atlas" / "scripts" / f"f{i:02d}.py").write_text("v2\n", encoding="utf-8")
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "WARN", row
+        assert "等 12 项" in row["detail"] and "f00.py" in row["detail"], row
+        assert "f11.py" not in row["detail"], row       # 第 11 个起只计数不指名
+
+
+def test_check_version_copy_drift_legacy_no_manifest_not_reported() -> None:
+    """旧装配无 MANIFEST ⇒ 维持既有 ok 语义，不新增副本漂移误报。"""
+    with tempfile.TemporaryDirectory() as td:
+        _, root = _healthy_assembly(td)
+        (root / ".atlas" / "MANIFEST.json").unlink()
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "ok" and "旧装配无 manifest" in row["detail"], row
+        assert "副本" not in row["detail"], row
+
+
+def test_check_version_copy_drift_half_state_not_reported() -> None:
+    """半态（manifest 与 VERSION 不配套）⇒ 维持既有 WARN，不做全量副本复算。"""
+    with tempfile.TemporaryDirectory() as td:
+        _, root = _healthy_assembly(td)
+        mf = root / ".atlas" / "MANIFEST.json"
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        data["digest"] = "deadbeefdeadbeef"
+        mf.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "WARN" and "不配套" in row["detail"], row
+        assert "副本" not in row["detail"], row
+
+
+def test_check_version_source_drift_appends_copy_drift() -> None:
+    """源包本身已漂移 ⇒ 既有 WARN 尾追加「副本侧另有漂移」，两种漂移都可见。"""
+    with tempfile.TemporaryDirectory() as td:
+        src, root = _healthy_assembly(td)
+        (src / "scripts" / "a.py").write_text("a2 source advanced\n", encoding="utf-8")
+        (root / ".atlas" / "shared" / "g.txt").write_text("hand edit\n", encoding="utf-8")
+        row = _version_rows(root)["装配版本"]
+        assert row["status"] == "WARN", row
+        assert "源包已前进/落后于装配态" in row["detail"], row
+        assert "副本侧另有漂移" in row["detail"] and "shared/g.txt" in row["detail"], row
+
+
 def test_atlas_check_failure_log_written_on_fail_and_cleaned_on_pass() -> None:
     """atlas_check.py 失败时落盘 .atlas/runs/last-check-error.log；全绿时自动清理。"""
     with tempfile.TemporaryDirectory() as td:

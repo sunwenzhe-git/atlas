@@ -541,10 +541,40 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 1. 整包 → .atlas/
 
-    say("[1/4] 装配 atlas 包到 .atlas/")
     atlas_dest = os.path.join(TARGET, ".atlas")
     pkg_dirs = ["shared", "rings", "apply", "scripts", "templates",
                 "adapters", "validators", "patches", "_support", "extensions"]
+
+    # RFC-20261205-03 P1：升级前副本漂移前置清单——必须先于 [1/4] 的 rm -rf。
+    # 比的是「副本现状 vs 副本自带 MANIFEST 基线」；未手改的旧副本零漂移 ⇒ 照常升级。
+    if IS_UPDATE:
+        sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
+        try:
+            from pkg_digest import copy_drift as _copy_drift  # noqa: E402
+        except Exception as _exc:  # noqa: BLE001 —— 检查是安全增强，工具不可用 ⇒ WARN 跳过
+            _copy_drift = None
+            say(f"  [WARN] 副本漂移检查不可用（pkg_digest 导入失败：{_exc}），跳过。")
+        if _copy_drift is not None:
+            drift = _copy_drift(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"), pkg_dirs)
+            if drift["state"] == "unverifiable":
+                say(f"  [WARN] 副本漂移无法核验：{drift['reason']}——覆盖自负。")
+            else:
+                rows = ([("~", p) for p in drift["modified"]]
+                        + [("+", p) for p in drift["added"]]
+                        + [("-", p) for p in drift["deleted"]])
+                if rows:
+                    say(f"  [WARN] 副本相对装配基线有漂移（{len(rows)} 项）：")
+                    for mark, rel in rows[:20]:
+                        say(f"         {mark} .atlas/{rel}")
+                    if len(rows) > 20:
+                        say(f"         …共 {len(rows)} 项")
+                    if FORCE:
+                        say("  [WARN] --force：放弃漂移保护，继续覆盖（副本侧改动将丢失）。")
+                    else:
+                        say("         升级会整包覆盖这些改动；先回灌/提交，或加 --force 覆盖自负。")
+                        die(2)
+
+    say("[1/4] 装配 atlas 包到 .atlas/")
     for d in pkg_dirs:
         run(f"rm -rf {atlas_dest}/{d}",
             action=lambda d=d: rm_rf(Path(atlas_dest) / d))
@@ -920,18 +950,18 @@ def main() -> None:
             say("  [WARN] AGENTS.md atlas 指针段未生效（见 patches/project-wiring/README.md）")
 
     if INSTALL_SKILL and not DRY_RUN:
-        first_platform = platform_dirs[0]
         for skill_src in sorted((PKG / "skills").iterdir()) if (PKG / "skills").is_dir() else []:
             if not skill_src.is_dir():
                 continue
             name = skill_src.name
-            entry = os.path.join(TARGET, first_platform, name, "SKILL.md")
-            c(f"skill {name}", entry)
-            if os.path.isfile(entry):
-                with open(entry, encoding="utf-8", errors="replace") as fh:
-                    if not any(ln.rstrip("\n") == f"name: {name}" for ln in fh):
-                        say(f"  [FAIL] {name} SKILL.md frontmatter 的 name 与目录名不符")
-                        FAIL = 1
+            for rel in platform_dirs:
+                entry = os.path.join(TARGET, rel, name, "SKILL.md")
+                c(f"skill {name}（{rel}）", entry)
+                if os.path.isfile(entry):
+                    with open(entry, encoding="utf-8", errors="replace") as fh:
+                        if not any(ln.rstrip("\n") == f"name: {name}" for ln in fh):
+                            say(f"  [FAIL] {rel}/{name} SKILL.md frontmatter 的 name 与目录名不符")
+                            FAIL = 1
 
     say("")
     if FAIL:

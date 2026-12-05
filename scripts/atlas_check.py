@@ -717,7 +717,54 @@ def _parse_manifest(path: Path) -> dict | None:
     return None
 
 
-def check_version(root: Path, rows: Row) -> None:
+def _name_capped(keys: list[str], cap: int = 10) -> str:
+    shown = "、".join(keys[:cap])
+    return shown + (f" 等 {len(keys)} 项" if len(keys) > cap else "")
+
+
+def _copy_drift(root: Path, manifest_file: Path) -> tuple[dict | None, int]:
+    """副本侧漂移复算（RFC-20261205-03 check 侧，`QUEUE.md:79` 另一半）。
+
+    只在「manifest 在场 ∧ manifest.digest == 装配戳」配对成立后调用：比的是 `.atlas`
+    现状 ⇔ 它自带 MANIFEST 基线，与源包是否前进无关。`unverifiable`（无 MANIFEST /
+    坏 JSON / 半态 / 副本装配集不可枚举）⇒ 返回 None，调用方保持既有文案，不新增误报。
+    `expected_dirs` 复用 `backflow.BACKFLOW_DIRS`（与 install `pkg_dirs` 四表守恒钉
+    同步），不复制目录清单。
+
+    返回 `(漂移结果 | None, 实测毫秒)`；结果只在 `ok` 态返回（`unverifiable` 视为无）。
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from backflow import BACKFLOW_DIRS  # noqa: E402  单源：与 install pkg_dirs 同表
+        from pkg_digest import copy_drift  # noqa: E402
+    except ImportError:
+        return None, 0
+    started = time.perf_counter()
+    try:
+        drift = copy_drift(root / ".atlas", manifest_file, BACKFLOW_DIRS)
+    except Exception:  # noqa: BLE001 —— WARN 增强面失败不得把门判红
+        return None, _elapsed_ms(started)
+    elapsed = _elapsed_ms(started)
+    if drift.get("state") != "ok" or not (
+            drift["modified"] or drift["added"] or drift["deleted"]):
+        return None, elapsed
+    return drift, elapsed
+
+
+def _drift_parts(drift: dict) -> tuple[list[str], int]:
+    """漂移逐文件指名（改/增/删各 cap 10 + 计数），返回 (分段文案, 总项数)。"""
+    parts = []
+    if drift["modified"]:
+        parts.append("改=" + _name_capped(drift["modified"]))
+    if drift["added"]:
+        parts.append("增=" + _name_capped(drift["added"]))
+    if drift["deleted"]:
+        parts.append("删=" + _name_capped(drift["deleted"]))
+    total = len(drift["modified"]) + len(drift["added"]) + len(drift["deleted"])
+    return parts, total
+
+
+def check_version(root: Path, rows: Row, full: bool = True) -> None:
     """「装配版本」对账（gates.md §2.2，P3；2026-10-05）：.atlas/VERSION 记装配时的
     源包内容摘要，与当前源包重算摘要比对——不一致 ⇒ WARN（源包已前进/落后于装配态，
     重跑 install.sh 前先回灌对账）。漂移是常态信号非门禁失败 ⇒ WARN 不置红
@@ -736,6 +783,12 @@ def check_version(root: Path, rows: Row) -> None:
     * 配对成立且漂移 ⇒ **逐文件指名**（改/增/删，各 cap 10 + 计数）；
     * 旧装配无 manifest ⇒ 聚合口径 + ok 行尾注「正式判据未齐」（status 仍 ok）；
     * 两分支 WARN 文案均保留 M68 三词（`atlas upgrade` / `install.sh` / `backflow`）。
+
+    `RFC-20261205-03`（check 侧，`QUEUE.md:79` 另一半）：配对成立后再对**副本侧**调用
+    `pkg_digest.copy_drift`（比 `.atlas` 现状 ⇔ 自带 MANIFEST 基线）——源包健康但副本
+    手改 ⇒ WARN 逐文件指名（升级会覆盖，先回灌/提交或 `atlas update --force`）；源包
+    已漂移 ⇒ 既有 WARN 尾追加「副本侧另有漂移」；`unverifiable`/零漂移 ⇒ 文案不变。
+    副本全量复算只在 `full`（非 `--fast`）路径执行，耗时并入本行 `duration_ms`。
     """
     version_file = root / ".atlas" / "VERSION"
     if not version_file.is_file():
@@ -807,6 +860,17 @@ def check_version(root: Path, rows: Row) -> None:
                      duration_ms=duration_ms)
             return
         if current["digest"] == stamped:
+            drift, drift_ms = _copy_drift(root, manifest_file) if full else (None, 0)
+            duration_ms += drift_ms
+            if drift:
+                parts, total = _drift_parts(drift)
+                rows.add("装配版本", "WARN",
+                         f"源包与装配态一致（{stamped}），但副本相对自带装配基线有漂移"
+                         f"（{total} 项）：" + "；".join(parts)
+                         + "——这是副本手改，升级会被整包覆盖；先回灌/提交，或 "
+                           "`atlas update` 的强制覆盖档（覆盖自负）",
+                         duration_ms=duration_ms)
+                return
             rows.add("装配版本", "ok",
                      f"源包与装配态一致（{stamped}，{len(current['files'])} 文件基线齐）",
                      duration_ms=duration_ms)
@@ -829,12 +893,18 @@ def check_version(root: Path, rows: Row) -> None:
             named.append("删=" + _name(removed))
         if not named:
             named.append("摘要不一致但逐文件无差异（manifest 与摘要算法不同代）——重跑 install.sh")
+        drift, drift_ms = _copy_drift(root, manifest_file) if full else (None, 0)
+        duration_ms += drift_ms
+        copy_note = ""
+        if drift:
+            parts, total = _drift_parts(drift)
+            copy_note = f"；副本侧另有漂移（相对自带装配基线，{total} 项）：" + "；".join(parts)
         rows.add("装配版本", "WARN",
                  f"源包已前进/落后于装配态（装配 {stamped} → 当前 {current['digest']}）："
                  f"改 {len(changed)} / 增 {len(added)} / 删 {len(removed)}；" + "；".join(named)
                  + "。生效：npm 全局源包态 `atlas upgrade` 后在项目里跑 `atlas update`；"
                  "本地源仓态重跑 `install.sh`；差异明细跑 `backflow.py` 三态对账"
-                 "（SOURCE_ONLY 拒绝护栏；D79 ⑤）",
+                 "（SOURCE_ONLY 拒绝护栏；D79 ⑤）" + copy_note,
                  duration_ms=duration_ms)
         return
 
@@ -1274,7 +1344,7 @@ def main() -> int:
         check_review_report(root, rows)
         check_serial_execution(root, rows)
         check_drift(root, rows)
-        check_version(root, rows)
+        check_version(root, rows, full=not args.fast)
         check_write_claims(root, rows)
         if not args.fast:
             check_e2e(root, rows, args.page)

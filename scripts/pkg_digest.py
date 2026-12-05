@@ -54,7 +54,7 @@ SKIP_SUFFIXES = (".pyc", ".DS_Store")
 # 装配集白名单（F30）：与 install.py 的 pkg_dirs 白名单 + [2]/[6] 步拷集 对齐；
 # 目前口径 = 这些目录/顶层件之外的 CHANGELOG/README/docs 等不进摘要。
 # package.json 与 LICENSE/NOTICE 同档：install.py [6] 步拷成 `.atlas/package.json`
-# （工具版本来源），不纳入摘要则副本手改该文件对「装配版本」门不可见。
+# （工具版本来源），不纳入摘要则副本手改该文件对「装配版本」门不可见（RFC-20261205-03 另批）。
 # RFC-20261114-01：不含出厂测试目录 tests/（出厂测试回归源包验收面）。
 ASSEMBLY_COVER_DIRS = ("shared", "rings", "apply", "scripts", "templates", "adapters",
                        "validators", "patches", "_support", "skills", "extensions")
@@ -162,6 +162,86 @@ def manifest(root: Path) -> dict:
         hashes[rel] = fh
         h.update(f"{rel}\0{fh}\n".encode("utf-8"))
     return {"digest": h.hexdigest()[:16], "files": hashes}
+
+
+def copy_drift(atlas_dest: Path, manifest_path: Path, expected_dirs) -> dict:
+    """副本侧漂移（RFC-20261205-03 P1）：`<target>/.atlas` 现状 ⇔ 它自带 MANIFEST 基线。
+
+    比的是「副本现状 vs 副本自带基线」，**不是**「副本 vs 源包」——未手改的旧副本
+    基线自洽 ⇒ 零漂移，`--update` 照常放行（D93 的「未跟踪且过期 ⇒ 被逼 --force」
+    不复现）。
+
+    比对面严格限定为**实际装配集**：`expected_dirs`（调用方传 install.py 的
+    `pkg_dirs`，单一来源）下的文件 + `ASSEMBLY_COVER_FILES` 顶层文件。必须排除
+    `skills/*`（`ASSEMBLY_COVER_DIRS` 含 skills，但 `.atlas` 从不装）与旧基线的
+    `tests/*` 键，否则健康副本会被判 `deleted`。
+
+    `added` 的旧基线兼容：仅当新文件所属顶层目录在基线中**已有键**时才报；
+    基线完全没有该顶层键（旧基线未覆盖，如历史 `package.json`）⇒ 跳过，不误报。
+
+    返回 `{"state": "ok"|"unverifiable", "reason", "modified", "added", "deleted"}`；
+    `unverifiable` = 无 MANIFEST / 坏 JSON / 半态（manifest 与 VERSION 不配套）/
+    副本装配集不可枚举——调用方只 WARN 放行，不阻断存量。
+    """
+    result = {"state": "ok", "reason": "", "modified": [], "added": [], "deleted": []}
+    manifest_path = Path(manifest_path)
+    atlas_dest = Path(atlas_dest)
+
+    def unverifiable(reason: str) -> dict:
+        return {**result, "state": "unverifiable", "reason": reason}
+
+    if not manifest_path.is_file():
+        return unverifiable("缺 .atlas/MANIFEST.json（旧装配）")
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        return unverifiable(f"MANIFEST.json 不可读：{exc}")
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+        return unverifiable("MANIFEST.json 形态非法（应为 {digest, files} 两键）")
+
+    version_file = atlas_dest / "VERSION"
+    if not version_file.is_file():
+        return unverifiable("缺 .atlas/VERSION，无法核验基线配套（半态/旧装配）")
+    stamped = ""
+    try:
+        for line in version_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            stamped = line.strip()
+            break
+    except OSError as exc:
+        return unverifiable(f".atlas/VERSION 不可读：{exc}")
+    if not stamped:
+        return unverifiable(".atlas/VERSION 首行为空，无法核验基线配套")
+    recorded_digest = data.get("digest")
+    if not isinstance(recorded_digest, str) or not recorded_digest:
+        return unverifiable("MANIFEST.json 缺 digest，无法核验基线配套")
+    if recorded_digest != stamped:
+        return unverifiable(
+            f"manifest 与 VERSION 不配套（manifest {recorded_digest} ≠ 装配戳 {stamped}）——半态装配")
+
+    try:
+        actual = manifest(atlas_dest)["files"]
+    except (EmptyAssembly, ValueError) as exc:
+        return unverifiable(f"副本装配集不可枚举：{exc}")
+
+    expected = set(expected_dirs)
+    covered_files = set(ASSEMBLY_COVER_FILES)
+
+    def in_scope(rel: str) -> bool:
+        if rel in covered_files:
+            return True
+        top, sep, _ = rel.partition("/")
+        return bool(sep) and top in expected
+
+    baseline = {str(k): str(v) for k, v in data["files"].items() if in_scope(str(k))}
+    actual = {str(k): str(v) for k, v in actual.items() if in_scope(str(k))}
+    baseline_dirs = {rel.split("/", 1)[0] for rel in baseline if "/" in rel}
+
+    result["modified"] = sorted(k for k in set(baseline) & set(actual)
+                                if baseline[k] != actual[k])
+    result["deleted"] = sorted(set(baseline) - set(actual))
+    result["added"] = sorted(k for k in set(actual) - set(baseline)
+                             if "/" in k and k.split("/", 1)[0] in baseline_dirs)
+    return result
 
 
 def digest(root: Path) -> str:
