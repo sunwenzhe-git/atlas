@@ -257,7 +257,9 @@ def test_c_merge_conflict_manual_bytes(repo: Path) -> None:
     main["owner"] = "@main"
     write_doc(repo, main)
     commit(repo, SEAL_REL, message="main")
-    git(repo, "merge", "--no-commit", "side", check=False)
+    m = git(repo, "merge", "--no-commit", "side", check=False)
+    print("DIAG_MERGE rc=%s out=%r err=%r" % (m.returncode, m.stdout, m.stderr))
+    print("DIAG_MERGE_HEAD", (repo / ".git" / "MERGE_HEAD").exists())
     merged = dict(main)
     merged["owner"] = "@merged"
     write_doc(repo, merged)
@@ -269,7 +271,7 @@ def test_c_merge_conflict_manual_bytes(repo: Path) -> None:
                                   "--name-status", "HEAD", "--", SEAL_REL).stdout))
     _hist = seal.seal_history(repo, SEAL_REL)
     print("DIAG_HIST " + repr(_hist))
-    print("DIAG_CONFLICTS " + repr(seal.merge_conflicts(repo, SEAL_REL, _hist["L"])))
+    print("DIAG_CONFLICTS " + repr(seal.merge_conflicts(repo, SEAL_REL, _hist["L_pre"])))
     assert "seal_merge_conflict" in codes(repo)
 
 
