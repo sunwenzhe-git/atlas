@@ -57,7 +57,7 @@
 3. **版本化装配**：文章强调「统一发布 Workflow 与 Rules、Skills 配置，客户端按任务绑定版本」，并明确「任务应显式绑定配置版本，切换执行依据时重新核对受影响产物与验证」。Atlas 在**产品事实面**已有漂移对账（`fact_snapshot` 登记 / rebase / 收口冲突确认；`workflow_finish.py:921-922` 明示逐域登记核对归第三批），在**装配面**只有全局版本戳与源包摘要对账，任务卡不记版本；solution 锁只覆盖多仓成员与契约切点。
 4. **交接契约**：文章要求 Handoff 不止一句「请继续」，而要带目标、已有决策、上下文、约束、待交付成果。Atlas `dispatch.md` 已带目标（PRD）、AC、域透镜、最小规范、完成定义，并冻结预测快照；「已有决策」通过任务卡 `requirement_root` 指针可达，但未内联成独立段落。
 5. **多 Agent 批判**：文章反对角色轮聊，主张 Artifact 交接四问。Atlas 不采用角色对话形态；四问分别由 receipt（谁交付/依据何 tree）、需求 lineage 与 `fact_snapshot`（依据哪版）、review/finish 门（谁确认）、cause 路由 + bug 回流 + 收口复盘（回哪阶段）承载。
-6. **能力分层**：Context / Skills / Rules / Workflow 四分离与「能力治理统一、执行路径不统一」= Atlas 的 rings/shared/skills/workflow 分工 + 派工最小注入。差异：Atlas 的装配单位是**平台/项目**，不是**单任务**；文章要求按任务绑定配置版本，这一步 Atlas 无机器面。
+6. **能力分层**：Context / Skills / Rules / Workflow 四分离与「能力治理统一、执行路径不统一」= Atlas 的 `rings/`、`shared/`、`skills/`、workflow 分工 + 派工最小注入。差异：Atlas 的装配单位是**平台/项目**，不是**单任务**；文章要求按任务绑定配置版本，这一步 Atlas 无机器面。
 7. **评测**：文章主张「原生 Agent 独立执行 vs 原生 Agent + 企业能力」为基线，并让评测决定功能去留。Atlas 消融 L0 已定义同形态双快照（装配态 vs 未装配态），层 3 做「全量 vs 全量−候选组」；四护栏比文章口径更严。文章无实测数据，不能作为任何 Atlas 机制有效性证据。
 
 ## ③ 可抄件清单
