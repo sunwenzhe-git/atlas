@@ -12,6 +12,7 @@
 - [What is Project Harness? (English)](https://sunwenzhe-git.github.io/atlas/en/project-harness): Definition of Project Harness, Harness Evolution (LLM -> Agent Harness -> Project Harness), the 4 structural failure modes (incomplete code recall, code drift, documentation drift, test fakery), and the 7 principles.
 - [什么是 Project Harness？（中文）](https://sunwenzhe-git.github.io/atlas/concepts/project-harness): Project Harness 原创概念定义、与 Agent Harness 的分层对比、四类工程事故解法与七项共识。
 - [English Overview](https://sunwenzhe-git.github.io/atlas/en/): Language-neutral overview of Atlas.
+- [Atlas HarnessCard (English)](https://sunwenzhe-git.github.io/atlas/en/harness-card): A structured, third-party-checkable description of Atlas's harness layer (control, agency, runtime), following the CAR decomposition from "Harness Engineering for Language Agents" (preprints 202603.1756).
 
 ## Core Architecture & Docs
 

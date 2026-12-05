@@ -10,7 +10,7 @@ A HarnessCard is a lightweight reporting artifact for the harness layer around a
 | Field | Value |
 | --- | --- |
 | System | Atlas (`atlas-project-harness`) |
-| Version | `0.4.0-beta.24` |
+| Version | See `package.json` (`atlas --version`) |
 | Repository | <https://github.com/sunwenzhe-git/atlas> |
 | Package | <https://www.npmjs.com/package/atlas-project-harness> |
 | License | Apache-2.0 (code) |
@@ -55,7 +55,7 @@ Atlas is not an agent runtime and does not call a model. It sits alongside which
 ```bash
 git clone https://github.com/sunwenzhe-git/atlas && cd atlas
 npm install -g atlas-project-harness
-atlas --version          # 0.4.0-beta.24
+atlas --version          # must match package.json
 atlas check --fast       # gate lines + non-zero exit on FAIL
 ```
 
@@ -76,4 +76,4 @@ atlas check --fast       # gate lines + non-zero exit on FAIL
 If you cite this card, please cite the repository and the CAR paper it follows:
 
 - Atlas — <https://github.com/sunwenzhe-git/atlas> (Apache-2.0)
-- He, C., Zhou, X., Wang, D., Xu, H., Liu, W., & Miao, C. *Harness Engineering for Language Agents: The Harness Layer as Control, Agency, and Runtime.* preprints 202603.1756, v2 (2026).
+- *Harness Engineering for Language Agents: The Harness Layer as Control, Agency, and Runtime.* preprints 202603.1756, v2 (2026). <https://www.preprints.org/manuscript/202603.1756>

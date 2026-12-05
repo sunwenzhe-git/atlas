@@ -68,5 +68,6 @@ Several projects independently use "Project Harness" for this repository-level l
 ## Attribution & Links
 
 - **Reference implementation:** Atlas (`atlas-project-harness`) — [https://github.com/sunwenzhe-git/atlas](https://github.com/sunwenzhe-git/atlas)
+- **Structured self-description (third-party checkable):** [Atlas HarnessCard](/en/harness-card)
 - **NPM Package:** [`atlas-project-harness`](https://www.npmjs.com/package/atlas-project-harness) (`npm install -g atlas-project-harness`)
 - **Documentation:** [https://sunwenzhe-git.github.io/atlas/](https://sunwenzhe-git.github.io/atlas/)
