@@ -64,7 +64,7 @@ def _fixture(tmp_path: Path, *, manifest: bool = True) -> Path:
     (atlas / "shared").mkdir(parents=True)
     (atlas / "scripts").mkdir()
     (atlas / "validators").mkdir()
-    (atlas / "shared" / "a.md").write_text("A", encoding="utf-8")
+    (atlas / "shared" / "a.txt").write_text("A", encoding="utf-8")
     (atlas / "scripts" / "b.py").write_text("B", encoding="utf-8")
     (atlas / "validators" / "c.py").write_text("C", encoding="utf-8")
     (atlas / "LICENSE").write_text("L", encoding="utf-8")
@@ -94,9 +94,9 @@ def test_copy_drift_healthy_is_empty_and_filters_source_only_keys(tmp_path) -> N
 
 def test_copy_drift_reports_modified_deleted_added(tmp_path) -> None:
     atlas = _fixture(tmp_path)
-    (atlas / "shared" / "a.md").write_text("A2", encoding="utf-8")
+    (atlas / "shared" / "a.txt").write_text("A2", encoding="utf-8")
     d = _drift(atlas)
-    assert d["modified"] == ["shared/a.md"], d
+    assert d["modified"] == ["shared/a.txt"], d
 
     (atlas / "scripts" / "b.py").unlink()
     d = _drift(atlas)
