@@ -4,6 +4,15 @@
 
 ---
 
+## [Unreleased]
+
+- feat(gate): 仓库面治理落地（顶层白名单 + 重复正文 shadow 扫描，`RFC-20261204-07`），随后由 shadow 升为 FAIL；单源登记与检查器说明同步，仓库面治理用例计数同步至 17。
+- feat(skill): 立项判定协议与文本面取证（`RFC-20261204-01/04`）；onegate 吸收术语前置 / 实验优先 / 目标两档并配套契约测试，行为面 eval 5 条均 3/3。
+- fix: 修复 T7 dogfood 暴露的 4 个源包缺陷；兼容 git 2.56 的 merge 历史识别与残留引用重写；merge 冲突夹具补提交者身份并断言冲突状态、撤回生产兜底；`local_only` 登记项允许在干净检出缺席（handoff）。
+- test: 动词词表生成器与校验器对账钉；编排器常驻演练与 P2 升级兼容触发登记；消融目录计数随新增内联门更新。
+- docs: 新增 `Project Harness` 概念定义页与 `Atlas HarnessCard`，补 AI 检索入口与英文概念页互链；导航栏版本号改为读取 `package.json`；术语表单源登记；RFC-05 复评拍板 Phase 1 维持暂不立项。
+- docs(research): 落盘三份外部情报深度分析（`ANALYSIS-20261205-01/02/03`：Agent 自维护事实时效、ShellBench 交付证据、Lattice 企业级 Harness）与决策记录（2026-12-05，三案均判不立项）及对应 duty-review 观察行。
+
 ## [v0.4.0-beta.24] - 2026-12-04
 
 - feat(workflow): 需求变更/缺陷节点下沉 `<base>/changes|bugs/<ID>/`（`RFC-20261202-01` 批 1–4）：解析器两层化、谱系条目并集、`validate_increment_lineage` FAIL 闭合、存量 WARN 清单与 `reviews/legacy-increment-landing.md` 豁免签认、`atlas change|bug inventory --legacy`。
