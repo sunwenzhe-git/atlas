@@ -262,6 +262,14 @@ def test_c_merge_conflict_manual_bytes(repo: Path) -> None:
     merged["owner"] = "@merged"
     write_doc(repo, merged)
     commit_all(repo, message="merge manual")
+    print("DIAG_LOG\n" + git(repo, "log", "--graph", "--oneline", "--all").stdout)
+    print("DIAG_BRANCH\n" + git(repo, "branch", "-a").stdout)
+    print("DIAG_HEAD " + git(repo, "rev-list", "--parents", "-n1", "HEAD").stdout)
+    print("DIAG_SHOW " + repr(git(repo, "show", "--no-renames", "--format=",
+                                  "--name-status", "HEAD", "--", SEAL_REL).stdout))
+    _hist = seal.seal_history(repo, SEAL_REL)
+    print("DIAG_HIST " + repr(_hist))
+    print("DIAG_CONFLICTS " + repr(seal.merge_conflicts(repo, SEAL_REL, _hist["L"])))
     assert "seal_merge_conflict" in codes(repo)
 
 
