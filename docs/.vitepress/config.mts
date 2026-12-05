@@ -1,4 +1,9 @@
 import { defineConfig } from 'vitepress'
+import { readFileSync } from 'node:fs'
+
+const pkg = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')
+) as { version: string }
 
 export default defineConfig({
   title: "Atlas",
@@ -96,7 +101,7 @@ export default defineConfig({
       { text: '技能生态', link: '/ecosystem/skills' },
       { text: '社区交流', link: '/guide/community' },
       { text: '更新日志', link: '/guide/changelog' },
-      { text: 'v0.4.0-beta.24', link: 'https://github.com/sunwenzhe-git/atlas/releases' }
+      { text: `v${pkg.version}`, link: 'https://github.com/sunwenzhe-git/atlas/releases' }
     ],
 
     socialLinks: [
