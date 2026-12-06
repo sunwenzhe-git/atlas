@@ -7,6 +7,7 @@
 ## [Unreleased]
 
 - feat(structure): `.atlas/spec/conventions/` 受控纯前馈自主沉淀（`shared/layout.md` §4.1 单源落地）——`validators/validate_structure.py` 新增 `conventions/*.md`（跳过 `testid.md`）纯形态校验（多行块列表 `paths:` 禁 `**`/`*` 逃逸、剥头正文 >80 行 WARN、占位符/密钥/反引号引用路径可定位 FAIL）及 4 条单测 + 变异钉 **M295**；`_support/workflow_dispatch.py` 派工单 `## 5` 与 `shared/closeout.md` 补日常开发沉淀指引与 `atlas review` 前暂存时序约束；修复结构契约引用 `skills/` 导致的跨项目悬空路径。
+- docs(duty-review): 收录 `ANALYSIS-20261206-01`（Claude Code `harness-audit` 深度分析，已双评并拍板 A 维持观察）与 12-06 巡检队列状态更新。
 
 ## [v0.4.0-beta.27] - 2026-12-05
 
