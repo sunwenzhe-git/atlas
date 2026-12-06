@@ -14,7 +14,7 @@
 | `<项目根>/.atlas/` | atlas **包产物**（共享契约、环契约、模板、适配器、刷新脚本） | 会刷新（属包，非用户数据） |
 | `<项目根>/<资产根>/`（默认 `product/`） | atlas **项目产物**（PRD、E2E、设计档案、ADR） | **永不覆盖** |
 | `<项目根>/.atlas/spec/structure/` | **结构事实**（抽取产物；结构环事实层（`paths:` 索引）） | 由结构环 / 刷新脚本维护 |
-| `<项目根>/.atlas/spec/conventions/` | **约定类注入薄桩**（当前仅 `testid.md`；派生视图，正文归 E2E 环契约） | 由 E2E 环维护 |
+| `<项目根>/.atlas/spec/conventions/` | **约定类注入薄桩**（`testid.md` 为 E2E 环派生视图；`<topic>.md` 可在开户或日常开发增量沉淀） | `testid.md` 由 E2E 环维护；`<topic>.md` 按 §4.1 增量维护 |
 
 ### 1.1 资产根配置（`atlas.config.yaml`）
 
@@ -64,7 +64,7 @@ layout:
 │   │   ├── domains/<domain>.md     #   L2：paths = 该域 globs
 │   │   ├── global/{directory-map,routes}.md
 │   │   └── {current,legacy}/<domain>/{apis,data-models}.md
-│   └── spec/conventions/           # 约定类薄桩（出厂仅 testid.md；开户可新增 <topic>.md）
+│   └── spec/conventions/           # 约定类薄桩（出厂仅 testid.md；开户及日常可增量新增 <topic>.md）
 │       └── testid.md               #   paths = 前端 app globs；正文归 E2E 环契约
 ├── .atlas-evidence/                # 运行证据归档（manifest + trace/png/webm；只复制不判定，已忽略）
 ├── .impeccable/                    # impeccable detect 配置（可选外部工具；config.json 的 detector.ignoreRules 须与 product/design.md 的 detect 豁免双向一致）
@@ -95,9 +95,26 @@ layout:
 
 ## 4. 约定类分流（G / I 已移出）
 
-- 编码规范（原 I 类）与 testid 约定（原 G 类）**不在 structure 环**；testid 约定**正文归 E2E 环契约**（`.atlas/rings/e2e/reference.md` §4），编码规范不由 atlas 收口。Atlas 管实现期纪律与可追溯性；业务代码规范仍归项目 linter/typecheck。
+- 编码规范（原 I 类）与 testid 约定（原 G 类）**不在 structure 环**；testid 约定**正文归 E2E 环契约**（`.atlas/rings/e2e/reference.md` §4），通用代码风格/编码规范仍归项目 linter/typecheck（D35）不由 atlas 收口。Atlas 管实现期纪律与可追溯性；项目特有的工程技术约定可按 §4.1 增量沉淀至 `.atlas/spec/conventions/<topic>.md`。
 - testid 在 `<项目根>/.atlas/spec/conventions/testid.md` 落一份**派生薄桩**（祈使句 + 指针 + 由**用例分片应然清单**派生的 testid 清单），供 `atlas workflow dispatch` 注入到实现任务；它是派生视图，不复制命名规则词表。
 - A（技术栈 + 启动，可选）与 H（测试 / 运行，条件）的真相源均为**项目根 `README.md`**，**不入 spec**（受控例外，见 §1；仅对应两节，过确认门）。
+
+### 4.1 日常增量沉淀 `conventions/`（唯一真相源）
+
+除开户全量补齐外，Agent 在日常开发或审查中允许直接向 `.atlas/spec/conventions/<topic>.md` 补充项目级技术约定（由 `validators/validate_structure.py` 守形态底线，不审语义）：
+
+1. **何时触发**：同类踩坑/人类纠偏在实现或审查中复现 ≥ 2 次，或明确发现盲区且写不出来就会让后续 Agent 重复犯错；禁止为单次偶然实现写规则。
+2. **三条禁区**：
+   - **严禁写/改 `.atlas/spec/conventions/testid.md`**（归 E2E 环 `gen_testid_stub.py` 生成）；
+   - **严禁写通用编码风格**（eslint / ruff / mypy / typecheck 能管的一律不入规范，守 D35）；
+   - **严禁写业务需求或 AC**（业务规则走 `product/prd/` 与 `product/e2e/`）。
+3. **写法与机器形态底线**：
+   - `paths:` **必须写多行 YAML 块列表**（`- <glob>`），严禁流式数组与 `**` / `**/*` / `*` 通配逃逸；
+   - 同主题优先合并进已有 `<topic>.md`，剥头正文控制在 **80 行以内**（超限会触发注入截断与 `WARN`）；
+   - **反引号路径纪律**：正文反引号内只写真实存在的仓内源码/测试/同级文档路径（缺失会被 `来源可定位` 判 `FAIL`）；虚构反例或伪代码请放进 fenced 代码块。
+4. **时机与覆盖确认**：
+   - **必须在 `atlas review --staged` 之前**完成落盘并随代码一并 `git add` 送审，禁止审查后、收口前补写暂存；
+   - 新增 `<topic>.md` 可直接随本轮代码送审；**修改/覆盖已有 `<topic>.md`** 时须在会话中展示 diff 并获用户确认后落盘（`global-rules.md` §7）。
 
 ## 5. solution 根（多仓方案层，Phase 1）
 

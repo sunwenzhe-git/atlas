@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- feat(structure): `.atlas/spec/conventions/` 受控纯前馈自主沉淀（`shared/layout.md` §4.1 单源落地）——`validators/validate_structure.py` 新增 `conventions/*.md`（跳过 `testid.md`）纯形态校验（多行块列表 `paths:` 禁 `**`/`*` 逃逸、剥头正文 >80 行 WARN、占位符/密钥/反引号引用路径可定位 FAIL）及 4 条单测 + 变异钉 **M295**；`_support/workflow_dispatch.py` 派工单 `## 5` 与 `shared/closeout.md` 补日常开发沉淀指引与 `atlas review` 前暂存时序约束；修复结构契约引用 `skills/` 导致的跨项目悬空路径。
+
 ## [v0.4.0-beta.27] - 2026-12-05
 
 - feat(install): 升级前副本漂移前置清单（`RFC-20261205-03`）——`atlas update` 在整包覆盖前用 `.atlas/MANIFEST.json` 基线比对副本现状，手改/删/增逐文件指名并 exit 2（`--force` 越过；旧装配/半态 WARN 放行）；装配自检改为遍历全部平台目录；新增 `copy_drift` 单源与 8 条回归用例。

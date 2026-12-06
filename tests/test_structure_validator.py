@@ -614,3 +614,94 @@ def test_truth_carriers_validation() -> None:
         res = _res(root)
         assert res["类别覆盖 · 事实载体"]["ok"] is False
         assert "不存在" in res["类别覆盖 · 事实载体"]["detail"]
+
+
+# ---------------------------------------------------- conventions/ 纯形态校验
+
+def test_conventions_valid_and_testid_skipped() -> None:
+    """合法 conventions/*.md（含子目录）与被豁免的 testid.md 均应 PASS 且无行数 WARN。"""
+    with _tmp() as td:
+        root = Path(td)
+        mk(root)
+        (root / "app" / "src").mkdir(parents=True, exist_ok=True)
+        (root / "app" / "src" / "err.ts").write_text("export const E = 1;\n", encoding="utf-8")
+        conv = root / ".atlas" / "spec" / "conventions"
+        (conv / "frontend").mkdir(parents=True, exist_ok=True)
+        (conv / "shared.md").write_text(
+            "---\npaths:\n  - app/src/**\n---\n\n# 共享约定\n\n参考 `app/src/err.ts`。\n",
+            encoding="utf-8")
+        (conv / "frontend" / "err.md").write_text(
+            "---\npaths:\n  - app/src/**/*.ts\n---\n\n# 错误处理\n\n参见 `shared.md` 与 `app/src/err.ts`。\n",
+            encoding="utf-8")
+        # E2E 环派生件 testid.md 即使不按本契约格式也不应被 conventions 校验误伤
+        (conv / "testid.md").write_text(
+            "---\npaths:\n  - \"**\"\n---\n\n" + "\n".join(f"- row {i}" for i in range(90)) + "\n",
+            encoding="utf-8")
+        v = vst.validate(root)
+        assert v.ok, v.rows
+        assert not [w for w in v.warns if w["check"] == "约定规范行数预算"], v.warns
+
+
+def test_conventions_missing_or_wildcard_paths_fail() -> None:
+    """缺 paths / 流式 paths / 通配符逃逸（含引号与行内注释）必须 FAIL。
+
+    变异证明（M295）：摘掉 `_validate_conventions` 的通配符逃逸检查 ⇒ 本用例红。"""
+    bad_docs = [
+        ("missing.md", "# 无头\n\n正文\n", "缺 paths 键"),
+        ("flow.md", "---\npaths: [\"app/src/**\"]\n---\n\n正文\n", "标量"),
+        ("wild-quoted.md", "---\npaths:\n  - \"**\"\n---\n\n正文\n", "逃逸"),
+        ("wild-comment.md", "---\npaths:\n  - ** # 全仓\n---\n\n正文\n", "逃逸"),
+        ("wild-star.md", "---\npaths:\n  - '*'\n---\n\n正文\n", "逃逸"),
+    ]
+    for fname, content, expected in bad_docs:
+        with _tmp() as td:
+            root = Path(td)
+            mk(root)
+            conv = root / ".atlas" / "spec" / "conventions"
+            conv.mkdir(parents=True, exist_ok=True)
+            (conv / fname).write_text(content, encoding="utf-8")
+            res = _res(root)
+            row = res.get("约定规范 paths 与防逃逸")
+            assert row is not None and row["ok"] is False, (fname, res)
+            assert expected in row["detail"], (fname, row)
+
+
+def test_conventions_over_80_body_lines_warns_not_fails() -> None:
+    """只统计剥除 frontmatter 后的正文行数：80 行不告警，81 行 WARN 且不阻断。"""
+    fm = "---\npaths:\n  - app/src/**\n---\n"
+    with _tmp() as td:
+        root = Path(td)
+        mk(root)
+        conv = root / ".atlas" / "spec" / "conventions"
+        conv.mkdir(parents=True, exist_ok=True)
+        (conv / "exact80.md").write_text(
+            fm + "\n".join(f"- rule {i}" for i in range(80)) + "\n", encoding="utf-8")
+        v80 = vst.validate(root)
+        assert v80.ok
+        assert not [w for w in v80.warns if w["check"] == "约定规范行数预算"], v80.warns
+
+        (conv / "exact80.md").write_text(
+            fm + "\n".join(f"- rule {i}" for i in range(81)) + "\n", encoding="utf-8")
+        v81 = vst.validate(root)
+        assert v81.ok, "超 80 行只记 WARN，不得置红"
+        warns = [w for w in v81.warns if w["check"] == "约定规范行数预算"]
+        assert len(warns) == 1 and "81 行" in warns[0]["detail"], v81.warns
+
+
+def test_conventions_placeholders_secrets_and_missing_refs_fail() -> None:
+    """conventions/ 命中占位符、密钥或不存在源码引用时必须 FAIL。"""
+    fm = "---\npaths:\n  - app/src/**\n---\n\n"
+    cases = [
+        ("todo.md", fm + "- 事项：TODO 补全说明。\n", "占位符"),
+        ("secret.md", fm + "- token: `sk-1234567890abcdef`\n", "密钥泄漏"),
+        ("missing-ref.md", fm + "- 参考：`app/src/does_not_exist.ts`。\n", "来源可定位"),
+    ]
+    for fname, content, check_name in cases:
+        with _tmp() as td:
+            root = Path(td)
+            mk(root)
+            conv = root / ".atlas" / "spec" / "conventions"
+            conv.mkdir(parents=True, exist_ok=True)
+            (conv / fname).write_text(content, encoding="utf-8")
+            res = _res(root)
+            assert res[check_name]["ok"] is False, (fname, check_name, res[check_name])

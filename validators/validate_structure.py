@@ -23,6 +23,11 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.workflow_context import (  # noqa: E402
+    MAX_LINES_PER_SPEC,
+    _is_wildcard,
+    _split_frontmatter,
+)
 
 _sp_profile = load_module("stack_profile")
 
@@ -254,6 +259,89 @@ def _pointer_declared(t: str) -> bool:
                                         or s[len("真相源")] in _CAT_EVIDENCE_SEP):
             return True
     return False
+
+
+def _scan_placeholders(md_files: list[tuple[str, str]]) -> list[str]:
+    # 占位符（F31，2026-10-15：token 级判据只作用于 `TODO`）
+    # 病根：`FORBIDDEN` 含大写 `TODO`，域码恰为 todo 的项目在结构文档里引用
+    # 用例 ID（`E2E-TODO-004`）时被逐行子串误杀。修法：**裸 token** 判——
+    # `TODO` 前后邻字符非 `[\w-]` 才算命中；`E2E-TODO-004` 内的 `-TODO-` 两端
+    # 都是 `-` ⇒ 不命中。裸 `TODO`/`TODO:` 照报（冒号不在豁免字符内）。
+    # 其余 FORBIDDEN 词保持原逐行子串语义（CJK 复合词宏观边界非本次目标）。
+    todo_bare_re = re.compile(r"(?<![\w-])TODO(?![\w-])")
+    place: list[str] = []
+    for rel, text in md_files:
+        for n, ln in enumerate(text.splitlines(), 1):
+            for word in FORBIDDEN:
+                if word == "TODO":
+                    if todo_bare_re.search(ln):
+                        place.append(f"{rel}:{n} 含「TODO」")
+                elif word in ln:
+                    place.append(f"{rel}:{n} 含「{word}」")
+    return place
+
+
+def _scan_secrets(md_files: list[tuple[str, str]]) -> list[str]:
+    leaks: list[str] = []
+    for rel, text in md_files:
+        for n, ln in enumerate(text.splitlines(), 1):
+            for rx in SECRET_RES:
+                if rx.search(ln):
+                    leaks.append(f"{rel}:{n} 疑似密钥值")
+                    break
+    return leaks
+
+
+def _validate_conventions(
+    conv_dir: Path,
+    resolves,
+    res: Result,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """对 .atlas/spec/conventions/（跳过派生件 testid.md）做纯形态校验，不判语义。"""
+    if not conv_dir.is_dir():
+        return [], []
+    conv_files = [
+        p for p in sorted(conv_dir.rglob("*.md"))
+        if p.name != "testid.md"
+    ]
+    if not conv_files:
+        return [], []
+
+    path_issues: list[str] = []
+    missing_refs: list[str] = []
+    labeled_texts: list[tuple[str, str]] = []
+    for p in conv_files:
+        rel = f"conventions/{p.relative_to(conv_dir).as_posix()}"
+        text = read(p)
+        labeled_texts.append((rel, text))
+
+        fm = frontmatter(text) or ""
+        ok, why = paths_block(fm)
+        parsed_fm, body = _split_frontmatter(text)
+        paths_list = parsed_fm.get("paths") or []
+        if not ok:
+            path_issues.append(f"{rel}: {why}")
+        elif not paths_list:
+            path_issues.append(f"{rel}: paths 列表为空")
+        else:
+            wilds = [g for g in paths_list if _is_wildcard(g)]
+            if wilds:
+                path_issues.append(f"{rel}: 禁止通配符逃逸 {wilds}")
+
+        body_lines = len(body.splitlines())
+        if body_lines > MAX_LINES_PER_SPEC:
+            res.add_warn(
+                "约定规范行数预算",
+                f"{rel}: 正文 {body_lines} 行超过 {MAX_LINES_PER_SPEC} 行注入预算，建议精简或拆主题",
+            )
+
+        for tok in _path_candidates(body):
+            target = re.sub(r":\d+(?:-\d+)?$", "", tok)
+            if not resolves(target, extra_base=conv_dir):
+                missing_refs.append(f"{rel} -> {tok}")
+
+    res.add("约定规范 paths 与防逃逸", not path_issues, "；".join(path_issues))
+    return labeled_texts, missing_refs
 
 
 def validate(root: Path) -> Result:
@@ -492,22 +580,33 @@ def validate(root: Path) -> Result:
             inj.append(f"{p.name}: {why}")
     res.add("注入结构 paths 块列表", not inj, "；".join(inj))
 
-    # 占位符（F31，2026-10-15：token 级判据只作用于 `TODO`）
-    # 病根：`FORBIDDEN` 含大写 `TODO`，域码恰为 todo 的项目在结构文档里引用
-    # 用例 ID（`E2E-TODO-004`）时被逐行子串误杀。修法：**裸 token** 判——
-    # `TODO` 前后邻字符非 `[\w-]` 才算命中；`E2E-TODO-004` 内的 `-TODO-` 两端
-    # 都是 `-` ⇒ 不命中。裸 `TODO`/`TODO:` 照报（冒号不在豁免字符内）。
-    # 其余 FORBIDDEN 词保持原逐行子串语义（CJK 复合词宏观边界非本次目标）。
-    todo_bare_re = re.compile(r"(?<![\w-])TODO(?![\w-])")
-    place = []
-    for p in sorted(spec.rglob("*.md")):
-        for n, ln in enumerate(read(p).splitlines(), 1):
-            for word in FORBIDDEN:
-                if word == "TODO":
-                    if todo_bare_re.search(ln):
-                        place.append(f"{p.relative_to(spec)}:{n} 含「TODO」")
-                elif word in ln:
-                    place.append(f"{p.relative_to(spec)}:{n} 含「{word}」")
+    structure_texts = [
+        (p.relative_to(spec).as_posix(), read(p))
+        for p in sorted(spec.rglob("*.md"))
+    ]
+
+    # 来源可定位（先按项目根解析，再按各 app 根解析——短引用允许 app 相对）
+    app_paths = [a.get("path") for a in (meta.get("apps") or []) if isinstance(a, dict) and a.get("path")]
+
+    def resolves(target: str, *, extra_base: Path | None = None) -> bool:
+        # F34b（R8 收束，2026-10-15）：兄弟 spec 相对引用合法——结构文档里的
+        # `global/routes.md`、`domains/demo.md` 等 <spec> 内相对路径，解析锚 =
+        # **结构 spec 根**（`.atlas/spec/structure/`）；项目根与 app 根锚保留在前优先。
+        bases = [root] + [root / ap for ap in app_paths]
+        if extra_base is not None:
+            bases.append(extra_base)
+        bases.append(spec)
+        if "*" in target:
+            return any(any(b.glob(target)) for b in bases)
+        return any((b / target).exists() for b in bases)
+
+    conv_texts, conv_missing = _validate_conventions(
+        spec.parent / "conventions", resolves, res
+    )
+    all_texts = structure_texts + conv_texts
+
+    # 占位符
+    place = _scan_placeholders(all_texts)
     res.add("占位符", not place, "；".join(place))
 
     # 表格列
@@ -528,35 +627,16 @@ def validate(root: Path) -> Result:
             col_issues.append(f"{p.relative_to(spec)} 列头={head}")
     res.add("表格列", not col_issues, "；".join(col_issues))
 
-    # 来源可定位（先按项目根解析，再按各 app 根解析——短引用允许 app 相对）
-    app_paths = [a.get("path") for a in (meta.get("apps") or []) if isinstance(a, dict) and a.get("path")]
-
-    def resolves(target: str) -> bool:
-        # F34b（R8 收束，2026-10-15）：兄弟 spec 相对引用合法——结构文档里的
-        # `global/routes.md`、`domains/demo.md` 等 <spec> 内相对路径，解析锚 =
-        # **结构 spec 根**（`.atlas/spec/structure/`）；项目根与 app 根锚保留在前优先。
-        bases = [root] + [root / ap for ap in app_paths] + [spec]
-        if "*" in target:
-            return any(any(b.glob(target)) for b in bases)
-        return any((b / target).exists() for b in bases)
-
-    missing = []
-    for p in sorted(spec.rglob("*.md")):
-        for tok in _path_candidates(read(p)):
+    missing = list(conv_missing)
+    for rel, text in structure_texts:
+        for tok in _path_candidates(text):
             target = re.sub(r":\d+(?:-\d+)?$", "", tok)
             if not resolves(target):
-                missing.append(f"{p.relative_to(spec)} -> {tok}")
+                missing.append(f"{rel} -> {tok}")
     res.add("来源可定位", not missing, "；".join(sorted(set(missing))))
 
     # 密钥泄漏
-    leaks = []
-    for p in sorted(spec.rglob("*.md")):
-        for n, ln in enumerate(read(p).splitlines(), 1):
-            for rx in SECRET_RES:
-                m = rx.search(ln)
-                if m:
-                    leaks.append(f"{p.relative_to(spec)}:{n} 疑似密钥值")
-                    break
+    leaks = _scan_secrets(all_texts)
     res.add("密钥泄漏", not leaks, "；".join(leaks))
 
     return res

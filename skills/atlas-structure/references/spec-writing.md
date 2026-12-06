@@ -64,6 +64,10 @@ Atlas 的 spec 是给未来 agent 的**本仓工作指引**，不是通用项目
 避免把未校验的 `process.argv` / 配置对象直接传进共享 helper。
 ```
 
+## 日常增量沉淀 `conventions/`（纯前馈通道）
+
+除开户全量补齐外，Agent 在日常开发或审查中可向 `.atlas/spec/conventions/<topic>.md` 增量沉淀项目级技术约定（由 `validate_structure.py` 守形态底线，不审语义）。**触发条件、三条禁区（禁改 `testid.md` / D35 / 业务规则）、`paths:` 块列表与反引号路径纪律、审查前暂存与覆写确认的唯一真相源见 `.atlas/shared/layout.md` §4.1**。
+
 ## 交付前自检
 
 ```bash
