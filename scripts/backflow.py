@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -42,8 +43,27 @@ SKIP_NAMES = {"__pycache__", ".pytest_cache", ".DS_Store"}
 SKIP_SUFFIXES = (".pyc",)
 
 
+def _load_is_excluded_assembly_rel():
+    """按同目录路径加载 pkg_digest.is_excluded_assembly_rel（免疫 spec_from_file_location 与跨树污染）。"""
+    digest_path = Path(__file__).resolve().parent / "pkg_digest.py"
+    existing = sys.modules.get("pkg_digest")
+    if existing is not None and hasattr(existing, "is_excluded_assembly_rel"):
+        existing_file = getattr(existing, "__file__", None)
+        if existing_file and Path(existing_file).resolve() == digest_path:
+            return existing.is_excluded_assembly_rel
+    spec = importlib.util.spec_from_file_location("_atlas_backflow_pkg_digest", digest_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"无法加载 pkg_digest：{digest_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.is_excluded_assembly_rel
+
+
+_is_excluded_assembly_rel = _load_is_excluded_assembly_rel()
+
+
 def _iter_files(base: Path):
-    """产出清单目录下的相对路径（跳过缓存与临时件）。"""
+    """产出清单目录下的相对路径（跳过缓存、临时件与非装配源仓脚本）。"""
     for d in BACKFLOW_DIRS:
         root = base / d
         if not root.is_dir():
@@ -55,7 +75,10 @@ def _iter_files(base: Path):
                 continue
             if p.name.endswith(SKIP_SUFFIXES):
                 continue
-            yield p.relative_to(base).as_posix()
+            rel = p.relative_to(base).as_posix()
+            if _is_excluded_assembly_rel(rel):
+                continue
+            yield rel
 
 
 def diff_trees(copy_root: Path, src_root: Path) -> dict:

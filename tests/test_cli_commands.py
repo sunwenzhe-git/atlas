@@ -333,3 +333,19 @@ def test_normalize_bash_args_rewrites_windows_paths_only():
         "--target",
         "/tmp/proj",
     ]
+
+
+def test_cli_eval_routes_directly_to_pkg_root_even_with_shadow_copy():
+    """RFC-20261207-05：`atlas eval run/gate` 在缺席或存在旧 `.atlas/scripts/atlas_eval.py` 时均直连 PKG_ROOT。"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        for sub in ("run", "gate"):
+            res = run_cmd(["node", str(ATLAS_BIN), "eval", sub, "--help"], cwd=root)
+            assert res.returncode == 0, res.stdout + res.stderr
+
+        shadow = root / ".atlas" / "scripts" / "atlas_eval.py"
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("import sys\nsys.exit(42)\n", encoding="utf-8")
+        for sub in ("run", "gate"):
+            res = run_cmd(["node", str(ATLAS_BIN), "eval", sub, "--help"], cwd=root)
+            assert res.returncode == 0, f"旧副本遮蔽了 atlas eval {sub}: rc={res.returncode} {res.stderr}"

@@ -638,11 +638,9 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
   case 'eval': {
     const passthroughArgs = args.slice(1);
     const targetDir = process.cwd();
-    const sub = passthroughArgs[0] || '';
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_eval.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_eval.py');
-    // `host`/`campaign` 子命令由源包 PKG_ROOT 直接提供（采纳仓旧装配态可能尚无这些模式）
-    const runScript = (!['host', 'campaign'].includes(sub) && fs.existsSync(scriptPath)) ? scriptPath : fallbackScript;
+    // RFC-20261207-05：atlas_eval.py 不再随 .atlas/scripts/ 装配到业务仓，
+    // CLI 统一直连 PKG_ROOT/scripts/atlas_eval.py，彻底消除历史旧副本遮蔽。
+    const runScript = path.join(PKG_ROOT, 'scripts', 'atlas_eval.py');
 
     const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
       stdio: 'inherit',

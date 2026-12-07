@@ -124,13 +124,73 @@ All scripts/: 57 files, 1,313,074 bytes
 
 ## 4. 验证与测试结果 (Verification)
 
-待双评合流后实施，计划执行：
-1. `python3 -m pytest tests/test_assembly_surface.py tests/test_tools.py tests/test_backflow.py tests/test_install_selfcheck.py tests/test_cli_commands.py tests/test_governance_wiring.py tests/test_atlas_check.py tests/test_atlas_eval.py tests/test_sync_automation.py tests/test_canonical_consistency.py tests/test_map_anchors.py -q`
-2. `npm test`（`tests/run_parallel.py` 全量出厂测试）
-3. `python3 scripts/atlas_check.py --fast`
+* **定向回归**（隔离工作树 `/tmp/atlas-rfc05-work`）：
+  `python3 -m pytest tests/test_assembly_surface.py tests/test_backflow.py tests/test_install_selfcheck.py tests/test_cli_commands.py tests/test_atlas_eval.py tests/test_atlas_solution.py tests/test_map_anchors.py tests/test_governance_wiring.py tests/test_tools.py -q` ⇒ **`279 passed in 159.39s`**。
+* **M300 四段变异证明**（每项注入 ⇒ 对应钉红 ⇒ 还原逐字节 `cmp` 一致 ⇒ 复绿）：
+  - **M300a** 摘 `pkg_digest._assembly_files` 过滤 ⇒ 红：`pkg_digest manifest 泄漏未装配脚本：[13 项]`；
+  - **M300b** 摘 `install.py` 的 `exclude_root_names` ⇒ 红：`install.py 仍装配了排除脚本：[13 项]`；
+  - **M300c** 摘 `backflow._iter_files` 过滤 ⇒ 红：`backflow 泄漏 SOURCE_ONLY`（13 项）；
+  - **M300d** 恢复 `bin/atlas.js` 旧 `.atlas/scripts/atlas_eval.py` 优先分支 ⇒ 红：`旧副本遮蔽了 atlas eval run: rc=42`。
+* **快速自检**：`python3 scripts/atlas_check.py --fast` ⇒ **`OK`**（源包开发态：`装配版本` 门 `SKIP` 属旧装配态合法降级；`仓库面治理`/`写面残留` ok）。
+* **全量 `npm test`**：本批不重复跑全量（用户已明确「仅跑指定定向测试，全量交由合入后/真实采纳仓验证」）；合入主树后按 `shared/closeout.md` 步骤 2 执行。
 
 ### 4.5 留出验证
 
-* **触发面核对**：
-  - 条件 (b) 触发：本批修改 `scripts/pkg_digest.py::copy_drift`（`install.py --update` 阻断门）及 `scripts/backflow.py` 拒停边界，且 `scripts/` / `install.py` 改动路径落入 `duty-review/bugs.md:49`（「装配态的残留物与守卫语义未分层；npm 升级链路是主场景，动守卫先想升级链会不会被迫 `--force`」）DR4 同根归纳锚；
-  - 对照 `shared/closeout.md` §1 触发表：拟改动路径命中「改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（`1→2→5→7`）」与「任一工作单元收尾（`1→13`）」，待落刀前在隔离基线树跑通独立留出升级矩阵的 pre-fix 红证与 post-fix 绿证并回填本节。
+* **触发面核对**（条件 (b) 触发：改 `copy_drift` / `backflow` 拒停门，路径落入 `duty-review/bugs.md:49`「安装与装配」DR4 同根族）：
+  ```text
+  $ git diff --name-only
+  bin/atlas.js
+  docs/map/adapters.md
+  docs/map/atlas-map.html
+  docs/map/cli.md
+  docs/map/gates.md
+  docs/map/index.md
+  install.py
+  scripts/backflow.py
+  scripts/pkg_digest.py
+  shared/gates.md
+  tests/test_assembly_surface.py
+  tests/test_cli_commands.py
+
+  $ python3 scripts/closeout_derive.py --diff-base HEAD
+  本清单不含语义触发行，正文自查
+  本轮改动 14 个文件（atlas 自有对账面 5 个；业务面 9 个，只计条数）
+  [自动] 步骤 1 —— 触发：任一工作单元收尾；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩；改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 1）
+  [自动] 步骤 2 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 2）
+  [人工] 步骤 3 —— 触发：改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 3）
+  [人工] 步骤 5 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 5）
+  [人工] 步骤 7 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 7）
+  ```
+  * **锚 → 路径族映射**：`bugs.md:49`「装配态残留物与守卫语义未分层 / npm 升级链路主场景」→ `install.py`、`scripts/pkg_digest.py`、`scripts/backflow.py`（命中，需留出验证）；`bin/atlas.js`（旧副本遮蔽是同族后果面，计入）；`shared/gates.md`、`docs/map/*`（门册与派生物，不属缺陷族，计外延）；`tests/*`（防线，不属）。
+* **留出集**（`/tmp/holdout/`；生产者为**修复前**装配器与源包，未参与本批弱点挖掘，结构与新增测试夹具不可互推）：
+  1. 假漂移探针：旧源包仅改 `scripts/release.py` 一行注释；
+  2. 旧装配升级：用修复前 `install.py` 生成含 13 件残留的 `.atlas/` 后升级；
+  3. 旧残留本地篡改后升级；
+  4. post-RFC 精简态手工放回同文件后升级；
+  5. 反面包：保留脚本 5 件。
+* **pre-fix 红**（修复前代码实跑）：
+  ```text
+  $ python3 /tmp/holdout/src-pre/scripts/pkg_digest.py /tmp/holdout/src-pre
+  before=fc434ef8b0ace81f after=8c9a4d5012eedfae     # 改 release.py 一行 ⇒ 摘要翻转（虚假装配版本漂移）
+  $ python3 /tmp/holdout/src-pre/install.py --target /tmp/holdout/proj --update --no-wiring --no-skill
+  exit=0
+  PRE-FIX: release.py STILL PRESENT                  # 升级后源仓专属脚本仍在 .atlas/scripts/
+  ```
+* **post-fix 绿**（同一留出集）：
+  ```text
+  $ python3 /tmp/holdout/src-post/scripts/pkg_digest.py /tmp/holdout/src-post
+  before=e1e4c52c95eda1d1 after=e1e4c52c95eda1d1     # 同一改动 ⇒ 摘要不变
+  $ python3 /tmp/holdout/src-post/install.py --target /tmp/holdout/proj --update --no-wiring --no-skill
+  exit=0
+  POST-FIX: release.py removed without --force       # 旧残留平滑清理，未被迫 --force
+  ```
+  ```text
+  # 篡改旧残留 ⇒ 拦截（exit=2）
+  ~ .atlas/scripts/release.py
+  注：以上含已退役装配的源仓专属脚本，不走 backflow.py；确认放弃后加 --force。
+  # post-RFC 手工放回 ⇒ 拦截（exit=2）
+  + .atlas/scripts/release.py
+  ```
+* **反面包**：`atlas_check.py` / `atlas_apply_seal.py` / `ablation.py` / `ablate_all.py` / `repo_surface.py` 5 件在升级后全部在位（无误伤）。
+* **三态结论**：**`闭族`**。依据：①判据输出翻转（摘要翻转 ⇒ 不变；升级残留留存 ⇒ 清理）；②变异增量杀伤（M300a–d 四项注入均红、既有钉全绿）；③留出态由修复前装配器生成，结构不可由新增夹具「只改日期串 / 只换通道」得到。残留风险：仅覆盖「带 `MANIFEST.json` 的旧装配」；无 MANIFEST 的极旧装配仍走 `copy_drift` 既有 `unverifiable` 分支，本批未收紧该分支。
+* **评审轮次**：并行双路只读评审各 1 轮 + 合流 1 轮（唯一判定记录 = `proposals/REVIEW-20261207-05-assembly-trim-source-scripts.md` + 本节）。

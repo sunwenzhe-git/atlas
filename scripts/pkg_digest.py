@@ -60,6 +60,30 @@ ASSEMBLY_COVER_DIRS = ("shared", "rings", "apply", "scripts", "templates", "adap
                        "validators", "patches", "_support", "skills", "extensions")
 ASSEMBLY_COVER_FILES = ("LICENSE", "NOTICE", "package.json")
 
+# RFC-20261207-05：仅服务于 Atlas 源仓运维 / 发版 / 巡检 / 靶场 / 宿主 eval CLI 的脚本，
+# 不随 install.py 拷入业务采纳仓 .atlas/scripts/，不进摘要与 backflow，不触发虚假版本漂移。
+NON_ASSEMBLED_SCRIPTS = (
+    "atlas_eval.py",
+    "changelog_guard.py",
+    "decision_record_check.py",
+    "duty_signals.sh",
+    "ledger_snapshot.py",
+    "preflight.py",
+    "promotion_readiness.py",
+    "recall_campaign.py",
+    "recall_report.py",
+    "release.py",
+    "run_playground_benchmark.py",
+    "run_playground_full_workflow.py",
+    "text_surface_usage.py",
+)
+_EXCLUDED_SCRIPT_RELS = frozenset(f"scripts/{name}" for name in NON_ASSEMBLED_SCRIPTS)
+
+
+def is_excluded_assembly_rel(rel: str) -> bool:
+    """判定根目录相对路径是否属于非装配源仓脚本（兼容 Windows 反斜杠）。"""
+    return rel.replace("\\", "/") in _EXCLUDED_SCRIPT_RELS
+
 # 缓存类豁免（与 SKIP_DIRS/SKIP_SUFFIXES 同口径）：清理基线闸不把运行态产物当采纳方内容。
 _CLEANUP_SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 _CLEANUP_SKIP_SUFFIXES = (".pyc", ".DS_Store")
@@ -138,6 +162,7 @@ def _assembly_files(root: Path) -> list[Path]:
         p for p in files
         if not (set(p.relative_to(root).parts) & SKIP_DIRS)
         and not p.name.endswith(SKIP_SUFFIXES)
+        and not is_excluded_assembly_rel(p.relative_to(root).as_posix())
     )
     if not files:
         raise EmptyAssembly(
@@ -218,11 +243,6 @@ def copy_drift(atlas_dest: Path, manifest_path: Path, expected_dirs) -> dict:
         return unverifiable(
             f"manifest 与 VERSION 不配套（manifest {recorded_digest} ≠ 装配戳 {stamped}）——半态装配")
 
-    try:
-        actual = manifest(atlas_dest)["files"]
-    except (EmptyAssembly, ValueError) as exc:
-        return unverifiable(f"副本装配集不可枚举：{exc}")
-
     expected = set(expected_dirs)
     covered_files = set(ASSEMBLY_COVER_FILES)
 
@@ -232,15 +252,61 @@ def copy_drift(atlas_dest: Path, manifest_path: Path, expected_dirs) -> dict:
         top, sep, _ = rel.partition("/")
         return bool(sep) and top in expected
 
-    baseline = {str(k): str(v) for k, v in data["files"].items() if in_scope(str(k))}
-    actual = {str(k): str(v) for k, v in actual.items() if in_scope(str(k))}
-    baseline_dirs = {rel.split("/", 1)[0] for rel in baseline if "/" in rel}
+    all_baseline = {str(k): str(v) for k, v in data["files"].items() if in_scope(str(k))}
+    # 先在过滤排除脚本之前计算 baseline_dirs，防仅含排除脚本的旧清单丢失 "scripts" 目录身份。
+    baseline_dirs = {rel.split("/", 1)[0] for rel in all_baseline if "/" in rel}
+    baseline = {k: v for k, v in all_baseline.items() if not is_excluded_assembly_rel(k)}
+    excluded_baseline = {k: v for k, v in all_baseline.items() if is_excluded_assembly_rel(k)}
+
+    try:
+        actual_raw = manifest(atlas_dest)["files"]
+    except EmptyAssembly as exc:
+        has_disk_excluded = (
+            "scripts" in expected
+            and "scripts" in baseline_dirs
+            and any((atlas_dest / rel).exists() or (atlas_dest / rel).is_symlink()
+                    for rel in _EXCLUDED_SCRIPT_RELS)
+        )
+        if not excluded_baseline and not has_disk_excluded:
+            return unverifiable(f"副本装配集不可枚举：{exc}")
+        actual_raw = {}
+    except ValueError as exc:
+        return unverifiable(f"副本装配集不可枚举：{exc}")
+
+    actual = {str(k): str(v) for k, v in actual_raw.items()
+              if in_scope(str(k)) and not is_excluded_assembly_rel(str(k))}
 
     result["modified"] = sorted(k for k in set(baseline) & set(actual)
                                 if baseline[k] != actual[k])
     result["deleted"] = sorted(set(baseline) - set(actual))
     result["added"] = sorted(k for k in set(actual) - set(baseline)
                              if "/" in k and k.split("/", 1)[0] in baseline_dirs)
+
+    # RFC-20261207-05：NON_ASSEMBLED_SCRIPTS 已退出 manifest() 摘要口径，必须直接读盘核对：
+    # - 旧基线登记且磁盘未改动/已缺席 ⇒ 忽略（升级清理不误报 deleted）；
+    # - 旧基线登记但磁盘哈希不符（或变成目录/符号链接）⇒ 照常记 modified 阻断；
+    # - 基线未登记（post-RFC 精简态）且磁盘手工放回 ⇒ 记 added 防止 rm_rf 静默误删。
+    if "scripts" in expected:
+        for rel in sorted(_EXCLUDED_SCRIPT_RELS):
+            disk_p = atlas_dest / rel
+            exists_on_disk = disk_p.exists() or disk_p.is_symlink()
+            if rel in excluded_baseline:
+                if not exists_on_disk:
+                    continue
+                if disk_p.is_symlink() or not disk_p.is_file():
+                    result["modified"].append(rel)
+                    continue
+                try:
+                    actual_sha = hashlib.sha256(disk_p.read_bytes()).hexdigest()
+                except OSError:
+                    result["modified"].append(rel)
+                    continue
+                if actual_sha != excluded_baseline[rel]:
+                    result["modified"].append(rel)
+            elif "scripts" in baseline_dirs and exists_on_disk:
+                result["added"].append(rel)
+        result["modified"].sort()
+        result["added"].sort()
     return result
 
 

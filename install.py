@@ -108,11 +108,35 @@ def rm_rf(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def cp_r(src: Path, dst: Path) -> None:
+def cp_r(src: Path, dst: Path,
+         exclude_root_names: set[str] | frozenset[str] = frozenset()) -> None:
     if dst.exists():
         shutil.rmtree(dst)
-    shutil.copytree(src, dst, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns(".DS_Store", "__pycache__", ".pytest_cache"))
+    base_ignore = shutil.ignore_patterns(".DS_Store", "__pycache__", ".pytest_cache")
+    if not exclude_root_names:
+        shutil.copytree(src, dst, dirs_exist_ok=True, ignore=base_ignore)
+        return
+    src_resolved = src.resolve()
+    excluded = set(exclude_root_names)
+
+    def _ignore(directory: str, names: list[str]) -> set[str]:
+        ignored = set(base_ignore(directory, names))
+        if Path(directory).resolve() == src_resolved:
+            ignored |= (set(names) & excluded)
+        return ignored
+
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore)
+
+
+def _load_pkg_digest_module():
+    """按路径加载同源 scripts/pkg_digest.py（避免依赖全局 sys.path 或误命旧 sys.modules）。"""
+    digest_path = PKG / "scripts" / "pkg_digest.py"
+    spec = importlib.util.spec_from_file_location("_atlas_install_pkg_digest", digest_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"无法加载 pkg_digest：{digest_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def cp_f(src: Path, dst: Path) -> None:
@@ -548,11 +572,13 @@ def main() -> None:
     # RFC-20261205-03 P1：升级前副本漂移前置清单——必须先于 [1/4] 的 rm -rf。
     # 比的是「副本现状 vs 副本自带 MANIFEST 基线」；未手改的旧副本零漂移 ⇒ 照常升级。
     if IS_UPDATE:
-        sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
         try:
-            from pkg_digest import copy_drift as _copy_drift  # noqa: E402
+            _pd_mod = _load_pkg_digest_module()
+            _copy_drift = _pd_mod.copy_drift
+            _is_excluded_rel = _pd_mod.is_excluded_assembly_rel
         except Exception as _exc:  # noqa: BLE001 —— 检查是安全增强，工具不可用 ⇒ WARN 跳过
             _copy_drift = None
+            _is_excluded_rel = lambda _rel: False  # noqa: E731
             say(f"  [WARN] 副本漂移检查不可用（pkg_digest 导入失败：{_exc}），跳过。")
         if _copy_drift is not None:
             drift = _copy_drift(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"), pkg_dirs)
@@ -568,6 +594,8 @@ def main() -> None:
                         say(f"         {mark} .atlas/{rel}")
                     if len(rows) > 20:
                         say(f"         …共 {len(rows)} 项")
+                    if any(_is_excluded_rel(rel) for _, rel in rows):
+                        say("         注：以上含已退役装配的源仓专属脚本，不走 backflow.py；确认放弃后加 --force。")
                     if FORCE:
                         say("  [WARN] --force：放弃漂移保护，继续覆盖（副本侧改动将丢失）。")
                     else:
@@ -575,6 +603,13 @@ def main() -> None:
                         die(2)
 
     say("[1/4] 装配 atlas 包到 .atlas/")
+    _excluded_scripts: frozenset[str] = frozenset()
+    if os.path.isdir(os.path.join(SCRIPT_DIR, "scripts")):
+        try:
+            _excluded_scripts = frozenset(_load_pkg_digest_module().NON_ASSEMBLED_SCRIPTS)
+        except Exception as _exc:  # noqa: BLE001
+            say(f"  [FAIL] 无法加载 scripts/pkg_digest.py 的非装配脚本清单：{_exc}")
+            die(1)
     for d in pkg_dirs:
         run(f"rm -rf {atlas_dest}/{d}",
             action=lambda d=d: rm_rf(Path(atlas_dest) / d))
@@ -583,8 +618,10 @@ def main() -> None:
     run(f"mkdir -p {atlas_dest}", action=lambda: mkdir_p(Path(atlas_dest)))
     for d in pkg_dirs:
         if os.path.isdir(os.path.join(SCRIPT_DIR, d)):
+            _excl = _excluded_scripts if d == "scripts" else frozenset()
             run(f"cp -R {SCRIPT_DIR}/{d} {atlas_dest}/{d}",
-                action=lambda d=d: cp_r(Path(SCRIPT_DIR) / d, Path(atlas_dest) / d))
+                action=lambda d=d, excl=_excl: cp_r(
+                    Path(SCRIPT_DIR) / d, Path(atlas_dest) / d, exclude_root_names=excl))
             say(f"      -> .atlas/{d}")
 
     # RFC-20261114-01：装配集不含出厂测试目录；历史装配残留清理（读**旧** MANIFEST 基线闸，
