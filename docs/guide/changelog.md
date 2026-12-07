@@ -6,6 +6,17 @@
 
 ---
 
+## [v0.5.0-beta.1] - 2026-12-07
+
+- feat(assembly): 业务仓 `.atlas/scripts/` 装配减负（`RFC-20261207-05`）——`pkg_digest.NON_ASSEMBLED_SCRIPTS` 单源过滤 13 项源仓/宿主专属脚本，`install.py` / 摘要 / `backflow` 三端同口跳过；`copy_drift` 读盘放行未改动旧残留并阻断本地篡改与 post-RFC 放回；`atlas eval` 直连 `PKG_ROOT` 消除旧副本遮蔽；M300 四项变异钉 + 旧装配升级矩阵，§4.5 留出验证判闭族。
+- feat(governance): 通用后置项账本、ABI v2 接线与测试运行器批次（`RFC-20261207-04` / `RFC-20261207-03`）——`.atlas/deferred.json` 账本、`atlas defer` CLI、`validate_deferred` 到期门与 closeout 步骤 13；ABI v2 schema / 执行生产者 / 校验器接线并退役 `validate_ac_alignment`；并行测试运行器与装配裁剪。
+- feat(ux,workflow): Day-0 引导收敛与 Workflow 统一导航（`RFC-20261207-01/02`）。
+- fix(recall): wall 时间护栏单样本不判定，提速目标按 6 核实测校准（`RFC-20261207-03`）。
+- fix(governance): 消融目录计数钉与环引用误判修复，回填 `RFC-20261207-03` 验收。
+- fix(structure): 结构产物原子写与行切分单源收敛——`refresh_structure` 原子写失败保留旧文件；`validate_e2e_index.tables` 复用 `ac_coverage.split_md_row`；`atlas_check` 前置表提出循环。
+- chore(governance): 后置账本接入 CI 扫描与决策记录；`DEF-20261207-01/02` 转 open（owner @sunwenzhe，2027-03-31 到期）。
+- docs(duty-review): 归档满期观察项 `RFC-20261107-01`。
+
 ## [v0.4.0-beta.28] - 2026-12-06
 
 - feat(structure): `.atlas/spec/conventions/` 受控纯前馈自主沉淀（`shared/layout.md` §4.1 单源落地）——`validators/validate_structure.py` 新增 `conventions/*.md`（跳过 `testid.md`）纯形态校验（多行块列表 `paths:` 禁 `**`/`*` 逃逸、剥头正文 >80 行 WARN、占位符/密钥/反引号引用路径可定位 FAIL）及 4 条单测 + 变异钉 **M295**；`_support/workflow_dispatch.py` 派工单 `## 5` 与 `shared/closeout.md` 补日常开发沉淀指引与 `atlas review` 前暂存时序约束；修复结构契约引用 `skills/` 导致的跨项目悬空路径。

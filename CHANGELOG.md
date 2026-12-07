@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.1] - 2026-12-07
 
 - feat(assembly): 业务仓 `.atlas/scripts/` 装配减负（`RFC-20261207-05`）——`pkg_digest.NON_ASSEMBLED_SCRIPTS` 单源过滤 13 项源仓/宿主专属脚本，`install.py` / 摘要 / `backflow` 三端同口跳过；`copy_drift` 读盘放行未改动旧残留并阻断本地篡改与 post-RFC 放回；`atlas eval` 直连 `PKG_ROOT` 消除旧副本遮蔽；M300 四项变异钉 + 旧装配升级矩阵，§4.5 留出验证判闭族。
 - feat(governance): 通用后置项账本、ABI v2 接线与测试运行器批次（`RFC-20261207-04` / `RFC-20261207-03`）——`.atlas/deferred.json` 账本、`atlas defer` CLI、`validate_deferred` 到期门与 closeout 步骤 13；ABI v2 schema / 执行生产者 / 校验器接线并退役 `validate_ac_alignment`；并行测试运行器与装配裁剪。
