@@ -73,6 +73,14 @@ def test_changed_test_file_runs_itself(tmp_path):
     assert uncovered == []
 
 
+def test_deleted_changed_test_file_is_not_selected(tmp_path):
+    """批次里已删除的测试文件不得进入 pytest 参数（否则 exit 4 而非用例失败）。"""
+    root = _mk_root(tmp_path)
+    mapping, uncovered = preflight.select(root, ["tests/test_gone.py"])
+    assert "tests/test_gone.py" not in mapping
+    assert "tests/test_gone.py" in uncovered
+
+
 def test_ledger_and_assembly_narrow_sets(tmp_path):
     root = _mk_root(tmp_path)
     mapping, _ = preflight.select(

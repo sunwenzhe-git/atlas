@@ -109,7 +109,8 @@ def select(root: Path, changed: list[str]) -> tuple[dict[str, list[str]], list[s
     for rel in changed:
         hits: list[str] = []
         if (rel.startswith("tests/") and rel.endswith(".py")
-                and Path(rel).name.startswith("test_")):
+                and Path(rel).name.startswith("test_")
+                and (root / rel).is_file()):
             hits = [rel]
         elif rel in LEDGER_FILES or rel.startswith(LEDGER_PREFIXES):
             hits = _existing(root, LEDGER_TESTS)

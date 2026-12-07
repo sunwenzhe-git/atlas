@@ -220,7 +220,8 @@ def test_cli_solution_check_dangling_ac_exits_1():
         subprocess.run(["git", "commit", "-qm", "init"], cwd=member, check=True,
                        env={**os.environ, **env})
         (root / "atlas.solution.yaml").write_text(
-            "version: 1\nsolution: demo\nmode: federated\nmembers:\n"
+            "version: 2\nsolution: demo\nmode: federated\n"
+            "acceptance_cutover: 2027-03-31\nmembers:\n"
             "  - name: web\n    path: web\n    assets: member\n"
             "contracts: []\nrequirements:\n"
             "  - id: REQ-001\n    acs: AC-DEMO-999\n    member: web\n"
@@ -240,14 +241,13 @@ def test_cli_solution_check_dangling_ac_exits_1():
 
 
 def test_cli_solution_check_help_lists_acs_flags():
-    """`--fix-acs` / `--allow-dangling-acs` 必须在本仓 help 可见（不是采纳仓的门）。"""
+    """`--fix-acs` 必须在本仓 help 可见；`--allow-dangling-acs` 宽限随 0.4.0 发版退役。"""
     with tempfile.TemporaryDirectory() as tmpdir:
         res = run_cmd(["node", str(ATLAS_BIN), "solution", "check", "--help"],
                       cwd=Path(tmpdir))
         assert res.returncode == 0, res.stdout + res.stderr
         assert "--fix-acs" in res.stdout
-        assert "--allow-dangling-acs" in res.stdout
-        assert "0.4.0" in res.stdout and "2026-12-31" in res.stdout
+        assert "--allow-dangling-acs" not in res.stdout
 
 
 def test_cli_apply_prints_guidance_and_exits_2():
