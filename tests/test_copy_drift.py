@@ -206,3 +206,16 @@ def test_install_copies_skills_to_every_platform(tmp_path) -> None:
     for rel in platforms:
         for name in skills:
             assert (root / rel / name / "SKILL.md").is_file(), f"{rel}/{name}/SKILL.md 缺失"
+
+
+def test_install_skips_codex_skills_when_only_bare_codex_dir_exists(tmp_path) -> None:
+    """仅存在 `.codex/`（无 `.codex/skills/`）时默认走 `.agents/skills/`，不再多造 `.codex/skills/`。"""
+    root = tmp_path / "proj"
+    (root / ".codex").mkdir(parents=True)
+    (root / ".codex" / "config.toml").write_text("# codex config\n", encoding="utf-8")
+
+    r = _run_install("--target", str(root), "--no-wiring")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    assert (root / ".agents" / "skills" / "atlas-apply" / "SKILL.md").is_file()
+    assert not (root / ".codex" / "skills").exists()

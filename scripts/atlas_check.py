@@ -1326,6 +1326,118 @@ def _write_check_event(root: Path, rows: Row, *, fast: bool, page: str | None) -
         pass
 
 
+_FACTORY_PROFILE_PLACEHOLDERS = frozenset({"<产品名>", "<app 标识>", "<相对项目根路径>"})
+
+
+def _profile_has_factory_placeholders(profile_path: Path) -> bool:
+    """只检查已解析标量字段是否仍为出厂占位符（绝不扫描 `#` 注释行）。"""
+    if not profile_path.is_file():
+        return False
+    try:
+        parse_profile = load_module("stack_profile").parse_profile
+        prof = parse_profile(profile_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if str(prof.get("product") or "").strip() in _FACTORY_PROFILE_PLACEHOLDERS:
+        return True
+    for app in (prof.get("apps") or []):
+        if isinstance(app, dict) and (
+            str(app.get("name") or "").strip() in _FACTORY_PROFILE_PLACEHOLDERS
+            or str(app.get("path") or "").strip() in _FACTORY_PROFILE_PLACEHOLDERS
+        ):
+            return True
+    return False
+
+
+def _onboarding_guidance(root: Path, rows: Row) -> dict[str, str]:
+    """基于既有门行与实际开户产物给出纯只读阶段引导（不改门禁结论或退出码）。"""
+    row_map = {r["name"]: r for r in rows.rows}
+    if row_map.get("项目布局配置", {}).get("status") == "FAIL":
+        return {
+            "stage": "layout_error",
+            "label": "布局配置异常",
+            "next_step": "修复项目根 atlas.config.yaml 的布局声明后，复跑 atlas check --fast。",
+        }
+    try:
+        lay = load_layout(root)
+    except (LayoutError, OSError):
+        return {
+            "stage": "layout_error",
+            "label": "布局配置异常",
+            "next_step": "修复项目根 atlas.config.yaml 的布局声明后，复跑 atlas check --fast。",
+        }
+
+    # `_write_check_event` 已在渲染前创建 `.atlas/runs/`，故只认真实装配标志件
+    has_assembled = (root / ".atlas" / "validators").is_dir() or (root / ".atlas" / "VERSION").is_file()
+    is_source_repo = (root / "docs" / "governance" / "repo-surface.json").is_file() and (root / "install.py").is_file()
+
+    has_prd = lay.prd_dir.is_dir() and ((lay.prd_dir / "prd.md").is_file() or any(lay.prd_dir.glob("*-prd.md")))
+    has_structure = (root / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
+    has_e2e_index = lay.e2e_index.is_file()
+    has_any_ring_asset = has_prd or has_structure or has_e2e_index
+
+    sp_status = row_map.get("validate_stack_profile", {}).get("status", "")
+    has_placeholders = _profile_has_factory_placeholders(lay.stack_profile)
+
+    if not has_assembled and sp_status == "SKIP" and not has_any_ring_asset:
+        if is_source_repo:
+            return {
+                "stage": "uninstalled",
+                "label": "Atlas 源包开发态（未在当前仓装配 .atlas/）",
+                "next_step": "源包全量验证请运行 pytest tests/；若要在业务仓试用，进入目标项目目录执行 atlas init。",
+            }
+        return {
+            "stage": "uninstalled",
+            "label": "未装配（当前目录尚未接入 Atlas）",
+            "next_step": "在项目根目录运行 atlas init 完成装配，再按提示完成开户。",
+        }
+
+    if not has_any_ring_asset and (not lay.stack_profile.is_file() or has_placeholders or sp_status in ("FAIL", "SKIP")):
+        if sp_status == "FAIL":
+            return {
+                "stage": "assembled_unonboarded",
+                "label": "已装配 · 待开户（stack-profile 尚未完成核对）",
+                "next_step": "当前 FAIL 属未替换出厂占位符的预期阻断；请在 Coding Agent 中运行 /atlas-apply adopt（存量）或 /atlas-apply all（新项目）完成开户后，复跑 atlas check --fast。",
+            }
+        if has_placeholders:
+            return {
+                "stage": "assembled_unonboarded",
+                "label": "已装配 · 待开户（画像仍含出厂占位符）",
+                "next_step": "请在 Coding Agent 中运行 /atlas-apply adopt（存量）或 /atlas-apply all（新项目）替换画像占位符并建账，随后复跑 atlas check --fast。",
+            }
+        return {
+            "stage": "assembled_unonboarded",
+            "label": "已装配 · 待开户（尚未建立技术栈画像）",
+            "next_step": "请在 Coding Agent 中运行 /atlas-apply adopt（存量）或 /atlas-apply all（新项目）建立画像与基线，随后复跑 atlas check --fast。",
+        }
+
+    if not has_any_ring_asset and sp_status in ("ok", "WARN"):
+        if rows.failed and row_map.get("validate_prd", {}).get("status") == "FAIL":
+            return {
+                "stage": "profile_ready_light",
+                "label": "已建画像 · 待建首版 PRD（greenfield 模式）",
+                "next_step": "请在 Coding Agent 中运行 /atlas-apply all 完成三环开户并生成首版 PRD，随后复跑 atlas check --fast。",
+            }
+        if not rows.failed:
+            return {
+                "stage": "profile_ready_light",
+                "label": "已建画像 · 轻档起步（三环资产尚未建账）",
+                "next_step": "可运行 /atlas-apply adopt 或 /atlas-apply all 补齐三环基线，或使用 atlas workflow plan --unit <ID> 启动首个需求。",
+            }
+
+    if rows.failed:
+        return {
+            "stage": "active",
+            "label": f"治理运行态（{len(rows.failures)} 项门禁未通过）",
+            "next_step": "按上方 Failures Breakdown 与诊断日志逐项修复，不要改宽断言或跳过门禁。",
+        }
+    return {
+        "stage": "active",
+        "label": "治理运行态（当前检查全部通过）",
+        "next_step": "可正常推进研发；需求收口前记得刷新结构事实并跑完独立审查（atlas workflow verify / finish）。",
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=".")
@@ -1383,6 +1495,8 @@ def main() -> int:
             except OSError:
                 pass
 
+    guidance = _onboarding_guidance(root, rows)
+
     if args.json:
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -1391,6 +1505,7 @@ def main() -> int:
             "rows": rows.rows,
             "failures": rows.failures,
             "error_log": str(error_log.relative_to(root)) if rows.failed and error_log.is_file() else None,
+            "guidance": guidance,
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -1421,6 +1536,8 @@ def main() -> int:
             print(f"\nFAIL (详细错误堆栈已落盘至: {rel})")
         else:
             print("OK")
+        print(f"当前阶段: {guidance['label']}")
+        print(f"建议下一步: {guidance['next_step']}")
     return 1 if rows.failed else 0
 
 

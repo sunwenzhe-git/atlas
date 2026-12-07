@@ -7,7 +7,8 @@
 3. 审查格跨日语义（Minor-4）：轮号按日重置，最近轮按（日期,轮号）排序，坏 json 标 unknown；
 4. 边界反面包：todo / completed / 组 ID / 坏卡 / 非 git 环境 / 暂存为空 / 无矩阵；
 5. 只读保证：探针前后账本逐字节一致；
-6. 取号回归：_next_review_round 消费公共构造后行为不变（当日取号、按日重置）。
+6. 取号回归：_next_review_round 消费公共构造后行为不变（当日取号、按日重置）；
+7. 下一步导航（RFC-20261207-02）：**M298**（摘除 `status == "PASS"` 校验 ⇒ `{"status": "WARN", "ok": True}` 错导 `finish` 钉红）。
 """
 from __future__ import annotations
 
@@ -270,3 +271,125 @@ def test_staged_files_none_vs_empty_semantics(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path / "g")
     _git(root, "init", "-q")
     assert staged_files(root) == []
+
+
+# ---------- 下一步只读导航（RFC-20261207-02） ----------
+
+def test_next_action_rejects_warn_review_for_finish(tmp_path: Path) -> None:
+    """M298：摘除 `status == "PASS"` 校验 ⇒ `{"status": "WARN", "ok": True}` 错导 `finish`，本钉红。"""
+    root = make_clean_project(tmp_path)
+    make_in_progress(root, unit="T-W1")
+    rdir = root / "product" / "reviews" / "2026-12-07-impl-review-T-W1"
+    rdir.mkdir(parents=True)
+    (rdir / "review.json").write_text(
+        json.dumps({"status": "WARN", "ok": True, "unit": "T-W1"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    p_prog = run(root, "--json", "progress", "--unit", "T-W1")
+    assert p_prog.returncode == 0, p_prog.stdout + p_prog.stderr
+    snap = json.loads(p_prog.stdout)
+    assert snap["next_step"]["stage"] == "verify"
+    assert "atlas workflow verify --unit T-W1" == snap["next_step"]["command"]
+
+    p_stat = run(root, "--json", "status", "--unit", "T-W1")
+    assert p_stat.returncode == 0, p_stat.stdout + p_stat.stderr
+    st = json.loads(p_stat.stdout)["tasks"][0]
+    assert st["next_action"]["stage"] == "verify"
+
+    # PASS 且 ok=True 时才导至 finish
+    (rdir / "review.json").write_text(
+        json.dumps({"status": "PASS", "ok": True, "unit": "T-W1"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    p_prog2 = run(root, "progress", "--unit", "T-W1")
+    assert p_prog2.returncode == 0
+    assert "建议下一步: atlas workflow finish --unit T-W1" in p_prog2.stdout
+
+    p_stat2 = run(root, "status", "--unit", "T-W1")
+    assert p_stat2.returncode == 0
+    assert "下一步: atlas workflow finish --unit T-W1" in p_stat2.stdout
+
+
+def test_next_action_review_scope_staleness_and_paths_isolation(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    (root / "src" / "a").mkdir(parents=True)
+    (root / "src" / "b").mkdir(parents=True)
+    f_a = root / "src" / "a" / "x.py"
+    f_b = root / "src" / "b" / "y.py"
+    f_a.write_text("v1\n", encoding="utf-8")
+    f_b.write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+
+    make_in_progress(root, unit="T-A", paths=["src/a/**"])
+    make_in_progress(root, unit="T-B", paths=["src/b/**"])
+
+    # T-B 的 paths 之外虽然暂存了 src/a/x.py，T-B 仍应处于 implement 而非 verify
+    p_b = run(root, "--json", "progress", "--unit", "T-B")
+    assert json.loads(p_b.stdout)["next_step"]["stage"] == "implement"
+
+    import hashlib
+    sha_v1 = hashlib.sha256(b"v1\n").hexdigest()
+    rdir = root / "product" / "reviews" / "2026-12-07-impl-review-T-A"
+    rdir.mkdir(parents=True)
+    (rdir / "review.json").write_text(
+        json.dumps({
+            "status": "PASS",
+            "ok": True,
+            "review_scope": {
+                "hash_source": "worktree",
+                "files": [{"path": "src/a/x.py", "sha256": sha_v1}],
+            },
+        }, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert json.loads(run(root, "--json", "progress", "--unit", "T-A").stdout)["next_step"]["stage"] == "finish"
+
+    # 修改已审文件或新增暂存路径 ⇒ 回退 verify
+    f_a.write_text("v2\n", encoding="utf-8")
+    assert json.loads(run(root, "--json", "progress", "--unit", "T-A").stdout)["next_step"]["stage"] == "verify"
+
+
+def test_next_action_blocked_todo_residual_dispatch_archive_and_planning(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    run(root, "plan", "--unit", "T-DEP", "--requirement", "前置任务")
+    run(root, "plan", "--unit", "T-SUB", "--requirement", "依赖前置")
+    sub_meta = root / ".atlas" / "tasks" / "T-SUB" / "task.json"
+    d = json.loads(sub_meta.read_text(encoding="utf-8"))
+    d["depends_on"] = ["T-DEP"]
+    sub_meta.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+
+    # 即使残留 dispatch.md，依赖未完成时仍为 blocked；依赖完成后即便残留 dispatch.md 仍推荐 dispatch
+    (root / ".atlas" / "tasks" / "T-SUB" / "dispatch.md").write_text("# stale\n", encoding="utf-8")
+    st_blocked = json.loads(run(root, "--json", "status", "--unit", "T-SUB").stdout)["tasks"][0]
+    assert st_blocked["next_action"]["stage"] == "blocked"
+    assert st_blocked["next_action"]["command"] == ""
+    assert "T-DEP" in st_blocked["next_action"]["summary"]
+
+    dep_meta = root / ".atlas" / "tasks" / "T-DEP" / "task.json"
+    dep_d = json.loads(dep_meta.read_text(encoding="utf-8"))
+    dep_d["status"] = "completed"
+    dep_meta.write_text(json.dumps(dep_d, ensure_ascii=False), encoding="utf-8")
+
+    tasks = {t["id"]: t for t in json.loads(run(root, "--json", "status").stdout)["tasks"]}
+    assert tasks["T-DEP"]["next_action"]["stage"] == "archive"
+    assert tasks["T-SUB"]["next_action"]["stage"] == "dispatch"
+
+    # planning 旧词表卡落入 unknown；missing / group 含 next_step
+    leg_dir = root / ".atlas" / "tasks" / "T-OLD"
+    leg_dir.mkdir(parents=True)
+    (leg_dir / "task.json").write_text(
+        json.dumps({"id": "T-OLD", "title": "旧卡", "status": "planning", "depends_on": []}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    tasks2 = {t["id"]: t for t in json.loads(run(root, "--json", "status").stdout)["tasks"]}
+    assert tasks2["T-OLD"]["next_action"]["stage"] == "unknown"
+    assert json.loads(run(root, "--json", "progress", "--unit", "T-MISSING").stdout)["next_step"]["stage"] == "plan"
+
+    before = ledger_snapshot(root / ".atlas" / "tasks")
+    run(root, "status")
+    run(root, "--json", "status")
+    assert ledger_snapshot(root / ".atlas" / "tasks") == before

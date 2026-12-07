@@ -21,12 +21,23 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
 用法:
   atlas <command> [options]
 
-命令:
+核心日常命令:
   init      一键初始化并装配 Atlas 工作流到当前项目（或指定目录）
+  check     运行项目级资产与门禁全套检查（并给出当前阶段与下一步引导）
+  workflow  自建全流程执行层调度（plan / dispatch / context / verify / finish / status / archive / run）
+  change    需求变更/缺陷 canonical 落点、自动 diff 回推台账与反向查询
+  bug       change 的缺陷兼容别名
+  review    实例⑤实现代码独立审查一键编排（preview → CLI review → scope → convert → validate → closure）
+  console   启动本地 E2E 用例评审控制台 (http://127.0.0.1:4190)
   update    安全刷新当前项目中的 .atlas/ 工程线束与平台 Skills 至最新版本
   upgrade   自动拉取 npm 最新全局包升级全局 Atlas CLI
-  check     运行项目级资产与门禁全套检查
+
+多仓与迁移命令:
+  solution  多仓方案层：init / adopt / status / check / lock / task（Phase 1 仅 federated）
   migrate   迁移 OpenSpec/Trellis/旧文档为代码事实代际（--rollback 仅切指针）
+  e2e       一次性人工登录入口：atlas e2e login（写出 .atlas-auth/state.json）
+
+高阶治理与维护者工具:
   incident  故障案例生命周期：open / event / link / close / check
   docs      显式通用文档治理：list / check / touch
   topology  静态 Runtime Topology：refresh / check / rollback
@@ -35,28 +46,24 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   classify  校验外部分类输出并按冻结阈值落类/弃权
   calibrate 以 calibration 选阈值、held-out 只评测
   metrics   只读治理指标与来源摘要
-  workflow  自建全流程执行层调度（plan / dispatch / context / verify / finish / status / archive / run）
-  change    需求变更/缺陷 canonical 落点、自动 diff 回推台账与反向查询
-  bug       change 的缺陷兼容别名
-  solution  多仓方案层：init / adopt / status / check / lock / task（Phase 1 仅 federated）
-  review    实例⑤实现代码独立审查一键编排（preview → CLI review → scope → convert → validate → closure）
   eval      消融、跨仓宿主与召回 campaign 跑分器（run/host/campaign 出 ledger；gate 回归判定）
-  console   启动本地 E2E 用例评审控制台 (http://127.0.0.1:4190)
-  e2e       一次性人工登录入口：atlas e2e login（写出 .atlas-auth/state.json）
   report    将流水线设计冲突或缺陷自感知上报至云端设计池
+
+基础命令:
   version   查看当前版本
   help      查看帮助信息
 
-示例:
+常用示例:
   atlas init                  # 在当前项目初始化装配
   atlas init --target /path   # 在指定项目初始化装配
   atlas init --assets-root docs  # 首次装配指定项目级资产根（默认 product）
   atlas init --profile=audit --dry-run  # 体检档：只展开旗标、不写盘
+  atlas check --fast          # 运行快速门禁体检（并提示当前阶段与下一步）
+  atlas workflow plan --unit REQ-001 --requirement "需求说明"
   atlas update                # 刷新当前项目的工程线束与资产
   atlas update --dry-run      # 预览项目更新改动
   atlas upgrade               # 升级全局 CLI 至最新发布版
   atlas upgrade --tag beta    # 升级全局 CLI 至指定的 tag
-  atlas check --fast          # 运行快速门禁体检
   atlas migrate --test-command "python3 -m pytest -q"  # 真跑测试并发布迁移代际
   atlas migrate --rollback    # 只恢复上一代 manifest 指针
   atlas solution init --name demo --member web=web --member api=api

@@ -66,7 +66,7 @@ from _support.workflow_dispatch import (  # noqa: E402
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
-    scan_review_rounds, deferred_open_count
+    scan_review_rounds, deferred_open_count, staged_files
 )
 from _support.workflow_receipt import create_workflow_origin
 from _support.workflow_causes import (  # noqa: E402
@@ -74,7 +74,7 @@ from _support.workflow_causes import (  # noqa: E402
     max_verify_attempts, record_attempt
 )
 from _support.workflow_context import select_specs, render_specs  # noqa: E402
-from _support.workflow_progress import progress_snapshot, render_progress  # noqa: E402
+from _support.workflow_progress import progress_snapshot, render_progress, task_next_action  # noqa: E402
 from _support.guarded_continuation import WriteLock, WriteLockError  # noqa: E402
 
 
@@ -1006,13 +1006,23 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
 
 def cmd_status(args: argparse.Namespace, root: Path) -> int:
     tasks_dir = _read_tasks_root(root)
-    all_tasks = load_tasks(tasks_dir, include_archived=getattr(args, "all", False))
+    universe = load_tasks(tasks_dir, include_archived=True)
+    completed_ids = {str(t.get("id") or "") for t in universe if t.get("status") == "completed"}
+    all_tasks = universe if getattr(args, "all", False) else [t for t in universe if not t.get("_archived")]
     if args.unit:
         all_tasks = [t for t in all_tasks
                      if t["id"] == args.unit or t["id"].startswith(f"{args.unit}-")]
     if not all_tasks:
         print(f"当前无工作流任务卡（目录：{tasks_dir}）")
         return 0
+
+    staged_cache: dict[str, object] = {"loaded": False, "value": None}
+
+    def _lazy_staged() -> list[str] | None:
+        if not staged_cache["loaded"]:
+            staged_cache["value"] = staged_files(root)
+            staged_cache["loaded"] = True
+        return staged_cache["value"]  # type: ignore[return-value]
 
     if args.json:
         # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键
@@ -1023,6 +1033,8 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
             t["attempts"] = {"charged": charged, "uncharged": max(len(rows) - charged, 0),
                              "limit": limit, "bad_lines": bad}
             t["deferred_open"] = deferred_open_count(Path(t["_dir"]))
+            t["next_action"] = task_next_action(
+                root, t, completed_ids=completed_ids, staged_loader=_lazy_staged)
         print(json.dumps({"tasks": all_tasks}, ensure_ascii=False, indent=2))
         return 0
 
@@ -1048,6 +1060,14 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
             notes.append(f"deferred 开放 {open_def}")
         if notes:
             print(f"      {'；'.join(notes)}")
+        if not t.get("_archived"):
+            na = task_next_action(root, t, completed_ids=completed_ids, staged_loader=_lazy_staged)
+            cmd = na.get("command") or ""
+            summary = na.get("summary") or ""
+            if cmd and summary:
+                print(f"      下一步: {cmd}（{summary}）")
+            elif summary:
+                print(f"      下一步: {summary}")
     return 0
 
 

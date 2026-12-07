@@ -1,6 +1,6 @@
 # 30 秒快速上手
 
-Atlas 采用现代化的一键全局 CLI 机制，你可以像使用 执行层 一样，在任何新老项目中以极简命令启动。
+Atlas 采用现代化的一键全局 CLI 机制，内置自建任务执行层（`atlas workflow`），你可以在任何新老项目中以极简命令启动。
 
 ---
 
@@ -47,7 +47,7 @@ atlas init --assets-root docs
 
 ### 升级与更新机制（Update & Upgrade）
 
-类似 执行层，Atlas 支持两层解耦的平滑升级机制：
+Atlas 支持两层解耦的平滑升级机制：
 
 1. **升级全局 CLI（`atlas upgrade`）**：  
    当 Atlas 官方发布了新版本时，`upgrade` 会安装到**当前正在运行的那份**所在的 npm prefix（不是 npm 默认 prefix）：
@@ -138,7 +138,7 @@ Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
 Agent 全量串行初始化 `structure → prd → e2e`。
 
 ### 场景 C：日常迭代提需求（100% 自动无感）
-你**无需敲任何 Atlas 命令**，像往常一样在 执行层 中创建任务（如 `atlas workflow plan 优化配音列表`）：
+你**无需手工拼装校验流程**，只需通过内置工作流创建任务（如 `atlas workflow plan --unit OPT-01 --requirement "优化配音列表"`）：
 * 工作流在 Phase 1.6 **自动调度 Agent 执行** `atlas-apply <需求ID>` 技能完成应然资产编译；
 * 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 时没刷新就退回，拒收没刷新的收口）。
 

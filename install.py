@@ -431,7 +431,7 @@ def main() -> None:
     platform_dirs: list[str] = []
     for probe, rel in ((".agents/skills", ".agents/skills"),
                        (".claude/skills", ".claude/skills"),
-                       (".codex", ".codex/skills")):
+                       (".codex/skills", ".codex/skills")):
         if os.path.isdir(os.path.join(TARGET, probe)):
             platform_dirs.append(rel)
     if not platform_dirs:
@@ -774,39 +774,6 @@ def main() -> None:
     else:
         say("[4/4] 跳过项目接线（--no-wiring）")
 
-    # ---------------------------------------------------------------- 图谱后端探测（可选能力）
-
-    if os.path.isfile(stack_profile) and not DRY_RUN:
-        graph_backend = ""
-        section = None
-        with open(stack_profile, encoding="utf-8") as fh:
-            for raw in fh:
-                line = re.sub(r"\s+#.*$", "", raw.rstrip())
-                s = line.strip()
-                if not s:
-                    continue
-                if not line[:1].isspace():
-                    section = s[:-1].strip() if s.endswith(":") else None
-                elif section == "graph":
-                    m = re.match(r"^\s*backend:\s*(\S+)", line)
-                    if m:
-                        graph_backend = m.group(1).strip("'\"")
-        if graph_backend:
-            say("")
-            say(f"图谱后端探测（profile 声明 backend={graph_backend}）")
-            if graph_backend != "cgc":
-                say(f"  [WARN] 未知后端 {graph_backend}（允许：cgc）——图谱消费者将显式报错")
-            elif shutil.which("cgc"):
-                v = subprocess.run(["cgc", "--version"], capture_output=True, text=True,
-                                   errors="replace")
-                last = (v.stdout or "").strip().splitlines() or (v.stderr or "").strip().splitlines()
-                say(f"  [OK]   cgc 可用（{last[-1] if last else ''}）")
-                say("      首次消费前如卡在索引，先做一次文法缓存预热（GitHub 资产直连不通时挂代理）：")
-                say("      https_proxy=http://127.0.0.1:7897 python3 -c \"from tree_sitter_language_pack "
-                    "import download; download(['python','typescript','javascript','tsx','bash','java'])\"")
-            else:
-                say("  [WARN] cgc 未安装——图谱消费者将显式 not_ready / 降级（pipx/uv tool install codegraphcontext）")
-
     # ---------------------------------------------------------------- 自检
 
     say("")
@@ -988,33 +955,36 @@ def main() -> None:
             say("  [FAIL] 装配基线 manifest 未落下（.atlas/MANIFEST.json）⇒ 装配态无法逐文件对账。")
             die(1)
 
-    # 首建提示（终稿口径：只留「首次开户（二选一）」段，按源码痕迹排序两条入口）
-    if IS_UPDATE:
-        say("刷新完成。")
-        say("")
-        say("项目工程线束与各平台 Skills 副本已对账刷新为最新版本。")
-    else:
-        first_run_mark = ""
-        for marker in ("package.json", "requirements.txt", "pyproject.toml", "go.mod",
-                       "Cargo.toml", "pom.xml", "build.gradle", "composer.json",
-                       "Gemfile", "src", "app", "pages", "frontend", "backend",
-                       "web", "mobile"):
-            if os.path.exists(os.path.join(TARGET, marker)):
-                first_run_mark = marker
-                break
-
-        say("装配完成。")
-        say("")
-        say("首次开户（二选一）：")
-        say("存量项目 → /atlas-apply adopt —— 只登记既有结构基线 + 开户最小集：")
-        say("           不重写老 PRD、不为老页面补历史用例。")
-        say("全新项目 → /atlas-apply all —— structure → prd → e2e 逐环全量。")
-        if first_run_mark:
-            say(f"（检测到 {first_run_mark}：看起来是前者；也可以只说「帮我把这个项目接入 Atlas 工作流」）")
+    # 首建提示（只留「首次开户（二选一）」段，按源码痕迹排序两条入口）
+    if not DRY_RUN:
+        if IS_UPDATE:
+            say("刷新完成。")
+            say("")
+            say("项目工程线束与各平台 Skills 副本已对账刷新为最新版本。")
+            say("下一步：运行 atlas check --fast 复核项目门禁状态。")
         else:
-            say("（未检测到既有源码：看起来是后者；也可以只说「跑一下三环全量构建，建立应然基线」）")
-        say(f"Agent 会先带你核对 {stack_profile_rel}（origin / apps / role / adapters）")
-        say("再落盘；占位符替换前 atlas check 判 FAIL 属预期，不是装坏了。")
+            first_run_mark = ""
+            for marker in ("package.json", "requirements.txt", "pyproject.toml", "go.mod",
+                           "Cargo.toml", "pom.xml", "build.gradle", "composer.json",
+                           "Gemfile", "src", "app", "pages", "frontend", "backend",
+                           "web", "mobile"):
+                if os.path.exists(os.path.join(TARGET, marker)):
+                    first_run_mark = marker
+                    break
+
+            say("装配完成。")
+            say("")
+            say("首次开户（二选一）：")
+            say("存量项目 → /atlas-apply adopt —— 只登记既有结构基线 + 开户最小集：")
+            say("           不重写老 PRD、不为老页面补历史用例。")
+            say("全新项目 → /atlas-apply all —— structure → prd → e2e 逐环全量。")
+            if first_run_mark:
+                say(f"（检测到 {first_run_mark}：看起来是前者；也可以只说「帮我把这个项目接入 Atlas 工作流」）")
+            else:
+                say("（未检测到既有源码：看起来是后者；也可以只说「跑一下三环全量构建，建立应然基线」）")
+            say(f"Agent 会先带你核对 {stack_profile_rel}（origin / apps / role / adapters）")
+            say("再落盘；占位符替换前 atlas check 判 FAIL 属预期，不是装坏了。")
+            say("下一步：先在 Agent 中完成开户，再运行 atlas check --fast 验证门禁。")
 
 
 if __name__ == "__main__":

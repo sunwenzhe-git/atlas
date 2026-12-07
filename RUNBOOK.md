@@ -17,38 +17,24 @@ python3 --version   # >= 3.10（Windows 用 python --version）
 - 换机 / 换工作区后重做本步即可；不存在“全局 CLI 与项目 pin 版本对齐”的步骤。
 - `atlas update` 只刷新 `.atlas/` 白名单子目录，`.atlas/tasks`、`.atlas/spec`、`atlas.config.yaml` 与 `AGENTS.md` 指针段不受影响。
 
-### 0.5 图谱前置（可选；profile 声明 `graph.backend` 的项目才需要）
-
-```bash
-cgc --version                      # 后端（CodeGraphContext，MIT）；uv tool install codegraphcontext
-```
-
-- **文法缓存预热（一次性）**：cgc 首次索引会从 GitHub Releases 联网下载 tree-sitter 文法 dylib——GitHub 资产直连不通的环境**必挂代理跑一次**（缓存落 `~/Library/Caches/tree-sitter-language-pack/`，之后永久离线可用；缺失时消费者表现为长时间无输出，勿误判为死锁）：
-
-  ```bash
-  https_proxy=http://127.0.0.1:7897 python3 -c "from tree_sitter_language_pack import download; download(['python','typescript','javascript','tsx','bash','java'])"
-  ```
-
-- 纪律：图谱消费者**用前现刷**（`_graph.py` ensure_index，见 `shared/stack-profile.md` §3.6）；install.sh 对声明了 graph 的项目自动探测 cgc（缺失 = WARN 不阻断，消费者运行时显式 `not_ready` / 降级）。
-
 ---
 
 ## 1. 装配 atlas 包
 
 ```bash
-bash atlas/install.sh --target <项目根> --dry-run   # 先看计划（本工作区惯用 --target codebases）
-bash atlas/install.sh --target <项目根>             # 实装
+atlas init --target <项目根> --dry-run   # 先看计划（或 bash install.sh --target <项目根> --dry-run）
+atlas init --target <项目根>             # 实装
 ```
 
-装：整包 → `<项目根>/.atlas/`；5 个 skill 瘦桩（`atlas-{structure,prd,e2e,apply,design-review}`）→ `.claude/skills/` 与 `.agents/skills/`；资产根骨架（默认 `product/`，由 `atlas.config.yaml` 解析；**不建**已退役的 `product/prototype/`）；**执行层骨架**（`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）；**项目接线**——`AGENTS.md` 的 atlas 指针段、extractor 测试配置、`.gitignore`、pi 宿主扩展（幂等；`--no-wiring` 可跳过）；并**清理历史单入口 `atlas` skill 与源包已退役的 `atlas-*` 瘦桩**（实例：E1 退役的 `atlas-prototype`）。
+装：整包 → `<项目根>/.atlas/`；全量 `skills/*/` 副本 → 默认 `.agents/skills/`（若目标项目已存在 `.claude/skills/` 或 `.codex/skills/` 则一并同步）；资产根骨架（默认 `product/`，由 `atlas.config.yaml` 解析）；**执行层骨架**（`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）；**项目接线**——`AGENTS.md` 的 atlas 指针段、extractor 测试配置、`.gitignore`、pi 宿主扩展（幂等；`--no-wiring` 可跳过）；并**清理历史单入口 `atlas` skill 与源包已不在列的 `atlas-*` skill**。
 
-- 已装配过的目标默认**硬停**（`ATLAS_ALLOW_OVERWRITE=1` 显式越过）——防分歧窗口内旧源包覆盖副本侧改动；新项目开户与 `--dry-run` 不受限。
+- 已装配过的目标默认走升级保护——更新使用 `atlas update`（或 `bash install.sh --update --target <项目根>`），新项目开户与 `--dry-run` 不受限。
 
 - 「项目级资产更新」不再是补丁步骤：`atlas workflow plan` 把它写进任务卡，`atlas workflow dispatch` 把它写进派工单（决策 D64/D66）。
 - 手动重放项目接线：
 
 ```bash
-python3 atlas/patches/project-wiring/apply-wiring.py --target <项目根> --apply
+python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 ```
 
 ---
@@ -64,11 +50,11 @@ python3 atlas/patches/project-wiring/apply-wiring.py --target <项目根> --appl
 
 ## 3. 接需求（需求式增量）
 
-走 Atlas 执行层：`atlas workflow plan --unit <需求ID>` 建卡，`atlas workflow dispatch` 出派工单；派工单包含 `atlas-apply` 的 `apply <需求ID>` 指令：
+走 Atlas 执行层：`atlas workflow plan --unit <需求ID> [--requirement <需求落点或文本>]` 建卡（落点模式可按需拆为 `<需求ID>-NN` 子卡），`atlas workflow dispatch` 出派工单；派工单包含 `atlas-apply` 的 `apply <需求ID>` 指令：
 
-读需求卡 → 推导影响面 → 按 `prd → e2e` 增量更新（E1：原型环已移除）→ 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
+读需求卡 → 推导影响面 → 按 `prd → e2e` 增量更新 → 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
 
-**需求 ID = 任务卡 id**；**需求卡 = 该 task 的 `prd.md`**。
+随时可用 `atlas workflow status` 或 `atlas workflow progress --unit <任务ID>` 查看只读进度与下一步命令。
 
 ---
 
@@ -90,7 +76,7 @@ python3 atlas/patches/project-wiring/apply-wiring.py --target <项目根> --appl
 ```bash
 node --version && python3 --version             # 前置（§0）
 ls .atlas/rings/                                # 期望：e2e prd structure（三环）
-ls <平台>/skills/atlas-*                        # 期望：atlas-{structure,prd,e2e,apply,design-review}
+ls <平台>/skills/atlas-*                        # 期望：源包全量 atlas-* skill 目录
 python3 .atlas/scripts/atlas_check.py --root . --fast   # 门一行一门：ok|FAIL|WARN|SKIP
 ```
 
@@ -101,10 +87,10 @@ python3 .atlas/scripts/atlas_check.py --root . --fast   # 门一行一门：ok|F
 
 ## 6. 改 atlas 包之后
 
-- 改契约 / 模板 / 校验器：先改 `atlas/`（canonical），再重跑 `install.sh` 同步到目标项目（已装配过的目标需 `ATLAS_ALLOW_OVERWRITE=1`）。
-- 跑回归：`python3 check-all.py`（或 `--only atlas`）。
+- 改契约 / 模板 / 校验器：先改源包（canonical），再在目标项目运行 `atlas update`（或 `bash install.sh --update --target <项目根>`）。
+- 跑回归：`python3 -m pytest tests/ -q`（单文件筛选用 `python3 -m pytest tests/test_<模块>.py -q`）+ `python3 scripts/atlas_check.py --fast`。
 - 回归出红：先过 `duty-review/env-reds.md`（判定与登记口径见该文件 §1–§3）；命中既有环境红 ⇒ 引用 `ENV-xx`，不当本批引入；不命中 ⇒ 按新红排查，证明非本批引入后再登记。
-- **容器与装配面是同一条判据面**：`install.sh` 的自检只检查“它在装配时声称会落下的文件” ⇔ 包内确实存在（`tests/test_install_selfcheck.py`）。新增/删除包内件时它必须一起绿，否则新项目开户会以“装配失败”退出。
+- **容器与装配面是同一条判据面**：`install.py` 的自检只检查“它在装配时声称会落下的文件” ⇔ 包内确实存在（`tests/test_install_selfcheck.py`）。新增/删除包内件时它必须一起绿，否则新项目开户会以“装配失败”退出。
 
 ### 机器校验命令（改过 `product/` 后跑）
 
@@ -124,4 +110,4 @@ python3 .atlas/scripts/refresh_structure.py         --root . --apply
 
 ## Guidance
 
-换工作区重跑时**按 §0 → §1 → §2 → §3 → §4 顺序**；§0 只核对 Node.js / Python 3.10+。改动 `atlas/` 后跑 `python3 check-all.py`。
+换工作区重跑时**按 §0 → §1 → §2 → §3 → §4 顺序**；§0 只核对 Node.js / Python 3.10+。改动源包后跑 `python3 -m pytest tests/ -q` 与 `python3 scripts/atlas_check.py --fast`。
