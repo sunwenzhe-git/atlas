@@ -770,3 +770,30 @@ def test_clean_exempt_prefixes_follow_layout(tmp_path) -> None:
     assert "docs/" in prefixes
     assert "product/" not in prefixes
     assert ".atlas/" in prefixes and ".adapter-out/" in prefixes
+
+
+def test_write_facts_atomic_replace_failure_keeps_old(tmp_path, monkeypatch) -> None:
+    """原子写：替换失败时旧文件必须完整保留，且不残留临时文件。"""
+    import importlib.util
+
+    import _support.governance_io as governance_io
+
+    spec = importlib.util.spec_from_file_location("rs_atomic_write", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "facts.md"
+    target.write_text("old", encoding="utf-8")
+    results: list[dict] = []
+
+    def fail_replace(src, dst):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(governance_io.os, "replace", fail_replace)
+    try:
+        mod.write_facts(target, ["new"], apply=True, results=results)
+    except OSError:
+        pass
+    assert target.read_text(encoding="utf-8") == "old"
+    assert not list(tmp_path.glob(".*.tmp"))
+    assert results and results[0]["changed"] is True

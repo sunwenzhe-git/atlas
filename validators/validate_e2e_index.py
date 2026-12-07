@@ -402,21 +402,13 @@ class Result:
         return "PASS"
 
 
-def split_row(line: str) -> list[str]:
-    line = line.strip()
-    if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|"):
-        line = line[:-1]
-    return [c.strip() for c in line.split("|")]
-
-
 def tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """切分索引 / 页面表；行切分走 `_support/ac_coverage.split_md_row` 单源。"""
     out = []
     block: list[list[str]] = []
     for line in text.splitlines():
         if line.strip().startswith("|"):
-            block.append(split_row(line))
+            block.append(ac_coverage.split_md_row(line))
         elif block:
             out.append((block[0], [r for r in block[1:] if not all(set(c) <= set("-: ") for c in r)]))
             block = []

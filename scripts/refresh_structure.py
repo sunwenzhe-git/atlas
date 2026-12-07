@@ -46,6 +46,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.governance_schema import load_schema, validate, validate_topology  # noqa: E402
+from _support.governance_io import atomic_write_bytes  # noqa: E402
 
 BEGIN = "<!-- atlas:facts:begin -->"
 END = "<!-- atlas:facts:end -->"
@@ -424,8 +425,7 @@ def write_facts(path: Path, body_lines: list[str], apply: bool, results: list[di
     changed = content != old
     results.append({"file": str(path), "changed": changed})
     if apply and changed:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        atomic_write_bytes(path, content.encode("utf-8"))
 
 
 def merge_cells(old: dict, header: list[str], keys: list[str], enum_cols: set[str], cells: dict) -> list[str]:
@@ -888,8 +888,7 @@ def main() -> int:
 
     if apply:
         for path, content in outputs:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            atomic_write_bytes(path, content.encode("utf-8"))
         log(f"[written] {len(outputs)} 个指精准文件")
     else:
         log("(dry-run；加 --apply 写盘)")

@@ -377,12 +377,13 @@ def check_layout(root: Path, rows: Row) -> bool:
 
 
 def check_validators(root: Path, rows: Row, py: str) -> None:
+    pre_map = _gate_preconditions(root)
     for v in VALIDATORS:
         script = root / ".atlas" / "validators" / f"{v}.py"
         if not script.is_file():
             rows.add(v, "SKIP", "校验器不存在")
             continue
-        pre = _gate_preconditions(root).get(v)
+        pre = pre_map.get(v)
         if v == "validate_runtime_topology" and pre is not None and not (root / pre[0]).exists():
             try:
                 profile = load_module("stack_profile").parse_profile(load_layout(root).stack_profile.read_text(encoding="utf-8"))
