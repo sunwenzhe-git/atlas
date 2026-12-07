@@ -50,7 +50,9 @@ def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(cwd), *args], check=True,
+    # _git_env 关闭了全局/系统配置，CI 上 merge 等需要身份的命令必须显式给 -c。
+    subprocess.run(["git", "-C", str(cwd), "-c", "user.email=a@b",
+                    "-c", "user.name=a", *args], check=True,
                    capture_output=True, text=True, env=_git_env())
 
 
