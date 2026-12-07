@@ -337,6 +337,14 @@ def _guardrails(per_arm: dict, thresholds: dict, comparisons: dict,
                       ("time", "wall_time_p90_relative_increase_max")):
         if key not in thresholds:
             continue
+        # wall 时间是实测噪声源：每臂样本不足 2 时 p90 即单次实测，机器负载波动
+        # 就会越界（串行全量下曾偶发 guardrail:time 假红）。显式未求值，不把噪声
+        # 当回归；token 是确定性计量，不受此限。
+        if name == "time" and min(base.get(name, {}).get("n") or 0,
+                                  candidate.get(name, {}).get("n") or 0) < 2:
+            checks.append({"metric": name, "relative_increase": None,
+                           "limit": thresholds[key], "evaluated": False, "pass": None})
+            continue
         bv, cv = base.get(name, {}).get("p90"), candidate.get(name, {}).get("p90")
         delta = None if bv in (None, 0) or cv is None else (cv - bv) / bv
         checks.append({"metric": name, "relative_increase": delta, "limit": thresholds[key],

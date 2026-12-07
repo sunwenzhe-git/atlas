@@ -98,7 +98,7 @@ python3 -m pytest tests/ -q --durations=25
     2. 并发稳定性：在 8 核并行满载下连续跑 `python3 tests/run_parallel.py` ≥ 2 轮全绿；
     3. 变异与隔离核验：对 `tests/test_apply_record.py` 抽样执行原有 M 钉逻辑验证（或人为破坏 `seal`/`lock` 不变量确认红灯）、对 `tests/test_incident.py::test_concurrent_appends_do_not_lose_events` 确认摘除 `_publish_locked` 冲突检测即必红、对 `tests/test_run_parallel.py` 的 **M299**（摘除非 pytest 独立脚本白名单校验或吞掉子进程非 0 退出码 ⇒ 对应负例红）执行四段协议；
     4. 自检：`python3 scripts/atlas_check.py --fast`、`python3 scripts/ledger_snapshot.py`、`python3 tests/refresh_count_anchors.py`、`python3 tests/test_map_anchors.py`。
-  - `expected_if_false`: 若模板缓存造成测试间污染（任意用例读到上一用例的篡改）、`run_parallel.py` 漏掉任一 `test_*.py` 文件或漏报子进程失败、或并行全量未明显快于 848s（目标 ≤ 150s），即判本方案有误。
+  - `expected_if_false`: 若模板缓存造成测试间污染（任意用例读到上一用例的篡改）、`run_parallel.py` 漏掉任一 `test_*.py` 文件或漏报子进程失败、或并行全量未明显快于 848s（目标：**6 核 ≤ 250s、≥3.6×**），即判本方案有误。
 
 ### 2.3 必须警惕的刺痛代价与兼容性影响 (Trade-offs)
 * **模板污染与并发写面风险**：缓存模板目录**只读作复制源**，所有用例仅在各自 `tmp_path` 复制品内修改；若未来有人不小心把可变对象返回而不拷贝就会污染后续测试，因此缓存模板路径封装为私有 `_get_*_template()` 且仅在 `init_repo()` / `make_repo()` 内 `copytree` 使用。

@@ -181,6 +181,24 @@ def test_null_weak_base_budget_is_not_evaluated() -> None:
     assert weak["evaluated"] is False and weak["pass"] is None
 
 
+def test_single_sample_wall_time_is_not_evaluated() -> None:
+    arms = {"base": {"time": {"p90": 1.0, "n": 1}},
+            "candidate": {"time": {"p90": 3.0, "n": 1}}}
+    check = next(c for c in _guardrails(arms, {"wall_time_p90_relative_increase_max": 1}, {})
+                 if c["metric"] == "time")
+    assert check["evaluated"] is False and check["pass"] is None
+
+
+def test_two_sample_wall_time_is_evaluated() -> None:
+    arms = {"base": {"time": {"p90": 1.0, "n": 2}},
+            "candidate": {"time": {"p90": 1.5, "n": 2}}}
+    checks = _guardrails(arms, {"wall_time_p90_relative_increase_max": 1}, {})
+    assert next(c for c in checks if c["metric"] == "time")["pass"] is True
+    arms["candidate"]["time"]["p90"] = 3.0
+    checks = _guardrails(arms, {"wall_time_p90_relative_increase_max": 1}, {})
+    assert next(c for c in checks if c["metric"] == "time")["pass"] is False
+
+
 def test_same_prediction_digest_uses_distinct_arm_reconcile(tmp_path: Path) -> None:
     digest = write_task(tmp_path, "T", "2026-11-01T00:00:00+00:00", predicted=["a"], actual=["a"])
     base_dir = tmp_path / ".atlas/tasks/archive/2026-11/T"
