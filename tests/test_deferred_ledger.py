@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from datetime import date, timedelta
@@ -209,6 +210,24 @@ def test_done_forbid_contains_code_vs_comment(tmp_path):
     assert code == 1, payload
 
 
+def test_forbid_contains_attribute_access_and_fstring(tmp_path):
+    (tmp_path / "evidence.md").write_text("DEF-20261207-01\n", encoding="utf-8")
+    code_file = tmp_path / "scripts" / "wired.py"
+    code_file.parent.mkdir(parents=True)
+    entry = {"file": "scripts/wired.py", "contains": "obj.new_api", "scope": "code"}
+    _write(tmp_path, [_item(
+        status="done",
+        closeout={"kind": "delete", "forbid_contains": [entry], "ref": "evidence.md"})])
+
+    code_file.write_text("obj.new_api()\n", encoding="utf-8")
+    code, payload = gate.validate(tmp_path)
+    assert code == 1, payload  # 属性访问保持邻接，不能因 token join 漏报
+
+    code_file.write_text('text = f"obj.new_api"\n', encoding="utf-8")
+    code, payload = gate.validate(tmp_path)
+    assert code == 0, payload  # f-string 字面量不算代码命中
+
+
 def test_done_ref_must_resolve(tmp_path):
     bad_refs = ["待补", "TBD", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", "no/such/file.md"]
     for ref in bad_refs:
@@ -289,6 +308,7 @@ def test_scan_flags_unregistered_phrase(tmp_path):
 
 def test_scan_reference_quote_code_and_exempt_are_not_hits(tmp_path):
     _init_repo(tmp_path)
+    _write(tmp_path, [_item(status="dropped", reason="登记过")])
     (tmp_path / "proposals").mkdir()
     (tmp_path / "proposals" / "x.md").write_text(
         "1. 后续再做（DEF-20261207-01）。\n"
@@ -296,6 +316,41 @@ def test_scan_reference_quote_code_and_exempt_are_not_hits(tmp_path):
         "3. 规则写成 `后续再做`。\n"
         "4. 后续再做 <!-- defer-exempt: 元文档引用 -->\n", encoding="utf-8")
     assert deferred.scan_added(tmp_path)["hits"] == []
+
+
+def test_scan_rejects_fake_def_and_plain_exempt(tmp_path):
+    _init_repo(tmp_path)
+    _write(tmp_path, [_item(status="dropped", reason="登记过")])
+    (tmp_path / "proposals").mkdir()
+    proposal = tmp_path / "proposals" / "x.md"
+    proposal.write_text("1. 后续再做（DEF-19990101-99）。\n", encoding="utf-8")
+    assert len(deferred.scan_added(tmp_path)["hits"]) == 1  # id 不在账本
+
+    proposal.write_text("1. 后续再做 defer-exempt\n", encoding="utf-8")
+    assert len(deferred.scan_added(tmp_path)["hits"]) == 1  # 裸文本不是逃生阀
+
+    proposal.write_text("1. 后续再做 <!-- defer-exempt: yes -->\n", encoding="utf-8")
+    assert deferred.scan_added(tmp_path)["hits"] == []
+
+
+def test_scan_skips_tracked_fenced_code(tmp_path):
+    _init_repo(tmp_path)
+    proposal = tmp_path / "proposals" / "x.md"
+    proposal.parent.mkdir()
+    proposal.write_text("原文\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "base")
+    proposal.write_text("原文\n```\n后续再做\n```\n", encoding="utf-8")
+    assert deferred.scan_added(tmp_path)["hits"] == []
+
+
+def test_scan_without_head_still_scans_untracked(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "proposals").mkdir()
+    (tmp_path / "proposals" / "x.md").write_text("后续再做\n", encoding="utf-8")
+    result = deferred.scan_added(tmp_path)
+    assert result["state"] == "ok"
+    assert len(result["hits"]) == 1
 
 
 def test_scan_skips_fenced_code_and_old_lines(tmp_path):
@@ -313,7 +368,10 @@ def test_scan_skips_fenced_code_and_old_lines(tmp_path):
 
 
 def test_source_tree_has_no_unregistered_deferrals():
-    result = deferred.scan_added(PKG_ROOT)
+    # 本地默认 HEAD（未提交改动 + 未跟踪）；CI 干净树须传 PR/批次的合并基点，
+    # 否则 diff 为空 ⇒ 扫描永远绿（假绿）。见 .github/workflows/tests.yml。
+    base = os.environ.get("ATLAS_DEFER_DIFF_BASE", "HEAD")
+    result = deferred.scan_added(PKG_ROOT, base=base)
     if result["state"] != "ok":
         import pytest
         pytest.skip(result["detail"])
@@ -324,6 +382,7 @@ def test_source_tree_has_no_unregistered_deferrals():
 
 def test_cli_scan_exit_codes(tmp_path):
     _init_repo(tmp_path)
+    _write(tmp_path, [_item(status="dropped", reason="登记过")])
     (tmp_path / "proposals").mkdir()
     (tmp_path / "proposals" / "x.md").write_text("后续再做\n", encoding="utf-8")
     code, _ = _run(tmp_path, "scan")
@@ -334,6 +393,19 @@ def test_cli_scan_exit_codes(tmp_path):
     code, out = _run(tmp_path, "scan", "--json")
     assert code == 0, out
     assert json.loads(out)["hits"] == []
+
+
+def test_cli_add_rejects_invalid_ledger(tmp_path):
+    ledger = tmp_path / deferred.LEDGER_REL
+    ledger.parent.mkdir(parents=True)
+    original = '{"schema_version": 1, "items": [{"id": "bad"}]}'
+    ledger.write_text(original, encoding="utf-8")
+    code, out = _run(
+        tmp_path, "add", "--title", "t", "--why", "w", "--owner", "@me",
+        "--surface", "门", "--trigger", "date", "--expires", "2099-01-01",
+        "--closeout", "accept")
+    assert code == 2, out
+    assert ledger.read_text(encoding="utf-8") == original
 
 
 # ---------------------------------------------------------------- CLI

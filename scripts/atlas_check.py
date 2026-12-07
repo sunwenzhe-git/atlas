@@ -1039,7 +1039,8 @@ def check_deferred_registration(root: Path, rows: Row) -> None:
     """
     started = time.monotonic()
     try:
-        result = deferred_ledger.scan_added(root)
+        result = deferred_ledger.scan_added(
+            root, os.environ.get("ATLAS_DEFER_DIFF_BASE", "HEAD"))
     except Exception as exc:  # fail-closed：扫描器坏掉不能退化成假绿
         rows.add("后置登记", "FAIL", f"扫描失败：{exc}",
                  duration_ms=_elapsed_ms(started))

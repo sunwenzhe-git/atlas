@@ -37,6 +37,13 @@ def test_cli_help_includes_update_and_upgrade():
     assert "update" in res.stdout
     assert "upgrade" in res.stdout
     assert "solution" in res.stdout
+    assert "defer" in res.stdout
+
+
+def test_cli_defer_delegates_to_python():
+    res = run_cmd(["node", str(ATLAS_BIN), "defer", "--help"])
+    assert res.returncode == 0, res.stderr
+    assert "add" in res.stdout and "scan" in res.stdout and "report" in res.stdout
 
 
 def test_cli_update_help():

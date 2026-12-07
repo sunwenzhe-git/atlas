@@ -2,11 +2,11 @@
 
 > 提案编号：RFC-20261207-04  
 > 提案作者：@sunwenzhe（Agent 协作起案）  
-> 关联状态：草案 (Draft) · 第三稿（通用化重写）  
+> 关联状态：已实施（2026-12-07）· 第三稿（通用化重写）  
 > 影响范围：通用能力（`scripts/atlas_defer.py`、`validators/validate_deferred.py`、`shared/schemas/deferred.json`）| 项目态（`.atlas/deferred.json`）| 收口（`shared/closeout.md`）| 规则（`shared/global-rules.md`）| 出厂测试（`tests/`）  
 > 演进车道：慢车道（触及 `scripts/`、`validators/`、`shared/`、`tests/`）
 >
-> 评审留痕：首轮 / 二轮双评 FAIL；第三稿按 findings 通用化重写，待复审
+> 评审留痕：首轮 / 二轮双评 FAIL；第三稿按 findings 通用化重写并通过子 agent 评审（4 Major + 4 Minor 全部修复）；2026-12-07 落地
 
 ---
 
@@ -89,6 +89,7 @@
    atlas defer close <id> --ref <sha|REVIEW-...|path>
    atlas defer drop <id> --reason ...
    atlas defer report [--unregistered]
+   atlas defer scan [--diff-base HEAD]
    ```
    - `add` 原子写（临时文件 + `os.replace`）；
    - `add` 校验 `delete_paths` 当前存在、`id` 不重复、字段齐全；
@@ -125,7 +126,7 @@
   2. 账本条目全部是 `expires` 在一年以后的“僵尸登记”，没有任何一条在到期后被门处理；
   3. `atlas defer report --unregistered` 长期列出大量未登记项，但维护者习惯性忽略。
   取证命令：`python3 scripts/atlas_defer.py report --json` + `python3 -m pytest tests/test_deferred_ledger.py -q`；失败形态 = 门绿但触发已满足。
-- **其他备选**：只复用 `duty-review/QUEUE.md` 观察室，加一个到期 pytest——否定理由：QUEUE 是巡检观察的散文行，不适合承载任意项目的后置债务，也没有 CLI 与清偿判据；但本 RFC 的“到期 pytest”思路与它一致，后续可让 `report --unregistered` 读取 QUEUE（DEF-20261207-02，明确不做）。
+- **其他备选**：只复用 `duty-review/QUEUE.md` 观察室，加一个到期 pytest——否定理由：QUEUE 是巡检观察的散文行，不适合承载任意项目的后置债务，也没有 CLI 与清偿判据；但本 RFC 的“到期 pytest”思路与它一致，后续可让 `report --unregistered` 读取 QUEUE（DEF-20261207-02，已登记后置，2027-03-31 到期）。
 
 ### 2.3 必须警惕的刺痛代价与兼容性影响 (Trade-offs)
 
@@ -153,21 +154,21 @@
 
 ## 3. 改动面清单 (Affected Surface)
 
-- [ ] **契约/规则**：`shared/global-rules.md` §11 增“后置三态 + 账本”条；`shared/closeout.md` 增步骤 13「清账」。
-- [ ] **schema**：`shared/schemas/deferred.json`（账本根容器 `{schema_version, items[]}`）。
-- [ ] **CLI**：`scripts/atlas_defer.py`（add / list / close / drop / report）。
-- [ ] **校验器**：`validators/validate_deferred.py`；`scripts/atlas_check.py` 的 `VALIDATORS` 与 `_gate_preconditions`（前置 `.atlas/deferred.json`，缺失 ⇒ SKIP「未登记任何后置项」）。
-- [ ] **源包门**：`tests/test_deferred_ledger.py`（真实账本存在性 + gate 绿 + 坏输入矩阵 + 未登记措辞扫描）。
-- [ ] **agent 入口**：源包根 `AGENTS.md`（三态 + 账本 + 收口步骤 13）；`docs/governance/repo-surface.json` 登记该顶层文件。
-- [ ] **收口派生**：`scripts/closeout_derive.py` 触发表登记步骤 13。
-- [ ] **装配**：`install.py` 显式清单加 `atlas_defer.py` / `validate_deferred.py` / `deferred.json` schema；`pkg_dirs` 已覆盖目录复制。
-- [ ] **留出验证**：本 RFC 属“新增机制”，不触发 DR4 段级锚路径族；按模板写“不适用 + 触发面核对”。
+- [x] **契约/规则**：`shared/global-rules.md` §11 增“后置三态 + 账本”条；`shared/closeout.md` 增步骤 13「清账」。
+- [x] **schema**：`shared/schemas/deferred.json`（账本根容器 `{schema_version, items[]}`）。
+- [x] **CLI**：`scripts/atlas_defer.py`（add / list / close / drop / report / scan）。
+- [x] **校验器**：`validators/validate_deferred.py`；`scripts/atlas_check.py` 的 `VALIDATORS` 与 `_gate_preconditions`（前置 `.atlas/deferred.json`，缺失 ⇒ SKIP「未登记任何后置项」）。
+- [x] **源包门**：`tests/test_deferred_ledger.py`（真实账本存在性 + gate 绿 + 坏输入矩阵 + 未登记措辞扫描）。
+- [x] **agent 入口**：源包根 `AGENTS.md`（三态 + 账本 + 收口步骤 13）；`docs/governance/repo-surface.json` 登记该顶层文件。
+- [x] **收口派生**：`scripts/closeout_derive.py` 触发表登记步骤 13。
+- [x] **装配**：`install.py` 显式清单加 `atlas_defer.py` / `validate_deferred.py` / `deferred.json` schema；`pkg_dirs` 已覆盖目录复制。
+- [x] **留出验证**：本 RFC 属“新增机制”，不触发 DR4 段级锚路径族；按模板写“不适用 + 触发面核对”。
 
 ---
 
 ## 4. 验证与测试结果 (Verification)
 
-本 RFC 为设计稿，尚未改代码。实施时测试矩阵：
+已实施（2026-12-07）。测试矩阵与实测结果：
 
 | 用例 | 期望 |
 |---|---|
@@ -195,13 +196,27 @@
 
 负断言消融：摘除“到期判断”后，过期用例必须变红；摘除“路径存在检查”后，`done` 未删用例必须变红；摘除“占位词拒绝”后，`ref="待补"` 用例必须变红；摘除“注释剥离”后，注释用例必须变红。
 
+实测（2026-12-07）：
+
+```bash
+python3 -m pytest tests/test_deferred_ledger.py tests/test_closeout_derive.py \
+  tests/test_decision_record_check.py tests/test_atlas_check.py tests/test_cli_commands.py -q
+# 154 passed
+python3 scripts/decision_record_check.py --root . \
+  --path research/decisions/2026-12-07-deferred-item-ledger.md
+# [PASS] 1 份记录，0 份有违规
+python3 scripts/atlas_check.py --fast   # 仓库面治理 / 后置登记 均 ok
+```
+
+CI 干净树：`.github/workflows/tests.yml` 用 `git merge-base` 求合并基点并导出 `ATLAS_DEFER_DIFF_BASE`，同时直接跑 `atlas_defer.py scan --diff-base`，避免干净树 diff 为空导致的假绿。
+
 ---
 
 ## 5. 分阶段落地与机制退出条件
 
 1. **阶段 1（本 RFC 实施）**：schema + `.atlas/deferred.json` + `atlas defer` CLI + `validate_deferred` + `atlas_check` 接入 + 源包 `tests/test_deferred_ledger.py` + closeout 步骤 13 + `--unregistered` 报告。
-2. **阶段 2（可选）**：启用 `version` / `task_count` 触发器。（DEF-20261207-01，明确不做）
-3. **阶段 3（可选）**：与 `duty-review/QUEUE.md` 观察室互通，单一 `report` 同时列出两类后置。（DEF-20261207-02，明确不做）
+2. **阶段 2（可选）**：启用 `version` / `task_count` 触发器。（DEF-20261207-01，已登记后置，2027-03-31 到期）
+3. **阶段 3（可选）**：与 `duty-review/QUEUE.md` 观察室互通，单一 `report` 同时列出两类后置。（DEF-20261207-02，已登记后置，2027-03-31 到期）
 4. **机制退出条件**：
    - 任何 `open` 条目存在时，不得删除机制；
    - 连续两个模型代际、源包账本 0 条且无项目启用 ⇒ 标记 deprecated，并在下一个发布版本评估是否移除；

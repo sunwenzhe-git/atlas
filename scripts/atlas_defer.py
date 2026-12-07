@@ -33,6 +33,14 @@ def _load_or_empty(root: Path) -> dict:
         return deferred.empty_ledger()
 
 
+def _load_valid(root: Path) -> dict:
+    data = _load_or_empty(root)
+    errors = deferred.validate_ledger(data)
+    if errors:
+        raise deferred.DeferredError("账本不合法：" + "；".join(errors))
+    return data
+
+
 def _next_id(data: dict, today: date) -> str:
     prefix = today.strftime("%Y%m%d")
     used = {
@@ -103,7 +111,7 @@ def add_item(
     else:
         raise deferred.DeferredError(f"未知触发器：{trigger_type!r}")
 
-    data = _load_or_empty(root)
+    data = _load_valid(root)
     item = {
         "id": _next_id(data, date.today()),
         "title": title,
@@ -133,7 +141,7 @@ def add_item(
 
 
 def close_item(root: Path, item_id: str, ref: str) -> dict:
-    data = _load_or_empty(Path(root))
+    data = _load_valid(Path(root))
     item = next((x for x in data["items"] if x.get("id") == item_id), None)
     if item is None:
         raise deferred.DeferredError(f"未找到后置项：{item_id}")
@@ -151,7 +159,7 @@ def close_item(root: Path, item_id: str, ref: str) -> dict:
 def drop_item(root: Path, item_id: str, reason: str) -> dict:
     if not str(reason or "").strip():
         raise deferred.DeferredError("drop 必须写 --reason")
-    data = _load_or_empty(Path(root))
+    data = _load_valid(Path(root))
     item = next((x for x in data["items"] if x.get("id") == item_id), None)
     if item is None:
         raise deferred.DeferredError(f"未找到后置项：{item_id}")
@@ -165,7 +173,7 @@ def drop_item(root: Path, item_id: str, reason: str) -> dict:
 
 
 def list_items(root: Path, *, only_open: bool = False, only_due: bool = False) -> list[dict]:
-    data = _load_or_empty(Path(root))
+    data = _load_valid(Path(root))
     items = [item for item in data["items"] if isinstance(item, dict)]
     if only_open:
         items = [item for item in items if item.get("status") == "open"]
@@ -176,7 +184,7 @@ def list_items(root: Path, *, only_open: bool = False, only_due: bool = False) -
 
 
 def report(root: Path, *, unregistered: bool = False) -> dict:
-    data = _load_or_empty(Path(root))
+    data = _load_valid(Path(root))
     payload = deferred.summarize(data, root)
     if unregistered:
         payload["unregistered"] = deferred.scan_unregistered(root)

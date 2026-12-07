@@ -25,6 +25,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   init      一键初始化并装配 Atlas 工作流到当前项目（或指定目录）
   check     运行项目级资产与门禁全套检查（并给出当前阶段与下一步引导）
   workflow  自建全流程执行层调度（plan / dispatch / context / verify / finish / status / archive / run）
+  defer     通用后置项账本：add / list / close / drop / report / scan
   change    需求变更/缺陷 canonical 落点、自动 diff 回推台账与反向查询
   bug       change 的缺陷兼容别名
   review    实例⑤实现代码独立审查一键编排（preview → CLI review → scope → convert → validate → closure）
@@ -533,6 +534,19 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_contracts.py');
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
     const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
+    exitWithResult(res, 'python');
+    break;
+  }
+
+  case 'defer': {
+    const passthroughArgs = args.slice(1);
+    const targetDir = process.cwd();
+    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_defer.py');
+    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_defer.py');
+    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
+    const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
+      stdio: 'inherit',
+    });
     exitWithResult(res, 'python');
     break;
   }

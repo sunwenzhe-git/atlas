@@ -17,8 +17,16 @@
   ```
 - **明确不做**：`status=dropped` + `reason`，条目保留在账本中。
 - **文本回引**：在 `proposals/` 或 `docs/` 里写「后续再 / 暂时不 / 阶段 2 / 等条件成熟」等措辞时，
-  同一行必须带 `DEF-YYYYMMDD-NN` 引用。否则 `atlas_check` 的「后置登记」门变红。
+  同一行必须带 `DEF-YYYYMMDD-NN` 引用，且该 id 必须真实存在于账本。否则 `atlas_check` 的「后置登记」门变红。
 - **收口**：`shared/closeout.md` 步骤 13「清账」；存在到期 open 项时不得宣称收口完成。
+
+## 观察项（`duty-review/QUEUE.md`）
+
+「还没决定做不做、先看信号」的事项**不进** `.atlas/deferred.json`，进 `duty-review/QUEUE.md` 的「观察室」：
+
+- 一行一条，必须带 **owner / 补验期限 / 升室判据 / 出室判据**，并标车道（`【快车道：skills/提示面】` 或 `【慢车道：契约/门禁面】`）。
+- 协议见 `duty-review/README.md`；巡检器只登记建议，不自己改协议。
+- 区分：**后置** = 已决定要做但推迟（有触发器 + 清偿判据）；**观察** = 还没决定做不做（够不上判据，先盯信号）。
 
 ## 门
 

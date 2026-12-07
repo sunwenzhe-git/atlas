@@ -42,6 +42,12 @@ jobs:
             ""|0000000000000000000000000000000000000000) base="HEAD~1" ;;
           esac
           echo "PREFLIGHT_BASE=$base" >> "$GITHUB_ENV"
+          # 干净树没有工作树改动：后置登记扫描必须显式给合并基点，否则 diff 为空 ⇒ 假绿。
+          merge_base="$(git merge-base "$base" HEAD || echo "$base")"
+          echo "ATLAS_DEFER_DIFF_BASE=$merge_base" >> "$GITHUB_ENV"
+
+      - name: Deferral registration gate (PR range)
+        run: python3 scripts/atlas_defer.py scan --diff-base "$ATLAS_DEFER_DIFF_BASE"
 
       - name: Batch preflight (same entry as local)
         run: python3 scripts/preflight.py --base "$PREFLIGHT_BASE"

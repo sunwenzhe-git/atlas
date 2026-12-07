@@ -9,7 +9,7 @@
       "trigger": {
         "type": "date"
       },
-      "expires": null,
+      "expires": "2027-03-31",
       "owner": "@sunwenzhe",
       "surfaces": [
         "校验器",
@@ -22,8 +22,8 @@
         "forbid_contains": [],
         "ref": ""
       },
-      "status": "dropped",
-      "reason": "可选增强，非本 RFC 承诺；需要时另立提案，不在本期挂期限"
+      "status": "open",
+      "reason": ""
     },
     {
       "id": "DEF-20261207-02",
@@ -33,7 +33,7 @@
       "trigger": {
         "type": "date"
       },
-      "expires": null,
+      "expires": "2027-03-31",
       "owner": "@sunwenzhe",
       "surfaces": [
         "规则",
@@ -45,8 +45,8 @@
         "forbid_contains": [],
         "ref": ""
       },
-      "status": "dropped",
-      "reason": "可选增强，非本 RFC 承诺；需要时另立提案，不在本期挂期限"
+      "status": "open",
+      "reason": ""
     }
   ]
 }

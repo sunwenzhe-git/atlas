@@ -30,7 +30,7 @@ UNREGISTERED_RE = re.compile(r"后续|暂时|阶段\s*2|等条件成熟|以后�
 DEF_REF_RE = re.compile(r"DEF-\d{8}-\d{2}")
 # 阻塞门的措辞：比 `UNREGISTERED_RE` 窄，避开「后续维护者 / 后续版本」这类叙述误报。
 GATE_RE = re.compile(
-    r"后续(?:再|补|做|处理|实现|迁移|接上|落地|考虑|可|会|需要|跟进)"
+    r"后续(?:再|补|做|处理|实现|迁移|接上|落地|考虑|可|会|需要|跟进|优化|迭代|修复|支持|完善|补齐|统一|复查|回补)"
     r"|以后(?:再|补|做|处理)"
     r"|暂时(?:不|先|搁置|跳过|不做)"
     r"|阶段\s*[2-9]"
@@ -40,6 +40,7 @@ GATE_RE = re.compile(
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 QUOTE_SPAN_RE = re.compile(r"“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|\"[^\"\n]*\"")
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->")
+EXEMPT_RE = re.compile(r"<!--\s*defer-exempt\b[^>]*-->")
 FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -274,6 +275,30 @@ def resolve_ref(root: str | Path, ref: str, item_id: str) -> bool:
     return False
 
 
+def _mask_python_literals(source: str) -> str:
+    """把注释 / 字符串 / f-string 字面量替换为空格，保留其余原文（含 `.` 邻接）。"""
+    drop = {tokenize.COMMENT, tokenize.STRING}
+    if hasattr(tokenize, "FSTRING_MIDDLE"):
+        drop.add(tokenize.FSTRING_MIDDLE)
+    offsets = [0]
+    for index, char in enumerate(source):
+        if char == "\n":
+            offsets.append(index + 1)
+    chars = list(source)
+    try:
+        for token in tokenize.generate_tokens(StringIO(source).readline):
+            if token.type not in drop:
+                continue
+            start = offsets[token.start[0] - 1] + token.start[1]
+            end = offsets[token.end[0] - 1] + token.end[1]
+            for index in range(start, min(end, len(chars))):
+                if chars[index] != "\n":
+                    chars[index] = " "
+    except (tokenize.TokenError, IndexError):
+        return source
+    return "".join(chars)
+
+
 def code_contains(path: Path, needle: str) -> bool:
     if not path.is_file():
         return False
@@ -282,15 +307,7 @@ def code_contains(path: Path, needle: str) -> bool:
             source = path.read_text(encoding="utf-8")
         except OSError:
             return False
-        pieces: list[str] = []
-        try:
-            for token in tokenize.generate_tokens(StringIO(source).readline):
-                if token.type in (tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE):
-                    continue
-                pieces.append(token.string)
-        except tokenize.TokenError:
-            return needle in source
-        return needle in " ".join(pieces)
+        return needle in _mask_python_literals(source)
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -367,18 +384,38 @@ def scan_unregistered(root: str | Path) -> list[str]:
     return hits
 
 
-def _gate_hit(text: str) -> bool:
+def _gate_hit(text: str, valid_ids: set[str] | None = None) -> bool:
     """是否为「未登记的后置承诺」：剥离代码/引用片段后仍命中短语。
 
-    `defer-exempt` 是唯一的逃生阀（写在同一行的 HTML 注释里），用于必须原样
-    引用这些措辞的元文档；不提供则只能登记后置项再回引。
+    同行 `DEF-` 引用必须**命中账本中真实存在的 id**才算登记；虚构 id 仍算未登记。
+    `defer-exempt` 只认 HTML 注释形态，逃生阀不接受裸文本。
     """
-    if "defer-exempt" in text or DEF_REF_RE.search(text):
+    if EXEMPT_RE.search(text):
+        return False
+    refs = set(DEF_REF_RE.findall(text))
+    if refs and (valid_ids is None or refs & valid_ids):
         return False
     cleaned = CODE_SPAN_RE.sub("", text)
     cleaned = QUOTE_SPAN_RE.sub("", cleaned)
     cleaned = HTML_COMMENT_RE.sub("", cleaned)
     return bool(GATE_RE.search(cleaned))
+
+
+def _fence_state_at(path: Path, line_no: int) -> bool:
+    """目标文件在第 `line_no` 行之前的围栏状态（hunk 可能从围栏内部开始）。"""
+    if not path.is_file():
+        return False
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    state = False
+    for index, text in enumerate(lines, 1):
+        if index >= line_no:
+            break
+        if FENCE_LINE_RE.match(text):
+            state = not state
+    return state
 
 
 def scan_added(root: str | Path, base: str = "HEAD") -> dict:
@@ -400,31 +437,59 @@ def scan_added(root: str | Path, base: str = "HEAD") -> dict:
                 "detail": "不是 git 仓库，无法界定本次改动"}
 
     hits: list[dict] = []
+    valid_ids: set[str] = set()
+    try:
+        valid_ids = {
+            str(item.get("id")) for item in (load_ledger(root).get("items") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+    except (FileNotFoundError, DeferredError):
+        pass
+
+    detail = ""
     diff = subprocess.run(
         ["git", "-C", str(root), "diff", "--unified=0", "--no-color", base,
          "--", "proposals", "docs"],
         capture_output=True, text=True)
-    if diff.returncode != 0:
-        return {"state": "unavailable", "base": base, "hits": [],
-                "detail": f"git diff {base} 失败：{diff.stderr.strip()[:200]}"}
+    diff_ok = diff.returncode == 0
+    if not diff_ok:
+        head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
+            capture_output=True, text=True)
+        if base == "HEAD" and head.returncode != 0:
+            detail = "仓库尚无提交，仅扫描未跟踪文件"
+        else:
+            return {"state": "unavailable", "base": base, "hits": [],
+                    "detail": f"git diff {base} 失败：{diff.stderr.strip()[:200]}"}
 
-    current: str | None = None
-    new_line = 0
-    for line in diff.stdout.splitlines():
-        if line.startswith("+++ "):
-            current = line[4:].strip()
-            current = current[2:] if current.startswith("b/") else current
-            continue
-        match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
-        if match:
-            new_line = int(match.group(1))
-            continue
-        if line.startswith("+") and not line.startswith("+++"):
-            if current and not current.startswith("/dev/null") and _gate_hit(line[1:]):
-                hits.append({"file": current, "line": new_line, "text": line[1:].strip()})
-            new_line += 1
-        elif line.startswith(" "):
-            new_line += 1
+    if diff_ok:
+        current: str | None = None
+        new_line = 0
+        in_fence = False
+        for line in diff.stdout.splitlines():
+            if line.startswith("+++ "):
+                current = line[4:].strip()
+                current = current[2:] if current.startswith("b/") else current
+                in_fence = False
+                continue
+            match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if match:
+                new_line = int(match.group(1))
+                in_fence = (_fence_state_at(root / current, new_line)
+                            if current and not current.startswith("/dev/null") else False)
+                continue
+            if line.startswith("+") and not line.startswith("+++"):
+                text = line[1:]
+                if FENCE_LINE_RE.match(text):
+                    in_fence = not in_fence
+                elif (current and not current.startswith("/dev/null") and not in_fence
+                      and _gate_hit(text, valid_ids)):
+                    hits.append({"file": current, "line": new_line, "text": text.strip()})
+                new_line += 1
+            elif line.startswith(" "):
+                if FENCE_LINE_RE.match(line[1:]):
+                    in_fence = not in_fence
+                new_line += 1
 
     others = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard",
@@ -444,8 +509,8 @@ def scan_added(root: str | Path, base: str = "HEAD") -> dict:
                 if FENCE_LINE_RE.match(text):
                     in_fence = not in_fence
                     continue
-                if not in_fence and _gate_hit(text):
+                if not in_fence and _gate_hit(text, valid_ids):
                     hits.append({"file": rel, "line": lineno, "text": text.strip()})
 
     hits.sort(key=lambda hit: (hit["file"], hit["line"]))
-    return {"state": "ok", "base": base, "hits": hits, "detail": ""}
+    return {"state": "ok", "base": base, "hits": hits, "detail": detail}
