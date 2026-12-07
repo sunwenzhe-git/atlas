@@ -2,12 +2,14 @@
 """封条（apply record）C 批夹具：upstream / 路径宇宙 / 状态机 / 续签链 / 写侧。"""
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -34,9 +36,18 @@ SEAL_REL = "product/reviews/apply/web/T-001.seal.json"
 CARD = ".atlas/tasks/01-x/prd.md"
 
 
+def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    if extra:
+        env.update(extra)
+    return env
+
+
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True,
-                          text=True, check=check)
+                          text=True, check=check, env=_git_env())
 
 
 def commit(root: Path, *paths: str, message: str = "c") -> str:
@@ -68,7 +79,10 @@ def write_doc(root: Path, doc: dict, path: str = SEAL_REL) -> None:
                       encoding="utf-8")
 
 
-def init_repo(tmp: Path) -> Path:
+_INIT_REPO_TEMPLATE: Path | None = None
+
+
+def _build_init_repo_template(tmp: Path) -> Path:
     tmp.mkdir(parents=True, exist_ok=True)
     git(tmp, "init", "-q")
     (tmp / ".atlas").mkdir()
@@ -110,6 +124,24 @@ def init_repo(tmp: Path) -> Path:
     commit(tmp, SEAL_REL, message="seal")
     core.write_lock(tmp, core.load_manifest(tmp), require_clean=True)
     commit(tmp, core.LOCK_NAME, message="lock")
+    return tmp
+
+
+def _get_init_repo_template() -> Path:
+    global _INIT_REPO_TEMPLATE
+    if _INIT_REPO_TEMPLATE is None:
+        tpl = Path(tempfile.mkdtemp(prefix="atlas-apply-record-tpl-"))
+        atexit.register(shutil.rmtree, tpl, ignore_errors=True)
+        _build_init_repo_template(tpl)
+        _INIT_REPO_TEMPLATE = tpl
+    return _INIT_REPO_TEMPLATE
+
+
+def init_repo(tmp: Path) -> Path:
+    tmp.mkdir(parents=True, exist_ok=True)
+    if any(tmp.iterdir()):
+        raise RuntimeError(f"init_repo 目标目录必须为空：{tmp}")
+    shutil.copytree(_get_init_repo_template(), tmp, dirs_exist_ok=True, symlinks=True)
     return tmp
 
 
@@ -347,7 +379,7 @@ def test_c_reanchor_writer_advances_epoch(tmp_path: Path) -> None:
                 "--reverse", "--", SEAL_REL).stdout.split()[0]
     rewritten = tmp_path / "rewritten"
     subprocess.run(["git", "clone", "-q", str(original), str(rewritten)],
-                   check=True)
+                   check=True, env=_git_env())
     git(rewritten, "checkout", "-q", "--orphan", "rewritten")
     git(rewritten, "add", "-A")
     git(rewritten, "-c", "user.email=a@b", "-c", "user.name=a",
@@ -362,7 +394,7 @@ def test_c_reanchor_writer_advances_epoch(tmp_path: Path) -> None:
             git(rewritten, "branch", "-D", ref)
     fresh = tmp_path / "fresh"
     subprocess.run(["git", "clone", "-q", "file://" + str(rewritten), str(fresh)],
-                   check=True)
+                   check=True, env=_git_env())
     assert git(fresh, "cat-file", "-e", old_a, check=False).returncode != 0
     card = fresh / "web" / CARD
     card.parent.mkdir(parents=True, exist_ok=True)
@@ -714,7 +746,7 @@ def _single_commit_first_sign(tmp_path: Path, *, repoint: bool) -> Path:
     r0 = subprocess.run(
         ["git", "-C", str(root), "-c", "user.email=a@b", "-c", "user.name=a",
          "commit-tree", head_tree, "-m", "imported root"],
-        check=True, capture_output=True, text=True).stdout.strip()
+        check=True, capture_output=True, text=True, env=_git_env()).stdout.strip()
     git(root, "reset", "-q", "--hard", r0)
     lock = core.read_lock(root)
     seal_doc = read_doc(root)
@@ -803,7 +835,7 @@ def _rewrite_keeping_old_path_tree(tmp_path: Path) -> tuple[Path, str]:
     from_a = core.read_lock(original)["seal_anchors"][new]["epoch_origin"]
     old_blob = git(original, "rev-parse", f"HEAD~2:{SEAL_REL}").stdout.strip()
     base_tree = git(original, "rev-parse", "HEAD^{tree}").stdout.strip()
-    env = dict(os.environ, GIT_INDEX_FILE=str(tmp_path / "rewritten.index"))
+    env = _git_env({"GIT_INDEX_FILE": str(tmp_path / "rewritten.index")})
     subprocess.run(["git", "-C", str(original), "read-tree", base_tree],
                    check=True, env=env)
     subprocess.run(["git", "-C", str(original), "update-index", "--add",
@@ -815,12 +847,12 @@ def _rewrite_keeping_old_path_tree(tmp_path: Path) -> tuple[Path, str]:
     root = subprocess.run(
         ["git", "-C", str(original), "-c", "user.email=a@b",
          "-c", "user.name=a", "commit-tree", tree, "-m", "rewritten root"],
-        check=True, capture_output=True, text=True).stdout.strip()
+        check=True, capture_output=True, text=True, env=_git_env()).stdout.strip()
     git(original, "branch", "-f", "rewritten", root)
     fresh = tmp_path / "fresh"
     subprocess.run(["git", "clone", "-q", "--single-branch", "--branch",
                     "rewritten", "file://" + str(original), str(fresh)],
-                   check=True)
+                   check=True, env=_git_env())
     assert git(fresh, "cat-file", "-e", from_a, check=False).returncode != 0
     return fresh, new
 
@@ -1057,7 +1089,7 @@ def _rewrite_first_sign(tmp_path: Path) -> Path:
     git(original, "branch", "-M", "main")
     fresh = tmp_path / "fresh"
     subprocess.run(["git", "clone", "-q", "file://" + str(original), str(fresh)],
-                   check=True)
+                   check=True, env=_git_env())
     git(fresh, "fetch", "-q", "origin", "old-history")
     assert git(fresh, "cat-file", "-e", old_first, check=False).returncode == 0
     assert git(fresh, "merge-base", "--is-ancestor", old_first, "HEAD",

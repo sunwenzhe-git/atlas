@@ -26,8 +26,7 @@
     "cost": [
       "validate_task_card", "check_generated", "validate_e2e_mocks",
       "validate_e2e_index", "validate_prd", "validate_bug_ledger",
-      "validate_apply_record", "validate_testids", "validate_ac_alignment",
-      "validate_structure"
+      "validate_apply_record", "validate_testids", "validate_structure"
     ],
     "zero_trigger": [
       "validate_stack_profile", "validate_walkthrough", "validate_adopt_facts",
@@ -85,18 +84,6 @@
       "proves": "打桩必须先显式开启，防止 mock 静默屏蔽真 API 回归；同一坏输入也会让生成器中止（与生成物最新门重叠）。",
       "mutations": [
         {"op": "replace", "path": "product/e2e/cases/home.md", "find": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home", "replace": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home\nmock: GET /api/home -> 200", "count": 1}
-      ]
-    },
-    {
-      "gate": "validate_ac_alignment",
-      "expect": "FAIL",
-      "exclusive": true,
-      "construction": "声明一个 Python 后端应用并开启 enforce，同时写一条引用不存在 AC（AC-GHOST-001）的 pytest 用例。",
-      "proves": "测试挂载的 AC 必须能在 PRD 资产中找到；无主 AC 是假覆盖。",
-      "mutations": [
-        {"op": "replace", "path": "product/stack-profile.yaml", "find": "    stack: HTML\nadapters:", "replace": "    stack: HTML\n  - name: api\n    path: backend\n    kind: backend\n    role: landing\n    stack: Python\nbackend_test:\n  mode: enforce\n  extractor: pytest\n  test_dir: backend/tests\nadapters:", "count": 1},
-        {"op": "write", "path": "backend/app.py", "content": "def handler():\n    return {\"ok\": True}\n"},
-        {"op": "write", "path": "backend/tests/test_home.py", "content": "import pytest\n\n\n@pytest.mark.ac(\"AC-GHOST-001\")\ndef test_ghost_acceptance():\n    assert True\n"}
       ]
     },
     {
@@ -307,7 +294,7 @@
     {
       "gate": "validate_apply_record",
       "expect": "UNCOVERED",
-      "reason": "宿主仓没有 atlas.solution.yaml 成员清单、锁与封条链；构造最小坏封条需要先初始化完整父仓，会同时改变 ac_alignment / walkthrough / task_card 的前提，不能作为单缺陷语料。"
+      "reason": "宿主仓没有 atlas.solution.yaml 成员清单、锁与封条链；构造最小坏封条需要先初始化完整父仓，会同时改变 backend_abi_v2 / walkthrough / task_card 的前提，不能作为单缺陷语料。"
     },
     {
       "gate": "validate_incident",

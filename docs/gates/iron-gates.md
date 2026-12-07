@@ -67,10 +67,11 @@
   * 审查器启动时先提取预审文件数 `N`（preview Will review），审查结束后以 CLI `manifest.coverage.completed[]` 的去重数计 `M`（无 coverage 才回退 summary）。**`M < N`、`partial/failed` 或 `failed_files` 非空 ⇒ 报告至少 `WARN` 起步**；发现任何 `Critical` 级缺陷，一票否决收口。
   * **coverage 假绿防线（Batch A，`RFC-20261031-01`）**：CLI `status=partial` 且 coverage 实际 `completed=4/failed=2`、summary 自报 6 时，转换器必须以 coverage 写 `reviewed=4` + `failed_files`，不得写 6/6；`summary` 与 coverage 不一致写 `cli_warnings`。
 
-### 3. 后端/全栈测试用例 ⇔ AC 跨语言对账门 (`validate_ac_alignment.py`)
-* 校验后端与全栈测试用例中挂载的验收标记与 PRD 声明的 AC 集合严格对齐；具体标记语法由 `adapters/ac/` 的 extractor 定义（示例见 `docs/guide/backend-test.md`）。
-* D153 起另对账测试记录的 `dims` 与 PRD 第 5 列 `后端适用覆盖维度`：缺维度 / 仅弱证据 / 零测试 / 未知 / 孤儿 ⇒ **WARN**；无 backend/fullstack app ⇒ 整门 **N/A**；未声明 `backend_test` ⇒ **N/A**；多 backend app 用统一 `test_dir` 做全局对账；apps 缺失 / 未注册 extractor ⇒ `[UNVERIFIED]` **WARN**（enforce 下 **FAIL**）；parse_errors ⇒ `[PARSE]` **WARN**（enforce 下 **FAIL**）；零挂载 ⇒ `[ZERO-COVERAGE]` **WARN**（enforce 下 **FAIL**）；扫描面非空 ⇒ `[SCAN]` **WARN**。
-* 防止核心业务逻辑在实现后漏测或假挂载，支持 `advisory` 预警与 `enforce` 硬阻断模式——**`enforce` 只管 AC 挂载，维度缺口恒 WARN**。
+### 3. 后端/全栈测试执行结果 ⇔ PRD AC 对账门 (`validate_backend_abi_v2.py`)
+* ABI v2.1 接管：`backend_test.targets[]` 声明 extractor 与结果来源；manifest 由 `adapters/ac/` 提取，execution 由 `_support/backend_exec_v2.py` 产出（`result_command` 或 JUnit/JSON/NDJSON 结果文件）。
+* AC 挂载只认「manifest 有该 AC + execution=passed + `weak_reasons` 空 + `coverage_complete`」；`skipped` 不计覆盖；`failed/error` ⇒ **FAIL**；waiver 只进 `waived_debt`，不自动解锁覆盖。
+* 无主 AC、覆盖或维度净减（基线）⇒ enforce **FAIL**；契约/配置错误 ⇒ 退出码 `2`；缺 extractor / 基线 / 结果 / 报告过期 ⇒ `3`（未就绪，`atlas_check` 记 `SKIP`）。
+* 未迁移到 `targets[]` 的 flat 配置不再由本门接管：显式返回 `3`，不伪装通过。
 
 ### 4. `impact` 影响面预测对账门 (`impact_reconcile.py`)
 * 在需求规划阶段，模型通过代码图谱和 AST 预测本次改动的影响面文件集合；

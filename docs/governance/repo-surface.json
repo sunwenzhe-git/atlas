@@ -22,6 +22,7 @@
     "templates": {"kind": "dir", "purpose": "模板资产（stack-profile / 任务卡 / 缺陷记录 schema）"},
     "tests": {"kind": "dir", "purpose": "出厂测试（不进装配面）"},
     "validators": {"kind": "dir", "purpose": "针对采纳仓的校验器（门实现）"},
+    "AGENTS.md": {"kind": "file", "purpose": "agent 入口：源包修改规则（后置三态 / 账本 / 收口步骤 13）"},
     "bun.lock": {"kind": "file", "purpose": "JavaScript 依赖锁"},
     "CHANGELOG.md": {"kind": "file", "purpose": "发版历史（自动生成镜像）"},
     "CITATION.cff": {"kind": "file", "purpose": "引用元数据"},

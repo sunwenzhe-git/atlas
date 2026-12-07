@@ -11,6 +11,7 @@
 | 事件 | 必跑步骤 |
 |---|---|
 | 改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩 | 1 → 2 → 5 → 7 |
+| 改共享内核（`_support/`） | 1 → 2 → 5 → 7 |
 | 环退役 / 真相源迁移 / 产物改名 | 8（生命周期三件套） |
 | 改 `DESIGN.md` §12 决策（尤其含「被否：」的行）/ 撤回或收窄某项能力宣称 | **1（含宣称 sweep）**：以该裁决的否决词**全仓 grep** 逐命中判「宣称 or 历史锚」，否决词同批登记进 `tests/test_canonical_consistency.py` 判据⑦黑名单（词表=治标面，随裁决生长；语义自洽终归人——首跑咬合 2026-10-15 四处，`DESIGN.md` D79 ③） |
 | 域实现完成 + 该域 E2E 全 green | **9**（域收口验收走查） |
@@ -21,10 +22,10 @@
 | 实现类任务（feature / refactor，非 bug fix） | **4（B 档）** → 1 → 7（语义触发行，不自动派生；「实现类任务」= 落业务代码的 feature / refactor；bug fix 走上一行，纯文档 / 纯契约改动不算） |
 | 改动触及核心业务链路 / 权限 / CI / 依赖 / 契约 | **3**（变更风险定档与人工审批）→ 1 |
 | 域 / 里程碑收口且出现 ≥2 次同类纠偏（或用户点名复盘） | **11**（harness 复盘，按需） |
-| `atlas_check` 的 `结构漂移` 行点名新增 / 删除键，或 `validate_testids` 报多写，或 `validate_ac_alignment` 报 AC 偏差 | **12**（偏差三岔口对账，2026-11-20 补，`RFC-20261120-01`）→ 1 |
+| `atlas_check` 的 `结构漂移` 行点名新增 / 删除键，或 `validate_testids` 报多写，或 `validate_backend_abi_v2` 报 AC 偏差 | **12**（偏差三岔口对账，2026-11-20 补，`RFC-20261120-01`）→ 1 |
 | ADR 演进链出现 `adr_cycle_detected` WARN（validate_adr stdout 自带 F36 修复指令） | 1（含 ADR 终审：`superseded_by` 指向**移出环外**的有效编号或撤销现行非终态取代行；validate_adr 复跑复绿——WARN 是终审信号不是失败，`shared/gates.md` §2.1） |
 
-| 任一工作单元收尾 | 1（至少） |
+| 任一工作单元收尾 | 1（至少） → 13 |
 | 结构环产出 / 刷新**域级文件** | 1（含**域清单确认门对账**：`rings/structure/reference.md` §6 步 4——报告里点名的「未确认」候选域，要么已过用户过目，要么显式登记待确认；域 id 是全链路键，未过目的粒度在 PRD 定稿时会整批重排） |
 
 **批次收口 changelog 规则**（`RFC-20261114-04` 阶段 0）：
@@ -36,7 +37,7 @@
 
 ## 2. 步骤
 
-> **编号口径（硬）**：现行步骤 = **1–5、7–12**；**步骤 6 随「台账 / vault / 知识库」子系统于 2026-10-14 退役而空，号码不回收**（与 `rings/e2e/reference.md` §5.3 用例 ID「删除后不复用」同源纪律）。引用某步必须**指名该步现有内容**——引用一个空号 = 死指针，实例：`shared/gates.md` 曾把「契约语义自洽归人」指向当时尚为空的「步骤 4」。
+> **编号口径（硬）**：现行步骤 = **1–5、7–13**；**步骤 6 随「台账 / vault / 知识库」子系统于 2026-10-14 退役而空，号码不回收**（与 `rings/e2e/reference.md` §5.3 用例 ID「删除后不复用」同源纪律）。引用某步必须**指名该步现有内容**——引用一个空号 = 死指针，实例：`shared/gates.md` 曾把「契约语义自洽归人」指向当时尚为空的「步骤 4」。
 
 ### 步骤 1 — 门自检
 
@@ -177,10 +178,22 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash atlas/install.sh --target /tmp/
 - **何时**：任一工作单元收口前；本轮出现以下任一信号时必须走（无信号不空跑）：
   1. `atlas_check` 的 `结构漂移` 行点名了新增 / 删除键；
   2. `validate_testids` 报「多写」（实然有、应然无）；
-  3. `validate_ac_alignment` 报 AC 偏差 / 零挂载。
+  3. `validate_backend_abi_v2` 报 AC 偏差 / 零挂载。
 - **动作**：逐条按 `apply/reference.md` §5.3 归因（`spec_gap` / `spec_amend` / `out_of_scope`），把结论写进本轮报告或回填登记。**不得只写「已知悉」**。
 - **边界**：语义判断，**无机器门**（机器侧只提供信号，`结构漂移` 门本身不判该不该加）。
 - **约定沉淀时序硬约束**：若本轮需向 `.atlas/spec/conventions/<topic>.md` 增量沉淀项目特有技术约定，**必须在 `atlas review --staged` 之前**完成落盘并随实现一并 `git add` 进审查范围（不得改写 `testid.md`），严禁在独立审查通过后、执行 `finish` 前补写暂存（会触发 `_scope_matches` `extra_other` 阻断收口）。
+
+### 步骤 13 — 清账（2026-12-07 补，`RFC-20261207-04`）
+
+```bash
+python3 .atlas/scripts/atlas_defer.py report          # 总量 / 到期 / 临期 / 未登记
+python3 .atlas/scripts/atlas_defer.py list --open     # 逐条看还欠什么
+```
+
+- **判据（硬）**：报告里 `到期 > 0` ⇒ 本轮**不得宣称收口完成**。逐条处置：清偿后 `atlas defer close <id> --ref <sha|REVIEW-...|路径>`（`ref` 必须可解析），或 `atlas defer drop <id> --reason ...` 明确不做。
+- `临期`（30 天内）只提醒、不阻断，但要在本轮报告里给出处置计划。
+- `--unregistered` 只扫描 `proposals/` 与 `docs/` 里的后置措辞（无 `DEF-YYYYMMDD-NN` 引用），只 WARN 不阻断；登记义务由评审与本步骤承担。
+- **机器门**：`atlas_check` 的 `validate_deferred`（账本缺失 ⇒ SKIP「未登记任何后置项」）；源包另有 `tests/test_deferred_ledger.py` 跑真实账本。
 
 ## Guidance
 

@@ -119,14 +119,16 @@ atlas check --fast     # 秒级静态体检：全部门禁 + 生成物新鲜度
 
 ```yaml
 backend_test:                     # 可选段；缺失 = 合法降级
-  command: pytest backend/tests   # 测试执行命令
-  test_dir: backend/tests         # 提取器扫描根（缺省 backend/tests）
-  extractor: pytest               # 提取器注册表名；示例为 pytest，其它栈见 docs/guide/backend-test.md
-  mode: advisory                  # advisory（缺省）| enforce（仅 AC 挂载缺口硬阻断；维度恒 WARN）
-  ac_marker: pytest_mark          # 标记形态由 extractor 解释
+  mode: advisory                  # advisory（缺省）| enforce
+  targets:                        # ABI v2.1：每项一个后端测试面
+    - name: backend
+      test_dir: backend/tests     # 提取器扫描根
+      extractor: pytest           # 提取器注册表名；其它栈见 docs/guide/backend-test.md
+      command: pytest backend/tests
+      result: .adapter-out/junit.xml   # 或 result_command
 ```
 
-具体标记语法见 `docs/guide/backend-test.md`。非 Python 后端需要声明对应 extractor；未注册的 extractor 会让 AC 门报 `[UNVERIFIED]`（advisory WARN / enforce FAIL），不会伪装 PASS。
+具体标记语法见 `docs/guide/backend-test.md`。非 Python 后端需要声明对应 extractor；未注册的 extractor、缺失 `result` / `result_command` 或报告过期会让门记未就绪（退出码 `3`），不会伪装 PASS。
 
 测试代码挂 AC：
 

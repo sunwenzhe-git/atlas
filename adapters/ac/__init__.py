@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """atlas AC 提取器注册表（框架知识的合法落点）。
 
-`validators/validate_ac_alignment.py` 只依赖本注册表返回的归一化记录；
+`validators/validate_backend_abi_v2.py` 只依赖本注册表返回的归一化记录；
 具体框架的扫描/解析逻辑只允许出现在本目录的 adapter 内。
 """
 from __future__ import annotations

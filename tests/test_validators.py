@@ -2833,6 +2833,49 @@ def test_stack_profile_backend_test_external_command_empty_fails() -> None:
         assert _sp_check(res, "backend_test.extractor_command 形态")["level"] == "FAIL"
 
 
+def test_stack_profile_backend_test_targets_valid_passes() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        text = PROFILE_BASE.format(origin="greenfield") + (
+            "backend_test:\n  mode: enforce\n  targets:\n"
+            "    - name: backend\n      test_dir: backend/tests\n"
+            "      extractor: pytest\n      result: .adapter-out/exec.ndjson\n"
+        )
+        mk_profile(root, text)
+        res = vsp.validate(root)
+        assert _sp_check(res, "backend_test.targets")["level"] == "PASS"
+        assert res.status != "FAIL", [(c["check"], c["level"]) for c in res.checks]
+
+
+def test_stack_profile_backend_test_flat_without_targets_warns() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        text = PROFILE_BASE.format(origin="greenfield") + (
+            "backend_test:\n  extractor: pytest\n  test_dir: backend/tests\n"
+        )
+        mk_profile(root, text)
+        res = vsp.validate(root)
+        check = _sp_check(res, "backend_test.targets（ABI v2.1）")
+        assert check["level"] == "WARN"
+        assert "未声明 targets" in check["detail"]
+
+
+def test_stack_profile_backend_test_duplicate_target_names_fail() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        text = PROFILE_BASE.format(origin="greenfield") + (
+            "backend_test:\n  mode: enforce\n  targets:\n"
+            "    - name: backend\n      extractor: pytest\n"
+            "      result: .adapter-out/a.ndjson\n"
+            "    - name: backend\n      extractor: pytest\n"
+            "      result: .adapter-out/b.ndjson\n"
+        )
+        mk_profile(root, text)
+        res = vsp.validate(root)
+        assert _sp_check(res, "backend_test.targets 契约")["level"] == "FAIL"
+        assert res.status == "FAIL"
+
+
 def test_stack_profile_top_level_scalar_after_section_is_parsed() -> None:
     """段头之后的顶层标量必须被解析。
 

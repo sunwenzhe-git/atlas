@@ -89,6 +89,18 @@
    - **「规则」必须列入**（`3509 §107` 教训）：环删掉后，它承载的**规则**会失去宿主而没有任何检查会发现 —— 实例：`data-atlas-panel`（原原型环 §5.1 ⇒ 重新归位到 E2E 环 §4.1）、UI 文案纪律（原原型环 ⇒ PRD 环 §6）。失义项的处置只有两种：**归位**（写进新宿主的契约）或**明确作废**（写明理由）。
 3. **传播义务**：**回灌完成前，退役不算结束**（防复活属退役本体，不是后续事项）—— 具体 = 源包改动 + 副本重装对账 + vault 同步 + `ATLAS-UPSTREAM` 登记四处齐全。
 
+### 后置三态（硬，`RFC-20261207-04`）
+
+1. **三态原则**：任何「现在不做、以后再做」的事项只有三种合法处置 —— **现在做 / 登记后置 / 明确不做**。没有第四态「以后再说」；方案、评审与收口里出现「后续 / 暂时 / 阶段 2 / 等条件成熟」等措辞时，必须落到三态之一。
+2. **登记后置**：写入项目根 `.atlas/deferred.json`（schema：`shared/schemas/deferred.json`），必须同时给出：
+   - `why_not_now`（为什么现在不做）；
+   - `trigger`（`date` + `expires`，或 `event` + `file` 的 `contains|exists|absent`）；
+   - `owner`（具体负责人）、`surfaces`（七类面）、`closeout`（怎么还：`delete` / `rehome` / `accept`，含删除路径或禁止再出现的符号）。
+   CLI：`scripts/atlas_defer.py`（`add / list / close / drop / report`）。
+3. **明确不做**：`status=dropped` + `reason`，条目**保留在账本中**（不静默删除）。
+4. **到期门 + 登记门**：`validators/validate_deferred.py` 由 `atlas_check` 调度，负责「登记了有没有还」；源包由 `tests/test_deferred_ledger.py` 跑真实账本。`atlas_check` 的「后置登记」门负责「说了有没有登记」：本次新增的 `proposals/`、`docs/` 文本出现后置措辞且同一行无 `DEF-` 引用 ⇒ 红。触发条件「当前状态已满足」即变红，不设「登记即命中」例外。
+5. **分工**：退役三件套（上节）负责「怎么还」，本账本负责「何时还」；后置不是退役，不能拿「以后再说」代替登记。
+
 ### 状态标签带纪元
 
 - 流水线级变更定义**纪元**（当前唯一：**E1 = 原型退役**，`3508 §92`）；旧标签按映射表**转义**（`prototype-pass` → E0 历史终态，存量合法、不再产生；见 `rings/e2e/reference.md` §5.4）。

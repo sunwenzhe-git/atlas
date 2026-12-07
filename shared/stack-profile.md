@@ -91,6 +91,8 @@
 
 纯后端与全栈后端项目的自动化测试调度与验收标准对账契约（2026-10-12 补，`3507 BT` / B209-1）。**可选能力**：段缺失 = 合法降级（项目自行执行原生测试；**后端维度子项 N/A**；既有 AC 对账仍按缺省 `test_dir` 扫描）。
 
+> **2026-12-07 起由 ABI v2.1 接管**：`backend_test` 必须声明 `targets[]`；`command` / `test_dir` / `extractor` / `result` / `result_command` / `report_path` 现在位于每个 target 项内。flat 字段不再被读取，只写 flat 字段 ⇒ 门记未就绪（`3`）。契约正文见 `docs/guide/backend-abi-v2.md`。
+
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `command` | 否 | 测试执行命令（收口核验命令保管；具体命令由项目声明） |

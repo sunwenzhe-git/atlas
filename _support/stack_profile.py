@@ -4,7 +4,7 @@
 **为什么存在**（2026-10-12，`3507 BT` 后自审批 / ATLAS-UPSTREAM #198）：
 同一段手写 YAML 解析此前在三个消费者里各存一份——`gen_e2e_scripts.parse_profile`（最全）、
 `validate_stack_profile.parse_profile`（B197-1 才补齐对齐，登记行原文「对齐 gen 同款」）、
-`validate_ac_alignment.load_stack_profile`（最简版）——**解析器漂移已实际发生一次**。
+`validate_ac_alignment.load_stack_profile`（最简版，已随 v1 退役）——**解析器漂移已实际发生一次**。
 本模块把口径收敛为唯一实现；消费者一律经 `_support.siblings.load_module("stack_profile")` 取用。
 
 - 语义基线 = 原 `gen_e2e_scripts.parse_profile`（最完整的实现）。
@@ -128,6 +128,25 @@ def parse_profile(text: str) -> dict:
         elif section in ("adapters", "prototype", "e2e", "backend_test", "impl_review") \
                 or (section == "graph" and isinstance(data["graph"], dict)):
             indent = len(line) - len(line.lstrip())
+            # `backend_test.targets[]`（ABI v2.1，2026-12-07）：与 `apps` 同形的块列表，
+            # 首字段必须是 `- name:`。既有 flat 键（mode 等）仍走通用分支。
+            if section == "backend_test":
+                m_target = re.match(r"^\s*-\s*name:\s*(.+?)\s*$", line)
+                if m_target:
+                    cur = {"name": yaml_scalar(m_target.group(1))}
+                    bucket = data["backend_test"].get("targets")
+                    if not isinstance(bucket, list):
+                        bucket = []
+                        data["backend_test"]["targets"] = bucket
+                    bucket.append(cur)
+                    continue
+                m_target_field = re.match(
+                    r"^\s+(name|command|test_dir|extractor|extractor_command|result|result_command|report_path):\s*(.*?)\s*$",
+                    line)
+                if m_target_field and isinstance(data["backend_test"].get("targets"), list) \
+                        and isinstance(cur, dict) and "name" in cur:
+                    cur[m_target_field.group(1)] = yaml_scalar(m_target_field.group(2))
+                    continue
             # 块列表项（`shared/stack-profile.md` §2 的 `e2e.session_preset.keys` 族，2026-10-16）：
             # 形态 = `<键>:` 后跟若干更深缩进的 `- 项`。惰性物化，对「空值 = None」零行为变化。
             m_item = re.match(r"^\s*-\s*(.+?)\s*$", line)

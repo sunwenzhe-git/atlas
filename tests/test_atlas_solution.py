@@ -2,12 +2,16 @@
 """solution Phase 1：清单 / CLI / lock / check 的回归测试。"""
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -36,15 +40,50 @@ core = load_core()
 e2e_kernel = load_e2e_kernel()
 
 
+def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = dict(os.environ)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    if extra:
+        env.update(extra)
+    return env
+
+
 def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(cwd), *args], check=True,
-                   capture_output=True, text=True)
+                   capture_output=True, text=True, env=_git_env())
+
+
+_DEFAULT_REPO_TEMPLATE: Path | None = None
+
+
+def _build_default_repo_template(path: Path) -> Path:
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
+    target = path / "app.txt"
+    target.write_text("app\n", encoding="utf-8")
+    git(path, "add", "-A")
+    git(path, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init")
+    return path
+
+
+def _get_default_repo_template() -> Path:
+    global _DEFAULT_REPO_TEMPLATE
+    if _DEFAULT_REPO_TEMPLATE is None:
+        tpl = Path(tempfile.mkdtemp(prefix="atlas-solution-repo-tpl-"))
+        atexit.register(shutil.rmtree, tpl, ignore_errors=True)
+        _build_default_repo_template(tpl)
+        _DEFAULT_REPO_TEMPLATE = tpl
+    return _DEFAULT_REPO_TEMPLATE
 
 
 def make_repo(path: Path, files: dict[str, str] | None = None) -> Path:
     path.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
-    for rel, text in (files or {"app.txt": "app\n"}).items():
+    if files is None:
+        shutil.copytree(_get_default_repo_template(), path,
+                        dirs_exist_ok=True, symlinks=True)
+        return path
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
+    for rel, text in files.items():
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
@@ -99,7 +138,8 @@ def test_b_v18_init_fail_closed_when_reader_version_unknown(
     (pkg / "scripts").mkdir(parents=True)
     shutil.copy(PKG_ROOT / "scripts" / "atlas_solution.py",
                 pkg / "scripts" / "atlas_solution.py")
-    shutil.copytree(PKG_ROOT / "_support", pkg / "_support")
+    shutil.copytree(PKG_ROOT / "_support", pkg / "_support",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = tmp_path / "proj"
     (target / "web").mkdir(parents=True)
     res = subprocess.run(
@@ -227,7 +267,8 @@ def tool_copy(tmp_path: Path, version: str = "0.3.0") -> Path:
     import shutil
 
     pkg = tmp_path / "toolpkg"
-    shutil.copytree(PKG_ROOT / "_support", pkg / "_support")
+    shutil.copytree(PKG_ROOT / "_support", pkg / "_support",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (pkg / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, pkg / "scripts" / "atlas_solution.py")
     (pkg / "package.json").write_text(json.dumps({"version": version}),
@@ -267,7 +308,7 @@ def test_existing_assets_root_is_honored(tmp_path: Path) -> None:
 
 
 def test_check_pass_positive(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     member = make_repo(tmp_path / "web")
     (member / "atlas.config.yaml").write_text(
         "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
@@ -288,7 +329,7 @@ def test_check_pass_positive(tmp_path: Path) -> None:
 
 
 def test_check_strict_fails_when_lock_untracked_or_stale(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     member = make_repo(tmp_path / "web")
     git(member, "remote", "add", "origin", "https://example.com/web.git")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
@@ -309,7 +350,7 @@ def test_check_strict_fails_when_lock_untracked_or_stale(tmp_path: Path) -> None
 
 
 def test_check_strict_fails_on_member_dirty(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     member = make_repo(tmp_path / "web")
     git(member, "remote", "add", "origin", "https://example.com/web.git")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
@@ -322,7 +363,7 @@ def test_check_strict_fails_on_member_dirty(tmp_path: Path) -> None:
 
 
 def test_check_strict_fails_without_member_url(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
                        install=False)
@@ -375,7 +416,7 @@ def test_contract_symlink_escape_is_missing(tmp_path: Path) -> None:
 
 
 def test_cli_check_strict_exit_code(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     member = make_repo(tmp_path / "web")
     git(member, "remote", "add", "origin", "https://example.com/web.git")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
@@ -653,7 +694,7 @@ def seed_member_task(member: Path, requirement: str = "REQ-001") -> None:
 
 
 def test_r2_defined_acs_pass_default_and_strict(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     member = make_repo(tmp_path / "web")
     (member / "atlas.config.yaml").write_text(
         "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
@@ -1313,7 +1354,7 @@ def test_b0_v07_migrate_keeps_lock_bytes_and_dirty_prd_blocks_lock(tmp_path: Pat
     本夹具自 B 批起证明的是「清单 v2 ⇒ 锁 schema 2」；V-10 的「0.3.x 仍写 1」
     已由 B 的首锁语义（v1 清单 ⇒ 锁 1）取代。
     """
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
     lock = tmp_path / core.LOCK_NAME
@@ -1432,7 +1473,8 @@ def test_b0_v06_install_update_refuses_v1_with_040_package(tmp_path: Path) -> No
         # `_manifest_schema_version` 统一到 `_support/solution.py::parse_manifest_text`
         # （评审次要 8）：装配树里 `_support/` 必须就位，否则解析器加载失败。
         if not (pkg / "_support").is_dir():
-            shutil.copytree(PKG_ROOT / "_support", pkg / "_support")
+            shutil.copytree(PKG_ROOT / "_support", pkg / "_support",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         (pkg / "package.json").write_text(json.dumps({"version": version}),
                                           encoding="utf-8")
         spec = spec_from_file_location(f"install_guard_{version.replace('.', '_')}",
@@ -1494,7 +1536,8 @@ def test_b0_install_update_main_refuses_before_overwriting(tmp_path: Path,
     pkg = tmp_path / "pkg"
     pkg.mkdir()
     shutil.copy(PKG_ROOT / "install.py", pkg / "install.py")
-    shutil.copytree(PKG_ROOT / "_support", pkg / "_support")
+    shutil.copytree(PKG_ROOT / "_support", pkg / "_support",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (pkg / "package.json").write_text(json.dumps({"version": "0.4.0"}),
                                       encoding="utf-8")
     spec = spec_from_file_location("install_main_wiring", pkg / "install.py")
@@ -2750,7 +2793,7 @@ def test_b_shallow_repo_is_chain_unverifiable_hard_fail(
 
     shallow = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{src}", str(shallow)],
-                   check=True, capture_output=True, text=True)
+                   check=True, capture_output=True, text=True, env=_git_env())
     for allow in (False, True):
         report = core.check_solution(shallow, allow_unverifiable_chain=allow)
         rows = [c for c in report["checks"] if "chain_unverifiable" in c["detail"]]
@@ -2820,7 +2863,7 @@ def test_b_lock_writes_digests_and_freezes_waiver_baseline(
 
 def _commit_lock(root: Path) -> None:
     if not (root / ".git").exists():
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=_git_env())
     git(root, "add", core.LOCK_NAME)
     git(root, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "lock")
 

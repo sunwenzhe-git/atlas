@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "atlas:deferred:v1",
+  "title": "Atlas deferred item ledger",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "items"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+  },
+  "$defs": {
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["date", "event"]},
+        "file": {"type": "string", "minLength": 1},
+        "contains": {"type": "string", "minLength": 1},
+        "exists": {"type": "boolean"},
+        "absent": {"type": "boolean"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "event"}}, "required": ["type"]},
+          "then": {
+            "required": ["file"],
+            "oneOf": [
+              {"required": ["contains"]},
+              {"properties": {"exists": {"const": true}}, "required": ["exists"]},
+              {"properties": {"absent": {"const": true}}, "required": ["absent"]}
+            ]
+          }
+        }
+      ]
+    },
+    "forbid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "contains"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "contains": {"type": "string", "minLength": 1},
+        "scope": {"enum": ["code", "text"]}
+      }
+    },
+    "closeout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": {"enum": ["delete", "rehome", "accept"]},
+        "delete_paths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "forbid_contains": {"type": "array", "items": {"$ref": "#/$defs/forbid"}},
+        "ref": {"type": "string"}
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "why_not_now", "created_at", "trigger", "expires", "owner", "surfaces", "closeout", "status"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^DEF-[0-9]{8}-[0-9]{2}$"},
+        "title": {"type": "string", "minLength": 1},
+        "why_not_now": {"type": "string", "minLength": 1},
+        "created_at": {"type": "string", "format": "date"},
+        "trigger": {"$ref": "#/$defs/trigger"},
+        "expires": {"type": ["string", "null"]},
+        "owner": {"type": "string", "minLength": 1},
+        "surfaces": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["状态标签", "输入链", "门", "校验器", "模板", "装配项", "规则"]}
+        },
+        "closeout": {"$ref": "#/$defs/closeout"},
+        "status": {"enum": ["open", "done", "dropped"]},
+        "reason": {"type": "string"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "dropped"}}, "required": ["status"]},
+          "then": {"required": ["reason"], "properties": {"reason": {"minLength": 1}}}
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {"const": "open"},
+              "trigger": {"properties": {"type": {"const": "date"}}, "required": ["type"]}
+            },
+            "required": ["status", "trigger"]
+          },
+          "then": {"properties": {"expires": {"type": "string"}}}
+        }
+      ]
+    }
+  }
+}

@@ -20,7 +20,7 @@
 | `adapters/_jpa.py` | 313 | JPA 跨文件类图:`@MappedSuperclass` 继承合并 + `@Embeddable` 内嵌字段展开(不猜命名策略) |
 | `adapters/_lib.py` | 278 | 适配器共享件:文件遍历 / apps 解析 / `write_json`(`adapters/_lib.py:230`)落盘约定 |
 | `adapters/_scaffold.py` | 80 | 新适配器脚手架:`CATEGORY`(`adapters/_scaffold.py:25`)占位待改 |
-| `scripts/refresh_structure.py` | 959 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
+| `scripts/refresh_structure.py` | 958 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
 
 ### Adopt 专用静态解析器（不属 structure adapter category）
 

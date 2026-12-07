@@ -11,16 +11,20 @@ description: 后端/全栈 AC 对账的 extractor 配置与各测试框架的标
 
 ```yaml
 backend_test:                     # 可选段；缺失 = 合法降级
-  command: <test command>         # 收口核验命令
-  test_dir: backend/tests         # 提取器扫描根（缺省 backend/tests）
-  extractor: <adapter name>       # 提取器注册表名；缺省用注册表默认值
   mode: advisory                  # advisory（缺省）| enforce
-  ac_marker: <adapter-specific>   # 可选；由 extractor 解释
+  targets:                        # ABI v2.1：必填；每项一个后端测试面
+    - name: backend
+      test_dir: backend/tests     # 提取器扫描根（缺省 backend/tests）
+      extractor: pytest           # 提取器注册表名
+      command: <test command>     # 可选：跑测试
+      result: .adapter-out/junit.xml   # 执行结果（JUnit / JSON / NDJSON）
+      # result_command: <producer>     # 或由外部生产者输出 execution JSON
 ```
 
 - `extractor` 由 `adapters/ac/` 的注册表解析；当前内置 `pytest`。
-- 未知/不可用的 extractor ⇒ AC 门报 `[UNVERIFIED]`（advisory `WARN` / enforce `FAIL`），不会伪装 PASS。
-- `framework` 是 `extractor` 的兼容别名；两者同时声明且不一致 ⇒ profile 校验 FAIL。
+- 未知/不可用的 extractor ⇒ 门记未就绪（`3`），不会伪装 PASS。
+- `result` / `result_command` 至少声明一个；JUnit XML 的 `<testcase>` 必须带 `atlas.test_id` 属性。
+- flat 字段（`command` / `extractor` / `test_dir` 直接写在 `backend_test` 下）不再被读取。
 
 ## 2. pytest
 
@@ -87,9 +91,12 @@ void refundTimeoutRetry() { ... }
 
 ```yaml
 backend_test:
-  extractor_command: java -jar tools/atlas-ac-extract.jar
-  test_dir: src/test/java
   mode: advisory
+  targets:
+    - name: java
+      extractor_command: java -jar tools/atlas-ac-extract.jar
+      test_dir: src/test/java
+      result: .adapter-out/junit.xml
 ```
 
 Atlas 会追加 `--root <项目根> --test-dir <扫描根> --json`，命令向 stdout 输出：

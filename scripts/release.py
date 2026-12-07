@@ -351,13 +351,13 @@ def sync_version_files(new_version: str, dry_run: bool = False) -> list[str]:
 def run_test_suite() -> None:
     """执行发版前严苛门禁测试。"""
     print("⏳ 正在运行规范一致性测试 (test_canonical_consistency.py)...")
-    res_canon = run_cmd("pytest tests/test_canonical_consistency.py -q", check=False)
+    res_canon = run_cmd([sys.executable, "-m", "pytest", "tests/test_canonical_consistency.py", "-q"], check=False)
     if res_canon.returncode != 0:
         raise RuntimeError(f"规范一致性测试失败：\n{res_canon.stdout}\n{res_canon.stderr}")
     print("  ✅ 规范一致性测试通过")
 
-    print("⏳ 正在运行全量回归测试套件 (pytest tests/)...")
-    res_full = run_cmd("pytest tests/ -q", check=False)
+    print("⏳ 正在运行全量回归测试套件 (tests/run_parallel.py)...")
+    res_full = run_cmd([sys.executable, str(ROOT_DIR / "tests" / "run_parallel.py")], check=False)
     if res_full.returncode != 0:
         lines = (res_full.stdout or "").strip().splitlines()
         tail = "\n".join(lines[-15:])

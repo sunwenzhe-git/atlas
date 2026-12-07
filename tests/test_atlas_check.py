@@ -1621,7 +1621,7 @@ def test_ac_gate_precondition_accepts_domain_only_prd_dir(tmp_path: Path) -> Non
     prd = tmp_path / "product" / "prd"
     prd.mkdir(parents=True)
     (prd / "domain-prd.md").write_text("# 域 PRD\n", encoding="utf-8")
-    path, _reason = mod._gate_preconditions(tmp_path)["validate_ac_alignment"]
+    path, _reason = mod._gate_preconditions(tmp_path)["validate_backend_abi_v2"]
     assert path == "product/prd", path
     assert (tmp_path / path).exists()
 

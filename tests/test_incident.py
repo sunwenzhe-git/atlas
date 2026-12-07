@@ -470,11 +470,37 @@ def _append_outcome(append, index):
         return "CONFLICT", index
 
 
-def test_concurrent_appends_do_not_lose_events(tmp_path):
+def test_concurrent_appends_do_not_lose_events(tmp_path, monkeypatch):
+    import threading
     from concurrent.futures import ThreadPoolExecutor
+    import _support.incident as incident_mod
+
     opened(tmp_path, mode="enforce")
+    real_publish = incident_mod._publish
+    barrier = threading.Barrier(2, timeout=10)
+    gate_lock = threading.Lock()
+    remaining = 2
+
+    def synchronized_publish(*args, **kwargs):
+        nonlocal remaining
+        wait_here = False
+        with gate_lock:
+            if remaining > 0:
+                remaining -= 1
+                wait_here = True
+        if wait_here:
+            barrier.wait()
+        return real_publish(*args, **kwargs)
+
+    monkeypatch.setattr(incident_mod, "_publish", synchronized_publish)
+
     def append(index):
-        return add_hypothesis(tmp_path, INCIDENT_ID, hypothesis_id=f"H{index}", statement=f"hypothesis {index}")
+        try:
+            return add_hypothesis(tmp_path, INCIDENT_ID, hypothesis_id=f"H{index}", statement=f"hypothesis {index}")
+        except Exception:
+            barrier.abort()
+            raise
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(lambda index: _append_outcome(append, index), range(2)))
     assert sum(item[0] == "PASS" for item in outcomes) == 1

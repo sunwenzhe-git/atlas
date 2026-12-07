@@ -118,6 +118,26 @@ def test_profile_golden_expectations() -> None:
     assert d["impl_review"]["llm"] is None
 
 
+def test_profile_parses_backend_test_targets() -> None:
+    """ABI v2.1：`backend_test.targets[]` 与 `apps` 同形的块列表必须逐字段读出。"""
+    text = """\
+backend_test:
+  mode: enforce
+  targets:
+    - name: backend
+      test_dir: backend/tests
+      extractor: pytest
+      result: .adapter-out/exec.ndjson
+"""
+    d = sp.parse_profile(text)
+    assert d["backend_test"]["targets"] == [{
+        "name": "backend",
+        "test_dir": "backend/tests",
+        "extractor": "pytest",
+        "result": ".adapter-out/exec.ndjson",
+    }]
+
+
 def test_profile_scalar_forms() -> None:
     """标量口径：null 家族 → None、引号剥离、顶层标量结束当前段（不吞进上一段）。
 
@@ -307,7 +327,6 @@ def test_consumer_aliases_are_the_kernel_objects() -> None:
     gen = _load("gen_e2e_scripts", "scripts/gen_e2e_scripts.py")
     vsp = _load("validate_stack_profile", "validators/validate_stack_profile.py")
     idx = _load("validate_e2e_index", "validators/validate_e2e_index.py")
-    vaa = _load("validate_ac_alignment", "validators/validate_ac_alignment.py")
     assert gen.parse_profile is sp.parse_profile
     assert gen.parse_block is cb.parse_block
     assert gen.strip_inline_comment is sp.strip_inline_comment
@@ -317,7 +336,6 @@ def test_consumer_aliases_are_the_kernel_objects() -> None:
     assert idx.parse_block is cb.parse_block
     assert idx.strip_inline_comment is sp.strip_inline_comment
     assert idx.parse_dims_cell is ac.parse_dims_cell
-    assert vaa.parse_dims_cell is ac.parse_dims_cell
 
 
 def test_ac_coverage_parsers_golden_and_table_parity() -> None:

@@ -34,7 +34,7 @@
     "DESIGN.md"
   ],
   "scripts": {
-    "test": "pytest tests/",
+    "test": "node -e \"const{execFileSync}=require('child_process'),p=require('./bin/platform.js').resolvePython();if(!p){console.error('Python 3.10+ not found');process.exit(2)}execFileSync(p.cmd,[...p.args,'tests/run_parallel.py'],{stdio:'inherit'})\"",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"

@@ -40,6 +40,7 @@ if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support import deferred as deferred_ledger  # noqa: E402
 
 # node 运行器单源内核（二进制解析 / **可解析性判据** / 全局兜底修复；issue #24，`DESIGN.md` D101）。
 # 本文件此前与 `scripts/e2e_console.py` 各存一份解析实现（含 `_is_node_playwright` 两份拷贝）。
@@ -57,7 +58,7 @@ VALIDATORS = (
     "validate_e2e_index",
     "validate_testids",
     "validate_e2e_mocks",
-    "validate_ac_alignment",
+    "validate_backend_abi_v2",
     "validate_prd",
     "validate_design_exemptions",
     "validate_adr",
@@ -74,7 +75,8 @@ VALIDATORS = (
     "validate_calibration",
     "validate_bug_ledger",
     "validate_increment_lineage",
-)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；§5.8：e2e_mocks 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
+    "validate_deferred",
+)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；§5.8：e2e_mocks 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
 
 # 对齐测试门的预算（issue #63，2026-11-13 定标）：装配副本全量出厂测试实测 535s
 # （76 文件 / 1750 项，静默机器）、681s（1 个并行会话同机跑同款全量）；发版日 ~3× 负载
@@ -106,7 +108,7 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
             f"前置未声明（未就绪，非失败）：E2E 用例资产未建（无 {lay.print_value('e2e_index')}）"),
         # PRD 资产未建 ⇒ AC 对账门无输入面（B209-1，2026-10-12）；
         # 2026-10-29：前置改为 PRD 目录，域级 `*-prd.md` 项目不再被 SKIP。
-        "validate_ac_alignment": (
+        "validate_backend_abi_v2": (
             lay.print_value("prd"),
             f"前置未声明（未就绪，非失败）：PRD 资产未建（无 {lay.print_value('prd')}/）"),
         # 架构决策资产未建 ⇒ 未走到这一步（2026-10-13）
@@ -138,6 +140,10 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
         "validate_calibration": (
             ".atlas/runs/governance-calibration.json",
             "前置未声明（未就绪，非失败）：无 governance calibration 账本（尚未校准）"),
+        # 账本缺失 = 项目未启用后置项能力（合法降级）；validator 自身也按 N/A 处理。
+        "validate_deferred": (
+            ".atlas/deferred.json",
+            "前置未声明（未登记任何后置项）：无 .atlas/deferred.json"),
         # 封条归父仓：**不设前置**。无锁但有封条必须由 validator 自己报红
         # （`seal_anchor_path_unmapped`），有锁无封条由它自报 N/A——前置 SKIP 会把
         # 「删锁保留封条」整段跳过（B1 假绿）。
@@ -406,6 +412,12 @@ def check_validators(root: Path, rows: Row, py: str) -> None:
             command.append("--json")
         code, out = run(command, root)
         duration_ms = _elapsed_ms(started)
+        if v == "validate_backend_abi_v2" and code == 3:
+            last = [l.strip() for l in out.strip().splitlines() if l.strip()]
+            rows.add(v, "SKIP", last[-1] if last else "未就绪",
+                     command=f"{py} {script} --root .", full_output=out, code=3,
+                     duration_ms=duration_ms)
+            continue
         if v in {"validate_migration", "validate_incident", "validate_docs_governance", "validate_runtime_topology", "validate_contracts", "validate_receipt", "validate_calibration"}:
             # Preserve the validator's atomic verdict/cause/rc. UNVERIFIED is
             # FAIL in the overview (in-scope cannot pass) but remains rc2 in JSON.
@@ -1018,6 +1030,36 @@ def check_repo_surface(root: Path, rows: Row) -> None:
                  duration_ms=_elapsed_ms(started))
 
 
+def check_deferred_registration(root: Path, rows: Row) -> None:
+    """后置登记门（`RFC-20261207-04`）：新增文本里的后置措辞必须带 `DEF-` 引用。
+
+    只扫 `proposals/`、`docs/` 的**本次新增行**（`git diff HEAD`）与未跟踪 `.md`；
+    非 git 仓库无法界定改动 ⇒ SKIP（不假装通过，也不误判为违规）。
+    与 `validate_deferred` 分工：本门管「说了后置有没有登记」，后者管「登记了有没有还」。
+    """
+    started = time.monotonic()
+    try:
+        result = deferred_ledger.scan_added(root)
+    except Exception as exc:  # fail-closed：扫描器坏掉不能退化成假绿
+        rows.add("后置登记", "FAIL", f"扫描失败：{exc}",
+                 duration_ms=_elapsed_ms(started))
+        return
+    if result["state"] != "ok":
+        rows.add("后置登记", "SKIP", f"无法扫描（{result['detail']}）",
+                 duration_ms=_elapsed_ms(started))
+        return
+    hits = result["hits"]
+    if hits:
+        detail = "；".join(f"{h['file']}:{h['line']} {h['text'][:70]}" for h in hits[:8])
+        rows.add("后置登记", "FAIL",
+                 f"{len(hits)} 处后置措辞未登记（同行补 DEF-YYYYMMDD-NN 或登记账本）：{detail}",
+                 full_output="\n".join(f"{h['file']}:{h['line']}: {h['text']}" for h in hits),
+                 duration_ms=_elapsed_ms(started))
+        return
+    rows.add("后置登记", "ok", f"新增文本无未登记后置措辞（base={result['base']}）",
+             duration_ms=_elapsed_ms(started))
+
+
 # E2E 就绪归因（RFC-20261103-07 D1）：机读分类，用于区分「设计不接 / 缺决策 /
 # 缺工作 / 环境未起」——这四者在人读输出里同为 SKIP，读不出归因。
 E2E_SKIP_REASONS = (
@@ -1466,6 +1508,8 @@ def main() -> int:
     check_ablation_residue(root, rows)
     # 仓库面治理是源仓自身的观测面，同样不依赖目标项目布局。
     check_repo_surface(root, rows)
+    # 后置登记是文本面门：不依赖账本是否存在，也不依赖目标项目布局。
+    check_deferred_registration(root, rows)
 
     _write_check_event(root, rows, fast=args.fast, page=args.page)
 

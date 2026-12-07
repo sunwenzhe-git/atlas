@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "DEF-20261207-01",
+      "title": "启用 version / task_count 触发器",
+      "why_not_now": "阶段 2 属可选增强，本 RFC 不承诺；先把 date / event 两型用稳",
+      "created_at": "2026-12-07",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": null,
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "校验器",
+        "门",
+        "规则"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "可选增强，非本 RFC 承诺；需要时另立提案，不在本期挂期限"
+    },
+    {
+      "id": "DEF-20261207-02",
+      "title": "与 duty-review/QUEUE.md 观察室互通",
+      "why_not_now": "阶段 3 属可选增强，本 RFC 只做统一账本与到期门",
+      "created_at": "2026-12-07",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": null,
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "规则",
+        "模板"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "可选增强，非本 RFC 承诺；需要时另立提案，不在本期挂期限"
+    }
+  ]
+}

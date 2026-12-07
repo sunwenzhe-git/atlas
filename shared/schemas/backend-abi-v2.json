@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "atlas:backend-abi:v2",
+  "title": "Atlas backend ABI v2.1 NDJSON record",
+  "oneOf": [
+    {"$ref": "#/$defs/header"},
+    {"$ref": "#/$defs/test"},
+    {"$ref": "#/$defs/footer"},
+    {"$ref": "#/$defs/execution"}
+  ],
+  "$defs": {
+    "issue": {
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "reason"],
+      "properties": {
+        "file": {"type": "string"},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
+    "ac": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "source", "dims", "dims_bad"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "source": {"const": "marker"},
+        "dims": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "dims_bad": {"type": "array", "uniqueItems": true, "items": {"type": "string"}}
+      }
+    },
+    "header": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "schema_version", "producer", "coverage_complete", "parse_errors", "warnings"],
+      "properties": {
+        "kind": {"const": "header"},
+        "schema_version": {"const": 2},
+        "producer": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "version": {"type": "string", "minLength": 1}
+          }
+        },
+        "coverage_complete": {"type": "boolean"},
+        "parse_errors": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "test": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "test_id", "name", "acs", "weak_reasons"],
+      "properties": {
+        "kind": {"const": "test"},
+        "test_id": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "file": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "acs": {"type": "array", "items": {"$ref": "#/$defs/ac"}},
+        "weak_reasons": {
+          "type": "array", "uniqueItems": true,
+          "items": {"enum": ["marked_skip", "marked_xfail", "conditional", "scope_unknown"]}
+        }
+      }
+    },
+    "footer": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "count"],
+      "properties": {
+        "kind": {"const": "footer"},
+        "count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "execution": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "schema_version", "test_id", "outcome"],
+      "properties": {
+        "kind": {"const": "execution"},
+        "schema_version": {"const": 2},
+        "test_id": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["passed", "failed", "skipped", "error"]},
+        "skip_reason": {"type": "string"},
+        "duration_ms": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

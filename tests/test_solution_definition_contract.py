@@ -89,7 +89,8 @@ def check_row(report: dict, name: str) -> dict:
 def tool_copy(tmp_path: Path, version: str = "0.3.0") -> Path:
     """子进程无法 monkeypatch `_TOOL_PACKAGE_ROOT`；用 0.3.x 副本读 v2 清单。"""
     pkg = tmp_path / "toolpkg"
-    shutil.copytree(PKG_ROOT / "_support", pkg / "_support")
+    shutil.copytree(PKG_ROOT / "_support", pkg / "_support",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (pkg / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, pkg / "scripts" / "atlas_solution.py")
     (pkg / "package.json").write_text(json.dumps({"version": version}),

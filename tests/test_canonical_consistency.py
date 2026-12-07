@@ -230,7 +230,7 @@ def _collected_test_count(pf: Path) -> int:
     """pytest 实收口径的用例数：模块顶层 `test_*` 函数（本套件无 `Test*` 类 / parametrize）。
 
     不得用 `^def test_` 正则——坏输入 fixture 把被测写法整文件内嵌进三引号字符串
-    （`tests/test_validate_ac_alignment.py` 即如此），正则会数进 7 条永不收集的幽灵用例。
+    （`tests/test_backend_abi_v2.py` 即如此），正则会数进永不收集的幽灵用例。
     """
     n = 0
     for node in ast.parse(pf.read_text(encoding="utf-8")).body:

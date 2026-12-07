@@ -60,10 +60,10 @@ def test_expression_is_not_express() -> None:
 
 
 def test_ac_validator_has_no_pytest_file_convention() -> None:
-    source = (PKG_ROOT / "validators" / "validate_ac_alignment.py").read_text(encoding="utf-8")
+    source = (PKG_ROOT / "validators" / "validate_backend_abi_v2.py").read_text(encoding="utf-8")
     for needle in ("test_*.py", "import ast", "pytestmark", "skipif",
                    "PyTestACVisitor", "pytest.mark"):
-        assert needle not in source, f"validate_ac_alignment.py 仍含 {needle!r}"
+        assert needle not in source, f"validate_backend_abi_v2.py 仍含 {needle!r}"
 
 
 def test_shared_rings_templates_patches_have_no_framework_names() -> None:

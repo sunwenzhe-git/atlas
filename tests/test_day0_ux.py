@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -77,7 +78,7 @@ def test_stack_profile_template_and_installer_remove_retired_graph_probe() -> No
         assert "atlas check --fast" in real.stdout
 
 
-def test_guidance_uninstalled_and_source_repo() -> None:
+def test_guidance_uninstalled_and_source_repo(tmp_path: Path) -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         p = subprocess.run(
@@ -91,9 +92,11 @@ def test_guidance_uninstalled_and_source_repo() -> None:
         assert ac.payload_violations(data) == []
 
     # 源包仓根即使已存在 `.atlas/runs/`，也应识别为源包开发态而非已装配仓
+    env = dict(os.environ)
+    env["ATLAS_ABLATION_HOME"] = str(tmp_path / "ablation-home")
     p_src = subprocess.run(
         [sys.executable, str(ATLAS_CHECK), "--root", str(PKG_ROOT), "--fast", "--json"],
-        capture_output=True, text=True, timeout=60,
+        capture_output=True, text=True, timeout=60, env=env,
     )
     assert p_src.returncode == 0, p_src.stdout + p_src.stderr
     src_data = json.loads(p_src.stdout)

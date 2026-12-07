@@ -419,7 +419,7 @@ Atlas 坚持**变异证明（Mutation Proving / M 系列钉子测试）**原则�
 * **闭集**：`C01`–`C14`（正常流 / 异常流 / 边界值 / 权限 / 并发 / 重试 / 审计 / 会话恢复 / 数据一致性 / 依赖容错 / 幂等 / 输入校验 / 状态转换 / 安全）；E2E 通道与后端通道共用同一闭集；
 * **怎么写**：域级 PRD 验收标准表**可选第 4 列** `适用覆盖维度`（E2E 通道；支持 `C01, C02` 与 `C01-C03` 区间写法），用例分片写 `覆盖维度:` 列表声明这条用例打的是哪个失败面；**可选第 5 列** `后端适用覆盖维度`（后端通道，D153）声明后端义务；
 * **怎么判**：已声明但未全覆盖 ⇒ **FAIL** 逐条点名缺口；词表外的疑似写法（如 `C15`）⇒ FAIL 出声，绝不静默吸收；**页未就绪 / 无对象 ⇒ `N/A`「本项未测」**，不许把休眠态写成「全量覆盖」；**没写第 4 列的项目 ⇒ `N/A` 兜底**，不给任何存量项目凭空造红门；
-* **后端通道（D153）**：后端测试用 extractor 定义的标记声明 AC / dims（当前内置 pytest、Vitest/Jest、JUnit 5，并支持 `extractor_command` 外部适配器；示例见 `docs/guide/backend-test.md`），`validate_ac_alignment.py` 对账；缺维度 / 仅弱证据 / 零测试 ⇒ WARN。第 4 列仍归 E2E，两列各查各的，**不做跨通道并集**；
+* **后端通道（D153）**：后端测试用 extractor 定义的标记声明 AC / dims（当前内置 pytest、Vitest/Jest、JUnit 5，并支持 `extractor_command` 外部适配器；示例见 `docs/guide/backend-test.md`），`validate_backend_abi_v2.py` 对账；缺维度 / 仅弱证据 / 零测试 ⇒ WARN。第 4 列仍归 E2E，两列各查各的，**不做跨通道并集**；
 * **三形态 × 能力矩阵**：纯前端 = testid + E2E 启用、AC 门 `N/A`；纯后端 = testid/E2E `N/A`、AC 门启用（需可用 extractor）；全栈 = 两条通道都启用。没有 extractor 的栈会被报 `[UNVERIFIED]`（advisory WARN / enforce FAIL），不会伪装 PASS；原生 extractor 列表是能力矩阵，不是技术栈上限；
 * **刻意不做的两件事**：不新建第 4 张手工对账表（撞 single-source，还会与 AC 唯一性定义门撞行），不强制每条 AC 覆盖 14 维（那只会催生几十条同形式的形式用例）。
 
@@ -462,7 +462,7 @@ Atlas 坚持**变异证明（Mutation Proving / M 系列钉子测试）**原则�
    * **应审 N / 实审 M 严格对账**：实测表明大模型审查大体积 diff 时会悄悄跳过文件；若实际评审文件数 `M < N`，报告至少 `WARN`（不直接阻断），发现 `Critical` 缺陷一票否决。`M` 取 CLI `manifest.coverage.completed`（无 coverage 才回退 summary）。
    * **delta v3**：差量复审记录 `head_sha` 与 `reviewed_files`（coverage completed；无 coverage 用显式 `--reviewed-files`）；`selected`/target/数量不一致只 `WARN`；v2 delta 缺 `head_sha` 只 `WARN`（兼容）。
    * **跨轮闭环（D5）**：`review_closure.py` 读多轮 `findings/`；prior open Critical/Major 未 `carried`/`resolves` ⇒ `WARN`（观察面，非门）；关闭按上一轮级别从严（Critical 降级不免责）、按该指纹最后一次证据判（中间轮关过不必重贴）、孤儿单元文件也 WARN；<2 轮 SKIP；`--resolves` 落声明、`--emit-skeleton` 出待填骨架。
-3. **后端/全栈测试用例 ⇔ AC 跨语言对账门 (`validate_ac_alignment.py`)**：
+3. **后端/全栈测试用例 ⇔ AC 跨语言对账门 (`validate_backend_abi_v2.py`)**：
    * 校验后端与全栈测试用例中挂载的验收标记（标记语法由 `adapters/ac/` 的 extractor 解释）与 PRD 声明的 AC 集合严格对齐，防止实现测试漏测或假挂载。D153 起另对账测试记录的 `dims` 与 PRD 第 5 列 `后端适用覆盖维度`（维度缺口只 WARN，不随 `mode: enforce` 升 FAIL）。
    * 三形态 / 未验证语义：无 backend/fullstack app ⇒ 整门 `N/A`；未注册 extractor / apps 缺失 ⇒ `[UNVERIFIED]`（advisory WARN / enforce FAIL）；零挂载 ⇒ `[ZERO-COVERAGE]`、解析失败 ⇒ `[PARSE]`、扫描面非空 ⇒ `[SCAN]`，均不伪装 PASS。
 4. **impact 预测对账门 (`impact_reconcile.py`)**：

@@ -20,7 +20,7 @@ CASES = CORPUS / "cases.json"
 
 VALIDATORS = (
     "validate_stack_profile", "validate_structure", "validate_e2e_index",
-    "validate_testids", "validate_e2e_mocks", "validate_ac_alignment",
+    "validate_testids", "validate_e2e_mocks",
     "validate_prd", "validate_design_exemptions", "validate_adr",
     "validate_walkthrough", "validate_task_card", "validate_apply_record",
     "validate_adopt_facts", "validate_migration", "validate_incident",

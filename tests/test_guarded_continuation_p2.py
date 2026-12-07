@@ -71,7 +71,8 @@ def _init_onboarded_repo(
     # 拷贝执行链依赖脚本（含 refresh_structure 以供 check_structure_freshness 解析）
     for name in ("atlas_continue.py", "atlas_workflow.py", "refresh_structure.py"):
         shutil.copy2(PKG_ROOT / "scripts" / name, atlas / "scripts" / name)
-    shutil.copytree(PKG_ROOT / "_support", atlas / "_support", dirs_exist_ok=True)
+    shutil.copytree(PKG_ROOT / "_support", atlas / "_support", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for pycache in (atlas / "_support").rglob("__pycache__"):
         shutil.rmtree(pycache)
 

@@ -88,7 +88,7 @@ python3 .atlas/scripts/atlas_check.py --root . --fast   # 门一行一门：ok|F
 ## 6. 改 atlas 包之后
 
 - 改契约 / 模板 / 校验器：先改源包（canonical），再在目标项目运行 `atlas update`（或 `bash install.sh --update --target <项目根>`）。
-- 跑回归：`python3 -m pytest tests/ -q`（单文件筛选用 `python3 -m pytest tests/test_<模块>.py -q`）+ `python3 scripts/atlas_check.py --fast`。
+- 跑回归：`npm test`（等价 `python3 tests/run_parallel.py`，单文件筛选用 `python3 -m pytest tests/test_<模块>.py -q`）+ `python3 scripts/atlas_check.py --fast`。
 - 回归出红：先过 `duty-review/env-reds.md`（判定与登记口径见该文件 §1–§3）；命中既有环境红 ⇒ 引用 `ENV-xx`，不当本批引入；不命中 ⇒ 按新红排查，证明非本批引入后再登记。
 - **容器与装配面是同一条判据面**：`install.py` 的自检只检查“它在装配时声称会落下的文件” ⇔ 包内确实存在（`tests/test_install_selfcheck.py`）。新增/删除包内件时它必须一起绿，否则新项目开户会以“装配失败”退出。
 
@@ -110,4 +110,4 @@ python3 .atlas/scripts/refresh_structure.py         --root . --apply
 
 ## Guidance
 
-换工作区重跑时**按 §0 → §1 → §2 → §3 → §4 顺序**；§0 只核对 Node.js / Python 3.10+。改动源包后跑 `python3 -m pytest tests/ -q` 与 `python3 scripts/atlas_check.py --fast`。
+换工作区重跑时**按 §0 → §1 → §2 → §3 → §4 顺序**；§0 只核对 Node.js / Python 3.10+。改动源包后跑 `npm test`（或 `python3 tests/run_parallel.py`）与 `python3 scripts/atlas_check.py --fast`。

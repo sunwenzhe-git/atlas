@@ -9,7 +9,7 @@ D130 的维度 token 口径从 `validate_e2e_index.py` 原样抽出（2026-10-26
 
 消费方：
   * `validate_e2e_index.py`：`parse_dims_cell`（纯抽取，行为逐字节一致）+ `split_acs`（`关联AC` 多值拆分）；
-  * `validate_ac_alignment.py`：`parse_dims_cell`（后端列）+ `parse_dim_token` / `parse_dims_list`（结构化 dims）；
+  * `adapters/ac/*`：`parse_dims_cell`（后端列）+ `parse_dim_token` / `parse_dims_list`（结构化 dims），供 `validate_backend_abi_v2.py` 消费；
   * `solution_e2e.py` / `e2e_console.py`：`split_acs`（父仓 AC 挂靠统计 / 控制台展示）。
 
 **不负责** PRD 表定位 / E2E 索引解析；`iter_md_tables` 只是通用 Markdown 表切分，

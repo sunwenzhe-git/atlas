@@ -30,6 +30,7 @@ from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 
 _sp = load_module("stack_profile")
+from _support import backend_abi_v2 as abi  # noqa: E402
 # 保名兼容（出厂测试引用 `vsp.parse_profile` / `vsp.strip_inline_comment` / `vsp.yaml_scalar`）
 parse_profile = _sp.parse_profile
 strip_inline_comment = _sp.strip_inline_comment
@@ -84,7 +85,7 @@ REVIEW_MODES = ("gate", "auto-baseline", "off")
 # 后端测试调度段白名单（shared/stack-profile.md §2；B209-1 / 3507 BT，2026-10-12）。
 # 可选能力：段缺失 = 降级（由项目自行执行）；声明了就必须合法。
 BACKEND_TEST_KEYS = ("command", "test_dir", "framework", "extractor",
-                     "extractor_command", "mode", "ac_marker")
+                     "extractor_command", "mode", "ac_marker", "targets")
 BACKEND_TEST_MODES = ("enforce", "advisory")
 
 
@@ -480,6 +481,25 @@ def validate(root: Path) -> Result:
         if bt_marker is not None and (not isinstance(bt_marker, str) or not bt_marker.strip()):
             res.add("backend_test.ac_marker 形态",
                     "FAIL", f"值={bt_marker!r}（应为非空字符串）")
+        targets = backend_test.get("targets")
+        if targets is None:
+            res.add("backend_test.targets（ABI v2.1）", "WARN",
+                    "未声明 targets[]：ABI v2 门不会接管（记未就绪）；"
+                    "迁移见 docs/guide/backend-abi-v2.md")
+        else:
+            decl = abi.validate_declaration(backend_test)
+            for error in decl.errors:
+                res.add("backend_test.targets 契约", "FAIL", error)
+            for reason in decl.not_ready:
+                res.add("backend_test.targets 未就绪", "WARN", reason)
+            if not decl.errors and not decl.not_ready:
+                flat = [key for key in ("command", "test_dir", "extractor",
+                                        "extractor_command") if key in backend_test]
+                if flat:
+                    res.add("backend_test flat 字段", "WARN",
+                            f"targets[] 已声明，以下 flat 字段被忽略：{flat}")
+                res.add("backend_test.targets", "PASS",
+                        f"{len(decl.targets)} 个 target（name 唯一、键白名单、enforce 必有 extractor/result）")
     elif backend_test is not None and not isinstance(backend_test, dict):
         res.add("backend_test 段形态", "FAIL", f"值={backend_test!r}（应为映射或 null）")
     else:

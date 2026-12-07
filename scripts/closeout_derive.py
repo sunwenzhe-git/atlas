@@ -81,6 +81,7 @@ def event_path_tokens(root: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
         ("结构环", (".atlas/spec/structure/",)),
         ("CI", (".github/",)),
         ("依赖", ("package.json", "bun.lock", "pnpm-lock.yaml", "package-lock.json", "go.mod")),
+        ("共享内核", ("_support/",)),
         ("契约", ("shared/", "rings/", "apply/", "atlas.config.yaml")),
     )
 

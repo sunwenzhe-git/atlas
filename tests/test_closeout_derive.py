@@ -35,6 +35,7 @@ CONTRACT = """# atlas 共享契约 — 收口清单
 | 事件 | 必跑步骤 |
 |---|---|
 | 改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩 | 1 → 2 → 5 → 7 |
+| 改共享内核（`_support/`） | 1 → 2 → 5 → 7 |
 | 环退役 / 真相源迁移 / 产物改名 | 8（生命周期三件套） |
 | 改 `DESIGN.md` §12 决策（尤其含「被否：」的行）/ 撤回或收窄某项能力宣称 | **1（含宣称 sweep）**：以该裁决的否决词**全仓 grep** |
 | 缺陷修复类任务（bug fix） | **4**（修复验证 7 检查点）→ 1 → 7 |
@@ -153,12 +154,19 @@ def test_business_file_is_counted_without_warning(tmp_path) -> None:
 def test_atlas_owned_unmatched_warns_each_path(tmp_path) -> None:
     root = _repo(tmp_path)
     _touch(root, "patches/unknown.py")
-    _touch(root, "_support/unknown.py")
     res = _res(root)
     warns = [l for l in res["text"].splitlines() if l.startswith("[WARN]")]
-    assert len(warns) == 2, res["text"]
+    assert len(warns) == 1, res["text"]
     assert any("patches/unknown.py" in w for w in warns)
-    assert any("_support/unknown.py" in w for w in warns)
+
+
+def test_shared_kernel_files_are_covered(tmp_path) -> None:
+    """`_support/` 是共享内核，改它必须命中「改共享内核」行，不得落进未命中告警。"""
+    root = _repo(tmp_path)
+    _touch(root, "_support/unknown.py")
+    res = _res(root)
+    assert "[WARN]" not in res["text"], res["text"]
+    assert set(res["steps"]) == {"1", "2", "5", "7"}, res["steps"]
 
 
 def test_tests_dir_is_covered_by_script_row(tmp_path) -> None:

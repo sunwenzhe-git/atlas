@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pytest AC 提取器（框架知识的合法落点）。
 
-本文件是 `validators/validate_ac_alignment.py` 的 pytest 扫描实现：
+本文件是 `validators/validate_backend_abi_v2.py` 的 pytest 扫描实现：
 只做「测试文件 → 归一化记录」，不判门、不读 PRD、不生成 baseline。
 """
 from __future__ import annotations
