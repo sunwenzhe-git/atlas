@@ -156,8 +156,10 @@ def test_b_v18_init_fail_closed_when_reader_version_unknown(
 def test_manifest_rejects_unified(tmp_path: Path) -> None:
     (tmp_path / "web").mkdir()
     (tmp_path / core.MANIFEST_NAME).write_text(
-        "version: 1\nsolution: demo\nmode: unified\nmembers:\n"
-        "  - name: web\n    path: web\n    assets: solution\n",
+        "version: 2\nsolution: demo\nmode: unified\n"
+        "definition:\n  domain: solution\n  path: product/prd/solution-prd.md\n"
+        "acceptance_cutover: 2027-03-31\nmembers:\n"
+        "  - name: web\n    path: web\n    assets: member\n",
         encoding="utf-8",
     )
     with pytest.raises(core.SolutionError, match="Phase 2"):
@@ -315,17 +317,20 @@ def test_check_pass_positive(tmp_path: Path) -> None:
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
                        install=False)
     (tmp_path / ".atlas").mkdir()
+    # init 已按 v2 首锁写入 definition 摘要；本用例要整体替换 PRD，先丢弃旧锁再重建。
+    (tmp_path / core.LOCK_NAME).unlink(missing_ok=True)
     (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
-        "# solution\n\n无占位符\n", encoding="utf-8")
+        "---\ndomain: solution\ndate: 2026-12-07\n---\n\n# solution\n\n无占位符\n",
+        encoding="utf-8")
     # 干净样本包含已初始化的父仓 E2E 骨架（RFC-20261108-02：未初始化是 WARN）。
     e2e_kernel.init(tmp_path)
     core.write_lock(tmp_path, core.load_manifest(tmp_path))
     commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME)
     result = core.check_solution(tmp_path)
-    # v1 清单缺 `acceptance_cutover` 只给 `migration_required` WARN（v18），不是 FAIL。
+    # v2 清单的 `definition.commit` 尚未入库 ⇒ 只给 `definition_commit_pending` WARN。
     assert result["overall"] == "WARN", result["checks"]
     assert [c for c in result["checks"] if c["status"] == "FAIL"] == []
-    assert any("migration_required" in c["detail"] for c in result["checks"])
+    assert any("definition_commit_pending" in c["detail"] for c in result["checks"])
 
 
 def test_check_strict_fails_when_lock_untracked_or_stale(tmp_path: Path) -> None:
@@ -585,6 +590,7 @@ def load_task_core():
 task_core = load_task_core()
 
 PRD_AC = (
+    "---\ndomain: solution\ndate: 2026-12-07\n---\n\n"
     "# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
     "| AC-DEMO-001 | Given / When / Then | DEMO-R-001 |\n"
 )
@@ -642,6 +648,14 @@ def test_c_assets_root_mismatch_is_source_unavailable(tmp_path: Path) -> None:
     make_ac_solution(tmp_path)
     (tmp_path / "atlas.config.yaml").write_text(
         "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
+    # v2 的 definition.path 是 AC 定义源；资产根改成 docs 后同步改写路径，
+    # 让「PRD 不在新资产根下」成为 source unavailable 的直接原因。
+    manifest = tmp_path / core.MANIFEST_NAME
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "path: product/prd/solution-prd.md",
+            "path: docs/prd/solution-prd.md"),
+        encoding="utf-8")
     report = core.check_solution(tmp_path)
     assert report["overall"] == "FAIL"
     detail = "\n".join(c["detail"] for c in ac_fails(report))
@@ -707,12 +721,15 @@ def test_r2_defined_acs_pass_default_and_strict(tmp_path: Path) -> None:
         install=False, requirements=[AC_REQ],
     )
     (tmp_path / ".atlas").mkdir()
+    # init 已按 v2 首锁写入 definition 摘要；本用例要整体替换 PRD，先丢弃旧锁再重建。
+    (tmp_path / core.LOCK_NAME).unlink(missing_ok=True)
     (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
         PRD_AC, encoding="utf-8")
     e2e_kernel.init(tmp_path)
     core.write_lock(tmp_path, core.load_manifest(tmp_path))
     commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME)
-    # v1 清单的 `migration_required` 只是 WARN（v18），strict 的门是「无 FAIL」。
+    # v2 清单的 `definition.commit` 尚未入库 ⇒ 只是 `definition_commit_pending` WARN；
+    # strict 的门是「无 FAIL」。
     plain = core.check_solution(tmp_path)
     assert plain["overall"] == "WARN", plain["checks"]
     strict = core.check_solution(tmp_path, strict=True)
@@ -771,8 +788,11 @@ def build_raw_solution(tmp_path: Path, req_text: str, members=("web",),
     for name in members:
         make_repo(tmp_path / name)
     text = (
-        "version: 1\nsolution: demo\nmode: federated\nmembers:\n"
-        + "".join(f"  - name: {n}\n    path: {n}\n    assets: member\n" for n in members)
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "definition:\n  domain: solution\n  path: product/prd/solution-prd.md\n"
+        "acceptance_cutover: 2027-03-31\nmin_atlas: 0.4.0\nmembers:\n"
+        + "".join(f"  - name: {n}\n    path: {n}\n    assets: member\n    kind: frontend\n"
+                  for n in members)
         + "contracts: []\nrequirements:\n" + req_text
     )
     manifest = tmp_path / core.MANIFEST_NAME
@@ -900,11 +920,12 @@ def test_f2_fix_acs_preserves_crlf_line_endings(tmp_path: Path) -> None:
     manifest = build_raw_solution(tmp_path, REQ_RAW)
     manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
     before = manifest.read_bytes()
-    assert before.count(b"\r\n") == 15
+    crlf_before = before.count(b"\r\n")
+    assert crlf_before > 0
     res = check_cli(tmp_path, "--fix-acs", "--apply")
     assert res.returncode == 0, res.stdout + res.stderr
     after = manifest.read_bytes()
-    assert after.count(b"\r\n") == 15
+    assert after.count(b"\r\n") == crlf_before
     assert b"\n" not in after.replace(b"\r\n", b"")  # 无裸 LF
     old_lines = before.split(b"\r\n")
     new_lines = after.split(b"\r\n")
@@ -1045,45 +1066,34 @@ def check_option_strings(version: str) -> set[str]:
 
 
 def test_g_grace_only_covers_class_a(tmp_path: Path) -> None:
+    """宽限旗标已随 0.4.0 退役：当前版本下不可见，悬空 AC 默认即 FAIL。
+
+    版本门意图保留：`--allow-dangling-acs` 只在 0.4.0 之前注册；当前读者 ≥0.4.0，
+    传该旗标应被 argparse 拒绝，A 类悬空 AC 不再有「只 WARN」的出口。
+    """
     a = tmp_path / "a"
     make_ac_solution(a, acs=("AC-DEMO-001", "AC-DEMO-999"))
     res = run_cli(a, "--root", str(a), "check", "--allow-dangling-acs")
-    assert res.returncode == 0, res.stdout + res.stderr
-    assert "0.4.0" in res.stdout and "2026-12-31" in res.stdout
-    assert "宽限" in res.stdout
-
-    b = tmp_path / "b"
-    make_ac_solution(b, prd=None)
-    c = tmp_path / "c"
-    make_ac_solution(c)
-    (c / "atlas.config.yaml").write_text(
-        "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
-    d = tmp_path / "d"
-    make_ac_solution(
-        d, prd="# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n")
-    for name, root in (("B", b), ("C", c), ("D", d)):
-        res = run_cli(root, "--root", str(root), "check", "--allow-dangling-acs")
-        assert res.returncode == 1, f"{name}: {res.stdout}{res.stderr}"
-        assert "AC 定义源不可用" in res.stdout, name
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "unrecognized arguments: --allow-dangling-acs" in res.stderr
+    # 去掉旗标后，A 类悬空 AC 仍是 FAIL（不再被宽限降级）。
+    res = run_cli(a, "--root", str(a), "check")
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert "AC-DEMO-999" in res.stdout and "AC 定义行缺失" in res.stdout
 
 
 def test_m6_grace_flag_is_version_gated(tmp_path: Path) -> None:
     current = json.loads((PKG_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-    # 1) 基线：当前版本 < 0.4.0 ⇒ flag 必须在
-    assert cli.semver_lt(current, "0.4.0")
-    assert cli._allow_dangling_acs_enabled(current) is True
-    assert "--allow-dangling-acs" in check_option_strings(current)
-    # 2) 0.3.x（RFC-20261111-03 §2.6 的退役点推迟到 0.4.0）⇒ 仍注册
-    assert cli._allow_dangling_acs_enabled("0.3.0") is True
-    assert "--allow-dangling-acs" in check_option_strings("0.3.0")
-    assert cli._allow_dangling_acs_enabled("0.3.9") is True
-    # 3) 合成 0.4.0 ⇒ 必须 False，help/选项集合都不得含该 flag
+    # 1) 当前版本 ≥ 0.4.0 ⇒ 宽限旗标必须退役（不可见、不可用）。
+    assert not cli.semver_lt(current, "0.4.0")
+    assert cli._allow_dangling_acs_enabled(current) is False
+    assert "--allow-dangling-acs" not in check_option_strings(current)
+    # 2) 合成 0.4.0 ⇒ 同样退役（发版当天自动生效）。
     assert cli._allow_dangling_acs_enabled("0.4.0") is False
     assert "--allow-dangling-acs" not in check_option_strings("0.4.0")
-    # 4) 真实版本 ≥ 0.4.0 ⇒ 同样不得注册（发版当天自动生效）
-    if not cli.semver_lt(current, "0.4.0"):
-        assert "--allow-dangling-acs" not in check_option_strings(current)
-    # 5) 预发布：0.4.0-beta.1 在 semver 下 < 0.4.0 ⇒ 宽限仍可注册
+    # 3) 版本门意图保留：0.3.x（<0.4.0）才注册；预发布 0.4.0-beta.x 也算 <0.4.0。
+    assert cli._allow_dangling_acs_enabled("0.3.0") is True
+    assert "--allow-dangling-acs" in check_option_strings("0.3.0")
     assert cli._allow_dangling_acs_enabled("0.4.0-beta.1") is True
 
 
@@ -1141,6 +1151,22 @@ members:
     assets: member
     kind: frontend
 """
+
+
+def write_v1_manifest(root: Path, members=("web",), *, name: str = "demo") -> Path:
+    """显式 v1 清单夹具（不依赖 init 产生 v1）：migrate 用例共用。"""
+    text = (
+        "version: 1\n"
+        f"solution: {name}\n"
+        "mode: federated\n"
+        "members:\n"
+        + "".join(f"  - name: {m}\n    path: {m}\n    assets: member\n"
+                  "    kind: frontend\n" for m in members)
+        + "contracts: []\n"
+    )
+    path = root / core.MANIFEST_NAME
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 def test_b0_v2_manifest_roundtrip_keeps_definition_and_scalars(
@@ -1211,7 +1237,7 @@ def test_b0_migrate_fills_missing_only_and_is_idempotent(tmp_path: Path) -> None
     """V-15 / B-0 migrate：只补缺；二次执行零 diff。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    path = tmp_path / core.MANIFEST_NAME
+    path = write_v1_manifest(tmp_path)
     before = path.read_text(encoding="utf-8")
     assert "version: 1" in before
     assert "definition:" not in before
@@ -1237,7 +1263,7 @@ def test_b0_migrate_never_overwrites_existing_values(tmp_path: Path) -> None:
     """§5.2.7：只补缺，不改已有（含已填的 acceptance_cutover / definition）。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    path = tmp_path / core.MANIFEST_NAME
+    path = write_v1_manifest(tmp_path)
     path.write_text(
         path.read_text(encoding="utf-8").replace(
             "mode: federated\n",
@@ -1276,6 +1302,7 @@ def test_b0_migrate_accepts_single_non_default_prd(tmp_path: Path) -> None:
     """B 批 §4.1：单一非默认 `-prd.md` 自动探测通过（B-0 的 V-12 拒绝已放宽）。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    write_v1_manifest(tmp_path)
     prd_dir = tmp_path / "product" / "prd"
     (prd_dir / "solution-prd.md").rename(prd_dir / "demo-prd.md")
     result = core.migrate_manifest(tmp_path)
@@ -1289,6 +1316,7 @@ def test_b0_migrate_rejects_missing_definition_path(tmp_path: Path) -> None:
     """评审重要 6：`--definition-path` 指向不存在的文件 ⇒ 拒绝，不写悬空 `definition`。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    write_v1_manifest(tmp_path)
     (tmp_path / "product" / "prd" / "solution-prd.md").unlink()
     path = tmp_path / core.MANIFEST_NAME
     before = path.read_bytes()
@@ -1324,7 +1352,7 @@ def test_b0_migrate_keeps_version_inline_comment(tmp_path: Path) -> None:
     """评审次要 9：`version:` 的行尾注释在迁移时保留。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    path = tmp_path / core.MANIFEST_NAME
+    path = write_v1_manifest(tmp_path)
     path.write_text(
         path.read_text(encoding="utf-8").replace(
             "version: 1\n", "version: 1  # B-0 迁移前\n", 1),
@@ -1338,6 +1366,7 @@ def test_b0_migrate_lists_candidates_when_multiple_prd(tmp_path: Path) -> None:
     """§5.2.7：多份 `*-prd.md` 且无 `--definition-path` ⇒ 拒绝并列出候选。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    write_v1_manifest(tmp_path)
     prd_dir = tmp_path / "product" / "prd"
     (prd_dir / "other-prd.md").write_text("---\ndomain: other\n---\n", encoding="utf-8")
     path = tmp_path / core.MANIFEST_NAME
@@ -1414,9 +1443,9 @@ def test_b0_check_members_prints_active_and_archive_paths(tmp_path: Path) -> Non
         in res.stdout
     assert ".atlas/tasks/archive/2026-10/T-000/prd.md" in res.stdout
     assert "git -C web add -f .atlas/tasks/archive/2026-10/T-000/prd.md" in res.stdout
-    # 只读：不写清单
+    # 只读：不写清单（当前读者 ≥0.4.0，init 写的是 v2）
     manifest = (tmp_path / core.MANIFEST_NAME).read_text(encoding="utf-8")
-    assert re.search(r"^version: 1$", manifest, re.M)
+    assert re.search(r"^version: 2$", manifest, re.M)
 
 
 def test_b0_check_members_quotes_paths_with_spaces(tmp_path: Path) -> None:
@@ -2618,6 +2647,7 @@ def test_b_definition_path_accepts_single_non_default_prd(tmp_path: Path) -> Non
     root = make_repo(tmp_path / "root")
     make_repo(root / "web")
     core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    write_v1_manifest(root)
     (root / "product" / "prd" / "solution-prd.md").unlink()
     (root / "product" / "prd" / "auth-prd.md").write_text(_AUTH_PRD, encoding="utf-8")
 
@@ -2634,6 +2664,7 @@ def test_b_definition_path_multiple_candidates_need_flag(tmp_path: Path) -> None
     root = make_repo(tmp_path / "root")
     make_repo(root / "web")
     core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    write_v1_manifest(root)
     (root / "product" / "prd" / "auth-prd.md").write_text(_AUTH_PRD, encoding="utf-8")
     before = (root / core.MANIFEST_NAME).read_bytes()
 
@@ -2655,15 +2686,14 @@ def test_b_definition_path_rejects_outside_prd_dir(tmp_path: Path) -> None:
     """definition.path 必须落在 `<assets_root>/prd/` 且以 `-prd.md` 结尾。"""
     root = make_repo(tmp_path / "root")
     make_repo(root / "web")
-    core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
     path = root / core.MANIFEST_NAME
-    good = path.read_text(encoding="utf-8")
 
     def write_with(bad: str) -> None:
-        block = f"definition:\n  domain: auth\n  path: {bad}\n"
         path.write_text(
-            re.sub(r"^(mode: federated\s*)$", lambda m: m.group(1) + "\n" + block,
-                   good, count=1, flags=re.M),
+            "version: 2\nsolution: demo\nmode: federated\n"
+            f"definition:\n  domain: auth\n  path: {bad}\n"
+            "acceptance_cutover: 2027-03-31\nmembers:\n"
+            "  - name: web\n    path: web\n    assets: member\n",
             encoding="utf-8")
 
     for bad in ("product/auth-prd.md", "docs/auth-prd.md",
