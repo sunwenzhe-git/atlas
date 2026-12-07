@@ -24,7 +24,7 @@
 | 评审路 | 角色 | 独立裁决 | 关键实证摘要 |
 |---|---|---|---|
 | 视角 1 | Assembly Contract & Compatibility Reviewer | `PASS_WITH_CHANGES` | 确认 `copy_drift` 直接复用 `manifest()` 会漏检本地修改、`baseline_dirs` 缩水及 `EmptyAssembly` 退化；`install.py` 顶层导入会撞 `test_atlas_solution.py`；`backflow.py` 需免疫跨树 `sys.modules["pkg_digest"]`；指出 `M300` 门册落点与 D156 `bugs.md:49` |
-| 视角 2 | Runtime Reference & Boundary Reviewer | `PASS_WITH_CHANGES` | 逐一核查全仓 `skills/shared/rings/apply/validators/_support/patches/extensions/tests/`，确认 13 件零采纳仓运行时依赖，其余 44 件（含 `repo_surface.py`、`atlas_apply_seal.py`、`ablate_all.py`、`ablation.py`）边界清晰无误排；独立同点命中 `copy_drift` 读盘盲区与 post-RFC 新增删档风险、`install.py` 首装 `sys.path`、以及 `126→130` 计数纠偏 |
+| 视角 2 | Runtime Reference & Boundary Reviewer | `PASS_WITH_CHANGES` | 逐一核查全仓 `skills` / `shared` / `rings` / `apply` / `validators` / `_support` / `patches` / `extensions` / `tests`，确认 13 件零采纳仓运行时依赖，其余 44 件（含 `repo_surface.py`、`atlas_apply_seal.py`、`ablate_all.py`、`ablation.py`）边界清晰无误排；独立同点命中 `copy_drift` 读盘盲区与 post-RFC 新增删档风险、`install.py` 首装 `sys.path`、以及 `126→130` 计数纠偏 |
 
 ---
 

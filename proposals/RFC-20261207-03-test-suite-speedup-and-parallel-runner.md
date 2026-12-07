@@ -104,16 +104,16 @@ python3 -m pytest tests/ -q --durations=25
 * **模板污染与并发写面风险**：缓存模板目录**只读作复制源**，所有用例仅在各自 `tmp_path` 复制品内修改；若未来有人不小心把可变对象返回而不拷贝就会污染后续测试，因此缓存模板路径封装为私有 `_get_*_template()` 且仅在 `init_repo()` / `make_repo()` 内 `copytree` 使用。
 * **新增必填前置的旧资产兼容（`RFC-20261204-02` §6，T3）**：本改动不触及 `validators/` 或 `atlas_check.py::_gate_preconditions`，零影响。
 * **LPT 静态权重漂移**：未来新增特别慢的新测试文件若未进权重表，仍会被兜底按文件大小/默认权重调度，不影响正确性，仅轻微影响尾部长尾均衡。
-* **长期维护成本**：`tests/run_parallel.py` 约 150–200 行纯标准库，无外部依赖；测试新增无需手工注册（自动发现 `tests/test_*.py`）。
+* **长期维护成本**：`tests/run_parallel.py` 约 440 行纯标准库，无外部依赖；测试新增无需手工注册（自动发现 `tests/test_*.py`）。
 
 ---
 
 ## 3. 改动面清单 (Affected Surface)
 
-- [ ] **测试夹具与并发加固**：`tests/test_apply_record.py`、`tests/test_atlas_solution.py`、`tests/test_incident.py`、`tests/test_day0_ux.py`、`tests/test_guarded_continuation_p2.py`、`tests/test_solution_definition_contract.py`
-- [ ] **并行执行器与测试防线**：`tests/run_parallel.py`（纯标准库 LPT 并行运行器 + 重入守卫 + 递归发现白名单校验）、`tests/test_run_parallel.py`（均在 `tmp_path` 微型套件上验证 + **M299** 变异钉）
-- [ ] **入口与文档同步**：`package.json`（跨平台 `resolvePython()` 调用 `tests/run_parallel.py`）、`scripts/release.py`（`[sys.executable, ...]`）、`RUNBOOK.md`、`shared/gates.md`（§4.1 登记 `C-18` / M299，禁用框架专名）、`docs/map/{gates.md,index.md,atlas-map.html}`（由 `ledger_snapshot.py --write` / `refresh_count_anchors.py --write` / `test_map_anchors.py --fix` 自动同步）
-- [ ] **留出验证（§4.5）**：不适用（触发面核对：本方案不修改 `validators/` 判据、`shared/` 门禁契约或 `bugs.md` 缺陷子族，仅优化源包测试执行基础设施与测试夹具）
+- [x] **测试夹具与并发加固**：`tests/test_apply_record.py`、`tests/test_atlas_solution.py`、`tests/test_incident.py`、`tests/test_day0_ux.py`、`tests/test_guarded_continuation_p2.py`、`tests/test_solution_definition_contract.py`
+- [x] **并行执行器与测试防线**：`tests/run_parallel.py`（纯标准库 LPT 并行运行器 + 重入守卫 + 递归发现白名单校验）、`tests/test_run_parallel.py`（均在 `tmp_path` 微型套件上验证 + **M299** 变异钉）
+- [x] **入口与文档同步**：`package.json`（跨平台 `resolvePython()` 调用 `tests/run_parallel.py`）、`scripts/release.py`（`[sys.executable, ...]`）、`RUNBOOK.md`、`shared/gates.md`（§4.1 登记 `C-18` / M299，禁用框架专名）、`docs/map/{gates.md,index.md,atlas-map.html}`（由 `ledger_snapshot.py --write` / `refresh_count_anchors.py --write` / `test_map_anchors.py --fix` 自动同步）
+- [x] **留出验证（§4.5）**：不适用（触发面核对：本方案不修改 `validators/` 判据、`shared/` 门禁契约或 `bugs.md` 缺陷子族，仅优化源包测试执行基础设施与测试夹具）
 
 ---
 
@@ -157,4 +157,5 @@ npm test   # Round 2 (workers=6, tasks=129)
 ```
 
 * **提速对比**：串行全量基线 `848.30s`（14 分 08 秒） → `npm test` 并行全量 **`323.06s / 332.41s`**（约 **2.6x 提速**，全量回归压缩至 ~5.5 分钟），且涵盖 `test_suite_hygiene.py` 与全量 `2942 passed, 10 skipped, 14 subtests passed`。
+* **独立复验（主工作树，只读验收）**：`python3 tests/run_parallel.py` 全量 **`2924 passed, 10 skipped, 14 subtests passed, 0 failed, 0 errors`**，wall `302.25s`（workers=6 / 130 tasks），与同树 `pytest tests/ --collect-only` 的 2934 条完全对账（无漏跑）；M299-a（摘未知非测试脚本拦截）与 M299-b（吞子进程非零）在临时副本重放均红；`tests/test_map_anchors.py` 11 passed、`atlas_check --fast` OK。串行同树复跑出现 1 条负载敏感抖动（`tests/test_recall_campaign.py::test_zero_alerts_is_na_not_incomplete`，该文件未被本 RFC 改动，空闲重跑整文件 37/37 绿），不计为本 RFC 引入。
 * **未修改文件声明**：主工作区原有 `archive/2026-11-24/share-ppt/outputs/口播稿.md` 及另一并行会话在途文件（`backend_abi_v2` / `RFC-20261207-04` 等）均保持未提交且未受本 RFC 篡改。
