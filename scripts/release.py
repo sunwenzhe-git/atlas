@@ -17,6 +17,7 @@
   python3 scripts/release.py               # 交互式执行完整发布流程
   python3 scripts/release.py --auto        # 全自动执行发布
   python3 scripts/release.py --version 0.2.0-beta.2  # 指定目标版本号发布
+  python3 scripts/release.py --publish-only 0.5.0-beta.1  # CI 红后修复续跑：跳到打 tag/发布
 """
 
 from __future__ import annotations
@@ -55,6 +56,17 @@ VERSION_TARGETS = frozenset({
     "docs/guide/changelog.md",
 })
 RELEASE_COMMIT_PREFIX = "chore(release):"
+
+# 版本同步后必须复检的版本敏感集：这些用例的断言或夹具随 package.json 版本跨门槛而变
+# （2026-12-07 v0.5.0-beta.1 事故：本地测试跑在旧版本上假绿，升版后 CI 才红）。
+VERSION_SENSITIVE_TESTS = (
+    "tests/test_canonical_consistency.py",
+    "tests/test_cli_commands.py",
+    "tests/test_atlas_solution.py",
+    "tests/test_release_gate.py",
+)
+CI_POLL_INTERVAL_SEC = 15
+CI_POLL_TIMEOUT_SEC = 900
 
 
 def check_release_commit_scope(root: Path = ROOT_DIR, commit: str = "HEAD") -> None:
@@ -365,6 +377,99 @@ def run_test_suite() -> None:
     print("  ✅ 全量测试套件通过")
 
 
+def run_version_sensitive_tests() -> None:
+    """版本落点同步后复检：防止「本地跑在旧版本上假绿、CI 升版后才红」。"""
+    print("⏳ 版本同步后复检版本敏感测试...")
+    res = run_cmd([sys.executable, "-m", "pytest", *VERSION_SENSITIVE_TESTS, "-q"], check=False)
+    if res.returncode != 0:
+        lines = (res.stdout or "").strip().splitlines()
+        raise RuntimeError("版本同步后复检失败：\n" + "\n".join(lines[-15:]))
+    print("  ✅ 版本敏感测试通过")
+
+
+def wait_for_ci_green(sha: str, version: str) -> None:
+    """push 后轮询 GitHub check-runs；全绿才允许打 tag / 发布 npm。
+
+    红/超时 ⇒ 抛错中止：tag 与 npm 版本号均不占用，修复后可 `--publish-only` 续跑。
+    """
+    token = get_github_token()
+    if not token:
+        raise RuntimeError(
+            "无法获取 GitHub token，不能等待 CI 结果——已中止（未打 tag / 未发布 npm）。"
+            "请配置 GITHUB_TOKEN/gh/git 凭据后重试。")
+    slug = get_repo_slug()
+    short = sha[:7]
+    print(f"⏳ 等待 GitHub Actions 对 {short} 全绿（最多 {CI_POLL_TIMEOUT_SEC}s）...")
+    deadline = time.time() + CI_POLL_TIMEOUT_SEC
+    last_state = ""
+    while time.time() < deadline:
+        code, body = github_api("GET", f"/repos/{slug}/commits/{sha}/check-runs", token)
+        if code != 200 or not isinstance(body, dict):
+            msg = body.get("message", "") if isinstance(body, dict) else ""
+            print(f"  ⚠️ 查询 CI 失败（HTTP {code}）：{msg}")
+        else:
+            runs = body.get("check_runs") or []
+            if not runs:
+                print("  ⚠️ 尚无 check-runs（CI 可能未触发）")
+            elif all(r.get("status") == "completed" for r in runs):
+                bad = [r for r in runs
+                       if r.get("conclusion") not in ("success", "neutral", "skipped")]
+                if bad:
+                    names = ", ".join(f"{r.get('name')}={r.get('conclusion')}" for r in bad)
+                    raise RuntimeError(
+                        f"CI 未通过（{names}）——已推送 main，但未打 tag / 未发布 npm。"
+                        f"修复并 push 后可用 `--publish-only {version}` 续跑。")
+                print("  ✅ CI 全绿")
+                return
+            else:
+                state = ", ".join(f"{r.get('name')}:{r.get('status')}" for r in runs)
+                if state != last_state:
+                    print(f"  … 进行中：{state}")
+                    last_state = state
+        time.sleep(CI_POLL_INTERVAL_SEC)
+    raise RuntimeError(
+        f"等待 CI 超时（{CI_POLL_TIMEOUT_SEC}s）——未打 tag / 未发布 npm；"
+        f"CI 完成后可用 `--publish-only {version}` 续跑。")
+
+
+def cmd_publish_only(raw_version: str) -> None:
+    """CI 红后修复的续跑入口：校验版本与工作树 → 等 CI 全绿 → 打 tag / Release / npm。"""
+    version = raw_version.lstrip("v")
+    pkg_version = json.loads((ROOT_DIR / "package.json").read_text(encoding="utf-8"))["version"]
+    if pkg_version != version:
+        raise RuntimeError(f"package.json 版本 {pkg_version} ≠ 目标 {version}，拒绝续跑。")
+    if run_cmd("git status --porcelain", check=False).stdout.strip():
+        raise RuntimeError("工作树不干净，先提交/清理后再续跑。")
+    head = run_cmd("git rev-parse HEAD", check=False).stdout.strip()
+    if not head:
+        raise RuntimeError("无法解析 HEAD。")
+    run_cmd("git fetch origin main", use_proxy=True, check=False)
+    behind = run_cmd("git rev-list --count origin/main..HEAD", check=False).stdout.strip()
+    if behind not in ("0", ""):
+        raise RuntimeError(f"本地领先 origin/main {behind} 个提交，先 push 后再续跑。")
+
+    wait_for_ci_green(head, version)
+
+    tag_name = f"v{version}"
+    print(f"🏷️  创建标签: {tag_name}")
+    run_cmd(f"git tag -f {tag_name}")
+    run_cmd(f"git push -f origin {tag_name}", use_proxy=True)
+    print("  ✅ Tag 推送成功！")
+    try:
+        create_github_release(tag_name, version)
+    except Exception as e:  # noqa: BLE001 —— 与主流程一致：Release 失败不阻断 npm
+        print(f"  ⚠️ GitHub Release 创建异常（不阻断发版）：{e}")
+
+    already = run_cmd(["npm", "view", f"{PKG_NAME}@{version}", "version"], check=False)
+    if already.returncode == 0 and version in already.stdout:
+        print(f"  ℹ️ NPM 上已存在 {PKG_NAME}@{version}，跳过 publish（仅补齐 tag/Release）。")
+        return
+    print(f"\n📦 正在发布 NPM 包 {PKG_NAME}@{version} (--tag beta)...")
+    run_cmd("npm publish --tag beta")
+    run_cmd(f"npm dist-tag add {PKG_NAME}@{version} latest")
+    verify_npm_live(version)
+
+
 def verify_npm_live(version: str, max_wait_sec: int = 180) -> bool:
     """轮询 npm registry 确认新版本生效。"""
     print(f"⏳ 正在轮询 NPM Registry 确认 v{version} 生效...")
@@ -607,8 +712,12 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     # 2. 测试门禁
     run_test_suite()
 
-    # 3. 版本同步
+    # 3. 版本同步（先快照，供版本敏感复检失败时回滚）
     print(f"\n📝 正在同步版本号到 {next_ver}...")
+    version_snapshot = {
+        p: (ROOT_DIR / p).read_bytes()
+        for p in sorted(VERSION_TARGETS) if (ROOT_DIR / p).is_file()
+    }
     mod_files = sync_version_files(next_ver, dry_run=dry_run)
     # 2026-10-25 加固(beta.8 教训:并行会话在途改动被 chore 卷入发布):版本落点同步后,
     # 工作树里若还有「版本落点之外」的未提交改动 ⇒ 拒绝发版(等维护者分流)。
@@ -625,6 +734,16 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
                 "工作树存在版本落点之外的未提交改动(会被卷入发版 chore)——请先分流:\n  "
                 + "\n  ".join(strays[:10])
                 + ("\n  …" if len(strays) > 10 else ""))
+
+    # 3.5 版本同步后复检（2026-12-07 事故防线：旧版本上跑测试会漏掉跨门槛断言）
+    if not dry_run:
+        try:
+            run_version_sensitive_tests()
+        except Exception:
+            for rel, data in version_snapshot.items():
+                (ROOT_DIR / rel).write_bytes(data)
+            print("  ↩️ 已回滚版本落点，工作树恢复同步前状态。")
+            raise
 
     if mod_files:
         print(f"  已更新版本落点文件: {', '.join(mod_files)}")
@@ -647,13 +766,15 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     # 4.5 发版提交白名单复查（复盘 R5）：`git add -A` 建出的 chore 提交必须只含版本落点
     check_release_commit_scope()
 
-    # 5. 打 Tag
+    # 5. 先推 main；tag 与 npm 等 CI 全绿后再产生（坏包不进 npm，版本号不被占用）
+    print("📤 正在通过代理推送 main 到 GitHub origin...")
+    run_cmd("git push origin main", use_proxy=True)
+    head_sha = run_cmd("git rev-parse HEAD", check=False).stdout.strip()
+    wait_for_ci_green(head_sha, next_ver)
+
+    # 6. 打 Tag 并推送
     print(f"🏷️  创建标签: {tag_name}")
     run_cmd(f"git tag -f {tag_name}")
-
-    # 6. 推送到 GitHub
-    print("📤 正在通过代理推送到 GitHub origin...")
-    run_cmd("git push origin main", use_proxy=True)
     run_cmd(f"git push -f origin {tag_name}", use_proxy=True)
     print("  ✅ Git 提交与 Tag 推送成功！")
 
@@ -685,10 +806,14 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="模拟发版，不执行写盘和发布")
     parser.add_argument("--auto", "-y", action="store_true", help="全自动执行，无需二次确认")
     parser.add_argument("--version", "-v", type=str, default=None, help="显式指定目标版本号")
+    parser.add_argument("--publish-only", type=str, default=None,
+                        help="CI 红后修复续跑：按已提交版本等 CI 全绿后打 tag/Release/publish")
     args = parser.parse_args()
 
     if args.status:
         cmd_status()
+    elif args.publish_only:
+        cmd_publish_only(args.publish_only)
     elif args.check or args.dry_run:
         cmd_release(target_version=args.version, auto=True, dry_run=True)
     else:

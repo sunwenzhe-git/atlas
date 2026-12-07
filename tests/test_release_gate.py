@@ -17,6 +17,7 @@ check_release_commit_scope`）：`chore(release)` 提交只准含版本落点—
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import os
 import subprocess
 from datetime import datetime, timezone
@@ -159,3 +160,35 @@ def test_non_release_head_is_out_of_scope(tmp_path) -> None:
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "feat: x")
     release.check_release_commit_scope(tmp_path)
+
+
+def test_ci_gate_blocks_red_runs(monkeypatch) -> None:
+    """CI 红 ⇒ 中止（tag/npm 都不产生）；绿/中性/跳过 ⇒ 放行。"""
+    monkeypatch.setattr(release, "get_github_token", lambda: "t")
+    monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
+    monkeypatch.setattr(release.time, "sleep", lambda *_: None)
+
+    red = {"check_runs": [{"name": "windows", "status": "completed",
+                           "conclusion": "failure"}]}
+    monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, red))
+    with pytest.raises(RuntimeError, match="CI 未通过"):
+        release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
+
+    green = {"check_runs": [
+        {"name": "build", "status": "completed", "conclusion": "success"},
+        {"name": "optional", "status": "completed", "conclusion": "skipped"},
+    ]}
+    monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, green))
+    release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
+
+
+def test_release_order_versions_before_commit_and_tag_after_ci() -> None:
+    """版本敏感复检必须在发版 commit 前；tag 必须在 CI 闸之后。"""
+    src = inspect.getsource(release.cmd_release)
+    assert src.index("run_version_sensitive_tests()") < src.index('git commit -m "chore(release)')
+    assert src.index("wait_for_ci_green(head_sha") < src.index("git tag -f")
+
+
+def test_version_sensitive_tests_exist() -> None:
+    for rel in release.VERSION_SENSITIVE_TESTS:
+        assert (PKG_ROOT / rel).is_file(), rel
