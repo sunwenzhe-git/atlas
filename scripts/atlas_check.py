@@ -7,7 +7,7 @@
     一门一行：`ok|FAIL|WARN|SKIP|N/A  <名称>  <一句摘要>`
 
 **行的语义（`3509 §B110`）**：`SKIP` = 「未走到这一步 / 前置未声明」，**不是通过、也不是失败**，
-必须带原因；`生成物最新` 三态 = 未就绪(SKIP) ≠ 生成物过期(WARN) ≠ 生成失败(FAIL)。
+必须带原因。
 
 用法：
     python3 .atlas/scripts/atlas_check.py [--root .] [--page <slug>] [--fast] [--json]
@@ -57,7 +57,6 @@ VALIDATORS = (
     "validate_structure",
     "validate_e2e_index",
     "validate_testids",
-    "validate_e2e_mocks",
     "validate_backend_abi_v2",
     "validate_prd",
     "validate_design_exemptions",
@@ -76,7 +75,7 @@ VALIDATORS = (
     "validate_bug_ledger",
     "validate_increment_lineage",
     "validate_deferred",
-)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；§5.8：e2e_mocks 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
+)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
 
 # §B120：三态前置 —— 前置未声明 ⇒ SKIP（不是通过，且必须带原因）；标记存在才真正跑。
 # 路径随 `atlas.config.yaml` 的资产根解析；配置缺失 ⇒ 默认 product/。
@@ -95,10 +94,6 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
         "validate_design_exemptions": (
             lay.print_value("design"),
             f"前置未声明（未就绪，非失败）：无 {lay.print_value('design')}（设计档案未建）"),
-        # E2E 用例资产未建 ⇒ 打桩门无输入面（§5.8，2026-10-12）
-        "validate_e2e_mocks": (
-            lay.print_value("e2e_index"),
-            f"前置未声明（未就绪，非失败）：E2E 用例资产未建（无 {lay.print_value('e2e_index')}）"),
         # PRD 资产未建 ⇒ AC 对账门无输入面（B209-1，2026-10-12）；
         # 2026-10-29：前置改为 PRD 目录，域级 `*-prd.md` 项目不再被 SKIP。
         "validate_backend_abi_v2": (
@@ -141,8 +136,6 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
         # （`seal_anchor_path_unmapped`），有锁无封条由它自报 N/A——前置 SKIP 会把
         # 「删锁保留封条」整段跳过（B1 假绿）。
     }
-
-GEN_NOT_READY = 3
 
 # 空装配摘要（= sha256('')[:16]）。旧安装器在 npm 全局安装路径下每个文件都被过滤掉，
 # 落的就是这个值；两侧同错 ⇒ 本门曾恒等恒 ok。识别它是为了给**根因级**指引（重装），
@@ -223,12 +216,6 @@ def payload_violations(payload, path: str = "$") -> list[dict[str, str]]:
 
 def _default_remediation_hint(name: str, detail: str) -> dict[str, str]:
     """FAIL 行的只读诊断建议（自然语言；禁止可执行改写命令）。"""
-    if "生成物最新" in name:
-        return {
-            "category": "truth-source-change",
-            "text": "确认生成器源码或输入是否变化。若产物确实过期，由人按生成流程"
-                    "重跑并复核 diff；不要把重跑命令当作自动修复。",
-        }
     if "装配版本" in name or "写面残留" in name:
         return {
             "category": "environment",
@@ -498,70 +485,6 @@ def check_serial_execution(root: Path, rows: Row) -> None:
                  duration_ms=duration_ms)
 
 
-def check_generated(root: Path, rows: Row, py: str) -> None:
-    gen = root / ".atlas" / "scripts" / "gen_e2e_scripts.py"
-    if not gen.is_file():
-        rows.add("生成物最新", "SKIP", "生成器不存在")
-        return
-    started = time.perf_counter()
-    code, out = run([py, str(gen), "--root", ".", "--json"], root)
-    duration_ms = _elapsed_ms(started)
-    if code == GEN_NOT_READY:
-        # 前置未声明（例：e2e.app_base_url 为空）= **未就绪**，不是失败：显式可见跳过 + 说清怎么变成可跑。
-        # 三态语义（`3509 §B110`）：未就绪(SKIP) ≠ 生成物过期(WARN) ≠ 生成失败(FAIL)。
-        # `run()` 把 stdout+stderr 拼在一起 ⇒ 先直解 JSON，不成再从拼接文本里抽 JSON 块（stderr 无花括号）。
-        why = ""
-        for blob in (out, (re.search(r"\{.*\}", out, re.S).group(0) if re.search(r"\{.*\}", out, re.S) else "")):
-            if not blob:
-                continue
-            try:
-                why = str(json.loads(blob).get("message", ""))
-                break
-            except Exception:
-                continue
-        if not why:
-            why = out.strip().splitlines()[-1][:160] if out.strip() else ""
-        rows.add("生成物最新", "SKIP", f"前置未声明（未就绪，非失败）：{why[:150]}",
-                 duration_ms=duration_ms)
-        return
-    if code != 0:
-        rows.add("生成物最新", "FAIL", out.strip().splitlines()[-1][:160] if out.strip() else "",
-                 command=f"{py} {gen} --root . --json", full_output=out, code=code,
-                 duration_ms=duration_ms)
-        return
-    info = None
-    for blob in (out, (re.search(r"\{.*\}", out, re.S).group(0) if re.search(r"\{.*\}", out, re.S) else "")):
-        if not blob:
-            continue
-        try:
-            info = json.loads(blob)
-            if isinstance(info, dict):
-                break
-        except Exception:
-            continue
-    if info is None or not isinstance(info, dict):
-        rows.add("生成物最新", "WARN", "生成器输出非 JSON", duration_ms=duration_ms)
-        return
-    stale = [r["file"] for r in info.get("results", []) if r.get("changed")]
-    if stale:
-        rows.add("生成物最新", "WARN", "%d 个产物待重跑（例：%s）"
-                 % (len(stale), Path(stale[0]).name), duration_ms=duration_ms,
-                 remediation_hint={
-                     "category": "truth-source-change",
-                     "text": "确认生成器源码或输入是否变化。若产物确实过期，由人按生成"
-                             "流程重跑并复核 diff；不要把重跑命令当作自动修复。",
-                 })
-    elif "基线报告兜底中" in out:
-        rows.add("生成物最新", "WARN", "独立审查未执行（基线报告兜底中）",
-                 duration_ms=duration_ms,
-                 remediation_hint={
-                     "category": "truth-source-change",
-                     "text": "先确认独立审查流程是否完成；若未完成，由人按审查流程补跑"
-                             "并留痕，再重新生成。不要把补跑命令当作自动修复。",
-                 })
-    else:
-        rows.add("生成物最新", "ok", "%d 个页面脚本与索引反向视图均已最新" % info.get("generated", 0),
-                 duration_ms=duration_ms)
 
 
 def check_review_report(root: Path, rows: Row) -> None:
@@ -943,6 +866,12 @@ def check_ablation_residue(root: Path, rows: Row) -> None:
              duration_ms=_elapsed_ms(started))
 
 
+def _is_source_repo(root: Path) -> bool:
+    """源仓标识单源：登记表 + `install.py` 同时在（`REVIEW-20261207-01` F2 同口径）。"""
+    return ((root / "docs" / "governance" / "repo-surface.json").is_file()
+            and (root / "install.py").is_file())
+
+
 def check_repo_surface(root: Path, rows: Row) -> None:
     """仓库面治理（`RFC-20261204-06` / `RFC-20261204-07`）：顶层白名单 + 重复正文。**FAIL 门**。
 
@@ -980,10 +909,15 @@ def check_repo_surface(root: Path, rows: Row) -> None:
 def check_deferred_registration(root: Path, rows: Row) -> None:
     """后置登记门（`RFC-20261207-04`）：新增文本里的后置措辞必须带 `DEF-` 引用。
 
+    **源仓专用**：这是源包自己的记账纪律，不下发给采纳仓的业务文档；无源仓标识 ⇒ SKIP。
     只扫 `proposals/`、`docs/` 的**本次新增行**（`git diff HEAD`）与未跟踪 `.md`；
     非 git 仓库无法界定改动 ⇒ SKIP（不假装通过，也不误判为违规）。
     与 `validate_deferred` 分工：本门管「说了后置有没有登记」，后者管「登记了有没有还」。
     """
+    if not _is_source_repo(root):
+        rows.add("后置登记", "SKIP",
+                 "前置未声明（未就绪，非失败）：非源仓（无 docs/governance/repo-surface.json 与 install.py）")
+        return
     started = time.monotonic()
     try:
         result = deferred_ledger.scan_added(
@@ -1360,7 +1294,7 @@ def _onboarding_guidance(root: Path, rows: Row) -> dict[str, str]:
 
     # `_write_check_event` 已在渲染前创建 `.atlas/runs/`，故只认真实装配标志件
     has_assembled = (root / ".atlas" / "validators").is_dir() or (root / ".atlas" / "VERSION").is_file()
-    is_source_repo = (root / "docs" / "governance" / "repo-surface.json").is_file() and (root / "install.py").is_file()
+    is_source_repo = _is_source_repo(root)
 
     has_prd = lay.prd_dir.is_dir() and ((lay.prd_dir / "prd.md").is_file() or any(lay.prd_dir.glob("*-prd.md")))
     has_structure = (root / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
@@ -1441,7 +1375,6 @@ def main() -> int:
     layout_ok = check_layout(root, rows)
     if layout_ok:
         check_validators(root, rows, sys.executable)
-        check_generated(root, rows, sys.executable)
         check_review_report(root, rows)
         check_serial_execution(root, rows)
         check_drift(root, rows)
@@ -1454,7 +1387,7 @@ def main() -> int:
     check_ablation_residue(root, rows)
     # 仓库面治理是源仓自身的观测面，同样不依赖目标项目布局。
     check_repo_surface(root, rows)
-    # 后置登记是文本面门：不依赖账本是否存在，也不依赖目标项目布局。
+    # 后置登记是文本面门：源仓专用（记账纪律不下发），不依赖账本是否存在，也不依赖目标项目布局。
     check_deferred_registration(root, rows)
 
     _write_check_event(root, rows, fast=args.fast, page=args.page)

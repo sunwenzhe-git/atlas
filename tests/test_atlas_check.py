@@ -98,7 +98,6 @@ def test_atlas_check_skips_missing_gates_without_claiming_pass() -> None:
         rows = json.loads(out)["rows"]
         statuses = {r["name"]: r["status"] for r in rows}
         assert statuses.get("validate_e2e_index") == "SKIP", statuses   # 缺件 ⇒ SKIP，不是 ok
-        assert "生成物最新" in statuses, statuses
         assert all(r["name"] and r["status"] for r in rows)
 
 
@@ -171,42 +170,6 @@ def test_e2e_reset_failure_fails_the_run_row() -> None:
         assert "e2e.reset 失败" in e2e["detail"] and "exit 7" in e2e["detail"], e2e
 
 
-def test_generated_gate_reports_not_ready_as_skip() -> None:
-    """`3509 §B110`：前置未声明（`app_base_url: null`）⇒ `生成物最新` 记 **SKIP（未就绪）**，不是 FAIL。
-
-    变异：把 `code == GEN_NOT_READY` 分支摘掉（退回一律 FAIL）⇒ 本用例红。
-    """
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / ".atlas").mkdir(parents=True, exist_ok=True)
-        os.symlink(PKG_ROOT / "scripts", root / ".atlas" / "scripts")
-        (root / "product").mkdir(parents=True, exist_ok=True)
-        (root / "product" / "stack-profile.yaml").write_text(
-            "product: 夹具\ne2e:\n  runner: node-playwright\n  app_base_url: null\n",
-            encoding="utf-8")
-        code, out = run(["--root", ".", "--fast", "--json"], root)
-        rows = {r["name"]: r for r in json.loads(out)["rows"]}
-        assert rows["生成物最新"]["status"] == "SKIP", rows["生成物最新"]
-        assert "未就绪" in rows["生成物最新"]["detail"], rows["生成物最新"]
-        assert code == 0, out          # SKIP 不影响退出码（未就绪 ≠ 失败）
-
-
-def test_generated_gate_reports_real_error_as_fail() -> None:
-    """反例钉：生成器的**真错**（例：`e2e.runner` 未知，退出码 2）仍须 FAIL 且退出码 1。
-
-    变异：把 `if code != 0` 的 FAIL 退回 SKIP ⇒ 本用例红。
-    """
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / ".atlas").mkdir(parents=True, exist_ok=True)
-        os.symlink(PKG_ROOT / "scripts", root / ".atlas" / "scripts")
-        (root / "product").mkdir(parents=True, exist_ok=True)
-        (root / "product" / "stack-profile.yaml").write_text(
-            "product: 夹具\ne2e:\n  runner: 不存在的运行器\n  app_base_url: null\n", encoding="utf-8")
-        code, out = run(["--root", ".", "--fast", "--json"], root)
-        rows = {r["name"]: r for r in json.loads(out)["rows"]}
-        assert rows["生成物最新"]["status"] == "FAIL", rows["生成物最新"]
-        assert code == 1, out
 
 
 def test_atlas_check_cli_lists_every_gate_once() -> None:

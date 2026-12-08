@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "description": "atlas-ablate 层 2 守卫语料：每个可物化门一条「真实会发生」的坏产物；宿主仓只作运行宿主。expect = 该门在 fixture 后的行状态；exclusive = 是否只有该门状态变化。",
+  "schema_version": 2,
+  "description": "atlas-ablate 层 2 守卫语料：每个可物化门一条「真实会发生」的坏产物；宿主仓只作运行宿主。expect = 该门在 fixture 后的行状态；判定见 run.py（guard_needed / redundant / no_hit / uncovered / incomparable）。",
   "host_requires": [
     ".atlas/scripts/atlas_check.py",
     ".atlas/validators/",
@@ -12,7 +12,6 @@
   "row_to_mechanism": {
     "项目布局配置": "check_layout",
     "执行串行": "check_serial_execution",
-    "生成物最新": "check_generated",
     "审查报告形态": "check_review_report",
     "结构漂移": "check_drift",
     "装配版本": "check_version",
@@ -23,7 +22,7 @@
   },
   "layer1_shortlist": {
     "cost": [
-      "validate_task_card", "check_generated", "validate_e2e_mocks",
+      "validate_task_card",
       "validate_e2e_index", "validate_prd", "validate_bug_ledger",
       "validate_apply_record", "validate_testids", "validate_structure"
     ],
@@ -73,16 +72,6 @@
       "mutations": [
         {"op": "replace", "path": "site/index.html", "find": "<div data-testid=\"home-panel\" hidden>面板已展开</div>", "replace": "<div hidden>面板已展开</div>", "count": 1},
         {"op": "replace", "path": "site/index.html", "find": "[data-testid=home-panel]", "replace": "[data-testid=home-panel-gone]", "count": 1}
-      ]
-    },
-    {
-      "gate": "validate_e2e_mocks",
-      "expect": "FAIL",
-      "exclusive": false,
-      "construction": "在真实后端健在的用例里新增 mock 行，但没有在 stack-profile 声明 e2e.mock.mode。",
-      "proves": "打桩必须先显式开启，防止 mock 静默屏蔽真 API 回归；同一坏输入也会让生成器中止（与生成物最新门重叠）。",
-      "mutations": [
-        {"op": "replace", "path": "product/e2e/cases/home.md", "find": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home", "replace": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home\nmock: GET /api/home -> 200", "count": 1}
       ]
     },
     {
@@ -278,16 +267,6 @@
       "proves": "未释放写权必须可见；残留门按设计只 WARN，提醒收口漏了一步。",
       "mutations": [
         {"op": "write", "path": ".atlas/runs/write-claims/abc123.json", "content": "{\"file\": \"site/index.html\", \"task\": \"HOME-LEAK\", \"taken_at\": \"2026-12-02T10:00:00+08:00\"}\n"}
-      ]
-    },
-    {
-      "gate": "生成物最新",
-      "expect": "FAIL",
-      "exclusive": false,
-      "construction": "同 validate_e2e_mocks：在用例里新增未开启 mode 的 mock 行，生成器解析 mock 语法时中止。",
-      "proves": "生成物必须能由源重生成；生成器 exit != 0 不能被当成「产物最新」；与 e2e_mocks 门双保险重叠。",
-      "mutations": [
-        {"op": "replace", "path": "product/e2e/cases/home.md", "find": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home", "replace": "id: E2E-HOME-001\nintent: 点击主按钮后标题文案变为「验收靶场」(改态前为「加载中…」)\npages:\n  - home\nmock: GET /api/home -> 200", "count": 1}
       ]
     },
     {

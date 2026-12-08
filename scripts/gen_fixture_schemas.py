@@ -2,7 +2,7 @@
 """fixture 伴生 schema 生成器（契约 `rings/e2e/reference.md` §5.8，2026-11-15 诊断 S3）。
 
 `e2e.mock.mode: on` 的项目要求每个被引用的 fixture 有同名 `<fixture>.schema.json`
-（`validators/validate_e2e_mocks.py` 的「fixture schema 强制」门）。本脚本从 JSON 推断
+（契约 §5.8 的 fixture schema 强制要求）。本脚本从 JSON 推断
 **收紧** schema（对象层 `additionalProperties: false`、required = 该样本出现的全部键），
 用于把既有桩形状锁定下来，防止后端改字段 / 改类型后桩静默假绿。
 

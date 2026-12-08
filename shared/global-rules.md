@@ -98,7 +98,7 @@
    - `owner`（具体负责人）、`surfaces`（七类面）、`closeout`（怎么还：`delete` / `rehome` / `accept`，含删除路径或禁止再出现的符号）。
    CLI：`scripts/atlas_defer.py`（`add / list / close / drop / report`）。
 3. **明确不做**：`status=dropped` + `reason`，条目**保留在账本中**（不静默删除）。
-4. **到期门 + 登记门**：`validators/validate_deferred.py` 由 `atlas_check` 调度，负责「登记了有没有还」；源包由 `tests/test_deferred_ledger.py` 跑真实账本。`atlas_check` 的「后置登记」门负责「说了有没有登记」：本次新增的 `proposals/`、`docs/` 文本出现后置措辞且同一行无 `DEF-` 引用 ⇒ 红。触发条件「当前状态已满足」即变红，不设「登记即命中」例外。
+4. **到期门 + 登记门**：`validators/validate_deferred.py` 由 `atlas_check` 调度，负责「登记了有没有还」；源包由 `tests/test_deferred_ledger.py` 跑真实账本。`atlas_check` 的「后置登记」门负责「说了有没有登记」：本次新增的 `proposals/`、`docs/` 文本出现后置措辞且同一行无 `DEF-` 引用 ⇒ 红；**该门仅源仓生效**（无 `docs/governance/repo-surface.json` 与 `install.py` ⇒ `SKIP`，不判采纳仓业务文档）。触发条件「当前状态已满足」即变红，不设「登记即命中」例外。
 5. **分工**：退役三件套（上节）负责「怎么还」，本账本负责「何时还」；后置不是退役，不能拿「以后再说」代替登记。
 
 ### 状态标签带纪元

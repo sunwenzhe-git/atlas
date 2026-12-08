@@ -2124,7 +2124,7 @@ def test_base_query_reaches_all_three_navigation_sites() -> None:
 
 
 def test_base_query_absent_leaves_generation_byte_identical() -> None:
-    """**零变化承诺**（`shared/gates.md`「生成物最新」门看守派生件）：base 不带 query 的项目，
+    """**零变化承诺**（生成物是确定性派生物）：base 不带 query 的项目，
     三处发射面必须**逐字节**保持旧形态 —— 新能力只在「base 带 query」一个分支生效。
 
     变异 **M-B3**：去掉 `merge_base_query` 的「base 无 query 短路」⇒ 本钉红（生成物多出 `?`）。
@@ -2650,7 +2650,8 @@ def test_mock_compiles_to_single_dispatch_table() -> None:
 def test_mock_requires_explicit_mode_on_and_prefix() -> None:
     """契约 §5.8 防误用门（镜像 seed.mode 先例）：分片有 `mock:` 行而 `e2e.mock`
     未声明 `mode: on` ⇒ exit 2 点名用例（真实后端项目写桩 = 静默屏蔽真 API 回归）；
-    `mode: on` 而 `api_prefix` 缺 ⇒ exit 2。"""
+    `mode: on` 而 `api_prefix` 缺 ⇒ exit 2；`mode` 落在 `off|on|auto` 词表外 ⇒ exit 2
+    （2026-12-08 注入实验实证：此前把该分支改 `if False:` 全文件 177 条无一条变红）。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         make_mock(root)
@@ -2673,6 +2674,14 @@ def test_mock_requires_explicit_mode_on_and_prefix() -> None:
             PROFILE + "  mock:\n    mode: on\n    api_prefix: bad prefix\n", encoding="utf-8")
         r = run(root, "--apply")
         assert r.returncode == 2 and "api_prefix" in r.stderr, r.stderr
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make_mock(root)
+        (root / "product" / "stack-profile.yaml").write_text(
+            PROFILE + "  mock:\n    mode: bogus\n    api_prefix: /api\n", encoding="utf-8")
+        r = run(root, "--apply")
+        assert r.returncode == 2, (r.returncode, r.stdout + r.stderr)
+        assert "e2e.mock.mode 非法" in r.stderr, r.stderr
 
 
 def test_mock_mode_auto_continue_passthrough() -> None:
@@ -2991,7 +3000,7 @@ def test_atlas_hold_ts_emitted_and_imported_by_specs() -> None:
 def test_retired_page_spec_cleaned_and_visible() -> None:
     """F9（2026-10-14）：用例已退役（不再被枚举的页）残留在 scripts_dir 的生成物页脚本
     —— Playwright 默认 glob 会在真跑时拾起它（R3 实测 2 failed）。行为契约：
-    dry-run 报 changed（「生成物最新」门可见、要求 `--apply` 收口）；`--apply` 清扫；
+    dry-run 报 changed（要求 `--apply` 收口）；`--apply` 清扫；
     无 AUTO-GENERATED 标记的手写文件**不得**被清扫。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -3342,7 +3351,7 @@ def test_config_declares_serial_execution() -> None:
     理由：靶场是共享有状态环境，同域用例互相污染前序状态；零步基线必须先于改态用例
     （并行调度会打乱定义序 ⇒ 恒真误报 / 前提被前序污染）。
     本钉同时钉**注释出处**：该纪律的正文在 §7.1；曾经漂到 §8（§8 实为校验清单
-    8.1 validate_testids / 8.2 validate_e2e_index / 8.3 validate_e2e_mocks）⇒ 读注释的人找不到依据。
+    8.1 validate_testids / 8.2 validate_e2e_index）⇒ 读注释的人找不到依据。
     变异 MD115：摘掉 config 的 `workers: 1` 发射 ⇒ 本钉红。
     """
     with tempfile.TemporaryDirectory() as td:

@@ -19,7 +19,7 @@ new URL('#/app/x',         'http://h/console/?switchAgent=7202')  // → …?swi
 （换 tenant 请改 `stack-profile.yaml`）——这条口径写进 `rings/e2e/reference.md` §5.5。
 
 口径：
-- **base 无 query ⇒ 逐字节零变化**（`merge_base_query` 原样返回目标）—— `生成物最新` 门看守派生件。
+- **base 无 query ⇒ 逐字节零变化**（`merge_base_query` 原样返回目标）—— 生成物是确定性派生物。
 - **只处理以 `/` 开头的目标**（外部绝对 URL、`#/…` 等一律不动）；目标自带 `?` 时与 base 的 query
   **求并集**（base 在前、目标在后，**同键 ⇒ 目标胜**）—— 2026-10-18（`DESIGN.md` D109）随
   `参数:` 通道转正为生效口径。

@@ -13,10 +13,13 @@
 判定口径：
   * 基线先跑一轮（--fast 全门册），fixture 后逐门对比行状态。
   * `expect=FAIL`：目标行必须从非 FAIL 变为 FAIL；`expect=WARN`：必须从非 WARN 变为 WARN。
-  * `exclusive=true`：除目标行外不得有其它行的 FAIL/WARN 状态变化。
+  * **正交前提**：P 臂只允许目标行状态变化；否则判 `incomparable`（非正交语料，不得豁免）。
+  * **摘除臂**：在已摘除目标机制的隔离副本上投放同一坏输入，看其他门是否接住。
+  * 判定五值：`guard_needed` / `redundant` / `no_hit` / `uncovered` / `incomparable`。
+    `redundant` 需三重证据：P 红 → 摘目标后 M 红 → 再摘 M 后无门再红且坏输入仍物化。
   * `expect=UNCOVERED`：不投放，报告里写明原因；未覆盖 ≠ 通过。
 
-退出码：0 = 全部覆盖用例命中且独占性符合预期；1 = 有偏差；2 = 输入/宿主错误。
+退出码：0 = 无未命中；1 = 有未命中；2 = 输入/宿主错误。非正交/不可判只作诊断，不置红。
 """
 from __future__ import annotations
 
@@ -114,6 +117,82 @@ def _row_changes(baseline: dict[str, str], after: dict[str, str]) -> tuple[list[
     return changed, red, warn
 
 
+def _load_ablate_all():
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    import ablate_all  # noqa: PLC0415 —— 只在跑 R 臂时加载
+
+    return ablate_all
+
+
+def _post_state_ok(case: dict, root: Path) -> bool:
+    """坏输入是否仍物化在副本里（replace/write/delete 的落点复核）。"""
+    for op in case.get("mutations") or []:
+        path = root / op["path"]
+        kind = op["op"]
+        if kind == "delete":
+            if path.exists():
+                return False
+        elif kind == "write":
+            if not path.is_file() or path.read_text(encoding="utf-8") != op["content"]:
+                return False
+        elif kind == "replace":
+            if not path.is_file() or op["replace"] not in path.read_text(encoding="utf-8"):
+                return False
+    return True
+
+
+def _classify(*, hit: bool, changed: list[str], gate: str,
+              r1_other: list[str] | None, triple: str) -> tuple[str, str]:
+    if not hit:
+        return "no_hit", "P 臂未命中期望状态"
+    if set(changed) != {gate}:
+        extra = sorted(set(changed) - {gate})
+        return "incomparable", "P 臂非正交：同时变动 " + ("、".join(extra) or "目标缺席")
+    if r1_other is None:
+        return "incomparable", "R 臂未执行（机制不可消融或运行失败）"
+    if not r1_other:
+        return "guard_needed", "摘除目标后无其他门接住"
+    if triple == "confirmed":
+        return "redundant", "摘除目标后由 " + "、".join(r1_other) + " 接住，双摘后无门再红"
+    return "incomparable", {
+        "not_materialized": "双摘后坏输入未物化，无法归因",
+        "other_catchers": "双摘后仍有其他门接住，无法归因",
+        "no_entry": "接住门不在可消融目录，无法做三重证据",
+        "run_error": "R 臂运行失败",
+    }.get(triple, "三重证据不足")
+
+
+def _catchers(baseline: dict[str, str], after: dict[str, str],
+              excluded: set[str]) -> list[str]:
+    _, red, warn = _row_changes(baseline, after)
+    return sorted((set(red) | set(warn)) - set(excluded))
+
+
+def _triple_state(*, after2: dict[str, str], baseline: dict[str, str],
+                  target_rows: set[str], other_rows: set[str], post_ok: bool) -> str:
+    if not post_ok:
+        return "not_materialized"
+    remain = _catchers(baseline, after2, target_rows | other_rows)
+    return "other_catchers" if remain else "confirmed"
+
+
+def _prepared_status(pristine: Path, tmp: Path, name: str, case: dict,
+                     ablate_entries: list[dict], abmod, git_dir: Path | None,
+                     index_base: Path | None) -> tuple[Path, dict[str, str]]:
+    root = tmp / name
+    shutil.copytree(pristine, root)
+    for entry in ablate_entries:
+        abmod._mutate(root, entry)  # type: ignore[attr-defined]
+    _apply_mutations(case, root)
+    index = None
+    if index_base is not None:
+        index = tmp / f"{name}-index"
+        shutil.copy2(index_base, index)
+    return root, _status_map(_run_check(root, git_dir, index, case.get("env")))
+
+
 def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) -> dict:
     manifest = load_cases()
     if not (host / CHECK_REL).is_file():
@@ -137,49 +216,85 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
             pristine, git_dir, index_base if index_base else None, baseline_modes)
         baseline = _status_map(baseline_payload)
 
+        row_to_mech = manifest.get("row_to_mechanism", {})
+        try:
+            abmod = _load_ablate_all()
+            entries = {e["id"]: e for e in abmod.build_catalog(pristine)["entries"]}
+        except Exception:  # noqa: BLE001 —— 宿主/目录不可用时 R 臂如实记不可判
+            abmod = None
+            entries = {}
+
         rows = []
         for case in manifest["cases"]:
             gate = case["gate"]
-            if only and gate not in only and manifest.get("row_to_mechanism", {}).get(gate) not in only:
+            if only and gate not in only and row_to_mech.get(gate) not in only:
                 continue
+            mechanism = row_to_mech.get(gate, gate)
             item = {
                 "gate": gate,
-                "mechanism": manifest.get("row_to_mechanism", {}).get(gate, gate),
+                "mechanism": mechanism,
                 "expect": case["expect"],
                 "construction": case.get("construction", ""),
                 "proves": case.get("proves", ""),
-                "exclusive_expected": bool(case.get("exclusive", False)),
             }
             if case["expect"] == "UNCOVERED":
                 item.update({
                     "target_status": None, "hit": None, "exclusive": None,
-                    "changed": [], "red": [], "warn": [], "reason": case.get("reason", ""),
+                    "changed": [], "red": [], "warn": [], "verdict": "uncovered",
+                    "r1_other": [], "triple": "not_run", "reason": case.get("reason", ""),
                 })
                 rows.append(item)
                 continue
 
-            case_root = tmp / ("case-" + gate.replace("/", "_").replace(".", "_"))
-            shutil.copytree(pristine, case_root)
-            _apply_mutations(case, case_root)
-            case_index = tmp / (case_root.name + "-index")
-            if index_base is not None:
-                shutil.copy2(index_base, case_index)
-                payload = _run_check(case_root, git_dir, case_index, case.get("env"))
-            else:
-                payload = _run_check(case_root, None, None, case.get("env"))
-            after = _status_map(payload)
+            case_name = "case-" + gate.replace("/", "_").replace(".", "_")
+            _, after = _prepared_status(
+                pristine, tmp, case_name, case, [], None, git_dir, index_base)
             changed, red, warn = _row_changes(baseline, after)
             target_status = after.get(gate)
             hit = target_status == case["expect"]
-            exclusive = bool(hit and (set(red) | set(warn)) == {gate})
+            orthogonal = bool(hit and set(changed) == {gate})
+
+            r1_other: list[str] | None = None
+            triple = "not_run"
+            target_entry = entries.get(mechanism)
+            if hit and orthogonal and target_entry is not None and abmod is not None:
+                try:
+                    _, after1 = _prepared_status(
+                        pristine, tmp, case_name + "-r1", case, [target_entry],
+                        abmod, git_dir, index_base)
+                    target_rows = set(target_entry["rows"])
+                    r1_other = _catchers(baseline, after1, target_rows)
+                    if r1_other:
+                        other_mech = row_to_mech.get(r1_other[0], r1_other[0])
+                        other_entry = entries.get(other_mech)
+                        if other_entry is None or other_mech == mechanism:
+                            triple = "no_entry"
+                        else:
+                            r2_root, after2 = _prepared_status(
+                                pristine, tmp, case_name + "-r2", case,
+                                [target_entry, other_entry], abmod, git_dir, index_base)
+                            triple = _triple_state(
+                                after2=after2, baseline=baseline,
+                                target_rows=target_rows,
+                                other_rows=set(other_entry["rows"]),
+                                post_ok=_post_state_ok(case, r2_root))
+                except Exception:  # noqa: BLE001 —— R 臂失败不掩盖 P 臂证据
+                    r1_other = None
+                    triple = "run_error"
+
+            verdict, reason = _classify(
+                hit=hit, changed=changed, gate=gate, r1_other=r1_other, triple=triple)
             item.update({
-                "target_status": target_status, "hit": hit, "exclusive": exclusive,
+                "target_status": target_status, "hit": hit,
+                "exclusive": orthogonal, "orthogonal": orthogonal,
                 "changed": changed, "red": red, "warn": warn,
+                "verdict": verdict, "r1_other": r1_other, "triple": triple,
+                "reason": reason,
             })
             rows.append(item)
 
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "baseline": baseline,
             "cases": rows,
             "summary": _summary(rows),
@@ -195,19 +310,20 @@ def _summary(rows: list[dict]) -> dict:
     covered = [r for r in rows if r["expect"] != "UNCOVERED"]
     uncovered = [r for r in rows if r["expect"] == "UNCOVERED"]
     misses = [r for r in covered if not r["hit"]]
-    exclusive_misses = [
-        r for r in covered if r["exclusive_expected"] and r["exclusive"] is not True
+    non_orthogonal = [
+        r for r in covered if r["verdict"] == "incomparable" and "非正交" in r.get("reason", "")
     ]
+    counts = {k: sum(1 for r in covered if r["verdict"] == k)
+              for k in ("guard_needed", "redundant", "incomparable", "no_hit")}
     return {
         "total": len(rows),
         "covered": len(covered),
         "uncovered": len(uncovered),
         "hit": len(covered) - len(misses),
         "miss": len(misses),
-        "exclusive_expected": sum(1 for r in covered if r["exclusive_expected"]),
-        "exclusive_observed": sum(1 for r in covered if r["exclusive"]),
         "misses": [r["gate"] for r in misses],
-        "exclusive_misses": [r["gate"] for r in exclusive_misses],
+        "non_orthogonal": [r["gate"] for r in non_orthogonal],
+        **counts,
     }
 
 
@@ -221,13 +337,14 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "",
         f"> 装配摘要：`{_assembly_digest(result)}`",
         "> 语料入口：`python3 tests/ablation_corpus/run.py --host <采纳仓根>`",
-        "> 口径：`--fast` 全门册；基线逐行对比；SKIP ≠ ok；未覆盖 = 未覆盖。",
+        "> 口径：`--fast` 全门册；基线逐行对比；SKIP ≠ ok；未覆盖 = 未覆盖；正交前提 + 摘除臂。",
         "",
         "## 结论",
         "",
         f"- 覆盖 {s['covered']} 条 / 未覆盖 {s['uncovered']} 条；命中 {s['hit']}、偏差 {s['miss']}。",
-        f"- 声明独占 {s['exclusive_expected']} 条，实测独占 {s['exclusive_observed']} 条。",
-        "- 本批只给守卫收益面证据，不构成本身的生产面 A/B 结论；**本批无产出面证据**（未跑层 3）。",
+        f"- 判定：guard_needed {s['guard_needed']}、redundant {s['redundant']}、"
+        f"incomparable {s['incomparable']}、no_hit {s['no_hit']}。",
+        "- 本批只给守卫收益面证据；冗余候选仍需维护者拍板，不自动退役。",
         "",
         "## 基线",
         "",
@@ -240,19 +357,16 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "",
         "## 语料矩阵",
         "",
-        "| 机制 | 门行 | 期望 | 实测 | 命中 | 独占 | 红集（新 FAIL） | 新 WARN | 构造 | 证明什么 |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| 机制 | 门行 | 期望 | 实测 | 判定 | R 臂接住 | 构造 | 证明什么 |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in result["cases"]:
         if r["expect"] == "UNCOVERED":
             continue
-        red = "、".join(r["red"]) or "—"
-        warn = "、".join(r["warn"]) or "—"
-        exclusive = "是" if r["exclusive"] else ("否" if r["exclusive"] is not None else "—")
+        other = "、".join(r.get("r1_other") or []) or "—"
         lines.append(
             f"| `{r['mechanism']}` | `{r['gate']}` | {r['expect']} | {r['target_status']} | "
-            f"{'是' if r['hit'] else '否'} | {exclusive} | {red} | {warn} | "
-            f"{r['construction']} | {r['proves']} |"
+            f"{r['verdict']} | {other} | {r['construction']} | {r['proves']} |"
         )
     lines += [
         "",
@@ -260,7 +374,19 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "",
     ]
     by_mech = {r["mechanism"]: r for r in result["cases"]}
-    exempt = {r["mechanism"] for r in result["cases"] if r["exclusive"] is True}
+
+    def _label(r: dict) -> str:
+        verdict = r["verdict"]
+        if verdict == "guard_needed":
+            return f"守卫必要（{r['target_status']}）"
+        if verdict == "redundant":
+            return f"冗余：{r['reason']}"
+        if verdict == "incomparable":
+            return f"不可判：{r['reason']}"
+        if verdict == "no_hit":
+            return f"语料未命中（实测 {r['target_status']}）"
+        return "未覆盖"
+
     for bucket, key in (("成本面候选", "cost"), ("零触发候选", "zero_trigger")):
         lines.append(f"### {bucket}")
         lines.append("")
@@ -270,31 +396,54 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
             r = by_mech.get(mech)
             if r is None:
                 verdict, action = "未登记", "保留"
-            elif mech in exempt:
-                verdict, action = f"独占接住（{r['target_status']}）", "移出短名单（守卫豁免）"
+            elif r["verdict"] == "guard_needed":
+                verdict, action = _label(r), "移出短名单（守卫豁免）"
+            elif r["verdict"] == "redundant":
+                verdict, action = _label(r), "保留短名单（冗余候选，退役需维护者拍板）"
             elif r["expect"] == "UNCOVERED":
                 verdict, action = "未覆盖", "保留（证据缺口）"
             else:
-                verdict = f"命中但非独占（red={r['red']}）"
-                action = "保留（按规则非独占不豁免）"
+                verdict, action = _label(r), "保留（不豁免）"
             lines.append(f"| `{mech}` | {verdict} | {action} |")
         lines.append("")
     lines += [
-        "- `validate_e2e_mocks` 与 `check_generated` 被同一坏输入双红，互为冗余候选，但都不独占；"
-        "按四护栏①「另一门接住同一坏输入」只构成冗余实证，退役仍需维护者拍板，故本批不移出短名单。",
-        "- 修订后短名单（仅证据缺口/非独占）：`validate_e2e_mocks`、`生成物最新`、"
-        "`validate_apply_record`、`消融残留`；其余短名单机制由本批守卫语料独占接住。",
-        "- 首代按四护栏③只进观察名单；本批不产出减法清单。",
+        "- 判定五值：`guard_needed` / `redundant` / `no_hit` / `uncovered` / `incomparable`；"
+        "只有 `guard_needed` 可移出短名单。",
+        "- `redundant` 需三重证据（P 红 → 摘目标后 M 红 → 双摘后无门再红）；"
+        "`incomparable` 不得折算成冗余或守卫。",
+        "- 退役仍由维护者拍板；本批不自动删门。",
         "",
-        "## 守卫豁免（独占接住，移出层 1 短名单）",
+        "## 守卫豁免（guard_needed，移出层 1 短名单）",
         "",
     ]
-    exempt = [r for r in result["cases"] if r["exclusive"] is True]
+    exempt = [r for r in result["cases"] if r["verdict"] == "guard_needed"]
     if exempt:
         for r in exempt:
-            lines.append(f"- `{r['mechanism']}`（{r['gate']}，{r['target_status']}）：独占接住。")
+            lines.append(f"- `{r['mechanism']}`（{r['gate']}，{r['target_status']}）：摘除后无其他门接住。")
     else:
-        lines.append("- 本批无独占接住证据；不得据此移出任何门。")
+        lines.append("- 本批无 `guard_needed` 证据；不得据此移出任何门。")
+    lines += [
+        "",
+        "## 冗余候选（redundant，留短名单供层 3 复核）",
+        "",
+    ]
+    redundant = [r for r in result["cases"] if r["verdict"] == "redundant"]
+    if redundant:
+        for r in redundant:
+            lines.append(f"- `{r['mechanism']}`（{r['gate']}）：{r['reason']}。")
+    else:
+        lines.append("- 无。")
+    lines += [
+        "",
+        "## 不可判（incomparable，不得绕过）",
+        "",
+    ]
+    incomparable = [r for r in result["cases"] if r["verdict"] == "incomparable"]
+    if incomparable:
+        for r in incomparable:
+            lines.append(f"- `{r['mechanism']}`（{r['gate']}）：{r['reason']}。")
+    else:
+        lines.append("- 无。")
     lines += [
         "",
         "## 未覆盖（未覆盖 ≠ 通过）",
@@ -310,13 +459,13 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "## 偏差",
         "",
     ]
-    if not s["misses"] and not s["exclusive_misses"]:
-        lines.append("- 无。所有覆盖用例命中期望判定，独占性与声明一致。")
+    if not s["misses"] and not s["non_orthogonal"]:
+        lines.append("- 无。所有覆盖用例命中期望判定，且 P 臂正交。")
     else:
         for name in s["misses"]:
             lines.append(f"- 未命中：`{name}`")
-        for name in s["exclusive_misses"]:
-            lines.append(f"- 独占性不符：`{name}`")
+        for name in s["non_orthogonal"]:
+            lines.append(f"- 非正交：`{name}`（P 臂同时变动多个行，语料需拆分）")
     lines += [
         "",
         "## 复跑",
@@ -383,14 +532,12 @@ def main(argv: list[str] | None = None) -> int:
             if r["expect"] == "UNCOVERED":
                 print(f"  SKIP  {r['mechanism']:<32} UNCOVERED  {r['reason'][:60]}")
             else:
-                flag = "ok  " if r["hit"] else "MISS"
-                excl = "exclusive" if r["exclusive"] else "not-exclusive"
-                print(f"  {flag}  {r['mechanism']:<32} {r['expect']:<4} -> "
-                      f"{r['target_status']:<5} {excl}  red={r['red']} warn={r['warn']}")
+                print(f"  {r['verdict']:<13} {r['mechanism']:<32} {r['expect']:<4} -> "
+                      f"{r['target_status']:<5} r1={r.get('r1_other') or []}")
         print(f"summary: covered={s['covered']} hit={s['hit']} miss={s['miss']} "
-              f"exclusive={s['exclusive_observed']}/{s['exclusive_expected']} "
-              f"uncovered={s['uncovered']}")
-    return 0 if not result["summary"]["misses"] and not result["summary"]["exclusive_misses"] else 1
+              f"guard_needed={s['guard_needed']} redundant={s['redundant']} "
+              f"incomparable={s['incomparable']} uncovered={s['uncovered']}")
+    return 0 if not result["summary"]["misses"] else 1
 
 
 if __name__ == "__main__":

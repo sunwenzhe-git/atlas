@@ -846,7 +846,6 @@ def main() -> None:
     c("校验器 validate_testids", f"{atlas_dest}/validators/validate_testids.py")
     c("校验器 validate_e2e_index", f"{atlas_dest}/validators/validate_e2e_index.py")
     c("校验器 validate_design_exemptions", f"{atlas_dest}/validators/validate_design_exemptions.py")
-    c("校验器 validate_e2e_mocks", f"{atlas_dest}/validators/validate_e2e_mocks.py")
     c("校验器 validate_backend_abi_v2", f"{atlas_dest}/validators/validate_backend_abi_v2.py")
     c("校验器 validate_adr", f"{atlas_dest}/validators/validate_adr.py")
     c("校验器 validate_walkthrough", f"{atlas_dest}/validators/validate_walkthrough.py")

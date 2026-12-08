@@ -1,6 +1,6 @@
 """`scripts/gen_fixture_schemas.py` 的形态断言（2026-11-15 诊断 S3）。
 
-只验「推断结果是否收紧、可被 validate_e2e_mocks 接受」，不验业务字段对错。
+只验「推断结果是否收紧、符合 §5.8 的 schema 形态要求」，不验业务字段对错。
 """
 import importlib.util
 import json

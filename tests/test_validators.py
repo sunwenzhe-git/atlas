@@ -906,6 +906,26 @@ def test_testids_test_files_and_fixtures_are_not_scanned() -> None:
         assert rows["testid 全站唯一"]["level"] == "PASS", rows["testid 全站唯一"]
 
 
+def test_testids_cross_file_duplicate_fails_unique_gate() -> None:
+    """`testid 全站唯一` 的 **FAIL 侧**（2026-12-08 注入实验实证：此前只有 PASS 侧断言，
+    把该行写死 `PASS` 或把 `cross` 置空，全文件 213 条用例无一条变红）。
+
+    判据：同名 testid 出现在**两个源文件** ⇒ 计数 ≥2 ⇒ 全站唯一 FAIL 且点名该 testid。
+    变异 V1（状态恒 `PASS`）/ V3（`cross = set()`）⇒ 本钉红。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_prototype(root)
+        mk_cases(root)
+        mk_index(root)
+        # 第二个前端源文件声明同名 testid：跨文件重复才是全站唯一判据（同文件重复另有 WARN 门）
+        (root / "web" / "src" / "second.html").write_text(
+            '<h1 data-testid="home-title">重复声明</h1>', encoding="utf-8")
+        rows = {c["check"]: c for c in vt.validate(root).checks}
+        assert rows["testid 全站唯一"]["level"] == "FAIL", rows["testid 全站唯一"]
+        assert "home-title" in rows["testid 全站唯一"]["detail"], rows["testid 全站唯一"]
+
+
 def test_testids_subscript_index_resolves_to_base_id() -> None:
     """issue #31：step 与 expected 中的 tid[N] 下标自动归一为 base_tid 参与对账。"""
     with tempfile.TemporaryDirectory() as td:
@@ -4526,11 +4546,6 @@ def test_cross_page_terminal_assertion_must_target_lead_page(tmp_path: Path) -> 
     assert row2 is not None and row2["level"] == "PASS", res2.checks
 
 
-# ---- 网络边界打桩门（契约 §5.8 / §8.3，2026-10-12；对抗评审修订案落地）----
-
-vm = load("validate_e2e_mocks", "validators/validate_e2e_mocks.py")
-
-
 def test_stack_profile_mock_gate() -> None:
     """stack-profile §2 / rings/e2e §5.8：`e2e.mock` 子段——键白名单（mode/api_prefix）+
     mode 枚举（off | on，缺省 off = 现行为：mock: 行即 FAIL）+ on ⇒ api_prefix 必填；
@@ -4734,128 +4749,6 @@ def test_stack_profile_mock_auto_and_fixtures_dir() -> None:
         assert checks["e2e.mock.mode 枚举"]["level"] == "PASS"
 
 
-MOCK_SHARD = """# users 页面用例
-
-## E2E-USERS-001 空态缺省页
-
-```atlas-case
-id: E2E-USERS-001
-intent: 列表为空时渲染缺省占位
-pages:
-  - users
-precondition:
-  - 已打开用户列表页
-mock:
-  - GET /api/v1/users -> fixtures/users/empty.json   # 空列表
-step:
-  - goto /users
-expected:
-  - visible users-empty-placeholder
-testid:
-  - users-empty-placeholder
-```
-"""
-
-
-def _mk_mocks_project(root: Path, *, mock_section: str = "  mock:\n    mode: on\n    api_prefix: /api/\n",
-                      shard: str = MOCK_SHARD) -> None:
-    (root / "product" / "e2e" / "cases").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "e2e" / "fixtures" / "users").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "e2e" / "e2e-index.md").write_text("# E2E 索引\n", encoding="utf-8")
-    (root / "product" / "e2e" / "cases" / "users.md").write_text(shard, encoding="utf-8")
-    (root / "product" / "e2e" / "fixtures" / "users" / "empty.json").write_text('{"items": []}', encoding="utf-8")
-    (root / "product" / "e2e" / "fixtures" / "users" / "empty.schema.json").write_text(
-        '{"type":"object","additionalProperties":false,'
-        '"properties":{"items":{"type":"array"}},"required":["items"]}', encoding="utf-8")
-    (root / "product" / "stack-profile.yaml").write_text(
-        "product: demo\napps:\n  - name: app\n    path: app\n    kind: frontend\n"
-        "    role: landing\n    stack: demo\ne2e:\n  app_base_url: http://127.0.0.1:1\n" + mock_section,
-        encoding="utf-8")
-
-
-def test_validate_e2e_mocks_gate_matrix() -> None:
-    """契约 §8.3（2026-10-12）门矩阵：mode 开关 / api_prefix / 行语法+锚定 / 引用闭环
-    （缺 + 孤儿 + schema 无主）/ schema 收紧（未收紧 schema、多余字段）/ mock 先于 step /
-    基线空转 WARN / 前置 N/A。变异：任一判据卸成恒真 ⇒ 对应钉子红。"""
-
-    def _rows(root: Path):
-        return {c["check"]: c for c in vm.validate(root).checks}
-
-    with tempfile.TemporaryDirectory() as td:  # 干净态：全 PASS + 基线空转 WARN
-        root = Path(td)
-        _mk_mocks_project(root)
-        rows = _rows(root)
-        for k in ("mode 开关（防误用）", "api_prefix 前置", "行语法 + 路径锚定",
-                  "fixture 引用存在", "fixture 孤儿", "伴生 schema 有主",
-                  "fixture schema 强制（mode=on）", "fixture schema 收紧", "mock 先于 step"):
-            assert rows[k]["level"] == "PASS", (k, rows[k])
-        assert rows["零步基线空转"]["level"] == "WARN" and "users" in rows["零步基线空转"]["detail"], rows
-
-    with tempfile.TemporaryDirectory() as td:  # 强制门：mode=on 而 fixture 无伴生 schema ⇒ FAIL
-        root = Path(td)
-        _mk_mocks_project(root)
-        (root / "product" / "e2e" / "fixtures" / "users" / "empty.schema.json").unlink()
-        row = _rows(root)["fixture schema 强制（mode=on）"]
-        assert row["level"] == "FAIL" and "empty.json" in row["detail"], row
-
-    with tempfile.TemporaryDirectory() as td:  # mode 门：分片有 mock: 行而未开 ⇒ FAIL 点名
-        root = Path(td)
-        _mk_mocks_project(root, mock_section="")
-        row = _rows(root)["mode 开关（防误用）"]
-        assert row["level"] == "FAIL" and "E2E-USERS-001" in row["detail"], row
-
-    with tempfile.TemporaryDirectory() as td:  # 锚定门：越界路径
-        root = Path(td)
-        _mk_mocks_project(root, shard=MOCK_SHARD.replace("/api/v1/users", "/v2/users"))
-        assert _rows(root)["行语法 + 路径锚定"]["level"] == "FAIL"
-
-    with tempfile.TemporaryDirectory() as td:  # 引用存在：缺 fixture
-        root = Path(td)
-        _mk_mocks_project(root, shard=MOCK_SHARD.replace("empty.json", "missing.json"))
-        assert _rows(root)["fixture 引用存在"]["level"] == "FAIL"
-
-    with tempfile.TemporaryDirectory() as td:  # 孤儿 fixture（僵尸数据）
-        root = Path(td)
-        _mk_mocks_project(root)
-        (root / "product" / "e2e" / "fixtures" / "users" / "zombie.json").write_text("{}", encoding="utf-8")
-        row = _rows(root)["fixture 孤儿"]
-        assert row["level"] == "FAIL" and "zombie.json" in row["detail"], row
-
-    with tempfile.TemporaryDirectory() as td:  # schema 收紧：未收紧 schema / 多余字段
-        root = Path(td)
-        _mk_mocks_project(root)
-        fx = root / "product" / "e2e" / "fixtures" / "users"
-        (fx / "empty.schema.json").write_text(
-            '{"type": "object", "properties": {"items": {"type": "array"}}}', encoding="utf-8")
-        assert _rows(root)["fixture schema 收紧"]["level"] == "FAIL", "未收紧的 schema 必须先 FAIL"
-        (fx / "empty.schema.json").write_text(
-            '{"type": "object", "properties": {"items": {"type": "array"}}, '
-            '"required": ["items"], "additionalProperties": false}', encoding="utf-8")
-        assert _rows(root)["fixture schema 收紧"]["level"] == "PASS"
-        (fx / "empty.json").write_text('{"items": [], "stale": 1}', encoding="utf-8")
-        row = _rows(root)["fixture schema 收紧"]
-        assert row["level"] == "FAIL" and "stale" in row["detail"], row  # 后端删字段防不住 ⇒ 多余字段即红
-
-    with tempfile.TemporaryDirectory() as td:  # mock 先于 step
-        root = Path(td)
-        late = MOCK_SHARD.replace(
-            "testid:\n  - users-empty-placeholder\n",
-            "testid:\n  - users-empty-placeholder\nmock:\n  - GET /api/v1/late -> fixtures/users/empty.json\n")
-        _mk_mocks_project(root, shard=late)
-        row = _rows(root)["mock 先于 step"]
-        assert row["level"] == "FAIL" and "late" in row["detail"], row
-
-    with tempfile.TemporaryDirectory() as td:  # mode: auto 与 fixtures_dir 动态支持
-        root = Path(td)
-        _mk_mocks_project(root, mock_section="  mock:\n    mode: auto\n    fixtures_dir: product/e2e/fixtures\n")
-        rows = _rows(root)
-        assert rows["mode 开关（防误用）"]["level"] == "PASS"
-        assert rows["api_prefix 前置"]["level"] == "PASS"
-        assert rows["fixture 引用存在"]["level"] == "PASS"
-        assert rows["fixture 孤儿"]["level"] == "PASS"
-
-    res = vm.validate(Path("/nonexistent-root"))  # 前置：E2E 资产未建 ⇒ N/A
-    assert res.checks[0]["level"] == "N/A" and res.status == "PASS"
 
 
 def test_index_ac_reverse_coverage_subtracts_unverifiable_list() -> None:

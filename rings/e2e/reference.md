@@ -425,11 +425,11 @@ testid:
   - 路径必须落在 `api_prefix` 任一前缀内（锚定门，列表逐项取并集）；fixture 引用必须以 `fixtures/` 开头（相对 `product/e2e/`）。
   - `mock:` 行必须**先于首条 `step`**（注册先于 `goto` 是拦截不漏的时序前提）。
   - **`mock:` 与 `seed:` 正交**：seed 是环境播种声明（受 `e2e.seed.mode` 的 declare 豁免辖），mock 是运行期网络行为（**不受 declare 豁免**）——两通道不得合并解析。
-- **fixtures 静态数据**：`product/e2e/fixtures/<page>/…`，响应正文 JSON 文本。**引用闭环 + 收紧三门**（§8.3）：引用存在（缺 = FAIL）、孤儿（盘上未被任何用例引用 = FAIL，防僵尸数据）、**schema 强制 + 收紧**（2026-11-15，诊断 S3：`e2e.mock.mode: on` 时**每份** fixture 必须有伴生 `<fixture>.schema.json`，缺 = FAIL——桩形状没有契约时，后端改字段 / 改类型只会静默假绿；schema 存在时 fixture 必须 ⊨ schema 且声明 `properties` 的对象层必须 `additionalProperties: false`——多余字段即 FAIL）。schema 可用 `scripts/gen_fixture_schemas.py --write` 从 fixture 推断（形状锁定是下限）；**真实响应契约**（字段名 / 类型是否与后端一致）须另以真实响应快照人工核对，推断不会替你判断 fixture 写得对不对。fixtures 内**禁放真实凭据**（凭据纪律 §7.1 不因桩豁免）。
+- **fixtures 静态数据**：`product/e2e/fixtures/<page>/…`，响应正文 JSON 文本。**引用闭环 + 收紧要求**（生成器在引用缺失时中止；孤儿与 schema 收紧为作者 / 独立审查纪律）：引用存在（缺 ⇒ 生成器中止）、孤儿（盘上未被任何用例引用，防僵尸数据）、**schema 强制 + 收紧**（2026-11-15，诊断 S3：`e2e.mock.mode: on` 时**每份** fixture 必须有伴生 `<fixture>.schema.json`——桩形状没有契约时，后端改字段 / 改类型只会静默假绿；schema 存在时 fixture 必须 ⊨ schema 且声明 `properties` 的对象层必须 `additionalProperties: false`——多余字段即违规）。schema 可用 `scripts/gen_fixture_schemas.py --write` 从 fixture 推断（形状锁定是下限）；**真实响应契约**（字段名 / 类型是否与后端一致）须另以真实响应快照人工核对，推断不会替你判断 fixture 写得对不对。fixtures 内**禁放真实凭据**（凭据纪律 §7.1 不因桩豁免）。
 - **运行期语义（生成器统一编译，§7.1）**：每用例**单条** `context.route` 派发表按 **pathname + method** 命中（query 天然免疫；不逐行注册 glob——注册逆序 + query 不匹配 = 两类静默穿透）；前缀内未命中派发表 ⇒ **fail-loud**（abort + 用例末尾审计断言点名未桩 URL 清单），前缀外放行；`OPTIONS` 预检自动 204、应答补 CORS 头（跨源桩不因浏览器 CORS 层白屏）。**生命周期 = 当前用例**（每用例独立 context；注册先于 `goto`）。
 - **证据披露（硬）**：桩是证据链上的一等声明——每用例的**桩命中清单**（方法 × 路径 × fixture × 次数）写入测试注记（`atlas-mock`）并打 `[atlas-mock]` 日志行；控制台用例卡片渲染 **MOCKED 徽标**（§10.1）。人工验收走查者必须能看见「这条绿是桩撑的」。
 - **临时调试打桩 ≠ E2E 证据**（2026-10-31，D177）：实现期在浏览器里临时拦截接口做本地交互核对，不属于本节的用例级 `mock:` 声明，也不产生 E2E 证据；交付说明须写明打桩范围，**不得记作 E2E 通过**，E2E 覆盖仍按分片 / 生成器口径判定。
-- **零步基线咬合（v0.1.0-beta.14 优化）**：含 `mock:` 段的用例自动免除注入零步探针，防外部打桩用例中初始容器/布局元素被误判恒真（假阳性）；用例测试体仍 100% 严谨执行断言，无需人工机械式补 `initial:`。mock 页（分片含 `mock:` 行）的基线降级为**显式空转**：生成物注释标记 + §8.3 **WARN**（恒真守卫在该页失效 = 知悉项，不静默）。后续如需恢复守卫强度，引入 `mock-default:`（页级缺省桩集）另立批。
+- **零步基线咬合（v0.1.0-beta.14 优化）**：含 `mock:` 段的用例自动免除注入零步探针，防外部打桩用例中初始容器/布局元素被误判恒真（假阳性）；用例测试体仍 100% 严谨执行断言，无需人工机械式补 `initial:`。mock 页（分片含 `mock:` 行）的基线降级为**显式空转**：生成物注释标记（恒真守卫在该页失效 = 知悉项，不静默）。后续如需恢复守卫强度，引入 `mock-default:`（页级缺省桩集）另立批。
 - **登录预置咬合**：纯前端桩项目**不应声明真实登录取证**（桩跑真登录是对不存在的登录说话；**靶场无门请显式 `e2e.app_login: {mode: none}`**，`shared/stack-profile.md` §2）；确需预置会话的桩项目用 **`e2e.app_login.mode: fabricated`**（§7.1 / `shared/stack-profile.md` §2：setup 不发真请求、直写假令牌进 storageState），或用例 `auth: none` + 桩登录端点走完整登录流。
 - **系统级套件另环（2026-11-15，诊断 S4）**：页面 E2E 明确不承载「后端记得上一步」的行为（上条出界判据），该类行为落在 `product/e2e/system/`（项目侧测试套件直连真实后端，**不属本环生成物、不受本环用例门约束**）。硬约定：① 环境变量缺失 ⇒ 整目录 **skip**（skip 不算通过）；② 造数名称必须含 `agent-` 前缀，`finally` 清理；③ **`SKIP` 不得计作通过**——只有「重跑幂等」用例允许 `action=SKIP`，且须同时断言目标侧未新增；④ 禁止固定源 id 与共享 state 文件（复跑即回归）。后端 AC 覆盖由 `validators/validate_ac_alignment.py` 承载，`backend_test.mode: enforce`（缺省 `advisory` = WARN）用于高风险域把「零后端测试」升 FAIL。
 
@@ -573,11 +573,11 @@ testid:
 
   升格条件 = 出现第一个自动消费者，或目录出现下表之外的第三类载体 ⇒ 白名单升机器门 + 评估判分载体物理迁出（另立 RFC）。
 - **零步探针的缺席语义（硬）**（2026-10-17，issue #30 / `DESIGN.md` D107）：基线探针**必须在元素缺席时立即判「不成立」**（`count() > 0` 或经 `tsVis` / `atlasValueOf`），**不得调用会等挂载的 actionability API 裸用**（`getAttribute` / `isDisabled` / `isChecked` / `inputValue` 直接挂在 locator 上且无 `count()` 前置）——带参页面上基线本就探不到元素，等挂载会把 `null = 不成立`（§5.5）变成「挂到 test 超时」。
-- **宿主注入型 base query 的转发（硬）**（2026-10-17，issue #27 / `DESIGN.md` D104）：`e2e.app_base_url` 携带的 **query 是宿主注入型前提**（现场：应用只从 `window.location.search` 读 tenant，无 sessionStorage 回落，见 `DESIGN.md` D104）——`会话:` 通道写的是 sessionStorage（`D89`）、**送不到**这类消费点；而 `goto` 自带 `?` 在 `D109` 之前一律 FAIL（§5.7）。故由**生成物负责把它带到每一跳**：三处导航发射面（`step` 的 `goto`、元素齐全守卫、零步基线 `data.url`）在**生成期**把 base 的 query 并进目标路径（插在 path 与 hash 之间；实现单源 = `_support/url_merge.py`）。三条口径：① **base 无 query ⇒ 生成物逐字节零变化**（`生成物最新` 门看守派生件，钉见 `tests/test_gen_e2e_scripts.py`）；② **`ATLAS_BASE_URL` 只覆盖 host、不覆盖 base 的 query 与路径前缀**（换 tenant / 壳前缀请改 `stack-profile.yaml`）；③ **边界（明示，不假装支持）**：base query 一旦成为前提，就**无法用同一份用例表达「它缺席时」的行为**——`会话:`（sessionStorage）与 `auth: none`（storageState）**都不在同一消费面**、不构成逃逸口；该场景当前**超出本契约范围**，需要时另起决策行（新增 opt-out 键 = 触 `D99` 字段集冻结）。**消费者侧**：控制台手工项「打开」的地址构造同样走该口径（`e2e_console.manual_open_url`；旧实现 `base + path` 在 base 带 query 时产畸形 URL）。④ **D109 追加（2026-10-18）**：**用例级**宿主注入参数走 §5.5 `参数:` + 内联 `goto` 查询串，与 base 的 query **求并集**（base 在前、**同键 ⇒ 用例胜**）；**守卫导航同样带**（取该用例首个带参 `goto` 的查询串）；**零步基线不施加**；本函数原本的「目标自带 `?` ⇒ 原样返回」暗位随之**转正为并集档**（既有生成物无一带 query 的 `goto` ⇒ 零回归）。⑤ **导航层校验（2026-11-12，RFC-20261112-01 §5）**：base 带 query 时三处导航经 `atlasGoto` 包装——同源 URL 缺任一 base query 键 ⇒ **导航前**抛错（含缺失键 / 期望键集 / 实际 URL）；跨域（SSO / 外部登录）放行；base 无 query 的项目生成物**逐字节不变**。该校验只放生成物导航层，**不放控制台配置自检**（后者恒真，抓不到用例里写死的 URL）。⑥ **壳前缀统一（2026-11-22，`RFC-20261122-01`，tech-proposal-reviewer 独立评审修后通过）**：`e2e.route_style: hash`（闭集词表 `{hash}`，归一化单源 `_support/stack_profile.normalize_route_style`，词表外生成器 fail-loud 中止；`path` 形态等真实消费者出现再进词表）时，五处导航发射面（`step` 的 `goto` / 元素齐全守卫 / 零步基线 `data.url` / 具名靶场 URL / 控制台手工项「打开」）由 `merge_base_query` 切至 `_support/url_merge.merge_base_prefix`——壳前缀（base 路径段）+ hash 形态 由 `app_base_url` 一处声明，用例侧只写**业务段**。判别式按序钉死（评审 B2，无歧义态）：①目标不以 `/` 开头（外部绝对 URL）⇒ 原样；②目标含 `#`（存量全形态 / 异壳具名靶场）⇒ 路径与 hash 段逐字节原样、仅 query union；③目标无 `#` 且以 `/` 开头（业务段，唯一合法书写形态）⇒ 重组为 `<base 路径>?<base∪target query>#<target 路径>`（query 留 query 侧，D109 并集口径）。hash-only 形态（`守卫: #/app`）**不收**——评审 B1 实证其解析层即被行内注释剥成空串，守卫与 goto 同口径写业务段。幂等 f(f(x))=f(x)（业务段重组结果含 `#` ⇒ 二次走②）；`style=None` **字面委托** `merge_base_query`（评审 M3 钉：未声明项目逐字节零变化，禁止平行实现）。守卫面注入顺序（评审 M1）= **先重组后注入**：`merge_base_prefix` → `参数:`/`hash参数:` append（两 append 对已合并 URL 幂等）→ `merge_base_query` 幂等收口——反序会在 `hash参数:` 处即中止（业务段目标重组前无 hash 段）。校验器联动（评审 B3 选①）：`_route_hit` style=hash 下两侧各过归一再比对——存量全形态 goto 与业务段页面表迁移期共存命中；页面表路由仍含 `#` ⇒ 「页面表合法」迁移 WARN（折入现有行，不阻断、不新增门行）。边界（评审 M2，明示）：API 请求面（`request` / `api` / mock `api_prefix`）与登录 probe **不在统一范围**——probe 地址组装今天就不带 base 路径段，壳前缀靶场的 probe 打点属另一缺口，需要时另案。
+- **宿主注入型 base query 的转发（硬）**（2026-10-17，issue #27 / `DESIGN.md` D104）：`e2e.app_base_url` 携带的 **query 是宿主注入型前提**（现场：应用只从 `window.location.search` 读 tenant，无 sessionStorage 回落，见 `DESIGN.md` D104）——`会话:` 通道写的是 sessionStorage（`D89`）、**送不到**这类消费点；而 `goto` 自带 `?` 在 `D109` 之前一律 FAIL（§5.7）。故由**生成物负责把它带到每一跳**：三处导航发射面（`step` 的 `goto`、元素齐全守卫、零步基线 `data.url`）在**生成期**把 base 的 query 并进目标路径（插在 path 与 hash 之间；实现单源 = `_support/url_merge.py`）。三条口径：① **base 无 query ⇒ 生成物逐字节零变化**（生成物是确定性派生物，零变化钉见 `tests/test_gen_e2e_scripts.py`）；② **`ATLAS_BASE_URL` 只覆盖 host、不覆盖 base 的 query 与路径前缀**（换 tenant / 壳前缀请改 `stack-profile.yaml`）；③ **边界（明示，不假装支持）**：base query 一旦成为前提，就**无法用同一份用例表达「它缺席时」的行为**——`会话:`（sessionStorage）与 `auth: none`（storageState）**都不在同一消费面**、不构成逃逸口；该场景当前**超出本契约范围**，需要时另起决策行（新增 opt-out 键 = 触 `D99` 字段集冻结）。**消费者侧**：控制台手工项「打开」的地址构造同样走该口径（`e2e_console.manual_open_url`；旧实现 `base + path` 在 base 带 query 时产畸形 URL）。④ **D109 追加（2026-10-18）**：**用例级**宿主注入参数走 §5.5 `参数:` + 内联 `goto` 查询串，与 base 的 query **求并集**（base 在前、**同键 ⇒ 用例胜**）；**守卫导航同样带**（取该用例首个带参 `goto` 的查询串）；**零步基线不施加**；本函数原本的「目标自带 `?` ⇒ 原样返回」暗位随之**转正为并集档**（既有生成物无一带 query 的 `goto` ⇒ 零回归）。⑤ **导航层校验（2026-11-12，RFC-20261112-01 §5）**：base 带 query 时三处导航经 `atlasGoto` 包装——同源 URL 缺任一 base query 键 ⇒ **导航前**抛错（含缺失键 / 期望键集 / 实际 URL）；跨域（SSO / 外部登录）放行；base 无 query 的项目生成物**逐字节不变**。该校验只放生成物导航层，**不放控制台配置自检**（后者恒真，抓不到用例里写死的 URL）。⑥ **壳前缀统一（2026-11-22，`RFC-20261122-01`，tech-proposal-reviewer 独立评审修后通过）**：`e2e.route_style: hash`（闭集词表 `{hash}`，归一化单源 `_support/stack_profile.normalize_route_style`，词表外生成器 fail-loud 中止；`path` 形态等真实消费者出现再进词表）时，五处导航发射面（`step` 的 `goto` / 元素齐全守卫 / 零步基线 `data.url` / 具名靶场 URL / 控制台手工项「打开」）由 `merge_base_query` 切至 `_support/url_merge.merge_base_prefix`——壳前缀（base 路径段）+ hash 形态 由 `app_base_url` 一处声明，用例侧只写**业务段**。判别式按序钉死（评审 B2，无歧义态）：①目标不以 `/` 开头（外部绝对 URL）⇒ 原样；②目标含 `#`（存量全形态 / 异壳具名靶场）⇒ 路径与 hash 段逐字节原样、仅 query union；③目标无 `#` 且以 `/` 开头（业务段，唯一合法书写形态）⇒ 重组为 `<base 路径>?<base∪target query>#<target 路径>`（query 留 query 侧，D109 并集口径）。hash-only 形态（`守卫: #/app`）**不收**——评审 B1 实证其解析层即被行内注释剥成空串，守卫与 goto 同口径写业务段。幂等 f(f(x))=f(x)（业务段重组结果含 `#` ⇒ 二次走②）；`style=None` **字面委托** `merge_base_query`（评审 M3 钉：未声明项目逐字节零变化，禁止平行实现）。守卫面注入顺序（评审 M1）= **先重组后注入**：`merge_base_prefix` → `参数:`/`hash参数:` append（两 append 对已合并 URL 幂等）→ `merge_base_query` 幂等收口——反序会在 `hash参数:` 处即中止（业务段目标重组前无 hash 段）。校验器联动（评审 B3 选①）：`_route_hit` style=hash 下两侧各过归一再比对——存量全形态 goto 与业务段页面表迁移期共存命中；页面表路由仍含 `#` ⇒ 「页面表合法」迁移 WARN（折入现有行，不阻断、不新增门行）。边界（评审 M2，明示）：API 请求面（`request` / `api` / mock `api_prefix`）与登录 probe **不在统一范围**——probe 地址组装今天就不带 base 路径段，壳前缀靶场的 probe 打点属另一缺口，需要时另案。
 - **运行器前置（硬）**（issue #24 / `DESIGN.md` D101）：生成物 import `@playwright/test` ⇒ **从 `e2e.scripts_dir` 出发必须可解析**（判据 = 依赖可导入性，不按路径存在；与门同口径）。生成器**不校正**它（生成期代表不了运行机器），由消费者在**起跑前**判：`atlas_check`「E2E 真跑」门不成立 ⇒ `FAIL` 点名；控制台不成立 ⇒ 诚实拒绝，不起注定失败的子进程。**全局兜底**（本机只 `npm i -g` 了 playwright）⇒ 执行器在 Node 的 `node_modules` 搜索路径上补**幂等软链**并复检，且把「用了全局什么」输出（门侧同步降 `WARN`——跑得起来，但结论依赖机器全局状态）；链接位被非本工具占用 ⇒ **拒绝覆盖**。`NODE_PATH` 保留（CJS 项目的真通道）但**不作为判据**：ESM 项目下它无效（Node 的 ESM 解析器不读它）。
 - **页面 URL** = 索引**页面表**（§3.2）该页的 `路由` 列——唯一来源，不从文件系统派生（E1；带参路由取业务段，§3.1）。
 - **派生、可重生成**：重跑覆盖 `<page>.<ext>` 与运行器配置；`_support/` 永不覆盖；dry-run 为缺省，`--apply` 写盘。
-- **网络边界打桩编译（§5.8，2026-10-12 补）**：`mock:` 行**不逐行产路由**——每用例编译为**单条 `context.route`**（覆盖 popup 弹窗）按 **pathname + method** 派发：前缀内未命中 ⇒ `abort` + 用例末尾审计断言点名未桩 URL 清单（**fail-loud**；不得 `continue`——那是混布环境下的静默假绿）；前缀外放行；`OPTIONS` 自动 204 + 应答补 CORS 头。fixture 内容**生成期读入并内联**为字面量（生成物 = 确定性派生物，`atlas_check` 的「生成物最新」门看守 stale 内联）；命中记 `atlas-mock` 测试注记 + `[atlas-mock]` 日志行（§5.8 证据披露）。mock 页的零步基线产**空转标记**注释（§5.8）。**零变化承诺**：未启用 `e2e.mock` 的项目，生成物与既有形态逐字节一致（新 helper 只在 mock 页脚本的头部出现）。
+- **网络边界打桩编译（§5.8，2026-10-12 补）**：`mock:` 行**不逐行产路由**——每用例编译为**单条 `context.route`**（覆盖 popup 弹窗）按 **pathname + method** 派发：前缀内未命中 ⇒ `abort` + 用例末尾审计断言点名未桩 URL 清单（**fail-loud**；不得 `continue`——那是混布环境下的静默假绿）；前缀外放行；`OPTIONS` 自动 204 + 应答补 CORS 头。fixture 内容**生成期读入并内联**为字面量（生成物 = 确定性派生物，fixture 变更须重跑生成器）；命中记 `atlas-mock` 测试注记 + `[atlas-mock]` 日志行（§5.8 证据披露）。mock 页的零步基线产**空转标记**注释（§5.8）。**零变化承诺**：未启用 `e2e.mock` 的项目，生成物与既有形态逐字节一致（新 helper 只在 mock 页脚本的头部出现）。
 - **`app_login.mode: fabricated`（2026-10-12 补，§5.8）**：`mode` 显式 `fabricated` 时 setup **不发真实登录请求**——直接把固定假令牌写入 storageState（必填字段收窄为 `storage_key`）。真实登录语义（换取失败 ⇒ 报错中止）只属缺省的 `real`。
 - **`atlas-hold.ts` 生成物（2026-10-12 补，§10.1）**：页面脚本的 `test` / `expect` 引入源——承载控制台「跑完留窗（`ATLAS_KEEP_OPEN=1`）+ 结果哨兵（`ATLAS_RESULT_FILE`）」；环境变量未设时行为与 `@playwright/test` 原生一致。**留窗 fixture 必须同时依赖 `context` 与 `page`**（2026-11-11 实测修正）：只依赖 `context` 时 `page` 在其后 setup，teardown 反向先关页 ⇒ `context.pages()` 已空、留窗被瞬间放行（浏览器随用例结束立刻关闭）。py 时代的等价物 `conftest.py` 已随单轨化退役。
 - 命令：`python3 .atlas/scripts/gen_e2e_scripts.py --root <项目根> [--apply]`。
@@ -586,7 +586,7 @@ testid:
 
 ## 8. 校验清单（本环门）
 
-三个校验器均为**纯标准库、无框架名**；CLI 统一 `--root <项目根> [--json]`、输出 `{ok,status,checks[]}`、`PASS`/`WARN` → 退出码 0、`FAIL` → 退出码 1（学 `validate_prd.py`）。门控态记 `N/A`、不计分母。
+两个校验器均为**纯标准库、无框架名**；CLI 统一 `--root <项目根> [--json]`、输出 `{ok,status,checks[]}`、`PASS`/`WARN` → 退出码 0、`FAIL` → 退出码 1（学 `validate_prd.py`）。门控态记 `N/A`、不计分母。
 
 ### 8.1 `validators/validate_testids.py`
 
@@ -671,22 +671,6 @@ testid:
 > 语义判不了的项（"没有它什么 bug 会漏"、去重 intent、"这个断言是否真的异源"）**不进校验器**，写在 §10 的执行纪律里由 agent 执行。依据：Autonoma 用 regex 判"句子意思"的代价是 **680 次重试 / $11 / 零用例**（`research/e2e-open-source-survey.md` §1.7 A12）。
 >
 > **（2026-09-24 追加）本条的适用范围由 §6.0 `C-new` 收紧**：不是「语义项交给 agent 自觉」，而是「语义项**迁到运行期门**」—— 能写成可执行断言的语义纪律（R9 页面初值）就写成运行期测试；只有真正无法执行化的（"这条断言是否异源"、去重 intent）才留在纪律里。**把只能运行期判的东西写成文本期判据，等于没判。**
-
-### 8.3 `validators/validate_e2e_mocks.py`（网络边界打桩门，2026-10-12 新增）
-
-前置：`product/e2e/e2e-index.md` 存在（否则 N/A，`atlas_check` 记 SKIP）。读 `stack-profile.yaml` 的 `e2e.mock` 段 + 全部分片 `mock:` 行 + `product/e2e/fixtures/`。**「后端记得上一步」类出界判据是语义项，不进本门**（§5.8 判据一句话由人 / 独立审查承担）。
-
-| 项 | 判定 |
-|---|---|
-| mode 开关门 | 分片出现 `mock:` 行而 `e2e.mock.mode` 未声明 / 非 `on` ⇒ **FAIL**（防全后端项目静默屏蔽真 API 回归；镜像 `e2e.seed.mode` 的 declare|enforce 先例，B197-1） |
-| mode / api_prefix 前置 | `mode` 白名单外取值 ⇒ **FAIL**；`api_prefix`（字符串或列表）任一项不以 `/` 开头 / 含空白 / 空列表 ⇒ **FAIL**（逐项点名）；未声明兜底 `/` |
-| 行语法 | 方法 ∉ {GET,POST,PUT,PATCH,DELETE}、缺 `->`、`seq` 项数 < 1、状态码非三位整数、`delay` 非 `Nms`（1–5000）形态、`seq` 与 `delay` 叠写 ⇒ **FAIL** 并逐行指名 |
-| 路径锚定 | `mock:` 路径不以 `api_prefix` 开头 ⇒ **FAIL**（拦误伤静态资源 / 越界桩） |
-| fixture 引用存在 | 引用的 `fixtures/…` 文件不存在 ⇒ **FAIL**（生成期读文件内联为双保险） |
-| fixture 孤儿 | `product/e2e/fixtures/` 下未被任何 `mock:` 行引用 ⇒ **FAIL**（防僵尸数据；与 §8.1 双向集合同构）；伴生 `*.schema.json` 无同位 fixture ⇒ **FAIL** |
-| fixture schema 收紧 | `e2e.mock.mode: on` 时每份 fixture 必须有伴生 `<fixture>.schema.json`，缺 ⇒ **FAIL**（2026-11-15 诊断 S3：2026-11-15 之前无 schema 即 PASS，桩形状漂移无契约）；伴生 schema 存在时 fixture ⊨ schema（子集：`type` / `properties` / `required` / `enum` / `items`）且声明 `properties` 的对象层必须 `additionalProperties: false` ⇒ 违者 **FAIL**。`mode: off` 且无伴生 schema ⇒ PASS 不阻断（纯前端无契约源的入场形态）。生成：`scripts/gen_fixture_schemas.py --write` |
-| mock 先于 step | `mock:` 行出现在首条 `step` 之后 ⇒ **FAIL**（注册先于 `goto` 的时序前提） |
-| 零步基线空转 | `mode: on` 且某页分片含 `mock:` 行 ⇒ 该页**WARN**（§5.8：恒真守卫失效是知悉项，非失败） |
 
 ---
 
@@ -800,7 +784,7 @@ testid:
 2. **用例变化**：新增 / 修改 / 停用（含 ID 与所回指 AC）。
 3. **testid 变化**：用例分片应然清单新增 / 改名的 testid 及其引用同步情况。
 4. **脚本**：生成 / 重生成的页面脚本清单。
-5. **校验结果**：各校验器（§8.1 / §8.2 / §8.3）的 PASS / WARN / FAIL 项；门控态 N/A 说明。
+5. **校验结果**：各校验器（§8.1 / §8.2）的 PASS / WARN / FAIL 项；门控态 N/A 说明。
 6. **独立审查**（§12）：本次报告目录与 `review.json` 的 `status`；有 `Critical` 时明确「不得生成脚本」。
 7. **未发现 / 无法取证**：及取证范围。
 

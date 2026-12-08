@@ -124,7 +124,7 @@ Atlas 的核心结构是**两层正交**（也常被称作**双线束模型**：
 | impact 对账门（硬/机器侧） | 收口实际 `git diff` 与 `impact.json` 预测触达集双向对账，差集逐文件指名 |
 | 用户确认门 | 覆盖既有产物 / 改 `stack-profile` / 改 `AGENTS.md` 指针或装配接线 / 改通用模板与校验脚本 ⇒ 先取确认 |
 
-**机器侧校验器（现行 9 个）**：`validate_structure` / `validate_stack_profile` / `validate_prd` / `validate_testids` / `validate_e2e_index` / `validate_design_exemptions` / `validate_e2e_mocks` / `validate_backend_abi_v2` / `validate_adr`，外加对账器 `impact_reconcile.py`、版本核验 `pkg_digest.py`、门总览 `atlas_check.py`。
+**机器侧校验器（代表性清单）**：`validate_structure` / `validate_stack_profile` / `validate_prd` / `validate_testids` / `validate_e2e_index` / `validate_design_exemptions` / `validate_backend_abi_v2` / `validate_adr`，外加对账器 `impact_reconcile.py`、版本核验 `pkg_digest.py`、门总览 `atlas_check.py`。
 
 门的**唯一总账**是 `.atlas/shared/gates.md`（含对账平面 / 显式盲区 / 验证预算 / 假绿测试取证等级）——**不在表 = 不存在**；人侧收口步骤 = `.atlas/shared/closeout.md`。运行 `atlas check` 会聚合执行全部登记校验器，逐门一行输出 `ok | FAIL | WARN | SKIP`，其中 **`SKIP` 是「未就绪」，不是通过**。
 

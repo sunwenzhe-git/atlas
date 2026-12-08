@@ -69,7 +69,7 @@ def _build(tmp: Path) -> Path:
          "--no-skill", "--no-wiring"],
         capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-800:]
-    # 消除「生成物最新」WARN：与既有 playground 同一手法。
+    # 先重生成，保证装配态产物与用例一致（与既有 playground 同一手法）。
     g = subprocess.run(
         [sys.executable, str(root / ".atlas" / "scripts" / "gen_e2e_scripts.py"),
          "--root", str(root), "--apply"],

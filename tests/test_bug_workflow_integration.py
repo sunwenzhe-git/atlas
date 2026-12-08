@@ -594,6 +594,27 @@ def test_verify_pending_backflow_is_uncharged(tmp_path: Path, monkeypatch,
     assert rows[-1]["charged"] is False
 
 
+def test_verify_backflow_runner_failure_pauses_with_cause(tmp_path: Path, monkeypatch,
+                                                          capsys) -> None:
+    """回推执行器**失败**（rc≠0）⇒ 暂停并抄送 payload 的 cause，不得当成通过。
+
+    2026-12-08 注入实验实证：把 `if rc != 0:` 改成 `if False:`，三个测试文件 285 条
+    无一条变红（此前只有「跑通但发现缺口」那条路被钉住）。本钉专钉失败分支。
+    """
+    fixture = _make_change_intake_fixture(tmp_path)
+    monkeypatch.setattr(workflow, "_run_change_backflow",
+                        lambda root, task: (1, {"cause": "bug_backflow_invalid",
+                                                "message": "回推存在未签字冲突"}, ""))
+    args = argparse.Namespace(unit=UNIT, dry_run=False, json=True)
+
+    assert workflow._verify_change_backflow(args, fixture.root, fixture.task) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["paused_reason"] == "bug_backflow_invalid"
+    assert "未签字冲突" in json.dumps(payload, ensure_ascii=False)
+    rows, bad = load_attempts(fixture.root / ".atlas" / "tasks", UNIT)
+    assert bad == 0 and rows[-1]["cause"] == "bug_backflow_invalid"
+
+
 def test_finish_auto_backflow_requires_fresh_review(tmp_path: Path) -> None:
     fixture = _make_bug_fixture(tmp_path, kind="需求变更", slug="change-75")
     _write_review(fixture)

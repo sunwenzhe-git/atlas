@@ -91,12 +91,11 @@ def test_catalog_enumerates_full_surface_and_excludes_dispatcher():
     ids = {entry["id"] for entry in catalog["entries"]}
     assert "validate_adopt_facts" in ids
     assert "validate_migration" in ids
-    assert "check_generated" in ids
     assert "check_validators" not in ids
     assert "check_repo_surface" in ids
-    assert catalog["counts"]["validators"] == 23
-    assert catalog["counts"]["inline"] == 11
-    assert catalog["counts"]["total"] == 34
+    assert catalog["counts"]["validators"] == 22
+    assert catalog["counts"]["inline"] == 10
+    assert catalog["counts"]["total"] == 32
 
 
 def test_strip_rows_only_touches_target_function():

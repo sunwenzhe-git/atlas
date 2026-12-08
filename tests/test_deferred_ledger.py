@@ -395,6 +395,40 @@ def test_cli_scan_exit_codes(tmp_path):
     assert json.loads(out)["hits"] == []
 
 
+def _load_check():
+    spec = importlib.util.spec_from_file_location(
+        "atlas_check_deferred_gate", PKG_ROOT / "scripts" / "atlas_check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_gate_skips_outside_source_repo(tmp_path):
+    """后置登记门是源仓记账纪律：采纳仓/业务仓有同款措辞也判 SKIP，不下发。"""
+    _init_repo(tmp_path)
+    (tmp_path / "proposals").mkdir()
+    (tmp_path / "proposals" / "x.md").write_text("这块后续再做。\n", encoding="utf-8")
+    mod = _load_check()
+    rows = mod.Row()
+    mod.check_deferred_registration(tmp_path, rows)
+    assert [r["status"] for r in rows.rows] == ["SKIP"], rows.rows
+    assert "非源仓" in rows.rows[0]["detail"]
+
+
+def test_gate_fails_in_source_repo(tmp_path):
+    """源仓标识齐（repo-surface.json + install.py）⇒ 门恢复既有判据。"""
+    _init_repo(tmp_path)
+    (tmp_path / "docs" / "governance").mkdir(parents=True)
+    (tmp_path / "docs" / "governance" / "repo-surface.json").write_text(
+        "{}\n", encoding="utf-8")
+    (tmp_path / "install.py").write_text("", encoding="utf-8")
+    (tmp_path / "docs" / "x.md").write_text("这块后续再做。\n", encoding="utf-8")
+    mod = _load_check()
+    rows = mod.Row()
+    mod.check_deferred_registration(tmp_path, rows)
+    assert [r["status"] for r in rows.rows] == ["FAIL"], rows.rows
+
+
 def test_cli_add_rejects_invalid_ledger(tmp_path):
     ledger = tmp_path / deferred.LEDGER_REL
     ledger.parent.mkdir(parents=True)

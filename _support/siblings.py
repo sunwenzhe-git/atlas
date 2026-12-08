@@ -2,12 +2,12 @@
 """atlas 共享内核 —— 随包模块加载器（单源引导器）。
 
 用途：`scripts/` 与 `validators/` 内多个消费者需要复用随包脚本 / 校验器
-（例：`validate_e2e_mocks` 复用生成器的 mock 文法、控制台复用索引解析器）。
+（例：`atlas_check` 复用 `pw_runner`、控制台复用索引解析器）。
 本模块把「spec_from_file_location + sys.modules 缓存」这一模式**收敛为单一实现**——
 此前该模式在 5 处各写各的（含一次模块名不统一的实况），属 B197-1 型漂移温床。
 
 - **随包分发**：本目录（`_support/`）随 `install.sh` 整包装配；包根 = 本文件上一级。
-- **纯标准库**：无第三方依赖（契约 `rings/e2e/reference.md` §8.3）。
+- **纯标准库**：无第三方依赖（契约 `rings/e2e/reference.md` §8）。
 - 加载失败**响亮抛错**，绝不静默返回 None / 空模块（§B92 族纪律）。
 """
 from __future__ import annotations

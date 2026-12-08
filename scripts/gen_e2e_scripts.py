@@ -86,7 +86,7 @@ CASE_BLOCK = re.compile(r"```atlas-case\s*\n(.*?)```", re.S)
 RUNNERS = {"node-playwright": ".spec.ts"}  # 单轨（3507 BO）：python-playwright 已退役
 # 前置未声明（例：`e2e.app_base_url` 为空）的**独立退出码**（`3509 §B110`）：
 # 与真错（2）分开 ⇒ 调用方（`atlas_check`）判 **SKIP（未就绪）** 而不是 FAIL。
-# 同一根因曾被判成两种结论（`E2E 真跑`=SKIP、`生成物最新`=FAIL）⇒ 永久红门 = 静音门（`§106`）。
+# 同一根因若在不同门被判成两种结论（`SKIP` vs `FAIL`）⇒ 永久红门 = 静音门（`§106`）。
 NOT_READY = 3
 # e2e.app_login 段的必填字段（mode: real 须全齐；fabricated 收窄为 storage_key；3509 §B101）
 APP_LOGIN_FIELDS = ("endpoint", "username_field", "password_field", "token_key", "storage_key")
@@ -699,8 +699,8 @@ def parse_mock_line(line: str, api_prefix: str | list[str] | None = None) -> dic
 def compile_mock_entries(case: dict, api_prefix: str | list[str] | None, e2e_root: Path, fixtures_root: Path | None = None) -> list[dict] | None:
     """把用例的 `mock:` 行编译为派发表条目（fixture 内容生成期内联；契约 §5.8）。
 
-    内联而非运行期读盘：生成物 = **确定性派生物**，`atlas_check` 的「生成物最新」门
-    看守 stale 内联（fixture 改了没重生成 ⇒ 门红），且运行期零路径解析（免 cwd / ESM 坑）。
+    内联而非运行期读盘：生成物 = **确定性派生物**（fixture 改了没重生成 ⇒ 产物与源
+    不一致，由人重跑生成器收口），且运行期零路径解析（免 cwd / ESM 坑）。
     """
     lines = case.get("mock") or []
     if not lines:
@@ -1651,8 +1651,8 @@ def ts_zero_step_baseline(page: str, url: str, cases: list[dict], mock_vacuous: 
     的 awaitable 串——与用例断言**同源渲染**，两条路径语义不可能漂。
     `mock_vacuous`（契约 §5.8，2026-10-12）：本页含 `mock:` 行 ⇒ 标记为「含桩页」。
     **探针按用例逐例豁免**（2026-11-15，诊断 S5）：mock / blocked / skipped 用例不进探针，
-    同页非 mock 用例照跑——只有整页全为 mock 用例时才真正空转。`validate_e2e_mocks` 侧 WARN
-    是「无后端环境探针全 null」的知悉项，不表示基线被整页关闭。
+    同页非 mock 用例照跑——只有整页全为 mock 用例时才真正空转。「无后端环境探针全 null」
+    是知悉项，不表示基线被整页关闭。
     `target`（契约 §5.5，多靶场 beta.16）：具名靶场组 ⇒ 函数名加 `__<名>` 后缀
     （default 组不带后缀 = 未用多靶场的项目逐字节不变）；URL 由调用方按组解析。
     """
@@ -1719,7 +1719,7 @@ def ts_zero_step_baseline(page: str, url: str, cases: list[dict], mock_vacuous: 
     test_name = f"test_{page_fn}__zero_step_baseline" + (f"__{target}" if target else "")
     data = json.dumps({"url": url, "probes": probes}, ensure_ascii=False, separators=(",", ":"))
     vacuous = ("  // 契约 §5.8：本页含 mock: 用例 —— 基线不挂桩，无后端环境下探针全 null = 空转守卫"
-               "（validate_e2e_mocks 记 WARN；恒真守卫失效为知悉项）\n" if mock_vacuous else "")
+               "（恒真守卫失效为知悉项）\n" if mock_vacuous else "")
     exempt_cmt = (f"  // 契约 §5.8（R6）：mock 用例断言不参与零步基线 —— 初态真值由桩环境定义，裸探针测错世界观 (豁免用例: {', '.join(mock_exempt_cases)})\n"
                   if mock_exempt_cases else "")
     return (
@@ -3019,8 +3019,7 @@ def main() -> int:
 
     # 退役页清扫（F9，2026-10-14）：用例目录已不再枚举、但生成物仍留在 scripts_dir 的页脚本
     # —— Playwright 默认 glob 会在真跑时拾起它（R3 实测 2 failed）。只清带 AUTO-GENERATED
-    # 头标记的生成物，绝不碰手写资产；dry-run 同样记 changed ⇒「生成物最新」门可见并
-    # 明确要求 `--apply` 收口。
+    # 头标记的生成物，绝不碰手写资产；dry-run 同样记 changed ⇒ 明确要求 `--apply` 收口。
     for f in sorted(scripts_dir.glob(f"*{ext}")):
         retired_page = f.name[: -len(ext)]
         if retired_page.endswith(".request") and retired_page[: -len(".request")] in cases:

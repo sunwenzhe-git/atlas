@@ -13,7 +13,7 @@
 
 | 文件 | 行数 | 角色 |
 |---|---|---|
-| `scripts/gen_e2e_scripts.py` | 3465 | 生成器本体(全仓最大单件):分片 DSL → `.spec.ts` |
+| `scripts/gen_e2e_scripts.py` | 3464 | 生成器本体(全仓最大单件):分片 DSL → `.spec.ts` |
 | `scripts/e2e_console.py` | 2389 | 评审控制台:纯标准库 SSE 服务(默认 127.0.0.1:4190) |
 | `<e2e>/scripts/atlas-evidence-teardown.ts` | — | 生成物:`globalTeardown` 调证据归档 CLI(P12) |
 | `<e2e>/scripts/.atlas-trace-policy.json` | — | 生成物:逐用例 `request_assertion`(B4) |
@@ -61,7 +61,7 @@ Playwright 配置层 `trace` / `screenshot` 两轨(`scripts/gen_e2e_scripts.py:1
 |---|---|
 | atlas_check 生成物门 | 干跑 diff:分片变而脚本未再生成 ⇒ WARN |
 | atlas_check E2E 真跑 | TCP 探活 → e2e.reset → 运行器判据 → 浏览器探针 → 真跑 |
-| validate_testids / validate_e2e_index / validate_e2e_mocks | 分片与索引、mock 声明的形态门 |
+| validate_testids / validate_e2e_index | 分片与索引的形态门 |
 | validate_review_report | 控制台产出的审查报告落盘形态复算 |
 
 ## 显式盲区
