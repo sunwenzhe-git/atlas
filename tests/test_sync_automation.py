@@ -397,3 +397,24 @@ def test_guide_mirror_mutation_must_fail(tmp_path) -> None:
     hand_edited = root_text.replace("- a\n", "- a\n- 手工塞进 guide 的一行\n")
     assert hand_edited != cg.guide_mirror_text(root_text), (
         "镜像等式必须能区分手工改动与生成物")
+
+
+def test_publish_only_syncs_guide_mirror(tmp_path) -> None:
+    """发版续跑入口会重生成漂移的 guide 镜像；一致时幂等返回 False。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "release_tool_mirror", HERE.parent / "scripts" / "release.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    root_cl = tmp_path / "CHANGELOG.md"
+    root_cl.write_text("# c\n\n---\n\n## [v1]\n\n- a\n", encoding="utf-8")
+    guide = tmp_path / "docs" / "guide" / "changelog.md"
+    guide.parent.mkdir(parents=True)
+    guide.write_text("stale\n", encoding="utf-8")
+    assert mod.sync_guide_mirror(tmp_path) is True
+    assert guide.read_text(encoding="utf-8") == cg.guide_mirror_text(
+        root_cl.read_text(encoding="utf-8"))
+    assert mod.sync_guide_mirror(tmp_path) is False

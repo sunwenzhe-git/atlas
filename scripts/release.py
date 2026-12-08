@@ -4,7 +4,8 @@
 封装并固化《推送与发版机械规范》（release-publish-conventions）：
 1. 代理检查：默认检测并应用 7897 本地代理，保证 GitHub 联通；
 2. 真实版本推导：以 npm registry dist-tags + git tag 为唯一真相源，杜绝跳号事故；
-3. 测试门禁：发版前严格执行全量 pytest 校验；
+3. 测试门禁：默认与 CI 同判据按批次改动挑测试（`preflight.py --base <上个发布 tag>`），
+   `--full-tests` 强制全量 pytest；
 4. 多处版本落点同步：package.json, README.md(双连字符), docs config, CHANGELOG；
    guide changelog 由根 CHANGELOG 生成镜像（不再手写第二份）；
    发版提交白名单：chore(release) 提交只准含版本落点，夹带即拒（含手工预制提交旁路）；
@@ -16,6 +17,7 @@
   python3 scripts/release.py --check       # 运行测试并验证版本计算（不写盘、不发布）
   python3 scripts/release.py               # 交互式执行完整发布流程
   python3 scripts/release.py --auto        # 全自动执行发布
+  python3 scripts/release.py --auto --full-tests  # 全自动发布 + 强制全量回归
   python3 scripts/release.py --version 0.2.0-beta.2  # 指定目标版本号发布
   python3 scripts/release.py --publish-only 0.5.0-beta.1  # CI 红后修复续跑：跳到打 tag/发布
 """
@@ -360,14 +362,12 @@ def sync_version_files(new_version: str, dry_run: bool = False) -> list[str]:
     return modified
 
 
-def run_test_suite() -> None:
-    """执行发版前严苛门禁测试。"""
-    print("⏳ 正在运行规范一致性测试 (test_canonical_consistency.py)...")
-    res_canon = run_cmd([sys.executable, "-m", "pytest", "tests/test_canonical_consistency.py", "-q"], check=False)
-    if res_canon.returncode != 0:
-        raise RuntimeError(f"规范一致性测试失败：\n{res_canon.stdout}\n{res_canon.stderr}")
-    print("  ✅ 规范一致性测试通过")
+def _last_release_tag() -> str:
+    """上一个发布 tag（缺省退回空串）。"""
+    return run_cmd("git describe --tags --abbrev=0", check=False).stdout.strip()
 
+
+def _run_full_suite() -> None:
     print("⏳ 正在运行全量回归测试套件 (tests/run_parallel.py)...")
     res_full = run_cmd([sys.executable, str(ROOT_DIR / "tests" / "run_parallel.py")], check=False)
     if res_full.returncode != 0:
@@ -375,6 +375,43 @@ def run_test_suite() -> None:
         tail = "\n".join(lines[-15:])
         raise RuntimeError(f"全量测试未全部通过：\n{tail}\n{res_full.stderr}")
     print("  ✅ 全量测试套件通过")
+
+
+def run_test_suite(full: bool = False) -> None:
+    """执行发版前严苛门禁测试。
+
+    默认与 CI 同判据：`preflight.py --base <上一个发布 tag>` 按本批改动挑测试；
+    `full=True`（CLI `--full-tests`）才跑全量并行套件。批次为空或预检无法界定
+    改动时退回全量，不静默跳过。
+    """
+    print("⏳ 正在运行规范一致性测试 (test_canonical_consistency.py)...")
+    res_canon = run_cmd([sys.executable, "-m", "pytest", "tests/test_canonical_consistency.py", "-q"], check=False)
+    if res_canon.returncode != 0:
+        raise RuntimeError(f"规范一致性测试失败：\n{res_canon.stdout}\n{res_canon.stderr}")
+    print("  ✅ 规范一致性测试通过")
+
+    base = _last_release_tag()
+    if full or not base:
+        if not base:
+            print("  ⚠️ 无发布 tag，无法界定批次改动，退回全量套件。")
+        _run_full_suite()
+        return
+
+    print(f"⏳ 正在运行批次预检（base={base}，按改动挑测试；--full-tests 可强制全量）...")
+    res = run_cmd(
+        [sys.executable, str(ROOT_DIR / "scripts" / "preflight.py"), "--base", base],
+        check=False,
+    )
+    for line in (res.stdout or "").strip().splitlines()[-6:]:
+        print(f"  {line}")
+    if res.returncode == 2:
+        print("  ⚠️ 批次预检无法界定改动（可能批次为空），退回全量套件。")
+        _run_full_suite()
+        return
+    if res.returncode != 0:
+        raise RuntimeError(f"批次预检未通过：\n{(res.stdout or '').strip()[-2000:]}\n{res.stderr}")
+    print("  ✅ 批次预检通过")
+
 
 
 def run_version_sensitive_tests() -> None:
@@ -432,6 +469,24 @@ def wait_for_ci_green(sha: str, version: str) -> None:
         f"CI 完成后可用 `--publish-only {version}` 续跑。")
 
 
+def sync_guide_mirror(root: Path = ROOT_DIR) -> bool:
+    """把根 CHANGELOG 重生成到 `docs/guide/changelog.md`；镜像已一致返回 False。"""
+    guide = root / "docs" / "guide" / "changelog.md"
+    changelog = root / "CHANGELOG.md"
+    if not guide.is_file() or not changelog.is_file():
+        return False
+    scripts = str(root / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from changelog_guard import guide_mirror_text  # noqa: PLC0415 —— 镜像函数单源
+
+    mirrored = guide_mirror_text(changelog.read_text(encoding="utf-8"))
+    if guide.read_text(encoding="utf-8") == mirrored:
+        return False
+    guide.write_text(mirrored, encoding="utf-8")
+    return True
+
+
 def cmd_publish_only(raw_version: str) -> None:
     """CI 红后修复的续跑入口：校验版本与工作树 → 等 CI 全绿 → 打 tag / Release / npm。"""
     version = raw_version.lstrip("v")
@@ -440,6 +495,14 @@ def cmd_publish_only(raw_version: str) -> None:
         raise RuntimeError(f"package.json 版本 {pkg_version} ≠ 目标 {version}，拒绝续跑。")
     if run_cmd("git status --porcelain", check=False).stdout.strip():
         raise RuntimeError("工作树不干净，先提交/清理后再续跑。")
+    # 发版后若又补了根 CHANGELOG（常见于 CI 红修复），镜像会漂移并让 CI 红；
+    # 这里自动重生成并单独提交，避免同一类失败再阻断一次发布。
+    if sync_guide_mirror():
+        print("🔧 guide CHANGELOG 镜像漂移，已重生成并提交")
+        run_cmd(["git", "add", "docs/guide/changelog.md"], use_proxy=False)
+        run_cmd(["git", "commit", "-m", "chore(release): sync guide changelog mirror"],
+                use_proxy=False)
+        run_cmd("git push origin main", use_proxy=True)
     head = run_cmd("git rev-parse HEAD", check=False).stdout.strip()
     if not head:
         raise RuntimeError("无法解析 HEAD。")
@@ -688,7 +751,8 @@ def cmd_status() -> None:
     print("=" * 60)
 
 
-def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: bool = False) -> None:
+def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: bool = False,
+                full_tests: bool = False) -> None:
     """执行发布流程。"""
     next_ver = compute_next_beta_version(target_version)
     tag_name = f"v{next_ver}"
@@ -709,8 +773,8 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     # 1.5 发版提交白名单（复盘 R5）：HEAD 若是预制发版 chore，先于测试门禁查夹带
     check_release_commit_scope()
 
-    # 2. 测试门禁
-    run_test_suite()
+    # 2. 测试门禁（默认按上一个发布 tag 的批次改动挑测试；--full-tests 强制全量）
+    run_test_suite(full=full_tests)
 
     # 3. 版本同步（先快照，供版本敏感复检失败时回滚）
     print(f"\n📝 正在同步版本号到 {next_ver}...")
@@ -805,6 +869,8 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="运行测试与校验，模拟发版")
     parser.add_argument("--dry-run", action="store_true", help="模拟发版，不执行写盘和发布")
     parser.add_argument("--auto", "-y", action="store_true", help="全自动执行，无需二次确认")
+    parser.add_argument("--full-tests", action="store_true",
+                        help="强制跑全量回归套件（默认按上一个发布 tag 的批次改动挑测试）")
     parser.add_argument("--version", "-v", type=str, default=None, help="显式指定目标版本号")
     parser.add_argument("--publish-only", type=str, default=None,
                         help="CI 红后修复续跑：按已提交版本等 CI 全绿后打 tag/Release/publish")
@@ -815,9 +881,11 @@ def main() -> None:
     elif args.publish_only:
         cmd_publish_only(args.publish_only)
     elif args.check or args.dry_run:
-        cmd_release(target_version=args.version, auto=True, dry_run=True)
+        cmd_release(target_version=args.version, auto=True, dry_run=True,
+                    full_tests=args.full_tests)
     else:
-        cmd_release(target_version=args.version, auto=args.auto, dry_run=False)
+        cmd_release(target_version=args.version, auto=args.auto, dry_run=False,
+                    full_tests=args.full_tests)
 
 
 if __name__ == "__main__":

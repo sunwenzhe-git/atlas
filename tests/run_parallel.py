@@ -412,7 +412,7 @@ def run_suite(
 
 
 def main(argv: list[str] | None = None) -> int:
-    default_workers = int(os.environ.get("ATLAS_TEST_WORKERS") or min(6, os.cpu_count() or 4))
+    default_workers = int(os.environ.get("ATLAS_TEST_WORKERS") or min(8, os.cpu_count() or 4))
     ap = argparse.ArgumentParser(description=__doc__, add_help=True)
     ap.add_argument("--root", default=str(PKG_ROOT), help="Atlas 源包根目录（默认当前仓）")
     ap.add_argument("--workers", type=int, default=default_workers, help="并发 worker 数")
