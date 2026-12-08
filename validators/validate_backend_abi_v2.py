@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""backend ABI v2.1 门（路线 A 接线；过渡期与 v1 并存）。
+"""backend ABI v2.1 门（路线 A 接线；v1 门已于 2026-12-07 退役删除）。
 
 流程：
-  1. 读 `backend_test.targets[]`（未迁移到 targets[] ⇒ 未就绪，v1 继续）；
+  1. 读 `backend_test.targets[]`（未声明 ⇒ 未就绪，显式 exit 3，不冒充通过）；
   2. 用 `adapters/ac` 的 extractor 产出 v2 manifest；
   3. 用 `_support/backend_exec_v2.py` 产出 execution；
   4. 交给 `_support/backend_abi_v2.evaluate_gate`。
@@ -207,7 +207,7 @@ def validate(root: Path, *, require_baseline: bool = True) -> tuple[int, dict]:
         return 2, {"status": "FAIL", "exit_code": 2, "checks": checks}
     if "targets" not in cfg:
         add("N/A", "ABI v2 适用性",
-            "backend_test 未声明 targets[]；v2 暂不接管（v1 继续），迁移后启用")
+            "backend_test 未声明 targets[]；ABI v2 门不接管（记未就绪），迁移后启用")
         return 3, {"status": "未就绪", "exit_code": 3, "checks": checks}
 
     decl = abi.validate_declaration(cfg)

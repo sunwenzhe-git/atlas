@@ -241,7 +241,7 @@ def test_cli_solution_check_dangling_ac_exits_1():
 
 
 def test_cli_solution_check_help_lists_acs_flags():
-    """`--fix-acs` 必须在本仓 help 可见；`--allow-dangling-acs` 宽限随 0.4.0 发版退役。"""
+    """`--fix-acs` 必须在本仓 help 可见；`--allow-dangling-acs` 宽限旗标已移除。"""
     with tempfile.TemporaryDirectory() as tmpdir:
         res = run_cmd(["node", str(ATLAS_BIN), "solution", "check", "--help"],
                       cwd=Path(tmpdir))

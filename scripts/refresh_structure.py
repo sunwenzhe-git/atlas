@@ -74,12 +74,11 @@ def clean_exempt_prefixes(root: Path) -> tuple[str, ...]:
 ADAPTER_CATEGORIES = ("routes", "api", "models", "tests", "topology")
 GLOBAL_ADAPTER_CATEGORIES = frozenset({"routes"})
 # `.adapter-out/` 的**单一位点 = 项目根**（2026-10-15 统一，issue #8）。
-# 适配器产物 / 漂移标记 / 图谱新鲜度标记同址——设计档案 `docs/design/structure-ring.md`
-# 的目录树从一开始写的就是项目根，实现却漂到了 `.atlas/spec/structure/` 下 ⇒ 同名两处，
-# 而图谱层（`adapters/_graph.py`）写在项目根：现场于是出现「`git status` 里有
-# `.adapter-out/`，漂移门却说『无 .adapter-out 产物目录』」的自相矛盾（排查者会先怀疑门坏）。
-# 统一后该矛盾**构造性消失**；`atlas_check`（漂移门）与 `_graph.py`（标记）都读这一处。
-# 三消费者同址由 `tests/test_refresh_facts.py::test_f41_adapter_out_single_location` 钉住。
+# 适配器产物 / 漂移标记同址——设计档案 `docs/design/structure-ring.md` 的目录树
+# 从一开始写的就是项目根，实现却漂到了 `.atlas/spec/structure/` 下 ⇒ 同名两处，现场
+# 于是出现「`git status` 里有 `.adapter-out/`，漂移门却说『无 .adapter-out 产物目录』」
+# 的自相矛盾（排查者会先怀疑门坏）。统一后该矛盾**构造性消失**。
+# 同址由 `tests/test_refresh_facts.py::test_f41_adapter_out_single_location` 钉住。
 ADAPTER_OUT_DIRNAME = ".adapter-out"
 
 

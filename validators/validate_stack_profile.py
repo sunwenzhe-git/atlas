@@ -42,10 +42,6 @@ ROLES = ("landing", "legacy")
 # 不因未声明而静默切换形态；模板与契约里的词表必须与本元组逐项一致（出厂测试守恒）。
 ORIGINS = ("greenfield", "adopt")
 DEFAULT_ORIGIN = "greenfield"
-# 图谱后端词表（`shared/stack-profile.md` §2 `graph` 段同源；出厂测试守恒）。
-# 可选能力：段缺失 = 不用图谱（合法）；声明了就必须合法（未知键 / 未知 backend = FAIL）。
-GRAPH_BACKENDS = ("cgc",)
-GRAPH_KEYS = ("backend", "pinned")
 
 # 数据播种通道词表（`shared/stack-profile.md` §2 `e2e.seed` 段同源；出厂测试守恒）。
 # mode：enforce（缺省 = 现行为，每用例运行期播种）/ declare（只对账不发射，B197-1，2026-10-07）。
@@ -84,8 +80,9 @@ REVIEW_MODES = ("gate", "auto-baseline", "off")
 
 # 后端测试调度段白名单（shared/stack-profile.md §2；B209-1 / 3507 BT，2026-10-12）。
 # 可选能力：段缺失 = 降级（由项目自行执行）；声明了就必须合法。
-BACKEND_TEST_KEYS = ("command", "test_dir", "framework", "extractor",
-                     "extractor_command", "mode", "ac_marker", "targets")
+# v1 平铺字段（command / test_dir / framework / extractor / extractor_command / ac_marker）
+# 已随 v1 门退役（2026-12-07，validate_backend_abi_v2 接管）——不在白名单，声明即 FAIL。
+BACKEND_TEST_KEYS = ("mode", "targets")
 BACKEND_TEST_MODES = ("enforce", "advisory")
 
 
@@ -126,6 +123,18 @@ def _as_int(value) -> int | None:
     if isinstance(value, str) and re.fullmatch(r"-?\d+", value.strip()):
         return int(value.strip())
     return None
+
+
+def _has_top_level_section(text: str, key: str) -> bool:
+    """裸文本顶层段键检测（`key:` 或 `key: 值`；行内注释剥除与解析器同源）。"""
+    for raw in text.splitlines():
+        line = _sp.strip_inline_comment(raw.rstrip())
+        s = line.strip()
+        if not s or line[:1].isspace():
+            continue
+        if s.split(":", 1)[0].strip() == key:
+            return True
+    return False
 
 
 def probe_errors(probe) -> list[str]:
@@ -173,7 +182,8 @@ def validate(root: Path) -> Result:
     if not p.is_file():
         res.add("stack-profile 存在", "FAIL", lay.print_value("stack_profile"))
         return res
-    prof = parse_profile(p.read_text(encoding="utf-8"))
+    profile_text = p.read_text(encoding="utf-8")
+    prof = parse_profile(profile_text)
 
     res.add("product 非空", "PASS" if prof.get("product") else "FAIL", repr(prof.get("product")))
 
@@ -208,23 +218,12 @@ def validate(root: Path) -> Result:
     res.add("adapters 非 null 可解析", "PASS" if not unresolved else "FAIL",
             f"未解析={unresolved}；null（合法降级）={null_keys}")
 
-    graph = prof.get("graph")
-    if isinstance(graph, dict) and graph:
-        unknown = [k for k in graph if k not in GRAPH_KEYS]
-        res.add("graph 段键白名单", "PASS" if not unknown else "FAIL",
-                f"未知键={unknown} 允许={list(GRAPH_KEYS)}")
-        res.add("graph.backend 枚举", "PASS" if graph.get("backend") in GRAPH_BACKENDS else "FAIL",
-                f"值={graph.get('backend')} 允许={list(GRAPH_BACKENDS)}")
-        pinned = graph.get("pinned")
-        ok_pin = pinned is None or bool(re.fullmatch(r"\d+\.\d+\.\d+\S*", str(pinned)))
-        res.add("graph.pinned 形态", "PASS" if ok_pin else "FAIL", f"值={pinned}（语义版本形态）")
-        res.add("graph 段退役提示", "WARN",
-                "graph 代码图谱后端已于 2026-11-19 退役（RFC-20261119-01 / D202），请从 stack-profile.yaml 中移除本段")
-    elif graph is not None and not isinstance(graph, dict):
-        res.add("graph 段形态", "FAIL", f"值={graph!r}（应为映射或 null）")
-    else:
-        res.add("graph 段（可选能力）", "PASS",
-                "未声明 = 不用图谱（合法）；声明契约见 shared/stack-profile.md §2")
+    # graph 段已随外部 AST 图谱退役移除（RFC-20261119-01 / D202）：显式拒收
+    # （同 e2e.runner 退役口径，B201-4）。检测走裸文本顶层键扫描——解析器已不收该段。
+    if _has_top_level_section(profile_text, "graph"):
+        res.add("graph 段（已移除）", "FAIL",
+                "graph 段已随外部 AST 图谱退役（2026-11-19，RFC-20261119-01 / D202）从契约移除；"
+                "请从 stack-profile.yaml 中删除该段")
 
     e2e_prof = prof.get("e2e") or {}
     if isinstance(e2e_prof, dict):
@@ -435,8 +434,6 @@ def validate(root: Path) -> Result:
         res.add("e2e.review（可选段）", "PASS",
                 "未声明 = null（缺省走 gate 门禁；可配置 mode: auto-baseline 开启 AI-Native 免阻断自愈）")
 
-    res.add("prototype 段（已退役 E1）", "N/A",
-            "atlas 不再消费；存量项目可保留（历史）或删除（shared/stack-profile.md §2）")
     present = bool(prof.get("e2e"))
     res.add("e2e 段存在", "PASS" if present else "WARN", "")
 
@@ -450,37 +447,6 @@ def validate(root: Path) -> Result:
         res.add("backend_test.mode 枚举",
                 "PASS" if bt_mode is None or bt_mode in BACKEND_TEST_MODES else "FAIL",
                 f"值={bt_mode!r} 允许={list(BACKEND_TEST_MODES)}（缺省 advisory）")
-        bt_fw = backend_test.get("framework")
-        bt_ex = backend_test.get("extractor")
-        if bt_fw is not None and bt_ex is not None and bt_fw != bt_ex:
-            res.add("backend_test.extractor 别名",
-                    "FAIL", f"framework={bt_fw!r} 与 extractor={bt_ex!r} 冲突（别名必须一致）")
-        else:
-            bt_name = bt_ex if bt_ex is not None else bt_fw
-            if bt_name is None:
-                res.add("backend_test.extractor",
-                        "PASS", "未声明 = 使用提取器注册表默认值（兼容存量）")
-            elif not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", str(bt_name)):
-                res.add("backend_test.extractor 形态",
-                        "FAIL", f"值={bt_name!r}（应为 [a-z0-9][a-z0-9_-]*；支持性由 AC 门运行时判定）")
-            else:
-                res.add("backend_test.extractor",
-                        "PASS", f"值={bt_name!r}（支持性由 AC 门运行时判定）")
-        bt_cmd = backend_test.get("extractor_command")
-        if bt_cmd is not None:
-            if not isinstance(bt_cmd, str) or not bt_cmd.strip():
-                res.add("backend_test.extractor_command 形态",
-                        "FAIL", f"值={bt_cmd!r}（应为非空 argv 字符串）")
-            elif bt_fw is not None or bt_ex is not None:
-                res.add("backend_test.extractor_command 互斥",
-                        "FAIL", "extractor_command 与 extractor/framework 不得同时声明")
-            else:
-                res.add("backend_test.extractor_command",
-                        "PASS", "外部 extractor argv 已声明（运行时按 argv 执行，不走 shell）")
-        bt_marker = backend_test.get("ac_marker")
-        if bt_marker is not None and (not isinstance(bt_marker, str) or not bt_marker.strip()):
-            res.add("backend_test.ac_marker 形态",
-                    "FAIL", f"值={bt_marker!r}（应为非空字符串）")
         targets = backend_test.get("targets")
         if targets is None:
             res.add("backend_test.targets（ABI v2.1）", "WARN",

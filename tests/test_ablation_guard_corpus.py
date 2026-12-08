@@ -28,7 +28,7 @@ VALIDATORS = (
     "validate_receipt", "validate_calibration", "validate_bug_ledger",
 )
 INLINE = (
-    "check_layout", "check_factory", "check_serial_execution", "check_generated",
+    "check_layout", "check_serial_execution", "check_generated",
     "check_review_report", "check_drift", "check_version", "check_write_claims",
     "check_ablation_residue", "check_e2e",
 )

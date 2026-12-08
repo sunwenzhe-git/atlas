@@ -6,7 +6,7 @@ description: 后端 AC 对账的稳定契约：manifest / execution NDJSON、声
 # 后端测试 ABI v2.1
 
 > 状态：**P0 已冻结**（2026-12-07）。本页是契约正文；`_support/backend_abi_v2.py` 是纯函数参考实现，`shared/schemas/backend-abi-v2.json` 是记录 schema，`tests/test_backend_abi_v2.py` 是坏输入夹具。
-> **尚未接线** `validators/validate_ac_alignment.py` 与 `adapters/ac/*`，v1 行为不变。
+> v1 门 `validate_ac_alignment.py` 已于 2026-12-07 退役删除；`adapters/ac/*` 保留为 manifest 提取层，v1 平铺 profile 字段由 `validate_stack_profile` 拒收。
 
 ## 1. 为什么有 v2
 

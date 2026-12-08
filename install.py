@@ -688,10 +688,6 @@ def main() -> None:
 
         say("[2/4] 清理历史与退役 skill")
         for rel in platform_dirs:
-            legacy = Path(TARGET) / rel / "atlas"
-            if legacy.exists():
-                run(f"rm -rf {legacy}", action=lambda l=legacy: rm_rf(l))
-                say(f"      - 移除 {rel}/atlas（旧单入口）")
             for stale in sorted((Path(TARGET) / rel).glob("atlas-*")):
                 if not stale.is_dir():
                     continue

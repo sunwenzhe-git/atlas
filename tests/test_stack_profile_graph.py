@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""`validate_stack_profile.py` 的 `graph` 段契约判据（2026-10-05 图谱批 1）。
+"""`validate_stack_profile.py` 的 graph 段退役判据（RFC-20261119-01 / D202）。
 
-契约：`shared/stack-profile.md` §2 `graph` 段 —— **可选能力**：段缺失 = 不用图谱
-（合法）；声明了就必须合法：键白名单 {backend, pinned}、backend 枚举 {cgc}、
-pinned 语义版本形态。非法 = FAIL（响亮，不静默放行）。
+契约现状：graph 段已随外部 AST 图谱退役**从契约移除**——检测到顶层 `graph:` 段
+（含 `graph: null` / 标量形态）⇒ FAIL + 一句修法（「请从 stack-profile.yaml 中删除
+该段」）；段缺失 ⇒ 无该行、整体不受影响（解析器已不收该段内容）。
 
-词表守恒（同 origin 先例）：校验器 GRAPH_BACKENDS ⊆ 契约正文 ——
-变异：给 GRAPH_BACKENDS 加第二个值而不写进契约 ⇒ 红。
-
-变异（喂坏输入必红）：backend 换词表外值 ⇒ 红；白名单判据摘除（未知键放行）⇒ 红。
+变异（喂坏输入必红）：`graph:` 任意形态 ⇒ FAIL；检测判据摘除（顶层键放行）⇒ 红。
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -21,11 +17,6 @@ from pathlib import Path
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = PKG_ROOT / "validators" / "validate_stack_profile.py"
-CONTRACT = PKG_ROOT / "shared" / "stack-profile.md"
-
-_spec = importlib.util.spec_from_file_location("validate_stack_profile", VALIDATOR)
-vsp = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(vsp)
 
 PROFILE_HEAD = """product: 夹具
 apps:
@@ -49,77 +40,41 @@ def mk(root: Path, graph_block: str) -> None:
                                                          encoding="utf-8")
 
 
-def test_valid_graph_section_passes() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        mk(root, 'graph:\n  backend: cgc   # 唯一合法后端\n  pinned: "0.6.13"\n')
-        code, out = run_validator(root)
-        assert code == 0, out
-        checks = json.loads(out)["checks"]
-        assert any(c["check"] == "graph.backend 枚举" and c["level"] == "PASS" for c in checks)
-        assert any(c["check"] == "graph 段键白名单" and c["level"] == "PASS" for c in checks)
-        # RFC-20261119-01 (D202)：声明 graph 段必须出声抛退役 WARN
-        assert any(c["check"] == "graph 段退役提示" and c["level"] == "WARN" for c in checks)
-
-
-def test_absent_and_null_graph_is_legal() -> None:
-    """可选能力：段缺失 / `graph: null` = 不用图谱（合法降级，不是缺憾）。"""
-    for block in ("", "graph: null\n"):
+def test_any_graph_declaration_fails() -> None:
+    """方案 A（显式拒收）：映射 / null / 标量三种存量形态一律 FAIL，文案给删除修法。"""
+    for label, block in (("映射", 'graph:\n  backend: cgc   # 历史声明\n  pinned: "0.6.13"\n'),
+                         ("null", "graph: null\n"),
+                         ("标量", "graph: cgc\n")):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             mk(root, block)
             code, out = run_validator(root)
-            assert code == 0, out
-            assert any("graph 段" in c["check"] and c["level"] == "PASS"
-                       for c in json.loads(out)["checks"])
+            assert code == 1, (label, out)
+            data = json.loads(out)
+            assert data["status"] == "FAIL", (label, data["status"])
+            row = next(c for c in data["checks"] if c["check"] == "graph 段（已移除）")
+            assert row["level"] == "FAIL", (label, row)
+            assert "删除该段" in row["detail"], (label, row["detail"])
 
 
-def test_unknown_backend_fails() -> None:
+def test_graph_among_other_sections_still_fails_once() -> None:
+    """graph 段不是文件末段时同样命中（退役检测不依赖段位置）。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        mk(root, "graph:\n  backend: gitnexus\n")
+        mk(root, 'graph:\n  backend: cgc\n'
+                 'e2e:\n  runner: node-playwright\n')
         code, out = run_validator(root)
         assert code == 1, out
-        data = json.loads(out)
-        assert data["status"] == "FAIL"
-        row = next(c for c in data["checks"] if c["check"] == "graph.backend 枚举")
-        assert row["level"] == "FAIL" and "cgc" in row["detail"]  # 点名允许值
+        rows = [c for c in json.loads(out)["checks"] if "graph" in c["check"]]
+        assert len(rows) == 1 and rows[0]["level"] == "FAIL", rows
 
 
-def test_unknown_key_fails() -> None:
-    """白名单：未知键 = FAIL（strict schema，同装配面纪律——未知形态不得静默放过）。"""
+def test_absent_graph_section_has_no_row_and_passes() -> None:
+    """段缺失 = 现状正常态：无 graph 相关行，整体 PASS。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        mk(root, "graph:\n  backend: cgc\n  provider: someone\n")
+        mk(root, "")
         code, out = run_validator(root)
-        assert code == 1, out
-        row = next(c for c in json.loads(out)["checks"] if c["check"] == "graph 段键白名单")
-        assert row["level"] == "FAIL" and "provider" in row["detail"]
-
-
-def test_malformed_pinned_and_scalar_section_fail() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        mk(root, "graph:\n  backend: cgc\n  pinned: latest\n")
-        code, out = run_validator(root)
-        assert code == 1, out
-        row = next(c for c in json.loads(out)["checks"] if c["check"] == "graph.pinned 形态")
-        assert row["level"] == "FAIL"
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        mk(root, "")  # 上一用例后新建；标量形态单独测
-        (root / "product" / "stack-profile.yaml").write_text(
-            PROFILE_HEAD + "graph: cgc\n", encoding="utf-8")
-        code, out = run_validator(root)
-        assert code == 1, out
-        row = next(c for c in json.loads(out)["checks"] if c["check"] == "graph 段形态")
-        assert row["level"] == "FAIL"
-
-
-def test_graph_backend_vocabulary_in_sync() -> None:
-    """词表守恒：校验器 GRAPH_BACKENDS / GRAPH_KEYS 必须出现在契约 §2 正文。"""
-    contract = CONTRACT.read_text(encoding="utf-8")
-    for v in vsp.GRAPH_BACKENDS:
-        assert f"`{v}`" in contract, f"契约缺 graph.backend 取值：{v}"
-    for k in vsp.GRAPH_KEYS:
-        assert f"`{k}`" in contract, f"契约缺 graph 键：{k}"
+        assert code == 0, out
+        checks = json.loads(out)["checks"]
+        assert not [c for c in checks if "graph" in c["check"]], checks

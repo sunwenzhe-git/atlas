@@ -11,16 +11,11 @@
 `otherRouters` / `adminSubRoutes` …），值是 `{ path: …, element/component: … }` 对象数组；
 一个文件可有多张表，`element: <X />` 与 `titleKey` 一并收（2026-10-15 补，见下）。
 
-文件枚举二通道（2026-10-05 图谱批 1）：
-
-* `--backend regex`（缺省）：`os.walk` 遍历（纯标准库，零依赖）。
-* `--backend graph`：文件清单来自代码图谱（`_graph.py`，用前现刷），派生逻辑同一份。
-  profile 声明 `graph.backend` 且未显式给旗标 ⇒ 自动走 graph；后端不可用 ⇒ **显式降级**
-  （stderr WARN + 输出 JSON 的 `backend_fallback` 字段），绝不静默。显式 `--backend graph`
-  而后端不可用 ⇒ 硬错。
+文件枚举：`os.walk` 遍历（纯标准库，零依赖）。外部 AST 图谱通道已于 2026-11-19
+退役（RFC-20261119-01 / D202），`--backend` 旗标随通道一并移除。
 
 用法：
-    python3 routes.py --root <代码根> [--app <name>] --out <json 路径> [--backend auto|regex|graph]
+    python3 routes.py --root <代码根> [--app <name>] --out <json 路径>
 """
 from __future__ import annotations
 
@@ -39,11 +34,10 @@ from _support.layout import load_layout  # noqa: E402
 ADAPTER = "routes"
 VERSION = "0.3.0"
 
-# 文件枚举的全量后缀池（三识别方式各自再过滤）；graph 通道一次枚举共用。
+# 文件枚举的全量后缀池（三识别方式各自再过滤）。
 _ENUM_SUFFIXES = (".pyxl", ".tsx", ".ts", ".jsx", ".js")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _graph  # noqa: E402  # 同包隔离层（唯一后端接触面）
 from _lib import scan_scope, strip_js_comments  # noqa: E402  # 同包共用工具
 
 IGNORE_DIRS = {
@@ -657,46 +651,6 @@ def collect_js_routes(root: Path, apps: list[dict], app_path: str | None,
 
 # ------------------------------------------------------------------ main
 
-def resolve_relpaths(root: Path, scope, app_path: str | None, backend: str, cfg: dict | None,
-                     explicit: bool = False) -> tuple[list[str], str | None, str | None]:
-    """文件枚举二通道。返回 (relpaths, 实际 backend, 降级原因)。
-
-    graph 通道：文件清单来自代码图谱（用前现刷），后端不可用 ⇒ 响亮降级回 regex；
-    **显式** `--backend graph` 而后端不可用 ⇒ 硬错（显式要求不得被静默改道）；
-    auto 解析出的 graph 通道在后端不可用时降级（auto = profile 偏好，不是用户显式要求）。
-    """
-    if backend == "regex":
-        return _walk_relpaths(root, scope), "regex", None
-    # RFC-20261119-01 (D202)：外部 AST 图谱已正式退役
-    if explicit:
-        _graph.die("--backend graph 显式要求，但图谱后端已退役（RFC-20261119-01 / D202）")
-    _graph.warn("profile 声明了 graph.backend 但图谱后端已退役——显式降级为 regex 枚举")
-    return _walk_relpaths(root, scope), "regex", "cgc 图谱后端已退役（显式降级为 regex）"
-
-
-def _prune(relpaths: list[str], scope) -> list[str]:
-    """把图谱枚举结果剪成与 regex 通道**同一范围**（确定性排序）。
-
-    为何必须剪（2026-10-15 复核补，`3509 §B92` 同族）：regex 通道走 `iter_files`，
-    天然剪掉 `IGNORE_DIRS`（`node_modules` / `dist` / `build` …）与 `.venv*`；graph
-    通道拿的是后端 File 节点，而 `cgc index` **不带任何 exclude 旗标**——后端若不理
-    gitignore，依赖与构建目录里的 `.tsx`/`.ts` 会整批进枚举池并产出**假路由**。
-    枚举范围不等价 ⇒ 两条通道的结果不可对等，而「两通道全等」正是
-    `tests/test_routes_graph_backend.py` 的立身之本。
-    """
-    out: list[str] = []
-    for rel in relpaths:
-        if not rel.endswith(_ENUM_SUFFIXES):
-            continue
-        if any(p in IGNORE_DIRS or p.startswith(".venv") or p.endswith(".venv")
-               for p in rel.split("/")[:-1]):
-            continue
-        if not scope.includes(rel):      # 与 regex 通道同一 apps[] 扫描面（issue #64）
-            continue
-        out.append(rel)
-    return sorted(out)
-
-
 def _walk_relpaths(root: Path, scope) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
@@ -722,8 +676,6 @@ def main() -> int:
     ap.add_argument("--root", required=True)
     ap.add_argument("--app", default=None, help="只看该 app（按 stack-profile 的 path 匹配）")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--backend", default="auto", choices=("auto", "regex", "graph"),
-                    help="文件枚举通道：auto = profile 声明 graph 则 graph，否则 regex")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -739,15 +691,7 @@ def main() -> int:
         app_path = hit.get("path") or hit.get("name")
 
     scope = scan_scope(root, apps, app_path, _ENUM_SUFFIXES, ADAPTER)
-
-    cfg = _graph.load_graph_config(root)
-    backend = args.backend
-    if backend == "auto":
-        backend = "graph" if cfg else "regex"
-    elif backend == "graph" and cfg is None:
-        die("--backend graph 但 profile 未声明 graph 段（先在资产根/stack-profile.yaml 声明）")
-    relpaths, backend_used, fallback = resolve_relpaths(root, scope, app_path, backend, cfg,
-                                                        explicit=args.backend != "auto")
+    relpaths = _walk_relpaths(root, scope)
 
     js_items, route_coverage = collect_js_routes(root, apps, app_path, relpaths)
     items = (collect_file_routes(root, apps, app_path, relpaths)
@@ -771,20 +715,17 @@ def main() -> int:
         "items": items,
         "source_files": source_files,
         "adapter_version": VERSION,
-        "backend": backend_used,
+        "backend": "regex",
         "route_coverage": route_coverage,
         "scan_scope": scope.payload(),
     }
-    if fallback:
-        out["backend_fallback"] = fallback
     print(f"[{ADAPTER}] 扫描面：{scope.describe()}")
     dst = Path(args.out)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
                    encoding="utf-8")
-    tag = f"backend={backend_used}" + (f"（降级：{fallback}）" if fallback else "")
     cov = route_coverage
-    print(f"[{ADAPTER}] {len(items)} 条路由 / {len(source_files)} 个源文件（{tag}） -> {dst}")
+    print(f"[{ADAPTER}] {len(items)} 条路由 / {len(source_files)} 个源文件 -> {dst}")
     # 出声（D82 条 3）：声明数 / 站点级 / 已挂载 / 丢弃 —— 覆盖率不得静默
     print(f"[{ADAPTER}] 覆盖：声明路由表的文件 {cov['declared']} 个 → 站点级 {cov['site_level']}、"
           f"已挂载 {cov['mounted']}、未解析 {len(cov['skipped'])}（丢弃 {cov['skipped_items']} 条）")

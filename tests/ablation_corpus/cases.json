@@ -11,7 +11,6 @@
   ],
   "row_to_mechanism": {
     "项目布局配置": "check_layout",
-    "对齐测试(.atlas/tests)": "check_factory",
     "执行串行": "check_serial_execution",
     "生成物最新": "check_generated",
     "审查报告形态": "check_review_report",
@@ -300,11 +299,6 @@
       "gate": "validate_incident",
       "expect": "UNCOVERED",
       "reason": "故障案例需要 timeline.jsonl + 两份投影 + 证据文件 sha256 + 引用存在性；宿主仓无故障素材，硬造会变成协议自证而非真实会发生的缺陷。"
-    },
-    {
-      "gate": "对齐测试(.atlas/tests)",
-      "expect": "UNCOVERED",
-      "reason": "atlas_check --fast 明确跳过出厂测试；语料矩阵固定在 fast 面，未纳入不等于通过。"
     },
     {
       "gate": "消融残留",

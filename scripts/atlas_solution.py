@@ -46,23 +46,6 @@ def _load_solution_task():
     return mod
 
 
-_SEMVER_MOD = None
-
-
-def _load_semver():
-    """semver 比较单源：`_support/semver.py`（与内核共用一份，2026-11-17 P1）。"""
-    global _SEMVER_MOD
-    if _SEMVER_MOD is None:
-        path = PKG_ROOT / "_support" / "semver.py"
-        spec = importlib.util.spec_from_file_location("_atlas_semver_cli", path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError(f"无法加载 {path}")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _SEMVER_MOD = mod
-    return _SEMVER_MOD
-
-
 # ---------------------------------------------------------------- task acceptance
 
 AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
@@ -205,21 +188,6 @@ def _package_version() -> str:
         return "0.0.0"
 
 
-def semver_lt(a: str, b: str) -> bool:
-    """`a < b`；实现单源 `_support/semver.lt`。
-
-    不可解析（空串 / 非版本串 / 装配摘要）⇒ **False**（fail-closed，不退回字符串比较）。
-    2026-11-17 P1 收敛前，这里退回字符串比较、内核判 False，同一输入会给出相反结论。
-    实际入参是 `package.json` 的合法版本（`_package_version`），故无外部行为变化。
-    """
-    return _load_semver().lt(a, b)
-
-
-def _allow_dangling_acs_enabled(version: str) -> bool:
-    """宽限是否仍可注册：`0.4.0` 未发布才允许（`0.4.0-beta.x < 0.4.0`）。"""
-    return semver_lt(version, "0.4.0")
-
-
 def build_parser(version: str | None = None) -> argparse.ArgumentParser:
     version = _package_version() if version is None else version
     ap = argparse.ArgumentParser(prog="atlas solution")
@@ -261,11 +229,6 @@ def build_parser(version: str | None = None) -> argparse.ArgumentParser:
                          help="dry-run 列出可移除的悬空 AC（行级保字节，不重生成清单）")
     p_check.add_argument("--apply", action="store_true",
                          help="与 --fix-acs 同用：写回后重跑 gate 定退出码")
-    if _allow_dangling_acs_enabled(version):
-        p_check.add_argument(
-            "--allow-dangling-acs", action="store_true",
-            help="临时宽限：只把 A 类悬空 AC 降为 WARN；将于 0.4.0 移除 / "
-                 "最迟 2026-12-31；owner=@sunwenzhe")
     p_check.add_argument(
         "--lenient", action="store_true",
         help="开发早期放宽：成员工作区缺席记 SKIP；仓内存在封条时拒绝执行（exit 2）")
@@ -468,7 +431,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "check":
-            allow = getattr(args, "allow_dangling_acs", False)
             if args.apply and not args.fix_acs:
                 raise core.SolutionError("--apply 只能与 --fix-acs 同用")
             if args.lenient and core.has_apply_seal(root):
@@ -478,7 +440,6 @@ def main(argv: list[str] | None = None) -> int:
             if not args.fix_acs:
                 try:
                     data = core.check_solution(root, strict=args.strict,
-                                               allow_dangling_acs=allow,
                                                lenient=args.lenient,
                                                allow_unverifiable_chain=(
                                                    args.allow_unverifiable_chain))
@@ -512,7 +473,6 @@ def main(argv: list[str] | None = None) -> int:
             # 写成功不等于门变绿：退出码只由重跑结果决定。
             try:
                 report = core.check_solution(root, strict=args.strict,
-                                             allow_dangling_acs=allow,
                                              lenient=args.lenient,
                                              allow_unverifiable_chain=(
                                                  args.allow_unverifiable_chain))

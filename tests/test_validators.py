@@ -2711,33 +2711,29 @@ def test_stack_profile_login_unstated_warn_gives_a_way_out() -> None:
 
 
 def test_stack_profile_origin_missing_defaults_to_greenfield() -> None:
-    """缺省 origin：WARN 提示（不 FAIL），形态仍按 greenfield（E1：prototype 段已退役
-    ⇒ N/A，不再有「null 放行」之分；本钉子改守「缺省不是 adopt」）。
+    """缺省 origin：WARN 提示（不 FAIL），形态仍按 greenfield。
 
-    这是「缺省保持现状」的钉子：缺省若被当成 adopt，`prototype` 为 null 会被静默放行。
-    变异：把缺省改成 adopt ⇒ 本用例的 prototype 断言红。
+    这是「缺省保持现状」的钉子：缺省若被当成 adopt，来源形态会被静默切换。
+    变异：把缺省改成 adopt ⇒ 本用例红。
     """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         text = PROFILE_BASE.format(origin="greenfield").replace("origin: greenfield\n", "")
-        text = text.replace("prototype:\n  dir: product/prototype\n", "prototype: null\n")
         mk_profile(root, text)
         res = vsp.validate(root)
         assert _sp_check(res, "origin 枚举")["level"] == "WARN"
-        assert _sp_check(res, "prototype 段（已退役 E1）")["level"] == "N/A"
         assert res.status == "WARN"
 
 
-def test_stack_profile_origin_adopt_allows_null_prototype() -> None:
-    """E1：prototype 段已退役 ⇒ 无论何值都记 N/A（不再有「合法降级 / 缺字段」之分）。"""
+def test_stack_profile_origin_adopt_tolerates_legacy_prototype_section() -> None:
+    """E1 退役的历史 `prototype:` 段：解析器已不收、校验器不拦（历史声明不报错），
+    不影响整体判定（对照 `graph` 段的 FAIL 拒收——两者退役口径不同：prototype 无消费者、
+    graph 曾有显式声明面）。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        text = (PROFILE_BASE.format(origin="adopt")
-                .replace("prototype:\n  dir: product/prototype\n", "prototype: null\n"))
-        mk_profile(root, text)
+        mk_profile(root, PROFILE_BASE.format(origin="adopt"))
         res = vsp.validate(root)
-        c = _sp_check(res, "prototype 段（已退役 E1）")
-        assert c["level"] == "N/A", c
+        assert not [c for c in res.checks if "prototype" in c["check"]], res.checks
         assert res.status == "PASS", [(x["check"], x["level"]) for x in res.checks]
 
 
@@ -2751,86 +2747,27 @@ def test_stack_profile_origin_invalid_fails() -> None:
         assert _sp_check(res, "origin 枚举")["level"] == "FAIL"
 
 
-def test_stack_profile_backend_test_extractor_is_generic() -> None:
-    """D163：extractor 是注册表名，不在 profile 层枚举具体框架。"""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  extractor: vitest\n  test_dir: web\n  mode: advisory\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor")["level"] == "PASS"
-        assert res.status != "FAIL", [(c["check"], c["level"]) for c in res.checks]
+def test_stack_profile_backend_test_v1_flat_fields_are_rejected() -> None:
+    """v1 平铺字段已随 v1 门退役（2026-12-07，ABI v2 接管）：不在白名单 ⇒ 键白名单 FAIL。
 
-
-def test_stack_profile_backend_test_extractor_alias_conflict_fails() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  framework: pytest\n  extractor: vitest\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor 别名")["level"] == "FAIL"
-        assert res.status == "FAIL"
-
-
-def test_stack_profile_backend_test_extractor_shape_fails() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  extractor: 'JUnit 5'\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor 形态")["level"] == "FAIL"
-
-
-def test_stack_profile_backend_test_legacy_framework_alias_passes() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  framework: pytest\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor")["level"] == "PASS"
-
-
-def test_stack_profile_backend_test_external_command_passes() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  extractor_command: java -jar tools/ac.jar\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor_command")["level"] == "PASS"
-
-
-def test_stack_profile_backend_test_external_command_mutual_exclusion_fails() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  extractor: pytest\n"
-            "  extractor_command: java -jar tools/ac.jar\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor_command 互斥")["level"] == "FAIL"
-        assert res.status == "FAIL"
-
-
-def test_stack_profile_backend_test_external_command_empty_fails() -> None:
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        text = PROFILE_BASE.format(origin="greenfield") + (
-            "backend_test:\n  extractor_command: ''\n  test_dir: web\n"
-        )
-        mk_profile(root, text)
-        res = vsp.validate(root)
-        assert _sp_check(res, "backend_test.extractor_command 形态")["level"] == "FAIL"
+    白名单收窄为 `mode` / `targets` 后，本钉族守「声明即拒收 + 迁移指路」，
+    覆盖 v1 时代的五种输入形态（extractor / framework / extractor_command / ac_marker /
+    command）；v1 形态校验（别名冲突 / argv 形态 / 互斥）不再存在于 profile 层。
+    """
+    for label, flat in (("extractor", "extractor: vitest"),
+                        ("framework", "framework: pytest"),
+                        ("extractor_command", "extractor_command: java -jar tools/ac.jar"),
+                        ("ac_marker", "ac_marker: AC-"),
+                        ("command", "command: uv run pytest")):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mk_profile(root, PROFILE_BASE.format(origin="greenfield")
+                       + f"backend_test:\n  {flat}\n  test_dir: web\n")
+            res = vsp.validate(root)
+            row = _sp_check(res, "backend_test 键白名单")
+            assert row["level"] == "FAIL", (label, row)
+            assert "targets" in row["detail"], (label, row["detail"])
+            assert res.status == "FAIL", label
 
 
 def test_stack_profile_backend_test_targets_valid_passes() -> None:

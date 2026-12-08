@@ -230,7 +230,7 @@ e2e:
   review: null              # null = 默认使用会话模型；可配置备用模型做交叉审查
 ```
 
-> 旧版的 `graph:` 段（外置代码图谱）**已退役**（D202）：存量声明会收到退役 `WARN` 提示移除；影响分析现走语义透镜（见第五节）。
+> 旧版的 `graph:` 段（外置代码图谱）**已移除**（引擎 D202 退役，段面与兼容 shim 已删）：存量声明会被 `validate_stack_profile` 判 FAIL 并提示删除该段；影响分析现走语义透镜（见第五节）。
 
 > `apps[]` 的 `name` / `path` / `kind` / `role` 四项为**必填**（缺一即被 `validate_stack_profile` 判 FAIL），`origin` 只有 `greenfield` / `adopt` 两个取值。
 

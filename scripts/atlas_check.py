@@ -78,13 +78,6 @@ VALIDATORS = (
     "validate_deferred",
 )  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；§5.8：e2e_mocks 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
 
-# 对齐测试门的预算（issue #63，2026-11-13 定标）：装配副本全量出厂测试实测 535s
-# （76 文件 / 1750 项，静默机器）、681s（1 个并行会话同机跑同款全量）；发版日 ~3× 负载
-# 推算 ~1600s。900s（静默余量仅 1.68×）即 issue #63 撞顶形态——提值 1800（≈3.4× 静默
-# 余量，覆盖 3 套件并发）。**判据面变更，已追认（2026-11-27 维护者拍 A，QUEUE 案 11）**；超时依旧 FAIL（判据不变）。
-# RFC-20261114-01 摘 tests/ 后新装配态走 F53 SKIP，本预算只在存量装配生效；分片另案。
-FACTORY_TIMEOUT_S = 1800
-
 # §B120：三态前置 —— 前置未声明 ⇒ SKIP（不是通过，且必须带原因）；标记存在才真正跑。
 # 路径随 `atlas.config.yaml` 的资产根解析；配置缺失 ⇒ 默认 product/。
 def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
@@ -480,45 +473,6 @@ def check_validators(root: Path, rows: Row, py: str) -> None:
         rows.add("证据列（被引用域）", "N/A",
                  "evidence_columns_parent_only：成员侧无 crosswalk 概念；"
                  "被引用成员 PRD 的证据列由父仓 atlas solution check 判（E-02）")
-
-
-def check_factory(root: Path, rows: Row, py: str) -> None:
-    tests = root / ".atlas" / "tests"
-    if not tests.is_dir():
-        # F53（2026-10-16，issue #17 残余；RFC-20261016-02 D91）：目录不在场 = 包装配没有可跑对象
-        # = 「未走到这一步」，不是测试失败 —— 三态先例：`_GATE_PRECONDITIONS` / `GEN_NOT_READY`。
-        # 触发面：新发行版装配态（RFC-20261114-01 起装配集不含出厂测试目录，出厂测试回归源包
-        # 验收面——这是本行最常驻的合法态）、旧发行版装配态（npm 旧版不发布 tests/）、源包
-        # 开发态（仓根本无 .atlas/）、装配损坏（路径被文件占用，is_dir 同样不成立）。否则
-        # pytest 收集失败 exit 4 ⇒ 恒红，而 --fast 一跑就 OK —— 两相反结论并存，红被训练成噪声。
-        # 文案两层（评审 M-1/m-2/m-3）：判据面（连实测路径；「或不是目录」覆盖文件形态，
-        # 不对在场者谎称「未找到」）+ 出路（可执行的动作词；RFC-20261114-01 评审 M2：摘除后
-        # 「重装跑齐」是死路，出路改述为「无跑齐义务 + 历史残留随更新移除」）。
-        rows.add("对齐测试(.atlas/tests)", "SKIP",
-                 f"前置未声明（未就绪，非失败）：{tests} 不存在或不是目录 —— "
-                 "装配集不含包出厂测试目录（新发行版装配态 / 旧发行版装配态 / 源包开发态 / 装配损坏）。"
-                 "包自检在源包跑（pytest tests）；项目侧无跑齐义务；历史装配态经 "
-                 "atlas upgrade / install.sh 更新后本目录随之移除，本行恒为合法 SKIP")
-        return
-    started = time.perf_counter()
-    code, out = run([py, "-m", "pytest", ".atlas/tests", "-q", "--no-header"], root,
-                    timeout=FACTORY_TIMEOUT_S)
-    duration_ms = _elapsed_ms(started)
-    if code == 124:
-        # 超时行专有诊断（issue #63）：预算值 + 最后进度行进 detail；full_output 已带
-        # 部分输出（run() 超时分支）。判据不变：超时依旧 FAIL。
-        last = out.strip().splitlines()[-1:][0] if out.strip() else ""
-        rows.add("对齐测试(.atlas/tests)", "FAIL",
-                 f"超时截断（>{FACTORY_TIMEOUT_S}s，实跑 {duration_ms // 1000}s）："
-                 f"最后进度 {last[:120] or '(无输出)'}",
-                 command=f"{py} -m pytest .atlas/tests -q --no-header",
-                 full_output=out, code=code, duration_ms=duration_ms)
-        return
-    m = re.findall(r"(\d+) (passed|failed)", out)
-    summary = " ".join(f"{n} {k}" for n, k in m) or out.strip().splitlines()[-1:][0] if out.strip() else ""
-    rows.add("对齐测试(.atlas/tests)", "ok" if code == 0 else "FAIL", summary[:160],
-             command=f"{py} -m pytest .atlas/tests -q --no-header", full_output=out, code=code,
-             duration_ms=duration_ms)
 
 
 def check_serial_execution(root: Path, rows: Row) -> None:
@@ -1494,8 +1448,6 @@ def main() -> int:
     layout_ok = check_layout(root, rows)
     if layout_ok:
         check_validators(root, rows, sys.executable)
-        if not args.fast:
-            check_factory(root, rows, sys.executable)
         check_generated(root, rows, sys.executable)
         check_review_report(root, rows)
         check_serial_execution(root, rows)

@@ -47,9 +47,6 @@ apps:
 adapters:
   routes: null
   models: models
-graph:
-  backend: cgc
-  pinned: "0.6.13"
 e2e:
   runner: node-playwright
   app_base_url: http://127.0.0.1:8000
@@ -78,8 +75,6 @@ EXPECT = {
               "role": "landing", "stack": "python"}],
     "adapters_routes": None,
     "adapters_models": "models",
-    "graph_backend": "cgc",
-    "graph_pinned": "0.6.13",
     "e2e_runner": "node-playwright",
     "e2e_url": "http://127.0.0.1:8000",
     "seed_mode": "declare",
@@ -102,8 +97,6 @@ def test_profile_golden_expectations() -> None:
     assert d["apps"] == EXPECT["apps"], d["apps"]
     assert d["adapters"].get("routes") is None
     assert d["adapters"].get("models") == EXPECT["adapters_models"]
-    assert d["graph"]["backend"] == EXPECT["graph_backend"]
-    assert d["graph"]["pinned"] == EXPECT["graph_pinned"]
     assert e2e["runner"] == EXPECT["e2e_runner"]
     assert e2e["app_base_url"] == EXPECT["e2e_url"]
     assert e2e["seed"]["mode"] == EXPECT["seed_mode"]

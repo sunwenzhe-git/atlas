@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """atlas 影响面基准报告器 —— 每单需求的机器侧影响面预测（atlas-apply §4 的结构证据之一）。
 
-设计共识（2026-10-05 图谱批 1）：
+设计共识（2026-10-05 图谱批 1；2026-11-19 D202 后收敛为语义透镜口径）：
 
 * **advisory 附件，不是门**：本报告落 `.atlas/tasks/<需求ID>/impact.json|md`，
-  agent 推导影响面时**先读本报告再做语义判断**；对账门（预测集 vs 实际 diff）属批 2，
-  本批只产基准、不判罚。
-* **确定性**：分层 BFS（一跳 = 直接会坏 L1，二跳 = 间接 L2，三跳 = 传递 L3，深度封顶），
-  全查询 ORDER BY、输出无时间戳——同代码态重跑字节一致（对账门的存在前提）。
-* **用前现刷**：生成前 `ensure_index()`（图谱批纪律，`adapters/_graph.py`）。
-* **三态**：profile 未声明 graph 段 / cgc 不可用 ⇒ 退出码 3 + `not_ready` JSON
-  （前置未声明，显式可见跳过；同 `gen_e2e_scripts` 先例）；输入缺失 ⇒ 退出码 1（用法错）。
+  agent 推导影响面时**先读本报告再做语义判断**；对账门（预测集 vs 实际 diff）
+  只产基准、不判罚。
+* **确定性**：反向 1-hop 单跳反查（两级 cognition.fras 的 R 边，`adapters/_graph.py`），
+  排序去重、输出无时间戳——同代码态重跑字节一致（对账门的存在前提）。
+* **三态**：未维护语义透镜 ⇒ 退出码 3 + `not_ready`（前置未声明，显式可见跳过，
+  预测集退化需求卡声明集）；输入缺失 ⇒ 退出码 1（用法错）。
 
 用法：
     python3 impact_report.py --root <项目根> --task <需求ID> \
@@ -68,8 +67,7 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def collect_seed_symbols(root: Path, args: argparse.Namespace,
-                         cfg: dict) -> tuple[list[str], dict, list[str]]:
+def collect_seed_symbols(root: Path, args: argparse.Namespace) -> tuple[list[str], dict, list[str]]:
     """种子符号 = 显式 --symbols ∪ --paths 内定义的符号 ∪ --diff-base 改动文件的符号。"""
     seeds: set[str] = set()
     inputs: dict = {"symbols": [], "paths": [], "diff_base": None}
@@ -94,41 +92,9 @@ def collect_seed_symbols(root: Path, args: argparse.Namespace,
         touched.extend(changed)
 
     if touched:
-        for sym in _graph.symbols_in_files(root, touched, cfg):
+        for sym in _graph.symbols_in_files(root, touched):
             seeds.add(sym["name"])
     return sorted(seeds), inputs, touched
-
-
-def bfs_layers(root: Path, seeds: list[str], depth: int, cfg: dict) -> list[list[dict]]:
-    """分层反查调用方：L1 = 直接调用方；Lk = L(k-1) 的调用方 − 已见。每层按 (path, name) 序。
-
-    排除按**符号名**（与 callers 的 name 级匹配口径一致）：种子同名定义与各层
-    已见符号不再入下层，防自引用 / 同名环导致层间重复。
-    """
-    excluded: set[str] = set(seeds)
-    seen: set[tuple[str, str]] = set()
-    layers: list[list[dict]] = []
-    frontier = list(seeds)
-    for _ in range(depth):
-        if not frontier:
-            break
-        found: dict[tuple[str, str], dict] = {}
-        for sym in frontier:
-            for c in _graph.callers(root, sym, cfg):
-                if c["name"] in excluded:
-                    continue
-                k = (c["name"], c["path"])
-                if k in seen:
-                    continue
-                seen.add(k)
-                found[k] = c
-        layer = [found[k] for k in sorted(found)]
-        if not layer:
-            break
-        layers.append(layer)
-        excluded.update(c["name"] for c in layer)
-        frontier = [c["name"] for c in layer]
-    return layers
 
 
 def render(out_dir: Path, payload: dict) -> None:
@@ -140,7 +106,7 @@ def render(out_dir: Path, payload: dict) -> None:
         "# 影响面基准（impact baseline）",
         "",
         f"- 代码态：head `{payload['head'] or '(空仓库)'}`（脏文件 {payload['dirty_files']} 个）",
-        f"- 后端：`{payload['backend']}`（用前现刷）",
+        f"- 透镜：`{payload['backend']}`（两级 cognition.fras 反向 1-hop）",
         f"- 种子输入：symbols={payload['inputs'].get('symbols') or '—'} · "
         f"paths={payload['inputs'].get('paths') or '—'} · "
         f"diff-base={payload['inputs'].get('diff_base') or '—'}",
@@ -179,7 +145,7 @@ def main() -> int:
 
     # RFC-20261119-01 (D202)：外部 AST 图谱已退役。
     # 优先检测本地是否存在轻量语义透镜（global/cognition.fras 或 current/*/cognition.fras 或 aoci.code.txt）
-    seeds, inputs, _touched = collect_seed_symbols(root, args, {})
+    seeds, inputs, _touched = collect_seed_symbols(root, args)
     if not _touched and not seeds:
         die("输入为空：--symbols / --paths / --diff-base 至少给一种且命中目标文件")
 

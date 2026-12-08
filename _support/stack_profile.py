@@ -17,13 +17,15 @@ from __future__ import annotations
 import re
 
 # 顶层段的键空间默认值（`shared/stack-profile.md` §2）。消费者按需读取，多余键被忽略。
+# `prototype`（E1 退役）与 `graph`（D202 退役）不在键空间：段内容被解析器忽略，
+# 拒收判据归 `validate_stack_profile`（graph 声明即 FAIL；prototype 历史声明不拦）。
 _DEFAULTS: dict = {
     "product": None, "origin": None, "apps": [], "adapters": {},
-    "prototype": {}, "e2e": {}, "graph": None, "backend_test": None,
+    "e2e": {}, "backend_test": None,
     "impl_review": None,
 }
 # 值 = 空映射的顶层段（解析时直接初始化 dict，供后续缩进行填充）
-_DICT_SECTIONS = ("graph", "backend_test", "impl_review")
+_DICT_SECTIONS = ("backend_test", "impl_review")
 # `e2e` 下「缩进 2 且值为空」开子块的键（§2 e2e 表；`app_login` / `seed` / `mock` / `review`）
 # `query_preset`：宿主注入型 **URL 参数**白名单（2026-10-18，契约 §5.5 / `DESIGN.md` D109），
 # 与 `session_preset`（会话载体）对称：同为「前提面」而非「数据态面」。
@@ -125,8 +127,7 @@ def parse_profile(text: str) -> dict:
             m = re.match(r"^\s+(path|kind|role|stack):\s*(.*?)\s*$", line)
             if m and cur is not None:
                 cur[m.group(1)] = yaml_scalar(m.group(2))
-        elif section in ("adapters", "prototype", "e2e", "backend_test", "impl_review") \
-                or (section == "graph" and isinstance(data["graph"], dict)):
+        elif section in ("adapters", "e2e", "backend_test", "impl_review"):
             indent = len(line) - len(line.lstrip())
             # `backend_test.targets[]`（ABI v2.1，2026-12-07）：与 `apps` 同形的块列表，
             # 首字段必须是 `- name:`。既有 flat 键（mode 等）仍走通用分支。
@@ -164,9 +165,6 @@ def parse_profile(text: str) -> dict:
             key, raw_value = m.group(2), m.group(3)
             v = yaml_scalar(raw_value)
             is_empty = (raw_value.strip() == "")
-            if section == "graph":
-                data["graph"][key] = v
-                continue
             if section != "e2e":
                 data[section][key] = v
                 continue

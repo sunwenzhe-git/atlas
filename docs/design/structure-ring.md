@@ -42,13 +42,12 @@ description: 第一环：读代码产出实然结构事实，落 .atlas/spec/str
 
 Atlas 把 **CGC（CodeGraphContext，MIT）** 作为**可选增强**集成（消费面只有两条：`routes` 的文件枚举通道与 advisory 影响面基准，边界由 `DESIGN.md` D77 定形）：补「文件枚举范围一致」与「影响面有可对账基准」两个具体场景。**事实抽取与候选域聚类不走图谱**——抽取的解析逻辑两端同份；域归类拨归 `rings/structure/reference.md` §2.1 的多信号投票。
 
-### 3.1 事实抽取：从正则盲盒 → AST 图谱双通道
+### 3.1 事实抽取：从正则盲盒 → 适配器 + 语义透镜
 
 - **痛点**：传统适配器靠 `os.walk` + 正则遍历源码。在现代工程（文件式路由、AST 别名导入、动态路由）里经常**抽 0 条**，抽取只好靠 Agent 肉眼通读，浪费大量上下文 Token。
-- **薄隔离层**：`.atlas/adapters/_graph.py` 是全线**唯一接触图谱后端**的防腐层——**薄后端、厚自有**，只走 CLI，不 import 内部模块、不直连内部数据库。
-- **双通道**：适配器支持 `--backend graph|regex`（默认 `auto`：profile 声明 `graph.backend` 时走图谱，否则走正则）。
-- **确定性铁律**：Cypher 查询在代码侧兜底 `ORDER BY` 排序；子进程注入 `COLUMNS=20000`，规避终端默认列宽把 JSON 长文本硬折断的问题；保证同一代码态重跑输出**字节级一致**。
-- **响亮降级**：探测不到后端时显式降级为 regex（stderr WARN + JSON 落 `backend_fallback` 字段）；显式 `--backend graph` 而不可用则**硬报错**，绝不静默装绿。
+- **历史**（2026-10-05 图谱批 → 2026-11-19 D202 退役）：外部 AST 图谱双通道（`--backend graph|regex`）曾作为抽取增强；前后端双场实测证明调用边对现代工程全线失效后退役。`--backend` 旗标与 cgc 兼容 shim 已移除（2026-12-08 退役收尾），适配器统一走 regex 枚举，输出 `backend: regex` 恒定。
+- **语义透镜**：代码定位改走两级 cognition.fras 业务说明的反向 1-hop 反查（`adapters/_graph.py`，接触面见 `shared/stack-profile.md` §3.6）——给影响面推导供候选，不给抽取供枚举。
+- **确定性铁律**：枚举排序固定、输出无时间戳，同一代码态重跑**字节级一致**（对账门的存在前提）。
 
 ### 3.2 候选域提议：从人工猜测 → 多信号投票聚类
 

@@ -54,24 +54,9 @@
 - 值为 `null` → 该类别降级为 agent 撰写，结构基线 `README.md` 标 `maintained_by: agent`。
 - 值为非空 → 必须能被解析到 `adapters/` 下的可执行脚本（解析规则见 §3.3）。
 
-### `graph`（已退役：外部 AST 代码图谱，D202）
+### `graph`（已移除）
 
-> **【已退役 2026-11-19，RFC-20261119-01 / D202】**：经前后端双场实测证实 AST 静态语法图谱全线失效，外部图谱引擎（cgc / FalkorDB）已正式退役；采纳仓**无需再配置本段**（段缺失或 `null` 为默认合法态）。存量项目若显式声明了 `graph`，校验器会抛出声 `WARN` 提示「graph 段已退役，请移除」。Atlas 转为通过全局（`global/cognition.fras`）与域内（`current/<domain>/cognition.fras`）轻量语义透镜支持执行层代码定位。
-
-| 字段 | 必填 | 说明 |
-|---|---|---|
-| `backend` | （已废弃） | 历史枚举：`cgc`（已退役，声明会触发已退役 WARN 提示） |
-| `pinned` | （已废弃） | 历史版本钉（已废弃） |
-
-**提议口径要如实（2026-10-15 按实测更新）**：本段当前换来的是——
-
-1. **`routes` 的文件枚举通道**：与 regex 通道**产出恒等**（同一份解析逻辑、同一份剪枝，`tests/test_routes_graph_backend.py` 钉「两通道全等」），只是文件清单来源不同；
-2. **`apply` 的影响面基准**（advisory）：对**逻辑调用**有效；对**组件叶面系统性失真**——JSX 渲染引用不进调用边，「改一个组件 ⇒ 报告『无依赖方』」（`impact_report.py` 输出常驻提示，`§3.6`）。
-
-且它**不是**「跨文件静态分析」——域聚类、解析逻辑都不走图谱（`§3.6`）。把能力说大，用户会为一个不存在的功能装依赖。**同时要交代两条代价**：
-
-- 项目根多一个未跟踪运行时目录 `.adapter-out/` ⇒ 接线脚本在项目已有 `.gitignore` 时**自动追加**一行 `.adapter-out/`（无 `.gitignore` 的项目由接线报告显式提示手动添加；对所有项目成立，`§3.6`）；
-- 后端索引存放在 cgc 的**全局共享图库**（不随项目迁移；atlas 侧一切查询按项目根前缀过滤，不跨仓读出）。
+> **【引擎 2026-11-19 退役（RFC-20261119-01 / D202）；2026-12-08 段面随 cgc 兼容 shim 一并删除】**：本段不再属于契约——解析器不收该段内容，校验器检测到顶层 `graph:` 段（含 `graph: null`）即 FAIL 并提示删除。代码定位改走两级轻量语义透镜（`global/cognition.fras` 与 `current/<domain>/cognition.fras`，接触面见 §3.6）。
 
 ### `e2e`（含已退役的 `prototype`）
 
@@ -136,7 +121,7 @@
 
 - `--root` 传**项目根**（`source_file` 用项目根相对路径）；`--app` 传 `apps[].name` 时只扫该 app。
 - **域级类别**（`api` / `models` / `tests`）的 `items` 需归属到 app（契约字段无 app 列）⇒ 由调用方**按 app 各调一次**再合并；**全局类别**（`routes` / `topology`）可整项目调一次。`topology` 固定输出 `.adapter-out/topology.json`，由 `refresh_structure --chain` 渲染到 `.atlas/spec/structure/global/runtime-topology.md`。
-- **产物落点约定**：`--out` 写 `<项目根>/.adapter-out/<category>[/<app>].json`（全局类别写 `routes.json`，按 app 类别写 `models/<app>.json`）。该目录是 **atlas 全部中间产物的单一位点**（适配器产物 / 漂移标记 `_drift.json` / 图谱新鲜度标记 `_graph_index.json` **同址**；2026-10-15 统一，issue #8）。它是**中间产物、非真相源**，不进注入、可覆盖重生成；**该目录必须被 git 忽略**——接线脚本在项目已有 `.gitignore` 时自动追加一行 `.adapter-out/`（2026-10-15 起，issue #8 之后对所有项目成立，不只图谱用户）；无 `.gitignore` 的项目由接线报告显式提示手动添加。
+- **产物落点约定**：`--out` 写 `<项目根>/.adapter-out/<category>[/<app>].json`（全局类别写 `routes.json`，按 app 类别写 `models/<app>.json`）。该目录是 **atlas 全部中间产物的单一位点**（适配器产物 / 漂移标记 `_drift.json` **同址**；2026-10-15 统一，issue #8）。它是**中间产物、非真相源**，不进注入、可覆盖重生成；**该目录必须被 git 忽略**——接线脚本在项目已有 `.gitignore` 时自动追加一行 `.adapter-out/`（2026-10-15 起，issue #8 之后对所有项目成立，不只图谱用户）；无 `.gitignore` 的项目由接线报告显式提示手动添加。
 
 ### 3.2 输出 JSON
 
@@ -225,44 +210,19 @@
   才是 D 类唯一的机械可抽源；D42 的「不收前端 client 调用」以「存在后端 / 描述侧真相源」为前提
   （见 `DESIGN.md` D42 的窄化声明）。
 
-### 3.6 图谱接触面（`adapters/_graph.py`；2026-10-05 图谱批 1 定形）
+### 3.6 语义透镜接触面（`adapters/_graph.py`）
 
-> **【已退役 2026-11-19，RFC-20261119-01 / D202】**：外部 AST 图谱引擎（cgc / FalkorDB）已退役，主管线改为两级 cognition.fras 业务说明的反向 1-hop 反查（`scripts/impact_report.py` 的 `aoci_candidates`；无透镜 ⇒ `not_ready`）。本节以下「用前现刷 / 查询接口 / CALLS 口径」保留为 **cgc 兼容 shim 的现行为文档**（PATH 上恰有 cgc 时才走）；新消费面以 §2 `graph` 段退役横幅与本横幅为准。
+> **【2026-11-19 引擎退役（RFC-20261119-01 / D202），2026-12-08 cgc 兼容 shim 删除】**：
+> `adapters/_graph.py` 收敛为纯 FRAS 辅助层——两级 cognition.fras（全局 +
+> `current/<域>/`，另兼容仓根 `aoci.code.txt`）紧凑行解析 + 反向 1-hop 单跳反查。
+> 消费者 = `scripts/impact_report.py` 的 `aoci_candidates` 候选面与
+> `_support/recall.py` 召回。无透镜 ⇒ exit 3 `not_ready`（预测集退化需求卡声明集）。
 
-**全线只有 `_graph.py` 允许接触图谱后端**（防腐层）：后端可换、确定性契约单点实现、
-降级语义统一定义。任何脚本不得自行拼后端 CLI 或读图数据库。
-
-- **调用**：`import _graph`（同包 `adapters/` 内）；入口 `detect / ensure_index / query / callers / symbols_in_files / file_paths / load_graph_config`。
-- **用前现刷（唯一更新机制）**：每个消费者查询前调 `ensure_index()`——新鲜度键 =
-  git HEAD + 脏文件集的 sha1，键一致直接返回，不一致全量重建并写新鲜度标记
-  （`.adapter-out/_graph_index.json`）。没有独立更新节拍、没有 watch 守护进程；
-  **过期状态在消费时构造性不存在**。非 git 工作树 ⇒ 指纹算不出来 ⇒ 显式 WARN +
-  每次全量重建（不硬崩，也不拿无法验证新鲜度的索引装新鲜）。
-- **落点 = 项目根 `.adapter-out/`**，与适配器产物、漂移标记**同址**（2026-10-15 统一，issue #8）。
-  该目录是 **atlas 全部中间产物的单一位点**；设计档案 `docs/design/structure-ring.md` 的目录树
-  原本就是这么写的，实现一度漂成两处（本层在项目根、结构环产物在 `.atlas/spec/structure/` 下）
-  ⇒ 同名两处，现场出现「`git status` 里有 `.adapter-out/`，而「结构漂移」门说『无 .adapter-out
-  产物目录』」的自相矛盾——排查者会先怀疑门坏，而不是去比对基准。统一后该矛盾**构造性消失**，
-  且漂移门的 SKIP 文案带实际路径。
-  代价 = 项目根多一个未跟踪目录 ⇒ **`.adapter-out/` 必须被 git 忽略**——接线脚本在项目
-  已有 `.gitignore` 时自动追加一行（无 `.gitignore` 的项目在接线报告里显式提示手动添加）；
-  **不启用图谱的项目也会因结构环产物而需要它**。
-- **工作树纪律**：**后端自己的索引库不得落进项目工作树**——存储位置是后端的事，一旦它把库
-  文件写在 cwd，新鲜度键就会把「写索引 ⇒ 键变化 ⇒ 再索引」自激成永不稳定的全量重建。
-- **枚举范围纪律（2026-10-15 收口）**：图谱通道给出的文件清单**必须过与 regex 通道同一份
-  剪枝**（`IGNORE_DIRS` + `.venv*` + 后缀池）后才准用。理由：regex 通道走 `iter_files` 天然剪
-  依赖 / 构建目录，而 `cgc index` **不带 exclude 旗标**——后端若不理 gitignore，
-  `node_modules`/`dist` 里的源文件会整批进枚举池并产出**假事实**。两通道枚举范围不等价，
-  「两通道全等」这条判据本身就失效（`tests/test_routes_graph_backend.py` 第 5 侧）。
-- **并发**：`ensure_index` 无互锁，**单进程假设**；两个消费者并行会各做一次全量重建。
-- **确定性**：所有查询带 `ORDER BY`、输出键序固定，同代码态重跑字节一致——上层
-  可 diff、可对账的前提；对账面（批 2 impact 门）以此为先决条件。
-- **影响面口径（`impact_report.py` + `_graph.callers`）**：调用方查询是 **name 级匹配**
-  ——同名多定义并入，影响面**偏宽（保守）**；框架入口 / 反射 / 跨语言引用、**以及 JSX 组件
-  的渲染引用**（2026-10-15 实测：组件被使用不产生调用边——消费层只认 `CALLS` 边）不在静态
-  调用图内，**无边 ≠ 无人用**。故 impact 报告是 **advisory 基准**（apply §4 的结构
-  证据之一），收口对账以实际 diff 为准；对账门属批 2，本批不判罚。
+- **语法单源**：FRAS 紧凑行（`路径[TAG]: F:… | R:code:x.py,… | A:… | S:…`）的解析只在
+  `_graph.read_cognition_fras_line`；透镜行由 AOCI 管线 / 人工增量维护，atlas 只读不产。
+- **反查口径**：path 级、单跳、R 边交集命中、排序去重——多跳传递面归 agent 语义判断，
+  机器只给证据不替人拍板。impact 报告是 **advisory 基准**（apply §4 结构证据之一），
+  **无边 ≠ 无人用**（框架入口 / 反射 / 渲染引用不在 R 边内），收口对账以实际 diff 为准。
 - **产物**：`impact_report.py --root . --task <需求ID>` 落
-  `.atlas/tasks/<ID>/impact.json + impact.md`（`--out` 可指定任意目录）；三态同
-  `gen_e2e_scripts` 先例：前置未声明 / 后端不可用 ⇒ exit 3 `not_ready`；输入为空 ⇒
+  `.atlas/tasks/<ID>/impact.json + impact.md`（`--out` 可指定任意目录）；输入为空 ⇒
   exit 1；成功 ⇒ 字节可复现的双文件。

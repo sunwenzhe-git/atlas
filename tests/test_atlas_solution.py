@@ -1068,71 +1068,54 @@ def check_option_strings(version: str) -> set[str]:
 
 
 def test_g_grace_only_covers_class_a(tmp_path: Path) -> None:
-    """宽限旗标已随 0.4.0 退役：当前版本下不可见，悬空 AC 默认即 FAIL。
-
-    版本门意图保留：`--allow-dangling-acs` 只在 0.4.0 之前注册；当前读者 ≥0.4.0，
-    传该旗标应被 argparse 拒绝，A 类悬空 AC 不再有「只 WARN」的出口。
+    """宽限旗标已移除：传旗标被 argparse 拒绝，A 类悬空 AC 默认即 FAIL（无「只 WARN」出口）。
     """
     a = tmp_path / "a"
     make_ac_solution(a, acs=("AC-DEMO-001", "AC-DEMO-999"))
     res = run_cli(a, "--root", str(a), "check", "--allow-dangling-acs")
     assert res.returncode == 2, res.stdout + res.stderr
     assert "unrecognized arguments: --allow-dangling-acs" in res.stderr
-    # 去掉旗标后，A 类悬空 AC 仍是 FAIL（不再被宽限降级）。
+    # 去掉旗标后，A 类悬空 AC 仍是 FAIL。
     res = run_cli(a, "--root", str(a), "check")
     assert res.returncode == 1, res.stdout + res.stderr
     assert "AC-DEMO-999" in res.stdout and "AC 定义行缺失" in res.stdout
 
 
-def test_m6_grace_flag_is_version_gated(tmp_path: Path) -> None:
-    current = json.loads((PKG_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-    # 1) 当前版本 ≥ 0.4.0 ⇒ 宽限旗标必须退役（不可见、不可用）。
-    assert not cli.semver_lt(current, "0.4.0")
-    assert cli._allow_dangling_acs_enabled(current) is False
-    assert "--allow-dangling-acs" not in check_option_strings(current)
-    # 2) 合成 0.4.0 ⇒ 同样退役（发版当天自动生效）。
-    assert cli._allow_dangling_acs_enabled("0.4.0") is False
-    assert "--allow-dangling-acs" not in check_option_strings("0.4.0")
-    # 3) 版本门意图保留：0.3.x（<0.4.0）才注册；预发布 0.4.0-beta.x 也算 <0.4.0。
-    assert cli._allow_dangling_acs_enabled("0.3.0") is True
-    assert "--allow-dangling-acs" in check_option_strings("0.3.0")
-    assert cli._allow_dangling_acs_enabled("0.4.0-beta.1") is True
+def test_semver_lt_kernel_single_source() -> None:
+    """2A 钉（M6b）：内核版本比较器对同一组输入必须同结论（含空串 / 非版本串 / 前缀 v / 预发布）。
 
-
-def test_semver_lt_is_single_source_across_kernel_and_cli() -> None:
-    """2A 钉：两处调用路径对同一组输入必须同结论（含空串 / 非版本串 / 前缀 v / 预发布）。
-
-    2026-11-17 前两份实现分叉：不可解析时内核判 False、CLI 退回字符串比较。
-    现统一为 `_support/semver.lt`，不可解析 ⇒ False（fail-closed）。
+    统一实现 = `_support/semver.lt`，不可解析 ⇒ False（fail-closed）。
 
     变异钉 **M6b**（门册 solution 行「M1–M10 + M6b 舱内变异钉」，`RFC-20261111-01` §2.4）：
-    比较器退回字符串比较 ⇒ 预发布有序断言（`0.3.0-beta.1` 必须 True）红。
+    比较器退回字符串比较 ⇒ 预发布有序断言（`0.4.0-beta.2 < 0.4.0-beta.10` 必须 True）红。
     """
     core = cli._load_solution()
     cases = [
-        # (raw, 内核 bound, CLI bound, 期望)
-        ("0.3.0", (0, 4, 0), "0.4.0", True),
-        ("0.3.9", (0, 4, 0), "0.4.0", True),
-        ("v0.3.9", (0, 4, 0), "0.4.0", True),
-        ("0.4.0-beta.1", (0, 4, 0), "0.4.0", True),
-        ("0.4.0-rc.1", (0, 4, 0), "0.4.0", True),
-        ("0.4.0", (0, 4, 0), "0.4.0", False),
-        ("0.4.0+build.5", (0, 4, 0), "0.4.0", False),
-        ("0.4.1", (0, 4, 0), "0.4.0", False),
-        ("", (0, 4, 0), "0.4.0", False),
-        ("0.4", (0, 4, 0), "0.4.0", False),
-        ("not-a-version", (0, 4, 0), "0.4.0", False),
-        ("2026-11-17-abc1234", (0, 4, 0), "0.4.0", False),  # 装配摘要形态
+        # (raw, 内核 bound, 期望)
+        ("0.3.0", (0, 4, 0), True),
+        ("0.3.9", (0, 4, 0), True),
+        ("v0.3.9", (0, 4, 0), True),
+        ("0.4.0-beta.1", (0, 4, 0), True),
+        ("0.4.0-rc.1", (0, 4, 0), True),
+        ("0.4.0", (0, 4, 0), False),
+        ("0.4.0+build.5", (0, 4, 0), False),
+        ("0.4.1", (0, 4, 0), False),
+        ("", (0, 4, 0), False),
+        ("0.4", (0, 4, 0), False),
+        ("not-a-version", (0, 4, 0), False),
+        ("2026-11-17-abc1234", (0, 4, 0), False),  # 装配摘要形态
     ]
-    for raw, kernel_bound, cli_bound, expected in cases:
+    for raw, kernel_bound, expected in cases:
         assert core.semver_lt(raw, kernel_bound) is expected, f"内核路径: {raw!r}"
-        assert cli.semver_lt(raw, cli_bound) is expected, f"CLI 路径: {raw!r}"
-        assert cli._allow_dangling_acs_enabled(raw) is expected, f"宽限门: {raw!r}"
-    # 预发布排序只有字符串接口能表达，钉单源实现本身（数字段按数值比较）
-    assert cli.semver_lt("0.4.0-beta.2", "0.4.0-beta.10") is True
-    assert cli.semver_lt("0.4.0-beta.10", "0.4.0-beta.2") is False
-    assert cli.semver_lt("0.4.0-beta.2", "0.4.0-beta.2") is False
-    assert cli.semver_lt("0.4.0", "0.4.0-beta.10") is False
+    # 预发布排序只有单源实现能表达（数字段按数值比较），钉 `_support/semver.lt` 本体
+    spec = importlib.util.spec_from_file_location("_semver_pin",
+                                                  PKG_ROOT / "_support" / "semver.py")
+    semver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(semver)
+    assert semver.lt("0.4.0-beta.2", "0.4.0-beta.10") is True
+    assert semver.lt("0.4.0-beta.10", "0.4.0-beta.2") is False
+    assert semver.lt("0.4.0-beta.2", "0.4.0-beta.2") is False
+    assert semver.lt("0.4.0", "0.4.0-beta.10") is False
 
 
 # ---------------------------------------------------------------- B-0（RFC-20261111-03）

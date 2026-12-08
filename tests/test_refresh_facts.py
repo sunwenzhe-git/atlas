@@ -27,12 +27,11 @@ META = {
 def test_f41_adapter_out_single_location() -> None:
     """F41（2026-10-15，issue #8）：`.adapter-out/` 是**单一位点 = 项目根**。
 
-    三消费者必须同址：适配器产物（`refresh_structure`）、漂移门（`atlas_check`）、图谱
-    新鲜度标记（`adapters/_graph`）。此前图谱层在项目根、结构环产物在
-    `.atlas/spec/structure/` 下 ⇒ 同名两处。现场因此出现「`git status` 里有
-    `.adapter-out/`，而漂移门说『无 .adapter-out 产物目录』」的自相矛盾——排查者会先怀疑
-    门坏，而不是去比对基准。本钉即 issue #8 ④ 要求的「把两处硬编码字面量钉在一起」：
-    任一消费者改回 spec 目录即红。
+    消费者必须同址：适配器产物（`refresh_structure`）与漂移门（`atlas_check`）读写同
+    一位点。历史（issue #8）：结构环产物曾漂到 `.atlas/spec/structure/` 下与项目根同名
+    两处，现场出现「`git status` 里有 `.adapter-out/`，而漂移门说『无 .adapter-out 产物
+    目录』」的自相矛盾——排查者会先怀疑门坏，而不是去比对基准。本钉即 issue #8 ④ 要求
+    的「把硬编码字面量钉在一起」：任一消费者改回 spec 目录即红。
     """
     import importlib.util
 
@@ -44,7 +43,6 @@ def test_f41_adapter_out_single_location() -> None:
 
     rs = load("rs_single_loc", "scripts/refresh_structure.py")
     ac = load("ac_single_loc", "scripts/atlas_check.py")
-    gr = load("gr_single_loc", "adapters/_graph.py")
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -57,8 +55,6 @@ def test_f41_adapter_out_single_location() -> None:
         skip = [r for r in rows.rows if r["name"] == "结构漂移"][0]
         assert skip["status"] == "SKIP", skip
         assert str(root / ".adapter-out") in skip["detail"], skip
-        # ③ 图谱层标记与上面**同址**
-        assert Path(gr.INDEX_MARKER).parent == Path(rs.ADAPTER_OUT_DIRNAME), gr.INDEX_MARKER
 
 
 def build(root: Path) -> None:
