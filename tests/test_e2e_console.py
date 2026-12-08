@@ -1571,7 +1571,8 @@ def test_read_sources_solution_root_does_not_ask_for_base_url() -> None:
         root = Path(td)
         (root / "members" / "web").mkdir(parents=True)
         (root / "atlas.solution.yaml").write_text(
-            "version: 1\nsolution: demo\nmode: federated\n"
+            "version: 2\nsolution: demo\nmode: federated\n"
+            "acceptance_cutover: 2026-01-01\n"
             "members:\n  - name: web\n    path: members/web\n    assets: member\n",
             encoding="utf-8",
         )

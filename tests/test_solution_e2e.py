@@ -74,7 +74,8 @@ def e2e_checks(root: Path) -> dict[str, dict]:
 
 def test_manifest_parses_case_ids_and_cross_repo_e2e(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"
@@ -90,7 +91,8 @@ def test_manifest_parses_case_ids_and_cross_repo_e2e(tmp_path: Path) -> None:
 
 def test_manifest_rejects_bad_case_id(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"
@@ -102,7 +104,8 @@ def test_manifest_rejects_bad_case_id(tmp_path: Path) -> None:
 
 def test_manifest_rejects_duplicate_case_ids(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"
@@ -115,7 +118,8 @@ def test_manifest_rejects_duplicate_case_ids(tmp_path: Path) -> None:
 
 def _manifest_with_acs(acs: str) -> str:
     return (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n"
@@ -148,7 +152,8 @@ def test_manifest_rejects_four_digit_ac(tmp_path: Path) -> None:
 
 def test_manifest_rejects_selector_mutual_exclusion(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"
@@ -161,7 +166,8 @@ def test_manifest_rejects_selector_mutual_exclusion(tmp_path: Path) -> None:
 
 def test_manifest_rejects_non_none_cross_repo_e2e(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"
@@ -260,7 +266,8 @@ def test_demand_column_is_not_a_selector(tmp_path: Path) -> None:
 
 def test_empty_case_ids_is_blocked_not_pass(tmp_path: Path) -> None:
     text = (
-        "version: 1\nsolution: demo\nmode: federated\n"
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "acceptance_cutover: 2026-01-01\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n"
         "requirements:\n"
         "  - id: REQ-001\n    member: web\n    acs: AC-SOLUTION-001\n"

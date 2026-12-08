@@ -85,7 +85,8 @@ def test_row_add_puts_hint_on_failure_and_row() -> None:
              code=1, full_output="boom")
     row = rows.rows[0]
     fail = rows.failures[0]
-    assert row["remediation_hint"]["category"] == "regression", row
+    # 该门名已不存在于门册 ⇒ 落默认 ambiguous 分类；有 hint 且与失败行同源是断言本体。
+    assert row["remediation_hint"]["category"] == "ambiguous", row
     assert fail["remediation_hint"] == row["remediation_hint"], fail
     assert ac.payload_violations({"rows": rows.rows, "failures": rows.failures}) == []
 
