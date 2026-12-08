@@ -9,6 +9,7 @@
 - feat(atlas-ablate): 层 2 语料补齐增量谱系与源仓专用门——`validate_increment_lineage` 物化为真实坏谱系（父需求 + 变更节点漏 `record.json`）；`仓库面治理` / `后置登记` 改为真实夹具并标 `host=source`，语料入口按宿主模式分流（源仓复用 `scripts/atlas_check.py`）；采纳仓宿主 25/25 命中、源仓宿主 2/2 `guard_needed`。
 - fix(atlas-ablate): 消融语料锚点改为行级替换，消除宿主装配摘要漂移（`replace_line` mutation + 自检钉子）。
 - refactor(atlas): G1 两门退役（`validate_e2e_mocks` + 内联 `生成物最新`）与 atlas-ablate v3.1 测量修订（摘除臂 / 正交前提 / 三重证据 / 五值判定，人工例外见 campaign-runbook）。
+- fix(test): 后置登记门用例隔离 `ATLAS_DEFER_DIFF_BASE`（CI 批次基点会让临时仓扫描退化为 SKIP，测不到 FAIL 判据）。
 
 ## [v0.5.0-beta.2] - 2026-12-08
 
