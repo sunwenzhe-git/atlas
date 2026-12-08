@@ -4,8 +4,8 @@
 设计共识（2026-10-05 图谱批 1；2026-11-19 D202 后收敛为语义透镜口径）：
 
 * **advisory 附件，不是门**：本报告落 `.atlas/tasks/<需求ID>/impact.json|md`，
-  agent 推导影响面时**先读本报告再做语义判断**；对账门（预测集 vs 实际 diff）
-  只产基准、不判罚。
+  agent 推导影响面时**先读本报告再做语义判断**；本报告只产基准、不判罚
+  （预测集 vs 实际 diff 的对账由收口对账门承担）。
 * **确定性**：反向 1-hop 单跳反查（两级 cognition.fras 的 R 边，`adapters/_graph.py`），
   排序去重、输出无时间戳——同代码态重跑字节一致（对账门的存在前提）。
 * **三态**：未维护语义透镜 ⇒ 退出码 3 + `not_ready`（前置未声明，显式可见跳过，
@@ -13,7 +13,7 @@
 
 用法：
     python3 impact_report.py --root <项目根> --task <需求ID> \
-        [--symbols a,b] [--paths x.py,y.ts] [--diff-base <git ref>] [--depth 3]
+        [--symbols a,b] [--paths x.py,y.ts] [--diff-base <git ref>]
 
 输入至少给一种（--symbols / --paths / --diff-base）；`--task` 落
 `.atlas/tasks/<ID>/`，或用 `--out <目录>` 指定任意落点（冒烟 / 评测用）。
@@ -27,7 +27,6 @@ import sys
 from pathlib import Path
 
 SCRIPT = "impact_report"
-DEFAULT_DEPTH = 3
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapters"))
 import _graph  # noqa: E402  # 全线唯一后端接触面
@@ -58,12 +57,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--symbols", default=None, help="逗号分隔的符号名（函数/方法）")
     ap.add_argument("--paths", default=None, help="逗号分隔的文件路径（项目根相对）")
     ap.add_argument("--diff-base", default=None, help="git ref：改动文件 = diff --name-only <ref>（工作树 vs ref，可传区间）")
-    ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH, help="影响面分层深度（默认 3，封顶）")
     args = ap.parse_args()
     if not args.out and not args.task:
         die("--task 与 --out 至少给一个")
-    if args.depth < 1 or args.depth > 5:
-        die(f"--depth 超界: {args.depth}（1..5；深度再大噪音 > 信号）")
     return args
 
 
@@ -112,13 +108,13 @@ def render(out_dir: Path, payload: dict) -> None:
         f"diff-base={payload['inputs'].get('diff_base') or '—'}",
         "",
         "> advisory 基准，不是门：agent 推导影响面时先读本报告再做语义判断"
-        "（apply §4 的结构证据之一）。收口时与实际 diff 对账（批 2 门，本批不判罚）。",
+        "（apply §4 的结构证据之一）。收口时与实际 diff 对账。",
         "",
     ]
     name_by_key: dict[tuple[str, str], str] = {}
     for i, layer in enumerate(payload["layers"], start=1):
         syms = layer["symbols"]
-        lines.append(f"## L{i} —— {'直接会坏' if i == 1 else '间接' if i == 2 else '传递（需复查）'}"
+        lines.append(f"## L{i} —— 直接会坏"
                      f"（{len(syms)} 符号 / {len(layer['files'])} 文件）")
         lines.append("")
         for s in syms:
@@ -165,7 +161,6 @@ def main() -> int:
             ["git", "rev-parse", "--verify", "HEAD"], cwd=str(root),
             capture_output=True).returncode == 0 else "",
         "dirty_files": sum(1 for ln in git(root, "status", "--porcelain").splitlines() if ln.strip()),
-        "depth": args.depth,
         "seeds": seeds,
         "inputs": inputs,
         "aoci_candidates": aoci_candidates,

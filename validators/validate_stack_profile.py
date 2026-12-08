@@ -459,11 +459,6 @@ def validate(root: Path) -> Result:
             for reason in decl.not_ready:
                 res.add("backend_test.targets 未就绪", "WARN", reason)
             if not decl.errors and not decl.not_ready:
-                flat = [key for key in ("command", "test_dir", "extractor",
-                                        "extractor_command") if key in backend_test]
-                if flat:
-                    res.add("backend_test flat 字段", "WARN",
-                            f"targets[] 已声明，以下 flat 字段被忽略：{flat}")
                 res.add("backend_test.targets", "PASS",
                         f"{len(decl.targets)} 个 target（name 唯一、键白名单、enforce 必有 extractor/result）")
     elif backend_test is not None and not isinstance(backend_test, dict):

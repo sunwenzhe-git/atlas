@@ -223,13 +223,6 @@ def payload_violations(payload, path: str = "$") -> list[dict[str, str]]:
 
 def _default_remediation_hint(name: str, detail: str) -> dict[str, str]:
     """FAIL 行的只读诊断建议（自然语言；禁止可执行改写命令）。"""
-    if "对齐测试" in name:
-        return {
-            "category": "regression",
-            "text": "先判断失败用例是本次改动的预期行为变化，还是真回归。若预期，"
-                    "需由人显式更新契约/测试真相源并在提交说明中记录理由；若回归，"
-                    "回查最近一次改动。不要批量重写断言或重录基线。",
-        }
     if "生成物最新" in name:
         return {
             "category": "truth-source-change",

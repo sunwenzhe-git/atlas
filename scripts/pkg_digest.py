@@ -93,8 +93,8 @@ def factory_tests_residual(atlas_dest: Path, manifest_path: Path) -> list[str]:
     """`.atlas/tests` 下**出厂基线之外**的文件清单（根相对 POSIX 路径）。
 
     RFC-20261114-01 基线闸：装配集已不含出厂测试目录，历史装配残留的 `.atlas/tests`
-    在装配/更新时应清理；但「对齐测试目录在场即跑」的语义会邀请采纳方往该目录种
-    自己的内容，rm 不可逆 ⇒ 只有全部命中 `.atlas/MANIFEST.json` 登记的 sha256
+    在装配/更新时应清理；已退役的「对齐测试」门曾以目录在场即跑，该语义会邀请采纳方
+    往该目录种自己的内容，rm 不可逆 ⇒ 只有全部命中 `.atlas/MANIFEST.json` 登记的 sha256
     （纯出厂残留）才允许整删；任何基线外 / hash 不符文件出现在返回列表里 ⇒
     调用方必须响亮拒绝（--force 越过）。缓存类（__pycache__ / .pyc / .DS_Store）
     豁免不算采纳方内容。无 tests 目录 ⇒ 空列表（幂等 no-op）。

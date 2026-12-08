@@ -17,7 +17,7 @@
      历史装配残留的 .atlas/tests 经 MANIFEST 基线闸后清理。
   2. 每个 skills/atlas-*/ 以整目录副本装到各平台 skill 目录（SKILL.md 为自包含
      正本，非瘦桩；副本随 --update 整体刷新，正本/副本漂移以源仓为准回写）。
-  3. 清理历史遗留的单入口 skill（<平台>/skills/atlas）。
+  3. 清理源包已退役的 skill 残留（<平台>/skills/atlas-*）。
   4. 建资产根骨架（默认 product/；已有内容永不覆盖）与执行层骨架
      （`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）。
   5. 项目接线：AGENTS.md 的 atlas 指针段、extractor 测试配置、`.gitignore`、
