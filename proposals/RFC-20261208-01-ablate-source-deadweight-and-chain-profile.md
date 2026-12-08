@@ -2,7 +2,7 @@
 
 > 提案编号：`RFC-20261208-01`
 > 提案作者：@sunwenzhe
-> 关联状态：已定案 (Accepted)（双评修后通过，2026-12-08）
+> 关联状态：已合并 (Merged)（双评修后通过并落刀，2026-12-08，落刀批 `0100a56`）
 > 演进车道：**快车道**（`proposals/README.md` §2.1，触及 `skills/` 行为面）
 > 影响范围：skill 操作纪律（`skills/atlas-ablate/SKILL.md`）| 契约措辞钉（`tests/test_skill_atlas_ablate.py`）| 台账（`DESIGN.md` D219）
 >
@@ -126,8 +126,8 @@ atlas eval host --cases <atlas-playground>/eval-cases.json --harness-base f50ab4
 python3 scripts/atlas_defer.py report                      # 清账（closeout 步骤 13）
 ```
 
-* **测试结果**：（落刀批回填，见 §6 处置表后的实测记录）
-* **自检结论**：（落刀批回填）
+* **测试结果**：全量 `run_parallel`（干净 worktree @`0100a56`）：wall 252s，**2983 passed / 10 skipped / 14 subtests passed / 10 failed**——10 failed 集中于 `tests/test_e2e_console.py`、`tests/test_solution_e2e.py`；基线对照 = 父提交 `f50ab40` 同两文件实跑 **10 failed, 62 passed（同形同数）** ⇒ 基线既有红（并行 solution 夹具迁移批在途面），非本批引入。契约钉 `test_skill_atlas_ablate.py` **29 passed**。
+* **自检结论**：`atlas_check --fast` **OK**（后置登记门 ok：新增文本无未登记后置措辞）；空目录探针 exit 0。
 
 ### 4.5 留出验证（系统性修复必填；`RFC-20261026-03`）
 
@@ -162,7 +162,12 @@ python3 scripts/atlas_defer.py report                      # 清账（closeout �
 | m | 四链路未声明非闭集（B=Minor-7） | §2.6 非闭集声明 |
 | 事实纠错 | B 称「tests/ 下无 test_skill_* 文件」——实存 4 份（`test_skill_apply/atlas_ablate/e2e/onegate.py`），本批为**增钉**非首创 | 本表留痕；B 报告该句按此更正 |
 
-**落刀批实测**（本节由落刀批回填）：
+**落刀批实测**（2026-12-08 收口回填；全部在 `/tmp/rfc-20261208-01-verify` @`0100a56` 干净树实跑，批提交 = `0100a56`，6 文件 +398/−5）：
 
 * 契约钉：`pytest tests/test_skill_atlas_ablate.py` → **29 passed**（起草当轮即用其咬出「契约针须全文唯一」：§2.6 初稿含「G2 证伪预登记」与 §3.5 原针撞串，变异删首现致 §3.5 针空转——措辞已避开）。
-* 全量 / 自检 / 探针 / Tier A / 清账：见收口批回填记录。
+* 全量 / 基线对照 / 自检 / 探针：见 §4 测试结果（10 failed 经 f50ab40 同形对照归因为基线既有红）。
+* **Tier A（快车道准入）**：`atlas eval host`（`--harness-base f50ab40 --harness-cand 0100a56`，宿主 = atlas-playground，ledger 落 `atlas-playground/.atlas/runs/eval-host/ledger.json`）→ cases 5，**pass2pass=5 / pass2fail=0 / fail2pass=0 / anchor_missing=0 / new_red=0，gate_green 15→15**。
+* **清账**：`atlas_defer.py report` → 总计 2 / open 2 / **到期 0 / 临期 0**（既有账未新增；到期 0 满足收口判据）。
+* **留出触发面核对原始输出**：`git diff --name-only f50ab40..0100a56` = 6 文件（`DESIGN.md` / `proposals/` ×3 / `skills/atlas-ablate/SKILL.md` / `tests/test_skill_atlas_ablate.py`，未触门/校验器/契约判据路径族）；`closeout_derive.py --diff-base f50ab40` = 步骤 1（门自检已跑 OK）/ 2（装配面：探针 exit 0 + 副本 diff 逐字一致）/ 5（源包→副本方向，宿主手工副本 cp+diff 完成）/ 7（本提交）/ 13（清账到期 0）。
+* **留出结论**：不适用成立。
+* 收尾：验证 worktree（`/tmp/rfc-20261208-01-verify`、`/tmp/base-check-f50ab40`）与探针目录已清。
