@@ -4,6 +4,12 @@
 
 ---
 
+## [v0.5.0-beta.3] - 2026-12-08
+
+- feat(atlas-ablate): 层 2 语料补齐增量谱系与源仓专用门——`validate_increment_lineage` 物化为真实坏谱系（父需求 + 变更节点漏 `record.json`）；`仓库面治理` / `后置登记` 改为真实夹具并标 `host=source`，语料入口按宿主模式分流（源仓复用 `scripts/atlas_check.py`）；采纳仓宿主 25/25 命中、源仓宿主 2/2 `guard_needed`。
+- fix(atlas-ablate): 消融语料锚点改为行级替换，消除宿主装配摘要漂移（`replace_line` mutation + 自检钉子）。
+- refactor(atlas): G1 两门退役（`validate_e2e_mocks` + 内联 `生成物最新`）与 atlas-ablate v3.1 测量修订（摘除臂 / 正交前提 / 三重证据 / 五值判定，人工例外见 campaign-runbook）。
+
 ## [v0.5.0-beta.2] - 2026-12-08
 
 - docs(atlas-ablate): 源码面减法增补「删前不变量枚举」执行批前置步（`RFC-20261208-02`，双评修后通过）——执行批落刀前对每个被删对象过三问（隐式加载通道 / 公共面重导出 / 连带死重）：①② 命中先补测试或钉、随批提交再删；③ 命中同批对该模块双键扫描，零引用并入本批候选清单、回流记「连带 0」；三问皆无报告行显式写「无隐式不变量承载」；减法报告「源码面」节增「不变量承载」列；契约钉 29→34，`DESIGN.md` D220。
