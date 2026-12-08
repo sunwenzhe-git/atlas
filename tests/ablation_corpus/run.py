@@ -3,7 +3,7 @@
 
 把「每个门只被自己的坏输入打红」做成可重复执行的固定测试集：fixture 不是临时脚本，
 而是 `tests/ablation_corpus/cases.json` 里受版本管理的 mutation 清单；宿主（采纳仓
-工作树）只提供基线资产，不承载语料。
+工作树，或 `host=source` 用例的 atlas 源仓自身）只提供基线资产，不承载语料。
 
 用法：
     python3 tests/ablation_corpus/run.py --host <采纳仓根> [--out <证据目录>]
@@ -34,7 +34,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CASES_PATH = HERE / "cases.json"
-CHECK_REL = Path(".atlas") / "scripts" / "atlas_check.py"
+TARGET_CHECK_REL = Path(".atlas") / "scripts" / "atlas_check.py"
+SOURCE_CHECK_REL = Path("scripts") / "atlas_check.py"
 COPY_IGNORE = ("__pycache__", ".git", "node_modules", ".pytest_cache", "experiments")
 CHECK_TIMEOUT_S = 900
 STATUS_ORDER = {"FAIL": 0, "WARN": 1, "ok": 2, "N/A": 3, "SKIP": 4, "ABSENT": 5}
@@ -48,7 +49,15 @@ MODE_ENV = ("ATLAS_TOPOLOGY_MODE", "ATLAS_SEMANTIC_MODE", "ATLAS_RECEIPT_MODE",
             "ATLAS_INCIDENT_MODE", "ATLAS_DOCS_MODE")
 
 
-def _run_check(root: Path, git_dir: Path | None, index_file: Path | None,
+def _host_mode(host: Path) -> str:
+    """源仓（有登记表 + install.py）与采纳仓（装配态）共用一份语料，按宿主动机分流。"""
+    if ((host / "docs" / "governance" / "repo-surface.json").is_file()
+            and (host / "install.py").is_file()):
+        return "source"
+    return "target"
+
+
+def _run_check(root: Path, check_rel: Path, git_dir: Path | None, index_file: Path | None,
                env_overrides: dict[str, str] | None = None) -> dict:
     env = dict(os.environ)
     if git_dir is not None:
@@ -58,7 +67,7 @@ def _run_check(root: Path, git_dir: Path | None, index_file: Path | None,
         env["GIT_INDEX_FILE"] = str(index_file)
     env.update(env_overrides or {})
     proc = subprocess.run(
-        [sys.executable, str(CHECK_REL), "--root", ".", "--fast", "--json"],
+        [sys.executable, str(check_rel), "--root", ".", "--fast", "--json"],
         cwd=str(root), capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, env=env,
     )
     text = proc.stdout
@@ -200,7 +209,7 @@ def _triple_state(*, after2: dict[str, str], baseline: dict[str, str],
 
 def _prepared_status(pristine: Path, tmp: Path, name: str, case: dict,
                      ablate_entries: list[dict], abmod, git_dir: Path | None,
-                     index_base: Path | None) -> tuple[Path, dict[str, str]]:
+                     index_base: Path | None, check_rel: Path) -> tuple[Path, dict[str, str]]:
     root = tmp / name
     shutil.copytree(pristine, root)
     for entry in ablate_entries:
@@ -210,13 +219,15 @@ def _prepared_status(pristine: Path, tmp: Path, name: str, case: dict,
     if index_base is not None:
         index = tmp / f"{name}-index"
         shutil.copy2(index_base, index)
-    return root, _status_map(_run_check(root, git_dir, index, case.get("env")))
+    return root, _status_map(_run_check(root, check_rel, git_dir, index, case.get("env")))
 
 
 def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) -> dict:
     manifest = load_cases()
-    if not (host / CHECK_REL).is_file():
-        raise RuntimeError(f"宿主缺少 {CHECK_REL.as_posix()}：{host}")
+    mode = _host_mode(host)
+    check_rel = SOURCE_CHECK_REL if mode == "source" else TARGET_CHECK_REL
+    if not (host / check_rel).is_file():
+        raise RuntimeError(f"宿主缺少 {check_rel.as_posix()}：{host}")
     tmp = Path(tempfile.mkdtemp(prefix="atlas-ablation-corpus-"))
     try:
         pristine = tmp / "pristine"
@@ -233,7 +244,7 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
 
         baseline_modes = {name: "shadow" for name in MODE_ENV}
         baseline_payload = _run_check(
-            pristine, git_dir, index_base if index_base else None, baseline_modes)
+            pristine, check_rel, git_dir, index_base if index_base else None, baseline_modes)
         baseline = _status_map(baseline_payload)
 
         row_to_mech = manifest.get("row_to_mechanism", {})
@@ -257,6 +268,10 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
                 "construction": case.get("construction", ""),
                 "proves": case.get("proves", ""),
             }
+            if case.get("host", "target") != mode:
+                print(f"  SKIP  {gate:<32} 需 {case.get('host') or 'target'} 宿主"
+                      f"（本次宿主模式={mode}）")
+                continue
             if case["expect"] == "UNCOVERED":
                 item.update({
                     "target_status": None, "hit": None, "exclusive": None,
@@ -268,7 +283,7 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
 
             case_name = "case-" + gate.replace("/", "_").replace(".", "_")
             _, after = _prepared_status(
-                pristine, tmp, case_name, case, [], None, git_dir, index_base)
+                pristine, tmp, case_name, case, [], None, git_dir, index_base, check_rel)
             changed, red, warn = _row_changes(baseline, after)
             target_status = after.get(gate)
             hit = target_status == case["expect"]
@@ -281,7 +296,7 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
                 try:
                     _, after1 = _prepared_status(
                         pristine, tmp, case_name + "-r1", case, [target_entry],
-                        abmod, git_dir, index_base)
+                        abmod, git_dir, index_base, check_rel)
                     target_rows = set(target_entry["rows"])
                     r1_other = _catchers(baseline, after1, target_rows)
                     if r1_other:
@@ -292,7 +307,8 @@ def run_corpus(host: Path, *, only: set[str] | None = None, keep: bool = False) 
                         else:
                             r2_root, after2 = _prepared_status(
                                 pristine, tmp, case_name + "-r2", case,
-                                [target_entry, other_entry], abmod, git_dir, index_base)
+                                [target_entry, other_entry], abmod, git_dir, index_base,
+                                check_rel)
                             triple = _triple_state(
                                 after2=after2, baseline=baseline,
                                 target_rows=target_rows,
@@ -356,7 +372,8 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "# 消融测试报告 · 层 2（守卫语料矩阵）",
         "",
         f"> 装配摘要：`{_assembly_digest(result)}`",
-        "> 语料入口：`python3 tests/ablation_corpus/run.py --host <采纳仓根>`",
+        "> 语料入口：`python3 tests/ablation_corpus/run.py --host <采纳仓根>`"
+        "（`host=source` 用例改用 `<atlas 源仓根>`）",
         "> 口径：`--fast` 全门册；基线逐行对比；SKIP ≠ ok；未覆盖 = 未覆盖；正交前提 + 摘除臂。",
         "",
         "## 结论",
@@ -492,12 +509,14 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "",
         "```bash",
         "python3 tests/ablation_corpus/run.py --host <采纳仓根> --out <证据目录>",
+        "python3 tests/ablation_corpus/run.py --host <atlas 源仓根> --out <证据目录>  # 源仓专用门",
         "ATLAS_CORPUS_HOST=<采纳仓根> pytest tests/test_ablation_guard_corpus.py -q",
         "```",
         "",
         "## 说明",
         "",
         "- 语料 = `tests/ablation_corpus/cases.json` 的 mutation 清单，随源包版本管理；宿主只提供基线资产。",
+        "- `host=source` 用例（源仓专用门）只在 atlas 源仓宿主运行，不在采纳仓报告里计数。",
         "- 锚点命中次数不符会直接报错（宿主基线漂移可见），不会静默 no-op。",
         "- `validate_apply_record` / `validate_incident` / `消融残留` / `E2E 真跑` / "
         "`对齐测试` / `证据列` 未覆盖，原因见上表；不得写成「无价值」。",

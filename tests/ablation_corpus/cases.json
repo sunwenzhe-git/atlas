@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "atlas-ablate 层 2 守卫语料：每个可物化门一条「真实会发生」的坏产物；宿主仓只作运行宿主。expect = 该门在 fixture 后的行状态；判定见 run.py（guard_needed / redundant / no_hit / uncovered / incomparable）。",
+  "description": "atlas-ablate 层 2 守卫语料：每个可物化门一条「真实会发生」的坏产物；宿主仓只作运行宿主。expect = 该门在 fixture 后的行状态；判定见 run.py（guard_needed / redundant / no_hit / uncovered / incomparable）。case 可标 \"host\": \"source\"，表示源仓专用门，只在 atlas 源仓宿主运行。",
   "host_requires": [
     ".atlas/scripts/atlas_check.py",
     ".atlas/validators/",
@@ -18,7 +18,9 @@
     "写面残留": "check_write_claims",
     "消融残留": "check_ablation_residue",
     "E2E 真跑": "check_e2e",
-    "证据列（被引用域）": "evidence_columns_row"
+    "证据列（被引用域）": "evidence_columns_row",
+    "仓库面治理": "check_repo_surface",
+    "后置登记": "check_deferred_registration"
   },
   "layer1_shortlist": {
     "cost": [
@@ -293,6 +295,56 @@
       "gate": "证据列（被引用域）",
       "expect": "UNCOVERED",
       "reason": "信息行不是门：成员仓无 crosswalk 概念时显式 N/A，由父仓 atlas solution check 判定。"
+    },
+    {
+      "gate": "validate_deferred",
+      "expect": "FAIL",
+      "exclusive": true,
+      "construction": "写入 .atlas/deferred.json，含一条 open 且 date 触发器已过期（expires=2026-01-31）的后置项。",
+      "proves": "后置项到期必须变红；只登记不判到期会让『以后再做』永久沉淀。",
+      "mutations": [
+        {"op": "write", "path": ".atlas/deferred.json", "content": "{\"schema_version\": 1, \"items\": [{\"id\": \"DEF-20260101-01\", \"title\": \"语料夹具：到期未清偿的后置项\", \"why_not_now\": \"语料夹具：构造到期 open 项以验证到期门变红。\", \"created_at\": \"2026-01-01\", \"trigger\": {\"type\": \"date\"}, \"expires\": \"2026-01-31\", \"owner\": \"@fixture\", \"surfaces\": [\"门\"], \"closeout\": {\"kind\": \"accept\", \"ref\": \"fixture\"}, \"status\": \"open\"}]}"}
+      ]
+    },
+    {
+      "gate": "validate_backend_abi_v2",
+      "expect": "UNCOVERED",
+      "reason": "宿主未声明 backend_test.targets（合法 N/A）；物化需完整后端目标仓与 adapters/ac 抽取面，超出固定语料面。"
+    },
+    {
+      "gate": "validate_increment_lineage",
+      "expect": "FAIL",
+      "exclusive": true,
+      "construction": "新增最小父需求 + 一个变更节点；节点照抄模板但漏了 record.json 分诊台账。",
+      "proves": "变更/缺陷节点必须留分诊台账；漏台账的增量不得被当成合法节点。",
+      "mutations": [
+        {"op": "write", "path": "product/requirements/demo/requirement.md", "content": "# 演示需求\n\n**类型**：初始需求\n**状态**：已确认\n"},
+        {"op": "write", "path": "product/requirements/demo/items.md", "content": "# 条目\n\n条目总数：1\n\n| ID | 内容 |\n| --- | --- |\n| R-01 | 演示条目 |\n"},
+        {"op": "write", "path": "product/requirements/demo/changes/CHG-20261208-01/requirement.md", "content": "# 变更\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**基线需求状态**：已确认\n"},
+        {"op": "write", "path": "product/requirements/demo/changes/CHG-20261208-01/items.md", "content": "# 条目\n\n条目总数：1\n\n| ID | 内容 |\n| --- | --- |\n| R-01 | 演示条目 |\n"}
+      ]
+    },
+    {
+      "gate": "仓库面治理",
+      "host": "source",
+      "expect": "FAIL",
+      "exclusive": true,
+      "construction": "在源仓根新增一个未登记的顶层文件 stray-note.txt。",
+      "proves": "顶层白名单外的仓库面条目必须报红；新增顶层文件不能静默溜过。",
+      "mutations": [
+        {"op": "write", "path": "stray-note.txt", "content": "未登记的顶层文件\n"}
+      ]
+    },
+    {
+      "gate": "后置登记",
+      "host": "source",
+      "expect": "FAIL",
+      "exclusive": true,
+      "construction": "在 docs/ 新增未跟踪说明文件，写一句「该能力后续再补。」且不带 DEF- 引用。",
+      "proves": "新增文本里的后置承诺必须同行带账本 id；裸措辞要被扫描门拦下。",
+      "mutations": [
+        {"op": "write", "path": "docs/stray-defer.md", "content": "# 临时说明\n\n该能力后续再补。\n"}
+      ]
     }
   ]
 }

@@ -376,6 +376,9 @@ A 的 E2E 合法留言只有 4 字（<5），用例会红；但 A 同配置复�
 **结论**：本批**没有观察到 G1 摘除造成产出面红集增加**；但首代只进观察名单，
 样本量 3、无人类盲评、无 L0、无 E2E 真跑 ⇒ **不构成退役证据**。G1 留在观察名单。
 
+> 注：本行「留在观察名单」为 2026-12-02 首批结论；2026-12-08 同代第二批复跑后，
+> 维护者按 §8.2 走人工例外执行退役，见本节末「人工例外：G1」记录。
+
 ### 账本
 
 | 代际 | 任务id | 配置 | 后置门册红集 | 人盲评 | 时长 | token(可空) | 币价备注 |
@@ -393,3 +396,26 @@ A 的 E2E 合法留言只有 4 字（<5），用例会红；但 A 同配置复�
 `validate_incident` / `check_factory` / `check_ablation_residue` / `check_e2e` /
 `evidence_columns_row` 均不在 G1；其中 `check_e2e` 是质量面主要缺口（真跑未纳入），
 不能写成「E2E 无损失」。**下一批**：人类盲评、L0 双快照、E2E 真跑、更多任务。
+
+### 人工例外：G1（`validate_e2e_mocks` + `生成物最新` 内联 `check_generated`）（代际 `DeepSeek-V4.1-Flash`，2026-12-08）
+
+- 单代证据：成本占比 **≈25%**（采纳仓层 1 中位 844 ms 下 `validate_e2e_mocks`
+  −103 ms + `生成物最新` −107 ms，均标可归因，噪声带 83 ms；证据
+  `~/.atlas-ablation/full/95d564494ec6/20261201-195643/summary.md`）；
+  守卫语料覆盖 **2/30**、独占 **否**（两门被同一坏输入双红、互为冗余候选，
+  单摘 R 臂只证明互相接住，未做双摘三重证据；证据
+  `~/.atlas-ablation/layer2-20261208/report.md`）；层 3 A/B **两批 14 跑全 0 FAIL**
+  （首批 T1/T3「B 不差于 A」、T2 indistinguishable；第二批 T3「B 不差于 A」、
+  T1/T2 判负仅在 V5 文档面且未归因），未观察到摘除造成产出面红集增加（证据
+  `research/2026-12-08-layer3-ab-report.md`）；证据缺口 = 人盲评未达（AI 盲评）、
+  L0 未跑、E2E 真跑未纳入、token 未采集、B 臂单样本且未盲化、臂序未随机。
+- 未满足护栏：**③ 持续 2 代**（同代两批，已挂 0 代 / <1 月，老化不可判）。
+- 处置：**退役**（删除 `validators/validate_e2e_mocks.py` 与 `scripts/atlas_check.py`
+  的 `生成物最新` 行；四护栏判据不变，仅执行层例外）。
+- 回滚：`git revert 551393e`（该提交同批含 v3.1 协议修订与语料/测试同步，回滚后
+  须重放 v3.1 段）；回滚后跑
+  `python3 -m pytest tests/test_validators.py tests/test_atlas_check.py -q && python3 scripts/atlas_check.py --fast`。
+- 维护者签字：sunwenzhe / 2026-12-08
+- 复核期限：下一代际（`DeepSeek-V4.1-Flash` 之后首个声明代际）；复归触发器：
+  closeout 步骤 11 归因命中「mock 桩未显式开启 / fixture 形状缺失」或
+  「生成物过期」本该由 G1 接住。

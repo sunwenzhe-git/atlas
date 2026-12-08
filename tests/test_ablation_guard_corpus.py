@@ -26,11 +26,13 @@ VALIDATORS = (
     "validate_adopt_facts", "validate_migration", "validate_incident",
     "validate_docs_governance", "validate_runtime_topology", "validate_contracts",
     "validate_receipt", "validate_calibration", "validate_bug_ledger",
+    "validate_backend_abi_v2", "validate_increment_lineage", "validate_deferred",
 )
 INLINE = (
     "check_layout", "check_serial_execution",
     "check_review_report", "check_drift", "check_version", "check_write_claims",
     "check_ablation_residue", "check_e2e",
+    "check_repo_surface", "check_deferred_registration",
 )
 REQUIRED = set(VALIDATORS) | set(INLINE)
 
@@ -50,6 +52,7 @@ def test_corpus_manifest_is_complete() -> None:
         assert mech not in seen, f"机制重复登记：{mech}"
         seen[mech] = case
         assert case["expect"] in {"FAIL", "WARN", "UNCOVERED"}, gate
+        assert case.get("host", "target") in {"target", "source"}, gate
         if case["expect"] == "UNCOVERED":
             assert case.get("reason", "").strip(), f"{gate} 未覆盖但没写原因"
             assert not case.get("mutations"), f"{gate} 未覆盖不应带 mutation"
@@ -83,7 +86,8 @@ def test_corpus_runs_against_host() -> None:
     result = mod.run_corpus(Path(host))
     summary = result["summary"]
     assert not summary["misses"], f"未命中：{summary['misses']}"
-    assert summary["covered"] >= 20, f"覆盖用例过少：{summary['covered']}"
+    minimum = 2 if mod._host_mode(Path(host)) == "source" else 20
+    assert summary["covered"] >= minimum, f"覆盖用例过少：{summary['covered']}"
 
 
 def _run_mod():
