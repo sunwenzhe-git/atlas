@@ -105,3 +105,103 @@ def test_ablate_decision_contract_has_signal(
     assert mutated != text, "变异未改变文本"
     codes = _violations(mutated)
     assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+# ---------------------------------------- §2.5 源码面减法 + §2.6 链路成本画像（RFC-20261208-01）
+
+E_FM_DESC = "E_FM_DESC"
+E_PREAMBLE = "E_PREAMBLE"
+E_HB_HOST = "E_HB_HOST"
+E_HB_TOOL = "E_HB_TOOL"
+E_SRC_SCOPE = "E_SRC_SCOPE"
+E_SRC_SCAN = "E_SRC_SCAN"
+E_SRC_FIVE = "E_SRC_FIVE"
+E_SRC_TRIAL = "E_SRC_TRIAL"
+E_SRC_QUOTA = "E_SRC_QUOTA"
+E_SRC_REGRESS = "E_SRC_REGRESS"
+E_CHAIN_NONCLOSED = "E_CHAIN_NONCLOSED"
+E_CHAIN_SPLIT = "E_CHAIN_SPLIT"
+E_CHAIN_ENV = "E_CHAIN_ENV"
+E_CHAIN_NOTOKEN = "E_CHAIN_NOTOKEN"
+E_CHAIN_STAMP = "E_CHAIN_STAMP"
+E_POSITION_25 = "E_POSITION_25"
+E_POSITION_26 = "E_POSITION_26"
+
+_FM_MARK = "源码面死重清单与链路成本画像随每代报告同出"
+_PREAMBLE_MARK = "与链路端到端成本（§2.6）同账管理"
+_HB_HOST_MARK = "§2.5 试摘验证与 §2.6 画像表不依赖任务跑信号"
+_HB_TOOL_MARK = "执行批为普通工程批"
+
+_SRC_MARKS = {
+    E_SRC_SCOPE: "零引用死代码与退役残留",
+    E_SRC_SCAN: "全文件类型双键扫描",
+    E_SRC_FIVE: "五查零命中",
+    E_SRC_TRIAL: "试摘是验证性动作非执行性摘除",
+    E_SRC_QUOTA: "永不作为目标",
+    E_SRC_REGRESS: "归因命中被删件",
+}
+_CHAIN_MARKS = {
+    E_CHAIN_NONCLOSED: "非闭集",
+    E_CHAIN_SPLIT: "不混排",
+    E_CHAIN_ENV: "只在同环境链路内做",
+    E_CHAIN_NOTOKEN: "token 列不设",
+    E_CHAIN_STAMP: "数据截至 YYYY-MM-DD",
+}
+_H25 = "## 2.5 源码面减法（死重清单，2026-12-08 扩展）"
+_H26 = "## 2.6 链路成本画像（2026-12-08 扩展）"
+_H3 = "## 3. 减法判据（四护栏，缺一不立案）"
+
+
+def _surface_violations(text: str) -> list[str]:
+    bad: list[str] = []
+    body_start = text.find("# atlas-ablate ——")
+    if _FM_MARK not in text[:body_start]:
+        bad.append(E_FM_DESC)
+    for code, mark in ((E_PREAMBLE, _PREAMBLE_MARK), (E_HB_HOST, _HB_HOST_MARK),
+                       (E_HB_TOOL, _HB_TOOL_MARK)):
+        if mark not in text:
+            bad.append(code)
+    for code, mark in list(_SRC_MARKS.items()) + list(_CHAIN_MARKS.items()):
+        if mark not in text:
+            bad.append(code)
+    sec25, sec26, sec3 = text.find(_H25), text.find(_H26), text.find(_H3)
+    if sec25 == -1 or sec26 == -1 or sec3 == -1 or not sec25 < sec26 < sec3:
+        bad.extend((E_POSITION_25, E_POSITION_26))
+    else:
+        if not all(mark in text[sec25:sec26] for mark in _SRC_MARKS.values()):
+            bad.append(E_POSITION_25)
+        if not all(mark in text[sec26:sec3] for mark in _CHAIN_MARKS.values()):
+            bad.append(E_POSITION_26)
+    return bad
+
+
+def test_ablate_surface_contract_holds() -> None:
+    bad = _surface_violations(_read_skill())
+    assert bad == [], "atlas-ablate §2.5/§2.6 契约违规：" + "、".join(bad)
+
+
+_SURFACE_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop(mark), code) for code, mark in _SRC_MARKS.items()
+]
+_SURFACE_MUTATIONS += [(_drop(mark), code) for code, mark in _CHAIN_MARKS.items()]
+_SURFACE_MUTATIONS += [
+    (_drop(_FM_MARK), E_FM_DESC),
+    (_drop(_PREAMBLE_MARK), E_PREAMBLE),
+    (_drop(_HB_HOST_MARK), E_HB_HOST),
+    (_drop(_HB_TOOL_MARK), E_HB_TOOL),
+    (lambda t: _relocate(t, "零引用死代码与退役残留", "## 9. 撞到就停（不要自作主张）"),
+     E_POSITION_25),
+    (lambda t: _relocate(t, "数据截至 YYYY-MM-DD", "## 9. 撞到就停（不要自作主张）"),
+     E_POSITION_26),
+]
+
+
+@pytest.mark.parametrize("mutate,expected", _SURFACE_MUTATIONS,
+                         ids=[f"s{i:02d}->{code}" for i, (_, code) in enumerate(_SURFACE_MUTATIONS)])
+def test_ablate_surface_contract_has_signal(
+        mutate: Callable[[str], str], expected: str) -> None:
+    text = _read_skill()
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    codes = _surface_violations(mutated)
+    assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
