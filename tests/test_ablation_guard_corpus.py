@@ -59,9 +59,11 @@ def test_corpus_manifest_is_complete() -> None:
             assert case.get("proves", "").strip(), f"{gate} 缺少证明目标"
             for op in case["mutations"]:
                 assert not Path(op["path"]).is_absolute(), f"{gate} 路径必须相对宿主根"
-                assert op["op"] in {"write", "delete", "replace"}, gate
+                assert op["op"] in {"write", "delete", "replace", "replace_line"}, gate
                 if op["op"] == "replace":
                     assert op.get("find"), f"{gate} 缺少锚点"
+                if op["op"] == "replace_line":
+                    assert int(op.get("line", 0)) >= 1, f"{gate} 行号必须从 1 起"
     assert REQUIRED <= set(seen), f"机制覆盖缺口：缺 {sorted(REQUIRED - set(seen))}"
     assert set(seen) - REQUIRED <= {"evidence_columns_row"}, (
         f"登记了非门机制：{sorted(set(seen) - REQUIRED - {'evidence_columns_row'})}"
@@ -119,6 +121,19 @@ def test_post_state_ok_detects_lost_mutation(tmp_path: Path) -> None:
         {"op": "replace", "path": "a.txt", "find": "OK", "replace": "BAD"}]}
     assert mod._post_state_ok(case, tmp_path)
     bad.write_text("OK", encoding="utf-8")
+    assert not mod._post_state_ok(case, tmp_path)
+
+
+def test_replace_line_mutation_is_host_independent(tmp_path: Path) -> None:
+    mod = _run_mod()
+    version = tmp_path / "VERSION"
+    version.write_text("deadbeefdeadbeef\n2026-12-08T00:00:00+08:00\n", encoding="utf-8")
+    case = {"gate": "装配版本", "mutations": [
+        {"op": "replace_line", "path": "VERSION", "line": 1, "replace": "0000000000000000"}]}
+    mod._apply_mutations(case, tmp_path)
+    assert version.read_text(encoding="utf-8").startswith("0000000000000000\n")
+    assert mod._post_state_ok(case, tmp_path)
+    version.write_text("deadbeefdeadbeef\n", encoding="utf-8")
     assert not mod._post_state_ok(case, tmp_path)
 
 

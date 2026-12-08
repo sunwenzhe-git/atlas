@@ -105,6 +105,19 @@ def _apply_mutations(case: dict, root: Path) -> None:
                     f"（宿主基线漂移；请同步 cases.json）"
                 )
             path.write_text(text.replace(find, op["replace"], want), encoding="utf-8")
+        elif kind == "replace_line":
+            if not path.is_file():
+                raise RuntimeError(f"{case['gate']}: 目标文件不存在 {rel}")
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            index = int(op.get("line", 1)) - 1
+            if index < 0 or index >= len(lines):
+                raise RuntimeError(
+                    f"{case['gate']}: {rel} 行号越界（{index + 1} / {len(lines)}）"
+                    f"（宿主基线漂移；请同步 cases.json）"
+                )
+            newline = "\n" if lines[index].endswith("\n") else ""
+            lines[index] = op["replace"] + newline
+            path.write_text("".join(lines), encoding="utf-8")
         else:
             raise RuntimeError(f"{case['gate']}: 未知 mutation op {kind!r}")
 
@@ -139,6 +152,13 @@ def _post_state_ok(case: dict, root: Path) -> bool:
                 return False
         elif kind == "replace":
             if not path.is_file() or op["replace"] not in path.read_text(encoding="utf-8"):
+                return False
+        elif kind == "replace_line":
+            if not path.is_file():
+                return False
+            lines = path.read_text(encoding="utf-8").splitlines()
+            index = int(op.get("line", 1)) - 1
+            if index < 0 or index >= len(lines) or lines[index] != op["replace"]:
                 return False
     return True
 

@@ -256,7 +256,7 @@
       "construction": "把 .atlas/VERSION 的装配摘要改成与 MANIFEST.json 不配套的值。",
       "proves": "装配半态必须可见；版本门按设计只 WARN，不阻断运行。",
       "mutations": [
-        {"op": "replace", "path": ".atlas/VERSION", "find": "fd09c3717cdee7c4", "replace": "0000000000000000", "count": 1}
+        {"op": "replace_line", "path": ".atlas/VERSION", "line": 1, "replace": "0000000000000000"}
       ]
     },
     {
