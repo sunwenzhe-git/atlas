@@ -2,7 +2,7 @@
 
 > 提案编号：`RFC-20261208-02`
 > 提案作者：@sunwenzhe
-> 关联状态：草案 (Draft)
+> 关联状态：已合并 (Merged)（双评修后通过并落刀，2026-12-08，落刀批 `2e284be`）
 > 演进车道：**快车道**（`proposals/README.md` §2.1，触及 `skills/` 行为面）
 > 影响范围：skill 操作纪律（`skills/atlas-ablate/SKILL.md` §2.5）| 契约措辞钉（`tests/test_skill_atlas_ablate.py`）| 台账（`DESIGN.md` D220）
 >
@@ -115,14 +115,19 @@ atlas eval host --cases <atlas-playground>/eval-cases.json --harness-base <父SH
 python3 scripts/atlas_defer.py report                      # 清账（closeout 步骤 13）
 ```
 
-* **测试结果**：落刀批实测回填（含基线对照归因）。
-* **自检结论**：落刀批实测回填（`--fast` 期望 OK）。
-* **Tier A**：落刀批实测回填（cases 5，pass2pass / pass2fail / new_red 口径同 `RFC-20261208-01` §6）。
+* **测试结果**（干净 worktree `/tmp/rfc-20261208-02-verify` @`2e284be` 实跑）：
+  * 契约钉：`pytest tests/test_skill_atlas_ablate.py` → **34 passed**（29 既有 + 5 新增）；落刀当轮两个真 bug 被钉自咬咬出并当场修复——`E_INV_NO_PBT` 针句初稿跨物理行折断（drop 变异「未改变文本」）、`「不变量承载」列` 针形与 SKILL 折行错位（holds 红），修 SKILL 折行后复跑绿。
+  * 全量：`tests/run_parallel.py` → wall 213.7s，**2966 passed / 9 skipped / 14 subtests passed / 11 failed**（`test_e2e_console` ×1、`test_solution_e2e` ×9、`test_gate_payload_policy` ×1）。**归因 = 父提交 `a3fb64c` 既有红**：同三文件在父提交实跑 **11 failed / 68 passed（同形同数）**——其中 10 红为 2026-12-08 基线（solution_e2e 夹具迁移 + console），第 11 红（gate_payload 期望 `regression` 分类）由并行批 `a3fb64c`（cgc 减负批评审修复删该分类、未同步测试）引入，均非本批。
+  * 自检：`atlas_check --fast` → **OK**（后置登记门 ok，新增文本无未登记后置措辞）。
+  * 空目录探针：`bash install.sh --target /tmp/probe --force` → **exit 0**。
+  * 宿主副本：`diff` → **逐字一致**（源包 cp 同步）。
+* **Tier A**（快车道准入，`node bin/atlas.js eval host --harness-base a3fb64c --harness-cand 2e284be`，宿主 = atlas-playground）：cases 5，**pass2pass=5 / pass2fail=0 / fail2pass=0 / anchor_missing=0 / new_red=0，gate_green 15→15**。
+* **清账**：`atlas_defer.py report` → 总计 2 / open 2 / **到期 0 / 临期 0**。
 
 ### 4.5 留出验证（系统性修复必填；`RFC-20261026-03`）
 
-* **触发面核对**：(a) 本批为能力扩展非缺陷修复，无引子族；**双评同根重复 = B-M2 / A-C1（「连带死重」载体）**——两路独立指向同一形态，属收敛非误报，处置见 §2.1 问③与 §6；(b) 本批 diff 预期 = `skills/` + `tests/test_skill_atlas_ablate.py` + `proposals/` + `DESIGN.md`，未触门/校验器/契约判据路径族——落刀批粘贴 `git diff --name-only` 与 `scripts/closeout_derive.py --diff-base` 原始输出复核。
-* **结论**：预期**不适用**（无门/校验器/契约判据改动），落刀批按原始输出确认。
+* **触发面核对**：(a) 本批为能力扩展非缺陷修复，无引子族；**双评同根重复 = B-M2 / A-C1（「连带死重」载体）**——两路独立指向同一形态，属收敛非误报，处置见 §2.1 问③与 §6；(b) 落刀批 `git diff --name-only a3fb64c 2e284be` 原始输出 = 6 文件（`DESIGN.md` / `proposals/` ×3 / `skills/atlas-ablate/SKILL.md` / `tests/test_skill_atlas_ablate.py`），未触门/校验器/契约判据路径族；`scripts/closeout_derive.py --diff-base a3fb64c` = 步骤 1（门自检 OK）/ 2（装配面：探针 exit 0 + 副本 diff 逐字一致）/ 5（源包→宿主副本 cp+diff 完成；平台副本随下一次 `install.sh --update` 咬合）/ 7（本提交）/ 13（清账到期 0）。
+* **结论**：**不适用**（无门/校验器/契约判据改动）+ 上述原始输出复核成立。
 
 ---
 
@@ -150,4 +155,4 @@ python3 scripts/atlas_defer.py report                      # 清账（closeout �
 
 **事实纠错**：A 路指出 B 路两处表述偏差（「RFC-01 §0 引文逐字一致」实非逐字；「`docs/map` grep 0 命中」应为 `.md` 0 命中 + html 1 处生成物行）——已在 B 评审文件追加更正注；另本批压缩版曾丢 B 原文「粗体标记差不害义」括注，一并更正。
 
-**当前状态**：v3 修订完成（M1–M4 + 7 Minor + 1C/2M/17m 全部处置）；待维护者拍板落刀。
+**当前状态**：v3 修订完成（M1–M4 + 7 Minor + 1C/2M/17m 全部处置）；**维护者 2026-12-08 拍板「落刀」**，落刀批 `2e284be`（6 文件 +288）；落刀实测见 §4（契约钉 34 / 全量 2966 过 · 11 failed 归因父提交 a3fb64c 既有红 / Tier A 5/5 · gate_green 15→15 / 探针 exit 0 / 清账到期 0）。未推送、未发版。
