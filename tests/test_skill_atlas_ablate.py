@@ -119,6 +119,10 @@ E_SRC_FIVE = "E_SRC_FIVE"
 E_SRC_TRIAL = "E_SRC_TRIAL"
 E_SRC_QUOTA = "E_SRC_QUOTA"
 E_SRC_REGRESS = "E_SRC_REGRESS"
+E_INV_ENUM = "E_INV_ENUM"
+E_INV_NONE = "E_INV_NONE"
+E_INV_COL = "E_INV_COL"
+E_INV_NO_PBT = "E_INV_NO_PBT"
 E_CHAIN_NONCLOSED = "E_CHAIN_NONCLOSED"
 E_CHAIN_SPLIT = "E_CHAIN_SPLIT"
 E_CHAIN_ENV = "E_CHAIN_ENV"
@@ -139,6 +143,10 @@ _SRC_MARKS = {
     E_SRC_TRIAL: "试摘是验证性动作非执行性摘除",
     E_SRC_QUOTA: "永不作为目标",
     E_SRC_REGRESS: "归因命中被删件",
+    E_INV_ENUM: "删前不变量枚举",
+    E_INV_NONE: "无隐式不变量承载",
+    E_INV_COL: "「不变量承载」列",
+    E_INV_NO_PBT: "不引入 property-based testing 框架",
 }
 _CHAIN_MARKS = {
     E_CHAIN_NONCLOSED: "非闭集",
@@ -190,6 +198,8 @@ _SURFACE_MUTATIONS += [
     (_drop(_HB_HOST_MARK), E_HB_HOST),
     (_drop(_HB_TOOL_MARK), E_HB_TOOL),
     (lambda t: _relocate(t, "零引用死代码与退役残留", "## 9. 撞到就停（不要自作主张）"),
+     E_POSITION_25),
+    (lambda t: _relocate(t, "删前不变量枚举", "## 9. 撞到就停（不要自作主张）"),
      E_POSITION_25),
     (lambda t: _relocate(t, "数据截至 YYYY-MM-DD", "## 9. 撞到就停（不要自作主张）"),
      E_POSITION_26),
