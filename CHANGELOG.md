@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.2] - 2026-12-08
 
 - docs(atlas-ablate): 源码面减法增补「删前不变量枚举」执行批前置步（`RFC-20261208-02`，双评修后通过）——执行批落刀前对每个被删对象过三问（隐式加载通道 / 公共面重导出 / 连带死重）：①② 命中先补测试或钉、随批提交再删；③ 命中同批对该模块双键扫描，零引用并入本批候选清单、回流记「连带 0」；三问皆无报告行显式写「无隐式不变量承载」；减法报告「源码面」节增「不变量承载」列；契约钉 29→34，`DESIGN.md` D220。
 - test(solution): 清单夹具迁移补齐与分类断言同步——`test_solution_e2e.py` / `test_e2e_console.py` 手写清单夹具迁移至 v2（补 `acceptance_cutover`），`test_gate_payload_policy.py` 期望分类对齐现行门册；全量 2977 passed / 0 failed。

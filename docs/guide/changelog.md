@@ -6,6 +6,12 @@
 
 ---
 
+## [v0.5.0-beta.2] - 2026-12-08
+
+- docs(atlas-ablate): 源码面减法增补「删前不变量枚举」执行批前置步（`RFC-20261208-02`，双评修后通过）——执行批落刀前对每个被删对象过三问（隐式加载通道 / 公共面重导出 / 连带死重）：①② 命中先补测试或钉、随批提交再删；③ 命中同批对该模块双键扫描，零引用并入本批候选清单、回流记「连带 0」；三问皆无报告行显式写「无隐式不变量承载」；减法报告「源码面」节增「不变量承载」列；契约钉 29→34，`DESIGN.md` D220。
+- test(solution): 清单夹具迁移补齐与分类断言同步——`test_solution_e2e.py` / `test_e2e_console.py` 手写清单夹具迁移至 v2（补 `acceptance_cutover`），`test_gate_payload_policy.py` 期望分类对齐现行门册；全量 2977 passed / 0 failed。
+- refactor(retire): cgc/graph 历史包袱减负批（D202 退役的文件面收口，2026-12-08）——`adapters/_graph.py` 收敛为纯 FRAS 辅助层（删除 cgc 探测/索引/查询 shim、`graph:` 段解析与 `INDEX_MARKER` 等退役符号，342→91 行）；routes 适配器移除 `--backend` 旗标与双通道降级分支，统一 regex 枚举（输出 `backend: regex` 恒定）；`validate_stack_profile` 的 `graph:` 段改显式拒收 FAIL（含 `graph: null`，文案带删除修法），移除 prototype N/A 行与 backend_test v1 平铺字段校验（白名单收窄为 `mode` / `targets`，`adapters/ac` 的 `wire_project` 接线钩子保留、v1 平铺键降级为默认 extractor）；`atlas solution check` 移除 `--allow-dangling-acs` 宽限旗标、版本门与 CLI 侧 semver 装载（0.4.0 退役点已过，内核比较器不受影响）；`atlas_check` 移除存量装配出厂测试预算门（`RFC-20261114-01` 摘 tests 后无合法通过态；消融语料条目与门册行同步退役，`run()` 超时部分输出钉保留）；`install.py` 移除极早期 `<平台>/atlas` 旧单入口清理；测试四面重写（`test_graph_backend` / `test_stack_profile_graph` / `test_impact_report`、`test_routes_graph_backend` 删除）+ 契约/地图/README/rings 同步。
+
 ## [v0.5.0-beta.1] - 2026-12-07
 
 - feat(assembly): 业务仓 `.atlas/scripts/` 装配减负（`RFC-20261207-05`）——`pkg_digest.NON_ASSEMBLED_SCRIPTS` 单源过滤 13 项源仓/宿主专属脚本，`install.py` / 摘要 / `backflow` 三端同口跳过；`copy_drift` 读盘放行未改动旧残留并阻断本地篡改与 post-RFC 放回；`atlas eval` 直连 `PKG_ROOT` 消除旧副本遮蔽；M300 四项变异钉 + 旧装配升级矩阵，§4.5 留出验证判闭族。
