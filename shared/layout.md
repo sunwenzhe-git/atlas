@@ -67,7 +67,7 @@ layout:
 │   └── spec/conventions/           # 约定类薄桩（出厂仅 testid.md；开户及日常可增量新增 <topic>.md）
 │       └── testid.md               #   paths = 前端 app globs；正文归 E2E 环契约
 ├── .atlas-evidence/                # 运行证据归档（manifest + trace/png/webm；只复制不判定，已忽略）
-├── .impeccable/                    # impeccable detect 配置（可选外部工具；config.json 的 detector.ignoreRules 须与 product/design.md 的 detect 豁免双向一致）
+├── .impeccable/                    # impeccable detect 配置（可选外部工具，atlas 不消费）
 └── product/                        # atlas 项目级文档
     ├── adr/                        # NNNN-<slug>.md（项目级长效架构决策记录，按需落笔，永不覆盖）
     ├── requirements/               # 需求增量（base 扁平 <slug>/；变更下沉 changes/<CHG-id>/，缺陷下沉 bugs/<BUG-id>/；RFC-20261122-03/20261124-01/20261128-01/20261202-01）：<slug>/（requirement.md + items.md + 可选 work/；旧顶层变更/缺陷另有根级 record.json）+ <slug>/changes/<CHG-id>/（四件套）+ <slug>/bugs/<BUG-id>/（四件套）+ 可选 archive/<YYYY-MM>/
