@@ -2908,7 +2908,8 @@ import argparse  # noqa: E402
 from _support.workflow_causes import (  # noqa: E402
     CAUSES, DEFAULT_MAX_VERIFY_ATTEMPTS, EXIT_BUDGET, EXIT_GATE_FAIL, EXIT_INTERRUPTED,
     EXIT_OK, EXIT_USAGE, attempts_path, charged_count, exit_code_for, load_attempts,
-    max_verify_attempts, record_attempt,
+    max_verify_attempts, record_attempt, unit_attempts_limit, unit_tier,
+    verify_attempt_tiers,
 )
 
 
@@ -3818,3 +3819,90 @@ def test_review_artifact_incomplete_has_distinct_cause(tmp_path: Path, body: str
     assert not passed
     assert cause == "review_artifact_incomplete"
     assert "产物不完整" in why and "需重跑" in why
+
+
+# ─────────────────── 尝试次数档位（2026-12-09，RFC-20261209-01 D） ───────────────────
+
+
+def test_verify_attempt_tiers_parse_and_failsoft(tmp_path: Path) -> None:
+    """config `workflow.verify_attempts_tiers` 解析：合法对子收；闭集外 / 坏值 / 非正
+    逐对忽略；无键 / 无文件 ⇒ 空 dict（= 全部回落全局缺省——数值案拍板前模板不预置的
+    缺省形态，人在环合规）。"""
+    cfg = tmp_path / ".atlas" / "config.yaml"
+    cfg.parent.mkdir(parents=True)
+    assert verify_attempt_tiers(tmp_path) == {}
+    cfg.write_text("workflow:\n  verify_attempts_tiers: 小修=1 常规=2 大特性=3\n",
+                   encoding="utf-8")
+    assert verify_attempt_tiers(tmp_path) == {"小修": 1, "常规": 2, "大特性": 3}
+    cfg.write_text("workflow:\n  verify_attempts_tiers: 小修＝1，常规:2\n", encoding="utf-8")
+    assert verify_attempt_tiers(tmp_path) == {"小修": 1}
+    cfg.write_text("workflow:\n  verify_attempts_tiers: 微任务=1 常规=0 常规=abc\n",
+                   encoding="utf-8")
+    assert verify_attempt_tiers(tmp_path) == {}
+    cfg.write_text("workflow:\n  max_verify_attempts: 3\n", encoding="utf-8")
+    assert verify_attempt_tiers(tmp_path) == {}
+
+
+def test_unit_tier_reads_task_card_and_failsoft(tmp_path: Path) -> None:
+    """task.json `verify_attempts_tier`：闭集内取值；无卡 / 坏 JSON / 闭集外值 / 无字段
+    （存量卡向后兼容）⇒ None。"""
+    tasks = tmp_path / "tasks"
+    card = tasks / "T-1"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text(
+        json.dumps({"id": "T-1", "verify_attempts_tier": "小修"}), encoding="utf-8")
+    assert unit_tier(tasks, "T-1") == "小修"
+    (card / "task.json").write_text(
+        json.dumps({"id": "T-1", "verify_attempts_tier": "微任务"}), encoding="utf-8")
+    assert unit_tier(tasks, "T-1") is None
+    (card / "task.json").write_text("{broken", encoding="utf-8")
+    assert unit_tier(tasks, "T-1") is None
+    assert unit_tier(tasks, "T-missing") is None
+
+
+def test_unit_attempts_limit_tier_chain(tmp_path: Path) -> None:
+    """M302：门取值链 = task 卡档位 → config 档位映射 → 全局缺省（摘链退回全局读 ⇒ 本组红）。
+    档位已声明但 config 无该档映射 ⇒ 回落全局（数值不经拍板不生效）；无档位卡向后兼容。"""
+    root = tmp_path / "proj"
+    tasks = root / ".atlas" / "tasks"
+    card = tasks / "T-BIG"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text(
+        json.dumps({"id": "T-BIG", "verify_attempts_tier": "大特性"}), encoding="utf-8")
+    cfg = root / ".atlas" / "config.yaml"
+    cfg.write_text(
+        "workflow:\n  max_verify_attempts: 2\n  verify_attempts_tiers: 大特性=3\n",
+        encoding="utf-8")
+    assert unit_attempts_limit(tasks, root, "T-BIG") == 3
+    cfg.write_text("workflow:\n  max_verify_attempts: 2\n", encoding="utf-8")
+    assert unit_attempts_limit(tasks, root, "T-BIG") == 2   # 无映射回落全局
+    plain = tasks / "T-PLAIN"
+    plain.mkdir()
+    (plain / "task.json").write_text(json.dumps({"id": "T-PLAIN"}), encoding="utf-8")
+    assert unit_attempts_limit(tasks, root, "T-PLAIN") == 2  # 无档位回落全局
+
+
+def test_plan_tier_line_writes_card_field(tmp_path: Path) -> None:
+    """plan 需求小项「档位：」保留行 → task.json `verify_attempts_tier`
+    （多小项与单卡两态均合法，词表闭集 = workflow_causes.TIER_VALUES）。"""
+    root = make_clean_project(tmp_path)
+    req = "- [ ] 实现第一件事\n  档位：常规\n- [ ] 实现第二件事\n  档位：小修\n"
+    p = run(root, "plan", "--unit", "T-TIER", "--requirement", req)
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta1 = json.loads((root / ".atlas/tasks/T-TIER-01/task.json").read_text(encoding="utf-8"))
+    meta2 = json.loads((root / ".atlas/tasks/T-TIER-02/task.json").read_text(encoding="utf-8"))
+    assert meta1.get("verify_attempts_tier") == "常规"
+    assert meta2.get("verify_attempts_tier") == "小修"
+    p = run(root, "plan", "--unit", "T-TIER1", "--requirement", "落实单卡\n档位：大特性\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/T-TIER1/task.json").read_text(encoding="utf-8"))
+    assert meta.get("verify_attempts_tier") == "大特性"
+
+
+def test_plan_tier_line_fail_closed(tmp_path: Path) -> None:
+    """档位行值域外 / 空值 ⇒ plan 解析期 PlanError（fail-closed，防陌生写法静默吸收）。"""
+    root = make_clean_project(tmp_path)
+    p = run(root, "plan", "--unit", "T-T2", "--requirement", "落实单卡\n档位：微任务\n")
+    assert p.returncode != 0 and "不在闭集内" in (p.stdout + p.stderr)
+    p = run(root, "plan", "--unit", "T-T3", "--requirement", "落实单卡\n档位：\n")
+    assert p.returncode != 0 and "档位行无值" in (p.stdout + p.stderr)

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import tokenize
@@ -81,11 +80,9 @@ def load_ledger(root: str | Path) -> dict:
 
 
 def save_ledger(root: str | Path, data: dict) -> None:
-    path = ledger_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    from _support import ledger  # 写侧收编（2026-12-09，`RFC-20261209-01` A）：JSON 账本写单源到通道原语
+
+    ledger.write_json_atomic(ledger_path(root), data)
 
 
 def empty_ledger() -> dict:

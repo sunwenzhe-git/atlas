@@ -72,7 +72,7 @@ from _support.workflow_finish import (  # noqa: E402
 from _support.workflow_receipt import create_workflow_origin
 from _support.workflow_causes import (  # noqa: E402
     EXIT_BUDGET, EXIT_USAGE, FALLBACK_CAUSE, charged_count, exit_code_for, load_attempts,
-    max_verify_attempts, record_attempt
+    record_attempt, unit_attempts_limit
 )
 from _support.workflow_context import select_specs, render_specs  # noqa: E402
 from _support.workflow_progress import progress_snapshot, render_progress, task_next_action  # noqa: E402
@@ -577,16 +577,18 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         return change_rc
     # 尝试预算门（RFC-20261122-07 §3.1.1；gates.md §2.1 同名行）：charged ≥ 上限
     # ⇒ 拒绝继续该单元（退出码 3 + budget_exceeded 留痕行），停下要求人工——不是放行。
+    # 取值链（RFC-20261209-01 D）：task 卡档位 → config 档位映射 → 全局缺省。
     if not args.dry_run:
         charged = charged_count(tasks_root, args.unit)
-        limit = max_verify_attempts(root)
+        limit = unit_attempts_limit(tasks_root, root, args.unit)
         if charged >= limit:
             record_attempt(tasks_root, args.unit, cmd="verify", cause="budget_exceeded")
             return _verify_paused(
                 args, args.unit, "budget_exceeded",
                 f"任务 {args.unit} verify 尝试预算超限（charged {charged}/{limit}）：停下人工判断"
                 "——修复实现后重试；确需放宽改 .atlas/config.yaml 的 "
-                "workflow.max_verify_attempts；直跑 `atlas review --staged` 属绕行面（人工责任）")
+                "workflow.max_verify_attempts（或为该卡档位配 workflow.verify_attempts_tiers）；"
+                "直跑 `atlas review --staged` 属绕行面（人工责任）")
     round_no = getattr(args, "round", None) or _next_review_round(root, args.unit)
     # 机制文档触及申报判决（RFC-20261123-01，前置判定带）：触及未跟改未申报 /
     # mechanism-paths 词表非法 ⇒ FAIL rc1 + 扣预算，拦在审查启动前（忘申报不烧
@@ -1026,13 +1028,14 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         return staged_cache["value"]  # type: ignore[return-value]
 
     if args.json:
-        # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键
-        limit = max_verify_attempts(root)
+        # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键；
+        # limit 逐卡取（RFC-20261209-01 D：档位卡可异于全局缺省）。
         for t in all_tasks:
             rows, bad = load_attempts(tasks_dir, t["id"])
             charged = sum(1 for r in rows if r.get("charged") is True)
             t["attempts"] = {"charged": charged, "uncharged": max(len(rows) - charged, 0),
-                             "limit": limit, "bad_lines": bad}
+                             "limit": unit_attempts_limit(tasks_dir, root, t["id"]),
+                             "bad_lines": bad}
             t["deferred_open"] = deferred_open_count(Path(t["_dir"]))
             t["next_action"] = task_next_action(
                 root, t, completed_ids=completed_ids, staged_loader=_lazy_staged)
@@ -1040,7 +1043,6 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         return 0
 
     print(f"atlas workflow 任务台账（共 {len(all_tasks)} 项）：")
-    limit = max_verify_attempts(root)
     for t in all_tasks:
         stat = t.get("status", "unknown")
         icon = "✓" if stat == "completed" else ("▶" if stat == "in_progress" else "○")
@@ -1048,11 +1050,12 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         print(f"  {icon} [{t['id']}] {t.get('title')} ({stat}){suffix}")
         if t.get("acs"):
             print(f"      ACs: {', '.join(t['acs'])}")
-        # 尝试记账 + deferred 聚合（含归档卡：归档路径已知可读）
+        # 尝试记账 + deferred 聚合（含归档卡：归档路径已知可读）；limit 逐卡取（RFC-20261209-01 D）
         rows, bad = load_attempts(tasks_dir, t["id"])
         charged = sum(1 for r in rows if r.get("charged") is True)
         notes: list[str] = []
         if rows or bad:
+            limit = unit_attempts_limit(tasks_dir, root, t["id"])
             notes.append(f"attempts: charged {charged}/{limit}，"
                          f"uncharged {max(len(rows) - charged, 0)}"
                          + (f"，坏行 {bad}" if bad else ""))

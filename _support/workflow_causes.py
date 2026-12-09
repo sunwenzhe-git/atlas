@@ -190,3 +190,74 @@ def max_verify_attempts(root: Path) -> int:
     except ValueError:  # pragma: no cover —— 正则已保证数字，防御性保留
         return DEFAULT_MAX_VERIFY_ATTEMPTS
     return value if value >= 1 else DEFAULT_MAX_VERIFY_ATTEMPTS
+
+
+# ─────────────────────── 尝试次数档位（2026-12-09，RFC-20261209-01 D） ───────────────────────
+
+# 闭集三值：plan 需求小项「档位：」保留行的值域 = task.json `verify_attempts_tier` 的值域。
+TIER_VALUES = ("小修", "常规", "大特性")
+
+_TIER_LIMITS_RE = re.compile(r"^\s*verify_attempts_tiers\s*[:=]\s*(.+?)\s*$", re.MULTILINE)
+_TIER_PAIR_SPLIT_RE = re.compile(r"[，,、;；\s]+")
+
+
+def verify_attempt_tiers(root: Path) -> dict[str, int]:
+    """`.atlas/config.yaml` 的 `workflow.verify_attempts_tiers`（档位 → 次数映射）。
+
+    单行格式：`小修=1 常规=2 大特性=3`（对间分隔 = 空白/逗号/顿号/分号，中英等号均可）。
+    fail-soft：无文件 / 无键 / 对子形态非法 / 档位不在闭集 / 次数非正 ⇒ 逐对忽略；
+    合法对子为空 ⇒ `{}`（= 全部回落全局 `max_verify_attempts`）。
+    三档数值属判据数值，QUEUE 数值案拍板前 install 模板不预置 ⇒ 缺省形态即回落
+    （人在环合规：数值不经拍板不生效）。
+    """
+    path = Path(root) / ".atlas" / "config.yaml"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    m = _TIER_LIMITS_RE.search(text)
+    if not m:
+        return {}
+    tiers: dict[str, int] = {}
+    for pair in _TIER_PAIR_SPLIT_RE.split(m.group(1).strip()):
+        name, sep, value = pair.replace("＝", "=").partition("=")
+        if not sep:
+            continue
+        name = name.strip()
+        if name not in TIER_VALUES:
+            continue
+        try:
+            count = int(value.strip())
+        except ValueError:
+            continue
+        if count >= 1:
+            tiers[name] = count
+    return tiers
+
+
+def unit_tier(tasks_root: Path, unit: str) -> str | None:
+    """任务卡 `task.json` 的 `verify_attempts_tier`；闭集外值 fail-soft 忽略 ⇒ None。
+
+    无卡 / 不可解析 / 无字段（存量卡向后兼容）⇒ None。"""
+    path = Path(tasks_root) / unit / "task.json"
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(meta, dict):
+        return None
+    tier = meta.get("verify_attempts_tier")
+    return tier if tier in TIER_VALUES else None
+
+
+def unit_attempts_limit(tasks_root: Path, root: Path, unit: str) -> int:
+    """预算门取值单点：task 卡档位 → config 档位映射 → 全局 `max_verify_attempts`。
+
+    档位已声明但 config 无该档映射 ⇒ 回落全局缺省（档位声明本身不改变行为，
+    直到数值经拍板进 config）。"""
+    tier = unit_tier(tasks_root, unit)
+    if tier:
+        tiers = verify_attempt_tiers(root)
+        if tier in tiers:
+            return tiers[tier]
+    return max_verify_attempts(root)

@@ -21,6 +21,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from _support.layout import LayoutError, load_layout
+from _support.workflow_causes import TIER_VALUES
 
 AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}")
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -71,6 +72,37 @@ def _parse_dep_tokens(body: str) -> list[str]:
                     "（组内序号如 01 或完整任务号）；无依赖请删除该行")
             tokens.extend(line_tokens)
     return tokens
+
+
+def _parse_tier_token(body: str) -> str | None:
+    """提取任务小项正文中的显式档位声明（2026-12-09，`RFC-20261209-01` D）。
+
+    行首 `档位：`（中英冒号均可，允许行首空白）是机器保留行：值必须是闭集三值
+    （小修 / 常规 / 大特性，词表单源 = `_support/workflow_causes.TIER_VALUES`）。
+    值域外 / 空值 / 多条档位行且值不同 ⇒ 解析期 PlanError（fail-closed，防陌生
+    写法被静默吸收；同值多条幂等放行）。未声明 ⇒ None（卡不带档位字段，预算门
+    回落全局缺省——向后兼容）。
+    档位是给 verify 预算门取值用的判档输入（plan 判档在人可复核处）；单卡与
+    多小项模式均合法（无组内歧义，与「依赖：」不同）。
+    """
+    tier: str | None = None
+    for line in body.splitlines():
+        m = re.match(r"^档位[:：](.*)$", line.strip())
+        if not m:
+            continue
+        value = m.group(1).strip()
+        if not value:
+            raise PlanError(
+                "档位行无值：请在「档位：」后写出该卡的尝试次数档位"
+                "（闭集三值：小修 / 常规 / 大特性）；不判档请删除该行")
+        if value not in TIER_VALUES:
+            raise PlanError(
+                f"档位「{value}」不在闭集内：只接受 小修 / 常规 / 大特性"
+                f"（词表单源 = _support/workflow_causes.TIER_VALUES）")
+        if tier is not None and value != tier:
+            raise PlanError(f"一个任务小项只允许一条「档位：」行，出现多条且值不同：{tier} / {value}")
+        tier = value
+    return tier
 
 
 def _resolve_depends_on(unit: str, self_id: str, tokens: list[str],
@@ -190,6 +222,9 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[
         for t, (_title, body) in zip(tasks, sub_items):
             t["depends_on"] = _resolve_depends_on(
                 unit, t["id"], _parse_dep_tokens(body), group_ids)
+            tier = _parse_tier_token(body)
+            if tier:
+                t["verify_attempts_tier"] = tier
         _check_group_acyclic(tasks)
     else:
         # 单一工作单元：无组内序号可指，「依赖：」声明在此为非法形态
@@ -198,14 +233,18 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[
                 "单卡模式不支持「依赖：」声明（无组内序号可指）："
                 "如需先后关系请把需求拆成多个小项，或改写措辞避开行首保留字「依赖：」")
         first_line = lines[0].strip().lstrip("#").strip() if lines else unit
-        tasks.append({
+        single_task = {
             "id": unit,
             "title": first_line or unit,
             "acs": mentioned_acs,
             "depends_on": [],
             "affected_domains": _infer_domains(mentioned_acs),
             "details": text,
-        })
+        }
+        tier = _parse_tier_token(text)
+        if tier:
+            single_task["verify_attempts_tier"] = tier
+        tasks.append(single_task)
 
     return tasks
 
@@ -1231,6 +1270,8 @@ def write_task_card(task_dir: Path, task: dict, *,
     }
     if task.get("paths"):
         meta["paths"] = list(task["paths"])
+    if task.get("verify_attempts_tier"):
+        meta["verify_attempts_tier"] = task["verify_attempts_tier"]
     if effective_root:
         meta["requirement_root"] = effective_root
     if isinstance(prev, dict):
