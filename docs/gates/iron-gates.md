@@ -78,19 +78,14 @@
 * 在任务收口归档时，将该预测集合与真实的 `git diff --name-only` 产生的文件列表进行自动差集比对；
 * 持续暴露出模型的盲区，防止漏测边缘修改。
 
-### 5. 设计档案豁免对账门 (`validate_design_exemptions.py`)
-* 前端视觉设计若要豁免某条检测规则（例如色彩对比度特殊定制），必须在 `product/design.md` 登记 `detect:<rule-id>`；
-* 校验器要求设计档案里的豁免列表与 `.impeccable/config.json` 中的实际忽略规则**双向严格相等**；
-* 关掉报警必须有台账，有台账必须改配置，杜绝无台账的私自关闭。
-
-### 6. 装配版本完整性门 (`.atlas/VERSION`)
+### 5. 装配版本完整性门 (`.atlas/VERSION`)
 * 目标项目中的装配态与 Atlas 源包内容摘要实时哈希比对；
 * 源包升级或本地改动脱节时，自动亮出 `WARN`，防止跨项目版本漂移。
 
-### 7. 架构决策记录对账门 (`validate_adr.py`)
+### 6. 架构决策记录对账门 (`validate_adr.py`)
 * 项目级长效架构决策唯一落 `<资产根>/adr/NNNN-<slug>.md`（默认 `product/adr/NNNN-<slug>.md`，ADR 根可由 `atlas.config.yaml` 的 `layout.adr` 覆盖）；校验编号唯一、状态枚举合法、演进链闭环（`superseded` 必指有效后继）、核心章节（Context / Decision / Consequences）完整，杜绝决策散落多处或私自改写。
 
-### 8. 独立审查报告形态与处置门 (`validate_review_report.py` + `_support/review_policy.py`)
+### 7. 独立审查报告形态与处置门 (`validate_review_report.py` + `_support/review_policy.py`)
 * **形态对账**：`review.json` 与 `README.md` 双份留痕、必备键类型、分级闭集、每条 finding 带非空回退环、应审 N / 实审 M 对账；
 * **v2 处置语义**（单源内核 `_support/review_policy.py`，校验器 / CLI 转换器 / 脚本生成器三方共用同一实现，杜绝两门各判各的）：
   * `fingerprint`：剥掉行号的稳定哈希——**同一问题跨轮不得重复贴**（行号漂移后指纹必须不变、内容不同指纹必须变，两侧都有钉子）；
@@ -102,7 +97,7 @@
   * **跨轮闭环（D5，2026-10-31，`RFC-20261031-02`；持久化 `RFC-20261101-02`）**：`review_closure.py` WARN observer；prior open Critical/Major（`pre_existing` 除外）未 carried/resolved ⇒ WARN；关闭按上一轮级别从严（prior Critical 被降级挂 `intentional` 不免责）、按该指纹**最后一次证据**判（中间轮关过即算关，更晚又 open 作废）、`findings/` 有非本 unit 孤儿文件同样 WARN；<2 轮 SKIP；不进 `atlas_check`；不替代形态门。`ocr scan`（整文件补审）不产 coverage ⇒ 转换器点名「M 取自评、可被高估」。
   * **历史兼容**：缺省 `schema_version = 1` 沿用旧「任一 Critical 即 FAIL」语义且**不回扫存量报告**（回扫 = 永久红 = 静音门）；Batch A 新字段均为可选，无 coverage 的 v2 存量报告保持原判。
 
-### 9. AC × 覆盖维度门 (`validate_e2e_index.py` 内的一行)
+### 8. AC × 覆盖维度门 (`validate_e2e_index.py` 内的一行)
 * 域级 PRD §五 可选第 4 列声明每条 AC 的适用维度（`C01`–`C14` E2E 闭集），用例分片 `覆盖维度:` 声明打击面，校验器算差集；
 * 缺维度 ⇒ `WARN` 点名；写了词表外形态（如 `C15`）⇒ `WARN` 出声；**未声明 ⇒ `N/A`**，不给存量项目凭空造红门；
 * **第 4 列 = E2E 通道；后端列 `后端适用覆盖维度` 归 `validate_ac_alignment`（D153），本门不读、不并集**；

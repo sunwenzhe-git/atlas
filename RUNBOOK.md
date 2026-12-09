@@ -101,7 +101,6 @@ python3 .atlas/validators/validate_structure.py     --root .
 python3 .atlas/validators/validate_prd.py           --root .
 python3 .atlas/validators/validate_testids.py       --root .
 python3 .atlas/validators/validate_e2e_index.py     --root .
-python3 .atlas/validators/validate_design_exemptions.py --root .   # 设计档案 detect 豁免 ⇔ .impeccable 配置；无档案 SKIP
 python3 .atlas/scripts/gen_e2e_scripts.py           --root . --apply   # 需 e2e.app_base_url
 python3 .atlas/scripts/refresh_structure.py         --root . --apply
 ```

@@ -1,7 +1,7 @@
 # L1 · 门禁与校验子系统
 
 > 子系统 #8 / 上级地图:[index.md](index.md) / 锚定版本:见 index.md 数字快照(2026-10-24)
-> 一句话:**「每道机器门都要真的会咬」的执行体系**——〔数:校验器文件=22〕 个校验器 + 1 个编排器 + 1 本门册总账 + 变异证明协议 + 〔数:出厂测试文件=127〕个出厂测试文件。判据分散在各校验器实现,编排器只聚合不改判。
+> 一句话:**「每道机器门都要真的会咬」的执行体系**——〔数:校验器文件=21〕 个校验器 + 1 个编排器 + 1 本门册总账 + 变异证明协议 + 〔数:出厂测试文件=126〕个出厂测试文件。判据分散在各校验器实现,编排器只聚合不改判。
 
 ## 设计三律(门册元规则,`shared/gates.md:3-9`)
 
@@ -13,9 +13,9 @@
 
 | 文件 | 角色 |
 |---|---|
-| `scripts/atlas_check.py`(1469 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
-| `validators/`(〔数:校验器文件=22〕 器) | 判据本体,每器一行输出 |
-| `shared/gates.md`(212 行) | 门登记总账:六列(门 / 对账平面 / 查什么 / **不查什么** / 预算 / 假绿测试等级);§4.1 另有无门约束登记(不参与门计数) |
+| `scripts/atlas_check.py`(1464 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
+| `validators/`(〔数:校验器文件=21〕 器) | 判据本体,每器一行输出 |
+| `shared/gates.md`(211 行) | 门登记总账:六列(门 / 对账平面 / 查什么 / **不查什么** / 预算 / 假绿测试等级);§4.1 另有无门约束登记(不参与门计数) |
 | `scripts/mutation_proof.py`(155 行) | 变异证明工具:把缺陷放回去看门红不红,还原须逐字节一致 + 报告须含注入 diff |
 | `tests/`(105 文件) | 出厂测试套件(`check-all.py --only atlas` 全绿为出厂条件) |
 
@@ -31,7 +31,7 @@
 
 | 门行 | 实现 | 一句话判据 |
 |---|---|---|
-| 〔数:校验器=22〕 个 validate_* | `check_validators` :378 | 逐器调用,一门一行;前置文件缺失 ⇒ SKIP(`scripts/atlas_check.py:83` `_gate_preconditions` 定义 〔数:前置SKIP器=14〕 器的三态前置) |
+| 〔数:校验器=21〕 个 validate_* | `check_validators` :378 | 逐器调用,一门一行;前置文件缺失 ⇒ SKIP(`scripts/atlas_check.py:83` `_gate_preconditions` 定义 〔数:前置SKIP器=13〕 器的三态前置) |
 | 审查报告形态 | `scripts/atlas_check.py:490` `check_review_report` | 最新 E2E 审查报告复算(validate_review_report 单源) |
 | 执行串行 | `scripts/atlas_check.py:478` `check_serial_execution` | 运行器配置必须 `workers: 1` + `fullyParallel: false`(D115) |
 | 结构漂移 | `scripts/atlas_check.py:540` `check_drift` | 只读 `.adapter-out/_drift.json` 标记,不做二次判定 |
@@ -43,7 +43,7 @@
 
 **辅助机制**:失败详情落 `.atlas/runs/last-check-error.log`(全绿轮自动清);每轮观测事件追加 `.atlas/runs/check-events.jsonl`(门名/状态/耗时,**观测面不参与判定**);成功真跑写 `.atlas/runs/e2e-summary.json`(带 git_head/dirty 溯源)。
 
-## 〔数:校验器=22〕 个校验器(判据本体)
+## 〔数:校验器=21〕 个校验器(判据本体)
 
 | 校验器 | 对账平面 | 核心判据 |
 |---|---|---|
@@ -53,7 +53,6 @@
 | `validate_testids` | testid 应然(分片)⇔ 实然(源码) | 按页双向集合相等;模板字面量展开;应然落点分档;父仓模式显式 N/A（成员命名空间隔离，`RFC-20261108-02`） |
 | `validate_e2e_index` | 索引 ⇔ 分片 ⇔ 契约 | 结构门 + 有意义门 + seed×models + AC 反向覆盖 + AC×覆盖维度（表头名定位，`RFC-20261103-08`；未采信表诊断，`RFC-20261105-01`）+ 文案齐套（`#74`：PRD 文案规范表 ⇄ 分片文案断言差集，漏断言 ⇒ WARN 纪律面）；父仓模式：未初始化 WARN / 已声明 `case_ids` 缺索引 FAIL、`成员依赖` 必填、`关联AC` 按定义行（`RFC-20261108-02`） |
 | `validate_backend_abi_v2` | 后端测试执行结果 ⇔ PRD AC | manifest + execution 契约 / 无主 AC / 覆盖与维度净减 / waiver 债务 / 退出码 0·1·2·3（ABI v2.1） |
-| `validate_design_exemptions` | 设计档案豁免 ⇔ 工具配置 | 双向集合相等(单侧漂移 = 半遮蔽) |
 | `validate_adr` | ADR ⇔ MADR 契约 | 编号唯一 / 演进链闭环 / 章节完整 |
 | `validate_walkthrough` | 走查门声明 ⇔ 凭据 | 三问第 2 问「是」⇒ 域级 PRD 须有 `> 已确认:日期` 行 |
 | `validate_increment_lineage` | 增量节点落点 ⇔ 关联 ⇔ 谱系 | 批 1–4 FAIL 闭合：落点/归属/base 状态/ID/items/类型容器/旧顶层清单；候选态 base 挂增量、关联不一致、缺台账、items 计数不符、容器交叉/symlink 均 FAIL；旧顶层节点与旧来源材料仍 WARN（豁免签认只标注不升级） |
@@ -68,7 +67,7 @@
 
 ## 三态前置表 `_gate_preconditions`(`scripts/atlas_check.py:83`)
 
-〔数:前置SKIP器=14〕 个校验器声明了「前置文件缺失 ⇒ SKIP」（清单单源 = `scripts/atlas_check.py` `_gate_preconditions`，AST 实收——散文枚举曾漏 task_card，改派生）：〔数:前置SKIP清单=stack_profile/structure/design_exemptions/backend_abi_v2/adr/task_card/migration/incident/docs_governance/runtime_topology/contracts/receipt/calibration/deferred〕。**SKIP 是合法降级不是放行**——文案必须带「未就绪,非失败」与出路。
+〔数:前置SKIP器=13〕 个校验器声明了「前置文件缺失 ⇒ SKIP」（清单单源 = `scripts/atlas_check.py` `_gate_preconditions`，AST 实收——散文枚举曾漏 task_card，改派生）：〔数:前置SKIP清单=stack_profile/structure/backend_abi_v2/adr/task_card/migration/incident/docs_governance/runtime_topology/contracts/receipt/calibration/deferred〕。**SKIP 是合法降级不是放行**——文案必须带「未就绪,非失败」与出路。
 
 ## 显式盲区
 

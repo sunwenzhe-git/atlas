@@ -22,7 +22,6 @@ Atlas 的产物**不散落**：每个文件都有唯一归属地、唯一写者�
 ```text
 product/
 ├── stack-profile.yaml          # 技术栈画像（atlas 认识这个项目的唯一入口）
-├── design.md                   # 视觉设计档案（frontend-design skill 写；atlas 只读）
 ├── reviews/                    # <日期>-<主题>/ 缺口清单 + calibration.jsonl 校准账本
 ├── prd/                        # README.md 追溯总表 + prd.md + <domain>-prd.md
 │   └── reviews/                # 独立审查报告（README.md + review.json + inputs/）

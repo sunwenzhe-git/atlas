@@ -1,7 +1,7 @@
 {
   "installer": [
-    "python3.12",
-    "<PKG>/install.py"
+    "bash",
+    "<PKG>/install.sh"
   ],
   "runs": [
     {
@@ -98,10 +98,6 @@
         "  [dry-run] mkdir -p <ROOT>/.agents/skills",
         "  [dry-run] cp -R <PKG>/skills/atlas-structure <ROOT>/.agents/skills/atlas-structure",
         "      -> atlas-structure（1 个平台）",
-        "  [dry-run] rm -rf <ROOT>/.agents/skills/frontend-design",
-        "  [dry-run] mkdir -p <ROOT>/.agents/skills",
-        "  [dry-run] cp -R <PKG>/skills/frontend-design <ROOT>/.agents/skills/frontend-design",
-        "      -> frontend-design（1 个平台）",
         "[2/4] 清理历史与退役 skill",
         "  [dry-run] mkdir -p <ROOT>/.agents",
         "  [dry-run] cp <PKG>/agents/atlas-reviewer.md <ROOT>/.agents/atlas-reviewer.md",
@@ -138,6 +134,7 @@
         "  [dry-run] check Docs governance event schema",
         "  [dry-run] check Runtime topology schema",
         "  [dry-run] check Workflow receipt schema",
+        "  [dry-run] check 后置项账本 schema",
         "  [dry-run] check 单一真相源契约",
         "  [dry-run] check 布局契约",
         "  [dry-run] check 门登记表",
@@ -152,9 +149,7 @@
         "  [dry-run] check 校验器 validate_prd",
         "  [dry-run] check 校验器 validate_testids",
         "  [dry-run] check 校验器 validate_e2e_index",
-        "  [dry-run] check 校验器 validate_design_exemptions",
-        "  [dry-run] check 校验器 validate_e2e_mocks",
-        "  [dry-run] check 校验器 validate_ac_alignment",
+        "  [dry-run] check 校验器 validate_backend_abi_v2",
         "  [dry-run] check 校验器 validate_adr",
         "  [dry-run] check 校验器 validate_walkthrough",
         "  [dry-run] check 校验器 validate_adopt_facts",
@@ -166,6 +161,7 @@
         "  [dry-run] check 校验器 validate_receipt",
         "  [dry-run] check 校验器 validate_calibration",
         "  [dry-run] check 校验器 validate_bug_ledger",
+        "  [dry-run] check 校验器 validate_deferred",
         "  [dry-run] check 旧工具迁移 CLI",
         "  [dry-run] check Incident CLI",
         "  [dry-run] check Docs governance CLI",
@@ -181,6 +177,7 @@
         "  [dry-run] check 审查输入清单生成器",
         "  [dry-run] check 变异证明工具",
         "  [dry-run] check atlas 自检器",
+        "  [dry-run] check ABI v2 基线落盘器",
         "  [dry-run] check 变更/缺陷回推 CLI",
         "  [dry-run] check 缺陷回推兼容 CLI",
         "  [dry-run] check adopt 静态抽取编排",
@@ -206,6 +203,7 @@
         "  [dry-run] check 影响面基准报告器",
         "  [dry-run] check 回灌助手",
         "  [dry-run] check 收口派生器",
+        "  [dry-run] check 后置项 CLI",
         "  [dry-run] check 写面 claim 仲裁",
         "  [dry-run] check Guarded Continuation CLI",
         "  [dry-run] check 共享内核（Guarded Continuation）",
@@ -235,6 +233,9 @@
         "  [dry-run] check 共享内核（冻结留出语料）",
         "  [dry-run] check 共享内核（证据归档）",
         "  [dry-run] check 共享内核（维度解析）",
+        "  [dry-run] check 共享内核（backend ABI v2）",
+        "  [dry-run] check 共享内核（execution 生产者 v2）",
+        "  [dry-run] check 共享内核（后置项账本）",
         "  [dry-run] check pi 宿主扩展",
         "  [dry-run] check 结构模板",
         "  [dry-run] check PRD 模板",
@@ -247,16 +248,7 @@
         "  [dry-run] check workflow 参数配置",
         "  [dry-run] check e2e 用例分片目录",
         "",
-        "  [dry-run] 装配版本戳（未落盘：干跑不产生装配态变更）",
-        "装配完成。",
-        "",
-        "首次开户（二选一）：",
-        "存量项目 → /atlas-apply adopt —— 只登记既有结构基线 + 开户最小集：",
-        "           不重写老 PRD、不为老页面补历史用例。",
-        "全新项目 → /atlas-apply all —— structure → prd → e2e 逐环全量。",
-        "（未检测到既有源码：看起来是后者；也可以只说「跑一下三环全量构建，建立应然基线」）",
-        "Agent 会先带你核对 product/stack-profile.yaml（origin / apps / role / adapters）",
-        "再落盘；占位符替换前 atlas check 判 FAIL 属预期，不是装坏了。"
+        "  [dry-run] 装配版本戳（未落盘：干跑不产生装配态变更）"
       ]
     }
   ],

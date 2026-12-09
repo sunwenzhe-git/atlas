@@ -190,7 +190,7 @@ atlas init --assets-root docs
 
 装配命令将自动完成：
 1. 将核心契约、校验器、模板整包镜像至目标项目 `.atlas/`；
-2. 为你的 Agent 平台生成专用 Skills 瘦桩（`atlas-structure`, `atlas-prd`, `atlas-e2e`, `atlas-apply`, `atlas-grill`, `atlas-design-review`, `frontend-design` 等）；
+2. 为你的 Agent 平台生成专用 Skills 瘦桩（`atlas-structure`, `atlas-prd`, `atlas-e2e`, `atlas-apply`, `atlas-grill`, `atlas-design-review` 等）；
 3. 建立执行层骨架（`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）与项目接线（`AGENTS.md` 指针、extractor 测试配置、`.gitignore`、pi 宿主另登记 `.pi/` 下的 `/atlas` 控制台扩展）；
 4. 部署只读审查专用 Agent：`atlas-reviewer`。
 5. *（pi 宿主专有）* 落地 `/atlas` 控制台扩展——`/atlas status` 会报**开户态**（「装配 ≠ 开户」），未开户时直接告诉你去跑 `adopt`。非 pi 项目不创建 `.pi/`。
@@ -467,17 +467,15 @@ Atlas 坚持**变异证明（Mutation Proving / M 系列钉子测试）**原则�
    * 三形态 / 未验证语义：无 backend/fullstack app ⇒ 整门 `N/A`；未注册 extractor / apps 缺失 ⇒ `[UNVERIFIED]`（advisory WARN / enforce FAIL）；零挂载 ⇒ `[ZERO-COVERAGE]`、解析失败 ⇒ `[PARSE]`、扫描面非空 ⇒ `[SCAN]`，均不伪装 PASS。
 4. **impact 预测对账门 (`impact_reconcile.py`)**：
    * 在需求规划时预测的影响面集合，与收口时的真实 `git diff` 变更文件列表自动比对差集，持续校准模型的架构感知力。
-5. **设计档案豁免 ⇔ 检测器双向对账 (`validate_design_exemptions.py`)**：
-   * 设计档案中的豁免理由必须与代码扫描器中的忽略规则双向集合相等，关掉报警必须有台账，杜绝无台账的私自豁免。
-6. **装配版本完整性门 (`.atlas/VERSION`)**：
+5. **装配版本完整性门 (`.atlas/VERSION`)**：
    * 目标项目中的装配态与 Atlas 源包内容哈希实时对账，源码更新未重新同步时明确报警。
-7. **架构决策记录对账门 (`validate_adr.py`)**：
+6. **架构决策记录对账门 (`validate_adr.py`)**：
    * 项目级长效架构决策唯一落 `<资产根>/adr/NNNN-<slug>.md`（默认 `product/adr/NNNN-<slug>.md`）；校验编号唯一、状态枚举合法、演进链闭环（`superseded` 必指有效后继）、核心章节（Context / Decision / Consequences）完整，杜绝决策散落多处或私自改写。
-8. **独立审查报告形态与处置门 (`validate_review_report.py` + 单源内核 `_support/review_policy.py`)**：
+7. **独立审查报告形态与处置门 (`validate_review_report.py` + 单源内核 `_support/review_policy.py`)**：
    * `review.json` v2 契约：finding 级 `fingerprint`（剥掉行号的稳定哈希，同一问题跨轮不得重复刷分）/ `pre_existing`（存量代码缺陷降为 WARN 下限、不阻断本次收口，但仍可见）/ `disposition`（`fixed`、`false_positive` 必须带签字人与取证才生效）/ `verification`；
    * **轮次收敛**：第 4 轮起必须登记 `escalation`（升级到人/架构复议），杜绝「Agent 作者 ⇔ Agent 评审」互相忙到天亮的死循环；
    * **单源三方共用**：状态映射由 `_support/review_policy.py` 一处实现，校验器、CLI 转换器、脚本生成器同口径，杜绝「两门各判各的」；v1 历史报告保持旧「任一 Critical 即 FAIL」语义，且不回扫存量。
-9. **人侧收口清单 (`shared/closeout.md`)——机器判不了的那些**：
+8. **人侧收口清单 (`shared/closeout.md`)——机器判不了的那些**：
    * 机器侧 `gates.md` 回答「门还在不在、咬不咬」，人侧 `closeout.md` 回答「还有哪些事没人做」；
    * **步骤 3 风险定档**：低/中/高三档 + **Always-Human 路径**（`auth / permission / routing / CI / package deps / shared contracts` 一律禁止 Agent 代勾）；
    * **步骤 4 缺陷修复验证 7 检查点**：含「先有一条会失败的测试再修」（Red First）与「关闭的证据在哪」；
@@ -506,11 +504,7 @@ Atlas 随包完整分发了一套自洽的高阶开发与评审套件：
 * **代码矛盾核验**：方案与既有代码事实矛盾时直接指出，要求裁决是否推翻既有架构；
 * 拍板后由 `atlas-design-review` 独立复核（`atlas-reviewer` 为专用只读 Agent，工具集不含写文件与 bash 权限，fresh context 进程隔离），确保无未登记的隐式假设。
 
-### 4. `frontend-design` — 前端品味总监与合规基线
-* **两层合一**：第一层提供设计语言与审美旋钮（variance / motion / density）；第二层提供严格的 Web 合规基线（53 份细则文件覆盖 WCAG 可访问性、对比度、Core Web Vitals、暗色模式）；
-* 交付前由预检闸门强制走查，纯后端项目自动降级忽略。
-
-### 5. `atlas-onegate` — 零口令协作协议（需求起手与评审接力）
+### 4. `atlas-onegate` — 零口令协作协议（需求起手与评审接力）
 * **零口令默认生效**：需求开始聊即自动入场——第一回复出三件套（结构化回读 + 假设清单 + 档位声明），不逐条问卷；一次对齐门单轮 ≤2 问，答完即开工；
 * **三类才问人**：缺信息 / 缺权限 / 真取舍才打断用户，其余按假设推进留痕；方案细节 review 与代码 review 的意见按四分法处置（自证面直接修 / 判断面回应留痕 / 真取舍升级一次）；
 * **全档并行双评审**：同一冻结输入派两个互不可见评审，合流四规则出一份意见单，用户不做传话中枢（留证：`proposals/RFC-20261114-07`）。

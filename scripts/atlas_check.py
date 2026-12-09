@@ -59,7 +59,6 @@ VALIDATORS = (
     "validate_testids",
     "validate_backend_abi_v2",
     "validate_prd",
-    "validate_design_exemptions",
     "validate_adr",
     "validate_walkthrough",
     "validate_task_card",
@@ -75,7 +74,7 @@ VALIDATORS = (
     "validate_bug_ledger",
     "validate_increment_lineage",
     "validate_deferred",
-)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
+)  # E1：validate_prototype 随原型环退役；§B120：stack_profile / structure 纳入；#182：design_exemptions 纳入（2026-12-09 随 frontend-design skill 全退役移除，REVIEW-20261209-01）；B209-1（3507 BT）：validate_ac_alignment 纳入（2026-12-07 由 validate_backend_abi_v2 接管并退役）；2026-10-13：validate_adr 纳入（架构决策资产门）；2026-10-14：validate_ledger 随知识库/台账子系统退役（AC 号唯一判据归位 validate_prd）；2026-10-23：validate_walkthrough 纳入（M1 走查锁，RFC-20261022-01）；2026-11-12：task_card / apply_record 纳入（RFC-20261111-03 C 批）；2026-11-19：validate_adopt_facts 纳入（RFC-20261119-03 Phase 3a，静态事实 stale 门）；2026-11-25：validate_bug_ledger 纳入（canonical 缺陷台账与双落点守卫）
 
 # §B120：三态前置 —— 前置未声明 ⇒ SKIP（不是通过，且必须带原因）；标记存在才真正跑。
 # 路径随 `atlas.config.yaml` 的资产根解析；配置缺失 ⇒ 默认 product/。
@@ -90,10 +89,6 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
         "validate_structure": (
             ".atlas/spec/structure/_meta.json",
             "前置未声明（未就绪，非失败）：结构环未跑（无 .atlas/spec/structure/_meta.json）"),
-        # 设计档案未建（frontend-design skill 首次判读时才落盘）⇒ 未走到这一步（#182）
-        "validate_design_exemptions": (
-            lay.print_value("design"),
-            f"前置未声明（未就绪，非失败）：无 {lay.print_value('design')}（设计档案未建）"),
         # PRD 资产未建 ⇒ AC 对账门无输入面（B209-1，2026-10-12）；
         # 2026-10-29：前置改为 PRD 目录，域级 `*-prd.md` 项目不再被 SKIP。
         "validate_backend_abi_v2": (

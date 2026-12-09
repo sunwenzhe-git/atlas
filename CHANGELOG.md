@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- feat(atlas): frontend-design skill 全退役——skill 本体（304KB / 53 份 references）+ `validate_design_exemptions` 豁免对账门 + `product/design.md` 视觉档案契约整体拆除（零现役消费者：试跑仓从未产出档案、门恒 SKIP）。接线面同批清理：install.py 装配自检行、`atlas_check` 注册元组与三态前置、`shared/gates.md` 门行、`shared/layout.md` 资产条目、`rings/prd` 走查对照分句、消融守卫词表与语料成对、docs 十处（README/guide/ecosystem/map 两文件/concepts/iron-gates/design 两文件/RUNBOOK）、installer golden 8 场景重录。评审 `proposals/REVIEW-20261209-01`（修后通过，1 Critical + 7 Major 全采纳）。
+
 ## [v0.5.0-beta.3] - 2026-12-08
 
 - feat(atlas-ablate): 层 2 语料补齐增量谱系与源仓专用门——`validate_increment_lineage` 物化为真实坏谱系（父需求 + 变更节点漏 `record.json`）；`仓库面治理` / `后置登记` 改为真实夹具并标 `host=source`，语料入口按宿主模式分流（源仓复用 `scripts/atlas_check.py`）；采纳仓宿主 25/25 命中、源仓宿主 2/2 `guard_needed`。

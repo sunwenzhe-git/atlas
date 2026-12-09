@@ -30,7 +30,7 @@
     ],
     "zero_trigger": [
       "validate_stack_profile", "validate_walkthrough", "validate_adopt_facts",
-      "validate_design_exemptions", "validate_adr", "check_write_claims",
+      "validate_adr", "check_write_claims",
       "check_serial_execution", "check_ablation_residue", "check_drift"
     ]
   },
@@ -84,16 +84,6 @@
       "proves": "PRD 文档头必填字段完整；缺 status 的应然文档不得进入追溯链。",
       "mutations": [
         {"op": "replace", "path": "product/prd/home-prd.md", "find": "date: \"2026-10-25\"\nstatus: draft", "replace": "date: \"2026-10-25\"", "count": 1}
-      ]
-    },
-    {
-      "gate": "validate_design_exemptions",
-      "expect": "FAIL",
-      "exclusive": true,
-      "construction": "设计档案声明 detect 豁免，但没有对应的 .impeccable/config.json（报警没真关）。",
-      "proves": "豁免台账与检测器配置双向一致；单侧缺失必须 FAIL。",
-      "mutations": [
-        {"op": "write", "path": "product/design.md", "content": "# 设计档案\n\n## 已有豁免\n\n- detect:no-ai-purple\n"}
       ]
     },
     {
