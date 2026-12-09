@@ -868,6 +868,7 @@ def main() -> None:
     c("Calibration CLI", f"{atlas_dest}/scripts/atlas_calibrate.py")
     c("Governance metrics CLI", f"{atlas_dest}/scripts/atlas_metrics.py")
     c("E2E 脚本生成器", f"{atlas_dest}/scripts/gen_e2e_scripts.py")
+    c("版面骨架生成器", f"{atlas_dest}/scripts/gen_layout_spec.py")
     c("结构事实刷新器", f"{atlas_dest}/scripts/refresh_structure.py")
     c("testid 薄桩生成器", f"{atlas_dest}/scripts/gen_testid_stub.py")
     c("审查输入清单生成器", f"{atlas_dest}/scripts/make_review_inputs.py")

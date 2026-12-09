@@ -1025,6 +1025,37 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
         rows.add("E2E 真跑", "SKIP", f"无 {page}{_ext}（{strip_inline_comment(m.group(1)) if m else 'cases_dir'} 未建？）",
                  extra={"skip_reason": _reason or "not_generated"})
         return
+    # 版面骨架干跑对账（`RFC-20261209-02` / D223，WARN 级非阻断；仅六页全量跑，--page 单页跳过）：
+    # 骨架声明变而 layout.spec.ts 未再生成 ⇒ WARN 指名重跑（与分片⇔用例脚本同待遇的生成物对账）。
+    # 无 product/layout/ 声明目录 = 门控态零感知（零强制；R-2 口径：判分在真跑，本段只做对账不出结论）。
+    if page is None and (root / "product" / "layout").is_dir():
+        _lstarted = time.perf_counter()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import gen_layout_spec as _gls  # noqa: E402
+            _units, _errs = _gls.collect(root)
+            if _errs:
+                rows.add("版面骨架对账", "WARN",
+                         f"骨架解析中止 {len(_errs)} 处（例：{_errs[0][:80]}）——词表封闭 fail-closed，修声明后重跑",
+                         duration_ms=_elapsed_ms(_lstarted))
+            elif _units:
+                _want = _gls.compile_spec(_units, _gls.page_routes(lay.e2e_index))
+                _have = (scripts / "layout.spec.ts").read_text(encoding="utf-8") \
+                    if (scripts / "layout.spec.ts").is_file() else ""
+                if _want != _have:
+                    rows.add("版面骨架对账", "WARN",
+                             "骨架变而 layout.spec.ts 未再生成 —— 用版面骨架生成器再生成后重跑（契约 rings/e2e §13）",
+                             duration_ms=_elapsed_ms(_lstarted))
+                else:
+                    rows.add("版面骨架对账", "ok", f"{len(_units)} 页骨架与生成物一致",
+                             duration_ms=_elapsed_ms(_lstarted))
+            else:
+                rows.add("版面骨架对账", "SKIP", "声明目录无有效页（门控态）",
+                         duration_ms=_elapsed_ms(_lstarted))
+        except Exception as exc:  # noqa: BLE001 — 旧装配缺件不得让巡检崩溃
+            rows.add("版面骨架对账", "SKIP",
+                     f"无法加载 scripts/gen_layout_spec.py（{type(exc).__name__}；旧装配？install.sh --update）",
+                     duration_ms=_elapsed_ms(_lstarted))
     # E1 单段：真实栈由业务侧拉起，atlas_check 不再起原型静态服务。
     mbase = re.search(r"^[^\S\n]*app_base_url:[^\S\n]*(\S+)", text, re.M)
     if not mbase or strip_inline_comment(mbase.group(1)) in ("null", "~", '""', "''"):
