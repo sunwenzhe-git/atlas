@@ -621,7 +621,9 @@ def case_review_state(cid: str, snap: dict, current: dict | None) -> dict:
             return {"state": "stale",
                     "reason": "父仓模式无 run-time provenance，需重跑后重审", "prov": prov}
     if not prov or not isinstance(prov, dict) or (not prov.get("head_sha") and not prov.get("scripts_hash")):
-        return {"state": "legacy", "reason": "历史快照无提交指纹，需重审"}
+        return {"state": "legacy",
+                "reason": "历史快照无提交指纹，需重审（处置指引：重跑该用例后自动写入指纹，"
+                          "旧账本无法还原评审时内容——atlas 不提供补造命令）"}
     if current is None:
         return {"state": "legacy", "reason": "未提供当前工作区指纹，新鲜度无法核验"}
     fp = prov.get("fp")

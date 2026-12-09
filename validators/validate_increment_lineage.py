@@ -359,7 +359,9 @@ def validate(root: Path) -> Result:
         if kind in ("需求变更", "缺陷"):
             res.add(f"legacy:{base_rel}", "WARN",
                     f"{base_rel} 旧顶层{kind}节点（永久 WARN：不搬迁、不设截止期）"
-                    + _legacy_suffix(base_rel, exemptions, table_exists, kind))
+                    + _legacy_suffix(base_rel, exemptions, table_exists, kind)
+                    + "；处置指引：新节点请落 <base>/changes/<CHG-id>/ 或 <base>/bugs/<BUG-id>/"
+                    "（旧顶层为历史留档，atlas 不提供搬迁命令，见 QUEUE 第二档）")
         lineage_ids = _lineage_item_ids(base)
         for container in INCREMENT_CONTAINERS:
             container_dir = base / container

@@ -15,7 +15,7 @@
 |---|---|---|
 | `adapters/_graph.py` | 91 | 透镜辅助层:FRAS 行解析 / 反向一跳 |
 | `scripts/impact_report.py` | 183 | 消费者①:aoci_candidates 候选面 + not_ready 三态 |
-| `scripts/impact_reconcile.py` | 470 | 消费者②:预测集 ⇔ 实际 diff 双向对账 |
+| `scripts/impact_reconcile.py` | 473 | 消费者②:预测集 ⇔ 实际 diff 双向对账 |
 
 配套契约:`shared/stack-profile.md` §2(`graph` 段移除横幅)与 §3.6(透镜接触面);impact 对账门行见 `shared/gates.md`。落点纪律不变:中间产物落项目根 `.adapter-out/`(运行态,接线第 5 触点自动追加 gitignore)。
 

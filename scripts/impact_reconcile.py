@@ -418,7 +418,10 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
             "mode": "v2",
         })
     else:
-        payload.update({"schema_version": 1, "mode": "legacy", "weak_base": weak_base})
+        payload.update({"schema_version": 1, "mode": "legacy", "weak_base": weak_base,
+                        "note": "手动 CLI 兼容通道（v1 语义，不含 untracked）；"
+                                "收口请走 finish（强制预测快照，无快照显式 SKIP）——"
+                                "本通道仅诊断用，atlas 不提供补造预测命令"})
     out_path = Path(out).resolve() if out else task_dir / MAIN_FILE
     _write_json(out_path, payload)
     payload["report"] = str(out_path)
