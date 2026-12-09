@@ -47,6 +47,29 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261209-01",
+      "title": "frontend-design 收缩：退役品味层 references 大头、守机器面三触点（用户拍板 B，2026-12-09）",
+      "why_not_now": "收缩面大（SKILL.md 重写 + 品味层 references 退役 + docs/ecosystem、README、map、installer golden 连带），不当日单开；并进第二档减负批统一评审落刀摊薄成本。保留不动 = 机器面三触点：product/design.md 写者契约（D76）、validate_design_exemptions 豁免对账门（#182/M43）、走查门视觉方向对照触点",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-01-31",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "模板",
+        "装配项"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": "51c9e6e"
+      },
+      "status": "done",
+      "reason": ""
     }
   ]
 }
