@@ -29,10 +29,26 @@ class LedgerError(RuntimeError):
     """通道原语拒绝（行形态非法 / 部分写入等 fail-closed 场景）。"""
 
 
+def _lacks_trailing_newline(p: Path) -> bool:
+    """既有文件非空且末字节不是换行。"""
+    try:
+        size = p.stat().st_size
+    except FileNotFoundError:
+        return False
+    if size == 0:
+        return False
+    with open(p, "rb") as fh:
+        fh.seek(size - 1)
+        return fh.read(1) != b"\n"
+
+
 def append_line(path: str | Path, line: str) -> int:
     """向行式账本追加一行（O_APPEND 单次 write，返回写入字节数）。
 
     行内不得含换行 / 回车（`LedgerError`）；文件不存在则创建（含父目录）。
+    既有文件末尾无换行时，先补一个换行分隔符——分隔符与行数据放在**同一次
+    write** 里（不新增写入窗口）；双进程同时判定缺分隔符时至多多出一个空行，
+    不粘连、不丢行。
     """
     text = str(line)
     if not text.strip():
@@ -43,6 +59,8 @@ def append_line(path: str | Path, line: str) -> int:
     data = (text + "\n").encode("utf-8")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
+    if _lacks_trailing_newline(p):
+        data = b"\n" + data
     fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     try:
         written = os.write(fd, data)
