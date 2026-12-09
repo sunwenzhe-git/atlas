@@ -140,6 +140,50 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261209-05",
+      "title": "账本 append 尾换行分隔的变异钉登记（M 号 + shared/gates.md 账本写通道行）",
+      "why_not_now": "修复 6bfb0c5 已有先红后绿证据（摘守卫即红）；钉号由并行在飞批顺延占用、shared/gates.md 工作树被并行会话占用，现落笔必撞号撞文件",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2026-12-16",
+      "owner": "@维护者",
+      "surfaces": [
+        "门"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261209-06",
+      "title": "install.py 覆盖警告文案不再点名 ATLAS-UPSTREAM.md（:397 / :451）",
+      "why_not_now": "该文件在源仓与各采纳仓均不存在（2026-12-09 实查）；install.py 工作树被并行会话占用，文案改动随其落地后同批处理",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-01-08",
+      "owner": "@维护者",
+      "surfaces": [
+        "装配项"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }

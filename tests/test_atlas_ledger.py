@@ -7,7 +7,7 @@
     或出现半行；方案对 = 200 行齐，O_APPEND 原子性成立，无需拒绝任何一方）；
   - `M301`：摘 `O_APPEND` 单次写（退回普通截断写）⇒ 并发证伪用例红；
   - 行内含换行 / 空行 ⇒ 拒绝（exit 2，行的原子性边界 fail-closed）；
-  - 既有文件末尾无换行 ⇒ 追加行仍自成一行（分隔符并入同一次 write）；
+  - 既有文件末尾无换行 ⇒ 追加行仍自成一行（分隔符并入同一次 write；`M307`：摘分隔守卫 ⇒ 本用例红）；
   - 文件不存在则创建（含父目录）；已有内容不截断；
   - JSON 原子整写往返逐字节等值（deferred.save_ledger 收编后的单源原语）。
 """
@@ -56,7 +56,7 @@ def test_append_rejects_newline_and_blank(tmp_path: Path) -> None:
 
 
 def test_append_separates_when_file_lacks_trailing_newline(tmp_path: Path) -> None:
-    """既有文件末尾无换行时，追加行须自成一行。
+    """既有文件末尾无换行时，追加行须自成一行（M307 变异即红：摘 `_lacks_trailing_newline` 守卫）。
 
     expected_if_false（缺陷形态）= 新行粘在原末行行尾：行数不增、原末行内容被污染；
     expected_if_true = 原末行内容不变，新行独占一行。"""
