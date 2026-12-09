@@ -6,6 +6,7 @@
 
 用法：
   atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点>]
+  （多小项拆解默认各卡独立、可并行派发；先后关系由小项正文「依赖：」行显式声明）
   atlas workflow dispatch [--unit <ID>]
   atlas workflow verify --unit <ID> [--staged] [--check-cmd <CMD>]
                         [--round N] [--resolves <FILE>]

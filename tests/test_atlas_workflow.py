@@ -81,8 +81,203 @@ def test_plan_decomposes_multiple_tasks(tmp_path: Path) -> None:
     t2_dir = root / ".atlas" / "tasks" / "T-02-02"
     assert t1_dir.is_dir() and t2_dir.is_dir()
 
+    # 多小项拆解默认各卡独立（可并行派发）；先后关系只由「依赖：」行显式声明
+    meta1 = json.loads((t1_dir / "task.json").read_text(encoding="utf-8"))
     meta2 = json.loads((t2_dir / "task.json").read_text(encoding="utf-8"))
+    assert meta1["depends_on"] == []
+    assert meta2["depends_on"] == []
+
+
+def test_plan_explicit_dependency_gates_dispatch(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：建数据表
+创建表结构
+
+### 步骤二：接入接口
+读写新表
+依赖：01
+
+### 步骤三：前端联调
+依赖：T-02-01"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+    base = root / ".atlas" / "tasks"
+    meta2 = json.loads((base / "T-02-02" / "task.json").read_text(encoding="utf-8"))
+    meta3 = json.loads((base / "T-02-03" / "task.json").read_text(encoding="utf-8"))
+    # 组内序号与完整任务号两种写法等价
     assert meta2["depends_on"] == ["T-02-01"]
+    assert meta3["depends_on"] == ["T-02-01"]
+
+    # 组派发取首个依赖已满足的 todo（T-02-01 独立，先落派工单）
+    p_pick = run(root, "dispatch", "--unit", "T-02")
+    assert p_pick.returncode == 0, p_pick.stdout + p_pick.stderr
+    assert (base / "T-02-01" / "dispatch.md").is_file()
+    assert not (base / "T-02-02" / "dispatch.md").exists()
+
+    # 前置未完成 ⇒ 显式派发被拦（前置不满足 = 用法/流程错，exit 2 不扣预算）
+    p_blocked = run(root, "dispatch", "--unit", "T-02-02")
+    assert p_blocked.returncode == 2
+    assert "前置依赖未完成" in p_blocked.stderr
+
+    # 前置完成后即可正常派发
+    t1_file = base / "T-02-01" / "task.json"
+    t1_meta = json.loads(t1_file.read_text(encoding="utf-8"))
+    t1_meta["status"] = "completed"
+    t1_file.write_text(json.dumps(t1_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    p_ok = run(root, "dispatch", "--unit", "T-02-02")
+    assert p_ok.returncode == 0, p_ok.stdout + p_ok.stderr
+    assert (base / "T-02-02" / "dispatch.md").is_file()
+
+
+def test_plan_rejects_unresolvable_dependency(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：建数据表
+创建表结构
+
+### 步骤二：接入接口
+依赖：Redis 缓存先行"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 2
+    assert "无法解析" in p.stderr and "依赖" in p.stderr
+    # 拒解 ⇒ 不落任何卡（fail-closed，不留半套卡）
+    assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
+
+
+def test_plan_rejects_dependency_cycle(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+依赖：02
+
+### 步骤二：B
+依赖：01"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 2
+    assert "成环" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
+
+
+def test_plan_rejects_self_dependency(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+依赖：01
+
+### 步骤二：B
+独立项"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 2
+    assert "不能依赖自身" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
+
+
+def test_plan_rejects_out_of_range_index(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+依赖：03
+
+### 步骤二：B
+依赖：00"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 2
+    assert "不在本次拆解出的组内任务中" in p.stderr
+
+
+def test_plan_rejects_dependency_declaration_in_single_card(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    p = run(root, "plan", "--unit", "T-01", "--requirement", "单卡任务\n依赖：01")
+    assert p.returncode == 2
+    assert "单卡模式不支持" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-01").exists()
+
+
+def test_plan_rejects_empty_dependency_line(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+创建表
+
+### 步骤二：B
+依赖："""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 2
+    assert "依赖行无值" in p.stderr
+
+
+def test_plan_parses_multi_value_dependency_line(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+### 步骤二：B
+### 步骤三：C
+依赖：02，01 02"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta3 = json.loads(
+        (root / ".atlas" / "tasks" / "T-02-03" / "task.json").read_text(encoding="utf-8"))
+    # 声明顺序保留、重复引用去重（中英分隔符混用）
+    assert meta3["depends_on"] == ["T-02-02", "T-02-01"]
+
+
+def test_plan_forward_dependency_gates_dispatch(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：收尾
+依赖：03
+
+### 步骤二：独立项
+不依赖别人
+
+### 步骤三：先行项
+最先做"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p.returncode == 0, p.stdout + p.stderr
+    base = root / ".atlas" / "tasks"
+
+    # 组派发跳过被 03 阻住的 01，取首个依赖已满足的 02
+    p_pick = run(root, "dispatch", "--unit", "T-02")
+    assert p_pick.returncode == 0, p_pick.stdout + p_pick.stderr
+    assert (base / "T-02-02" / "dispatch.md").is_file()
+    assert not (base / "T-02-01" / "dispatch.md").exists()
+
+    p_blocked = run(root, "dispatch", "--unit", "T-02-01")
+    assert p_blocked.returncode == 2
+    assert "前置依赖未完成" in p_blocked.stderr
+
+
+def test_plan_rerun_preserves_status_and_rewrites_deps(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = """### 步骤一：A
+### 步骤二：B
+依赖：01"""
+    assert run(root, "plan", "--unit", "T-02", "--requirement", req).returncode == 0
+    run(root, "dispatch", "--unit", "T-02-01")
+
+    t1_file = root / ".atlas" / "tasks" / "T-02-01" / "task.json"
+    p_rerun = run(root, "plan", "--unit", "T-02", "--requirement", req)
+    assert p_rerun.returncode == 0, p_rerun.stdout + p_rerun.stderr
+    # 同文本重跑：依赖解析幂等（无 WARN），在途状态不被打回 todo
+    meta1 = json.loads(t1_file.read_text(encoding="utf-8"))
+    assert meta1["status"] == "in_progress"
+    assert meta1["depends_on"] == []
+    assert "WARN" not in p_rerun.stderr
+
+
+def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req1 = """### 步骤一：A
+### 步骤二：B"""
+    assert run(root, "plan", "--unit", "T-02", "--requirement", req1).returncode == 0
+    run(root, "dispatch", "--unit", "T-02-01")
+
+    req2 = """### 步骤一：A
+依赖：02
+
+### 步骤二：B"""
+    p = run(root, "plan", "--unit", "T-02", "--requirement", req2)
+    assert p.returncode == 0, p.stdout + p.stderr
+    # 在途卡依赖被改写 ⇒ 响亮 WARN；状态仍单调保留
+    assert "WARN" in p.stderr and "T-02-01" in p.stderr
+    meta1 = json.loads(
+        (root / ".atlas" / "tasks" / "T-02-01" / "task.json").read_text(encoding="utf-8"))
+    assert meta1["status"] == "in_progress"
+    assert meta1["depends_on"] == ["T-02-02"]
 
 
 def test_dispatch_generates_curated_context(tmp_path: Path) -> None:

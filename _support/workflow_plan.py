@@ -4,7 +4,8 @@
 职责：
 1. 读取业务需求输入（文本/Markdown，或需求落点 `<assets_root>/requirements/<slug>/`，
    RFC-20261122-03），结合项目单源事实表（PRD、AC、架构透镜 FRAS）；
-2. 自动拆分为平级有序的工作单元清单（Task DAG，严禁无限深度的子任务树）；
+2. 自动拆分为平级工作单元清单（Task DAG，严禁无限深度的子任务树；默认各卡互相独立、
+   可并行派发，先后关系由小项正文「依赖：」行显式声明）；
 3. 生成符合 Atlas 契约规范的任务卡（`prd.md`，带 `atlas-acceptance:` 与四列 Confirmed 表）
    及元数据描述（`task.json`）。
 
@@ -15,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from datetime import date, datetime
 from pathlib import Path
 
@@ -50,14 +52,93 @@ def scan_known_acs(root: Path) -> dict[str, str]:
     return acs
 
 
+def _parse_dep_tokens(body: str) -> list[str]:
+    """提取任务小项正文中的显式依赖声明 token。
+
+    行首 `依赖：`（中英冒号均可，允许行首空白）是机器保留行：该行其余部分
+    必须是本组任务引用，多值用逗号/顿号/分号/空白分隔。其他措辞占用该行首、
+    或保留行未给出任何引用，都在解析期 PlanError（fail-closed，防陌生写法
+    与空声明被静默吸收）。
+    """
+    tokens: list[str] = []
+    for line in body.splitlines():
+        m = re.match(r"^依赖[:：](.*)$", line.strip())
+        if m:
+            line_tokens = [t for t in re.split(r"[，,、;；\s]+", m.group(1).strip()) if t]
+            if not line_tokens:
+                raise PlanError(
+                    "依赖行无值：请在「依赖：」后写出要引用的任务"
+                    "（组内序号如 01 或完整任务号）；无依赖请删除该行")
+            tokens.extend(line_tokens)
+    return tokens
+
+
+def _resolve_depends_on(unit: str, self_id: str, tokens: list[str],
+                        group_ids: set[str]) -> list[str]:
+    """把依赖 token 解析为组内任务 ID，保持声明顺序并去重。"""
+    deps: list[str] = []
+    for tok in tokens:
+        if re.fullmatch(r"\d{1,2}", tok):
+            dep_id = f"{unit}-{int(tok):02d}"
+        elif tok.startswith(f"{unit}-"):
+            dep_id = tok
+        else:
+            raise PlanError(
+                f"任务 {self_id} 的依赖「{tok}」无法解析：只接受组内序号（如 01）"
+                f"或完整任务号（如 {unit}-01）；业务依赖描述请改写措辞，避开行首保留字「依赖：」")
+        if dep_id == self_id:
+            raise PlanError(f"任务 {self_id} 不能依赖自身")
+        if dep_id not in group_ids:
+            raise PlanError(f"任务 {self_id} 的依赖「{dep_id}」不在本次拆解出的组内任务中")
+        if dep_id not in deps:
+            deps.append(dep_id)
+    return deps
+
+
+def _check_group_acyclic(tasks: list[dict]) -> None:
+    """组内依赖图无环校验；成环 ⇒ PlanError（环路径入报错）。
+
+    账本侧 `load_tasks` 对已写坏的卡也有拓扑成环兜底，本检查把拦截
+    前移到落卡之前，环不进账本。
+    """
+    graph: dict[str, list[str]] = {t["id"]: list(t.get("depends_on") or []) for t in tasks}
+    state = dict.fromkeys(graph, 0)  # 0 未访 / 1 在栈 / 2 已定
+    for start in graph:
+        if state[start]:
+            continue
+        state[start] = 1
+        path = [start]
+        stack = [(start, iter(graph[start]))]
+        while stack:
+            node, edges = stack[-1]
+            advanced = False
+            for nxt in edges:
+                if state[nxt] == 1:
+                    cycle = path[path.index(nxt):] + [nxt]
+                    raise PlanError("任务依赖成环：" + " → ".join(cycle))
+                if state[nxt] == 0:
+                    state[nxt] = 1
+                    path.append(nxt)
+                    stack.append((nxt, iter(graph[nxt])))
+                    advanced = True
+                    break
+            if not advanced:
+                state[node] = 2
+                path.pop()
+                stack.pop()
+
+
 def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[dict]:
     """将需求文本解析为结构化的任务单元列表 (Task DAG)。
+
+    多小项需求默认拆成**互相独立**的平级卡（可并行派发）；先后关系只由
+    需求作者在小项正文用「依赖：」行显式声明，机器不代拟顺序。
 
     返回列表中的每一项包含：
     - id: 任务唯一标识（如 unit 或 unit-01）
     - title: 任务简述
     - acs: 关联的 AC 列表
-    - depends_on: 前置依赖任务 ID 列表
+    - depends_on: 前置依赖任务 ID 列表（默认空 = 各卡独立；见 `_parse_dep_tokens`）
     - affected_domains: 涉及的业务域
     - details: 任务详细说明
     """
@@ -91,8 +172,9 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[
 
     tasks: list[dict] = []
     if len(sub_items) > 1:
-        # 分解为多任务平级 DAG
-        prev_id = None
+        # 分解为多任务平级 DAG：默认各卡独立（可并行派发）；先后关系只由
+        # 需求小项正文「依赖：」行显式声明，机器不代拟顺序。
+        group_ids = {f"{unit}-{idx:02d}" for idx in range(1, len(sub_items) + 1)}
         for idx, (title, body) in enumerate(sub_items, start=1):
             t_id = f"{unit}-{idx:02d}"
             # 提取本任务包含的 AC
@@ -101,13 +183,20 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[
                 "id": t_id,
                 "title": title,
                 "acs": item_acs,
-                "depends_on": [prev_id] if prev_id else [],
+                "depends_on": [],
                 "affected_domains": _infer_domains(item_acs),
                 "details": body.strip(),
             })
-            prev_id = t_id
+        for t, (_title, body) in zip(tasks, sub_items):
+            t["depends_on"] = _resolve_depends_on(
+                unit, t["id"], _parse_dep_tokens(body), group_ids)
+        _check_group_acyclic(tasks)
     else:
-        # 单一工作单元
+        # 单一工作单元：无组内序号可指，「依赖：」声明在此为非法形态
+        if _parse_dep_tokens(text):
+            raise PlanError(
+                "单卡模式不支持「依赖：」声明（无组内序号可指）："
+                "如需先后关系请把需求拆成多个小项，或改写措辞避开行首保留字「依赖：」")
         first_line = lines[0].strip().lstrip("#").strip() if lines else unit
         tasks.append({
             "id": unit,
@@ -1153,6 +1242,14 @@ def write_task_card(task_dir: Path, task: dict, *,
         # 否则派工单的最小注入会退回 tour 兜底（状态机可重放的前提）。
         if "paths" not in meta and isinstance(prev.get("paths"), list):
             meta["paths"] = prev["paths"]
+        # 非 todo 卡的依赖或标题被重跑改写时响亮提示：序号承载依赖语义后，
+        # 缩组/扩组重编号可让既有约束改靶，必须可见而非静默落盘。
+        if prev.get("status") != "todo" and (
+                prev.get("depends_on") != meta["depends_on"]
+                or prev.get("title") != meta["title"]):
+            print(f"WARN: 卡 {task['id']} 已推进（{prev.get('status')}），"
+                  "重跑 plan 改写了其依赖或标题；请核对该卡的派发约束是否仍符预期",
+                  file=sys.stderr)
     atomic_write_json(task_json_path, meta)
     if with_requirement_items or effective_root:
         if effective_root:

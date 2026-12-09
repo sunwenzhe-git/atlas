@@ -6,6 +6,7 @@
 
 ## [Unreleased]
 
+- feat(workflow): plan 多小项拆解默认独立卡，先后关系改显式「依赖：」声明——多小项卡默认互相独立、可并行派发；依赖只由小项正文行首保留行声明（组内序号 `01` 或完整任务号 `<unit>-NN`，多值保序去重）；无法解析 / 自依赖 / 不在组内 / 成环 / 单卡含声明 / 空值声明六形态 fail-closed（exit 2，不落任何卡）；重跑 plan 改写非 todo 卡依赖或标题时 stderr WARN。测试 +12 用例（workflow 全量 235 绿），双轮独立评审终判通过，`DESIGN.md` D221。
 - feat(atlas): frontend-design skill 全退役——skill 本体（304KB / 53 份 references）+ `validate_design_exemptions` 豁免对账门 + `product/design.md` 视觉档案契约整体拆除（零现役消费者：试跑仓从未产出档案、门恒 SKIP）。接线面同批清理：install.py 装配自检行、`atlas_check` 注册元组与三态前置、`shared/gates.md` 门行、`shared/layout.md` 资产条目、`rings/prd` 走查对照分句、消融守卫词表与语料成对、docs 十处（README/guide/ecosystem/map 两文件/concepts/iron-gates/design 两文件/RUNBOOK）、installer golden 8 场景重录。评审 `proposals/REVIEW-20261209-01`（修后通过，1 Critical + 7 Major 全采纳）。
 
 ## [v0.5.0-beta.3] - 2026-12-08
