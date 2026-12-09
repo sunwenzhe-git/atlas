@@ -70,6 +70,76 @@
       },
       "status": "done",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261209-02",
+      "title": "对抗档批次 2：utterance 通道落地、轨迹事实入判据、评测 runner 自动比对",
+      "why_not_now": "首批轨迹判据只作旁证（check-events 追加式可补跑伪造、utterance 时刻无人机读面，RFC-20261209-03 双评 Critical）；预期检查清单首轮人工对照（无评测 runner）——三件同属采集面/自动化面，首批不依赖",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "event",
+        "file": "research/2026-11-21-ablation-outcome-campaign-runbook.md",
+        "contains": "utterance 通道已落地"
+      },
+      "expires": null,
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261209-03",
+      "title": "对抗档 token 账机读升级（首轮沿用 runbook §5 手工转录 + usage JSONL 兜底）",
+      "why_not_now": "§5 转录协议既有且够用；宿主 usage 通道未核清前上机读会引入未核依赖（评审 B#4）",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-03-09",
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261209-04",
+      "title": "Gauntlet 考官 LLM 判官候选（无人值守盲评假设消费位）",
+      "why_not_now": "判分消费者未定义（RFC-20261122-06 评审 C1：吸收评测协议先声明消费者）；层 3 人盲评保持人判",
+      "created_at": "2026-12-09",
+      "trigger": {
+        "type": "event",
+        "file": "research/2026-11-21-ablation-outcome-campaign-runbook.md",
+        "contains": "无人值守盲评消费位立项"
+      },
+      "expires": null,
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
