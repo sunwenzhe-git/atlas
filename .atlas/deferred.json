@@ -158,9 +158,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "dfb4e4d"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
