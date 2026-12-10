@@ -155,3 +155,93 @@ def test_compile_spec_contains_describe_and_mutation_anchor(tmp_path):
 def test_compile_is_deterministic(tmp_path):
     units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
     assert g.compile_spec(units, {"home": "/"}) == g.compile_spec(units, {"home": "/"})
+
+
+# ---------- 视口（M307/M308 钉：硬编码与漏读 e2e.viewport） ----------
+
+def test_spec_has_no_hardcoded_viewport_width(tmp_path):
+    """M307：生成的 spec 不得出现硬编码视口宽度（1280 等字面量）。
+
+    溢出判据必须走 `page.viewportSize()` 实测值——硬编码会在不同 viewport 声明的
+    项目里把合法内容误判成溢出（2026-12-10 v2 实测发现的真缺陷）。
+    """
+    units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
+    spec = g.compile_spec(units, {"home": "/"})
+    assert "1280" not in spec, "M307: 不得硬编码视口宽度"
+    assert "page.viewportSize()" in spec, "M307: 溢出判据须用实测视口"
+
+
+def test_compile_honors_declared_viewport():
+    """M308：`e2e.viewport` 声明了就烘进 test.use（独立跑时溢出基准正确）。"""
+    units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
+    spec = g.compile_spec(units, {"home": "/"}, viewport=(1440, 900))
+    assert "test.use({ viewport: { width: 1440, height: 900 } })" in spec, "M308: 声明视口须烘进 test.use"
+
+
+def test_compile_without_viewport_emits_no_use(tmp_path):
+    """未声明 viewport ⇒ 不写 test.use（保持运行器原生默认，零侵入）。"""
+    units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
+    spec = g.compile_spec(units, {"home": "/"}, viewport=None)
+    assert "test.use(" not in spec
+
+
+def test_read_viewport_parses_and_rejects(tmp_path):
+    """read_viewport：合法两形态解析；非法值抛错（值域封闭，不猜默认）。"""
+    root = _mk_root(tmp_path)
+    prof = root / "product" / "stack-profile.yaml"
+    prof.write_text("e2e:\n  viewport: 1440x900\n", encoding="utf-8")
+    assert g.read_viewport(root) == (1440, 900)
+    prof.write_text("e2e:\n  viewport: 1440X900\n", encoding="utf-8")
+    assert g.read_viewport(root) == (1440, 900)
+    prof.write_text("e2e:\n  viewport: null\n", encoding="utf-8")
+    assert g.read_viewport(root) is None
+    prof.write_text("e2e:\n  viewport: wide\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        g.read_viewport(root)
+
+
+# ---------- base query 保真（M309 钉：丢宿主租户参数） ----------
+
+def test_compile_injects_base_query_before_hash():
+    """M309：hash 路由下 base query 必须补在 `#` 之前（v2 实测：丢 switchAgent 会落错租户）。"""
+    units = [{"page": "app-list", "blocks": {"页面": "root"}, "relations": []}]
+    spec = g.compile_spec(units, {"app-list": "/console/#/app/all"},
+                          base_query="?switchAgent=7202")
+    assert '"/console/?switchAgent=7202#/app/all"' in spec, "M309: query 须在 hash 之前"
+
+
+def test_compile_without_base_query_is_byte_identical():
+    """未声明 base query ⇒ 路由逐字不变（零侵入）。"""
+    units = [{"page": "home", "blocks": {"a": "b"}, "relations": []}]
+    assert g.compile_spec(units, {"home": "/"}) == g.compile_spec(units, {"home": "/"}, base_query="")
+
+
+def test_read_base_query_parses_and_ignores_null(tmp_path):
+    root = _mk_root(tmp_path)
+    prof = root / "product" / "stack-profile.yaml"
+    prof.write_text("e2e:\n  app_base_url: http://localhost:2000/console/?switchAgent=7202\n", encoding="utf-8")
+    assert g.read_base_query(root) == "?switchAgent=7202"
+    prof.write_text("e2e:\n  app_base_url: http://localhost:2000/console/\n", encoding="utf-8")
+    assert g.read_base_query(root) == ""
+    prof.write_text("e2e:\n  app_base_url: null\n", encoding="utf-8")
+    assert g.read_base_query(root) == ""
+
+
+# ---------- 生成物必须是合法 TS（M310 钉：HTML 注释写进 .ts） ----------
+
+def test_spec_has_no_html_comment():
+    """M310：`.ts` 里不得出现 HTML 注释（`<!-- -->`）——TS 语法错误，真跑 Playwright 直接
+    No tests found（2026-12-10 真跑实测发现，Python 复刻无法暴露）。"""
+    units = [{"page": "home", "blocks": {"a": "b"}, "relations": []}]
+    spec = g.compile_spec(units, {"home": "/"})
+    assert "<!--" not in spec and "-->" not in spec, "M310: 生成物含 HTML 注释，非合法 TS"
+
+
+# ---------- SPA 就绪等待（M311 钉：domcontentloaded 后直接采样拿白屏） ----------
+
+def test_spec_waits_for_spa_render():
+    """M311：必须在 goto 后轮询锚点出现再采样——SPA 渲染晚于 domcontentloaded，
+    直接采样会把「页面还没渲染」误判成「锚点缺失」（2026-12-10 v2 真跑实测）。"""
+    units = [{"page": "home", "blocks": {"a": "anchor-a"}, "relations": []}]
+    spec = g.compile_spec(units, {"home": "/"})
+    assert "就绪窗" in spec and "waitForTimeout(500)" in spec, "M311: 缺少 SPA 就绪等待"

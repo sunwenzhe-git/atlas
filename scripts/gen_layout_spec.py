@@ -25,6 +25,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
@@ -33,7 +34,7 @@ from _support.layout import load_layout  # noqa: E402
 
 LAYOUT_DIR = "product/layout"
 VERSIONS_DIR = "_layouts"
-STUB_HEADER = "<!-- atlas:layout:begin 生成物，勿手改；由 `python3 .atlas/scripts/gen_layout_spec.py --apply` 再生成 -->"
+STUB_HEADER = "// atlas:layout:begin 生成物，勿手改；由 `python3 .atlas/scripts/gen_layout_spec.py --apply` 再生成"
 
 BLOCK_RE = re.compile(r"^区块:[^\S\n]*(\S+)[^\S\n]*=[^\S\n]*([A-Za-z0-9_-]+)[^\S\n]*$")
 REL_RE = re.compile(r"^(\S+)[^\S\n]+在[^\S\n]+(\S+)[^\S\n]+(上方|下方|左边|右边|内)[^\S\n]*$")
@@ -160,13 +161,43 @@ def _ts_lit(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def compile_spec(units: list[dict], routes: dict[str, str]) -> str:
-    """展开后的页面单元 → layout.spec.ts 全文。"""
+def read_base_query(root: Path) -> str:
+    """读 `e2e.app_base_url` 的 query 段（宿主注入型租户前提，如 `?switchAgent=7202`）。
+
+    骨架导航是**生成物**（非人写用例），故取「自动补齐」而非「断言失败」口径：
+    goto 前把 base query 键值补到目标 URL（契约 rings/e2e/reference.md §5.5 /
+    RFC-20261112-01 §5 同族语义；缺键 ⇒ 落错租户，v2 实测：丢 `switchAgent` 会停在
+    「请选择业务空间」）。未声明或空 query ⇒ 返回空串（生成物逐字节零变化）。
+    """
+    lay = load_layout(root)
+    prof = lay.stack_profile
+    if not prof.is_file():
+        return ""
+    m = re.search(r"^[^\S\n]*app_base_url:[^\S\n]*(\S+)", prof.read_text(encoding="utf-8"), re.M)
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    if raw in ("null", "~", '""', "''"):
+        return ""
+    q = urlsplit(raw).query
+    return f"?{q}" if q else ""
+
+
+def compile_spec(units: list[dict], routes: dict[str, str],
+                 viewport: tuple[int, int] | None = None, base_query: str = "") -> str:
+    """展开后的页面单元 → layout.spec.ts 全文。
+
+    `viewport` 来自 `e2e.viewport`（契约 shared/stack-profile.md §2）；声明了就烘进本文件
+    自己的 `test.use`，保证**独立跑**（不经用例 spec 的 config 接线）时溢出判据有正确基准；
+    未声明则不写该键（走运行器原生默认），溢出判据改用 `page.viewportSize()` 实测值。
+    """
     out: list[str] = [STUB_HEADER, "",
       "// 版面骨架结构断言（视觉面独立通道；词表/判据见 .atlas/rings/e2e/reference.md §13）。",
       "// 三类红口径：①判据缺陷（编译期中止，不会出现在此文件）②锚点缺席/溢出 ③几何关系不成立。",
-      "import { test, expect } from '@playwright/test';", "",
-      "const TOL = 1;",
+      "import { test, expect } from '@playwright/test';", ""]
+    if viewport:
+        out += [f"test.use({{ viewport: {{ width: {viewport[0]}, height: {viewport[1]} }} }});", ""]
+    out += ["const TOL = 1;",
       "type Box = { x: number; y: number; width: number; height: number };",
       "function judge(a: Box, b: Box, kind: string): boolean {",
       "  if (kind === 'above') return a.y + a.height <= b.y + TOL;",
@@ -187,11 +218,24 @@ def compile_spec(units: list[dict], routes: dict[str, str]) -> str:
       "}",
       ""]
     for u in units:
-        page, blocks, relations = u["page"], u["blocks"], u["relations"]
-        out.append(f"test.describe('版面[{page}]', () => {{")
+        slug, blocks, relations = u["page"], u["blocks"], u["relations"]
+        out.append(f"test.describe('版面[{slug}]', () => {{")
         out.append(f"  test('骨架关系成立（{len(blocks)} 区块 / {len(relations)} 关系）', async ({{ page }}) => {{")
-        out.append(f"    await page.goto({_ts_lit(routes.get(page, '/'))}, {{ waitUntil: 'domcontentloaded' }});")
+        route = routes.get(slug, "/")
+        if base_query and "#" in route and "?" not in route.split("#")[0]:
+            # hash 路由：query 必须落在 hash **之前**（`/console/?tenant=x#/app`），否则应用读不到
+            head, _, tail = route.partition("#")
+            route = f"{head}{base_query}#{tail}"
+        out.append(f"    await page.goto({_ts_lit(route)}, {{ waitUntil: 'domcontentloaded' }});")
         out.append("    const tids = " + json.dumps(list(blocks.values()), ensure_ascii=False) + ";")
+        # 就绪等待（M311 钉）：SPA 渲染晚于 domcontentloaded，直接采样会拿到白屏 ⇒ 全部②假红。
+        # 轮询到**任一**锚点出现（或超时）再进入稳定采样；超时不算判据缺陷，交给下面的②锚点缺席
+        # 逐条指名（这样「页面真没渲染」与「锚点真缺失」都能正确归因）。
+        out.append("    for (let i = 0; i < 40; i++) {  // 至多 40×500ms = 20s 就绪窗")
+        out.append("      const any = await page.evaluate((tids) => tids.some((t) => !!document.querySelector(`[data-testid=\"${t}\"]`)), tids);")
+        out.append("      if (any) break;")
+        out.append("      await page.waitForTimeout(500);")
+        out.append("    }")
         out.append("    let boxes = await snapshot(page, tids);")
         out.append("    let stable = false;")
         out.append("    for (let i = 0; i < 10; i++) {")
@@ -203,17 +247,19 @@ def compile_spec(units: list[dict], routes: dict[str, str]) -> str:
         out.append("    if (!stable) throw new Error('①判据缺陷：连续 10 轮采样几何不稳定（动画/懒加载未停）；版本面骨架全部未判');")
         names = {tid: nm for nm, tid in blocks.items()}
         out.append("    const byName: Record<string, string> = " + json.dumps(names, ensure_ascii=False) + ";")
+        out.append("    const vp = page.viewportSize();")
+        out.append("    if (!vp) throw new Error('①判据缺陷：无法取得视口尺寸（运行器未声明 viewport）');")
         out.append("    for (const [tid, box] of Object.entries(boxes)) {")
         out.append("      const nm = byName[tid] ?? tid;")
         out.append("      if (!box || box.width <= 0 || box.height <= 0)")
-        out.append("        throw new Error(`②锚点缺席：[${page}] 区块 ${nm}=${tid} 定位不到或零尺寸（隐藏/未渲染）`);")
-        out.append("      if (box.x + box.width > 1280 + TOL)")
-        out.append("        throw new Error(`②锚点溢出：[${page}] 区块 ${nm}=${tid} 水平溢出视口 right=${Math.round(box.x + box.width)}`);")
+        out.append(f"        throw new Error(`②锚点缺席：[{slug}] 区块 ${{nm}}=${{tid}} 定位不到或零尺寸（隐藏/未渲染）`);")
+        out.append("      if (box.x + box.width > vp.width + TOL)")
+        out.append(f"        throw new Error(`②锚点溢出：[{slug}] 区块 ${{nm}}=${{tid}} 水平溢出视口 right=${{Math.round(box.x + box.width)}} > ${{vp.width}}`);")
         out.append("    }")
         for a, b, w in relations:
             out.append(f"    {{ const a = boxes[{_ts_lit(blocks[a])}]; const b = boxes[{_ts_lit(blocks[b])}];")
             out.append(f"      const ok = judge(a!, b!, {_ts_lit(REL_WORDS[w])});")
-            out.append(f"      expect(ok, `③几何不成立：[{page}] {a} 在 {b} {w}；a=${{JSON.stringify(a)}} b=${{JSON.stringify(b)}}`).toBe(true); }}")
+            out.append(f"      expect(ok, `③几何不成立：[{slug}] {a} 在 {b} {w}；a=${{JSON.stringify(a)}} b=${{JSON.stringify(b)}}`).toBe(true); }}")
         out.append("  });")
         out.append("});")
         out.append("")
@@ -251,6 +297,30 @@ def collect(root: Path) -> tuple[list[dict], list[str]]:
     return units, errors
 
 
+def read_viewport(root: Path) -> tuple[int, int] | None:
+    """读 `e2e.viewport`（契约 shared/stack-profile.md §2；形如 `1440x900`）。
+
+    未声明 ⇒ None（不写 `test.use`，溢出判据走 `page.viewportSize()` 实测）。
+    非法值 ⇒ 抛 ValueError（与 `gen_e2e_scripts.py` 同口径：值域封闭、不猜默认）。
+    """
+    lay = load_layout(root)
+    prof = lay.stack_profile
+    if not prof.is_file():
+        return None
+    m = re.search(r"^[^\S\n]*viewport:[^\S\n]*(\S+)", prof.read_text(encoding="utf-8"), re.M)
+    if not m:
+        return None
+    raw = m.group(1).strip()
+    if raw in ("null", "~", '""', "''"):
+        return None
+    mv = re.fullmatch(r"(\d+)\s*[xX]\s*(\d+)", raw)
+    if not mv or int(mv.group(1)) <= 0 or int(mv.group(2)) <= 0:
+        raise ValueError(
+            f"e2e.viewport 非法: {raw!r}（应形如 1440x900，宽高为正整数；"
+            "契约 shared/stack-profile.md §2 + rings/e2e/reference.md §5.4）")
+    return int(mv.group(1)), int(mv.group(2))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", default=".")
@@ -269,7 +339,13 @@ def main() -> int:
             print(f"FAIL: {e}", file=sys.stderr)
         return 2
     out_path = lay.e2e_scripts_dir / "layout.spec.ts"
-    content = compile_spec(units, page_routes(lay.e2e_index))
+    try:
+        vp = read_viewport(root)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    content = compile_spec(units, page_routes(lay.e2e_index), viewport=vp,
+                           base_query=read_base_query(root))
     current = out_path.read_text(encoding="utf-8") if out_path.is_file() else ""
     changed = content != current
     if args.json:
