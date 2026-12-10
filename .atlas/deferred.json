@@ -290,9 +290,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "c7f677f"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     }
   ]
