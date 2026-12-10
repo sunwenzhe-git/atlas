@@ -202,9 +202,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "d587584"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
@@ -224,9 +224,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "d587584"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
@@ -246,9 +246,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "d587584"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     }
   ]
