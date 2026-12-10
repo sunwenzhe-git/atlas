@@ -206,6 +206,28 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261210-02",
+      "title": "docs/guide 死指针三组另批：legacy-adoption.md 薄桩路径写成 .trellis/（实为 .atlas/，2 处）与 Trellis 依赖/接线说明（Trellis 已于 2026-11-19 退役，3 处）；backend-abi-v2.md 引用不存在的 tests/test_backend_abi_parity.py（2 处，其中一处是 v1 退役判据第 1 条）",
+      "why_not_now": "属快车道文档面且改法需内容判断（Trellis 的替代写法、退役判据如何重定），与契约面清扫批性质不同；RFC-20261210-01 第一轮双评（评审 A）点名",
+      "created_at": "2026-12-10",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-01-09",
+      "owner": "@维护者",
+      "surfaces": [
+        "装配项"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
