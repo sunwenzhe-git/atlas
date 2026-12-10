@@ -250,6 +250,28 @@
       },
       "status": "done",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261210-04",
+      "title": "docs/guide/comparison.md 过时内容修订（对 Trellis 的描述等；v1 校验器两处已随 RFC-20261210-01 补遗改准）",
+      "why_not_now": "该文档是对外对比材料，多处描述停在早期形态，须整体对照现状重写而不是逐处换名；此前只在维护者笔记里记着「再对外前须修订」，仓内无登记",
+      "created_at": "2026-12-10",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-01-09",
+      "owner": "@维护者",
+      "surfaces": [
+        "装配项"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
