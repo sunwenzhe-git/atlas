@@ -55,17 +55,17 @@ python3 .atlas/scripts/atlas_check.py            # 一门一行；--fast 只跑�
 - **先派生、再自检**：`closeout_derive` 只回答「本轮必跑哪几步」，不改任何判据；它解析失败 / 触发表引用空号时必须当场停下修表（FAIL 响亮，不得退化成空清单）。派生器需要 git 仓库；非 git 项目 ⇒ 短句拒绝并回到查表（不是坏 ref）。
 
 - **逐行读**，不只看退出码。
-- `SKIP` 是**一等结论**（未走到这一步 / 前置未声明），**不是通过**，必须带原因；`FAIL` 必须当场查因或登记台账。
+- `SKIP` 是**一等结论**（未走到这一步 / 前置未声明），**不是通过**，必须带原因；`FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。
 - 判据来源：`shared/gates.md` §2 —— 一行一门，查什么 / **不查什么**都在表里。
 
 ### 步骤 2 — 装配面核对（改了包内件时）
 
 ```bash
-python3 atlas/tests/test_install_selfcheck.py          # 装配面 ⇔ 包面 ⇔ 契约面（源包态）
-rm -rf /tmp/probe && mkdir -p /tmp/probe && bash atlas/install.sh --target /tmp/probe --force   # 空目录探针：期望 exit 0
+python3 tests/test_install_selfcheck.py               # 装配面 ⇔ 包面 ⇔ 契约面（本步命令在 Atlas 源包根目录执行）
+rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe --force   # 空目录探针：期望 exit 0
 ```
 
-- 副本侧：`ATLAS_ALLOW_OVERWRITE=1 bash atlas/install.sh --target <项目根>` ⇒ 再逐目录 `diff -rq`，**期望逐字一致**。
+- 副本侧：`ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>` ⇒ 再逐目录 `diff -rq`，**期望逐字一致**。
 - **为什么必须跑空目录探针**：`install.sh` 有些分支只在「目标已有旧桩」时才走到（实例：退役 skill 清理分支，`3509 §112` 的 `set -u` 事故只在副本重装时暴露）。
 
 ### 步骤 3 — 变更风险定档与人工审批（2026-10-21，D131）
@@ -123,7 +123,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash atlas/install.sh --target /tmp/
 
 ### 步骤 7 — 提交
 
-- 提交前跑收尾检查（本工作区 = `bash .no-negative-echo/check.sh`，期望 `PASS`）。
+- 提交前跑收尾检查：工作区装有 `.no-negative-echo/check.sh` 时执行（期望 `PASS`）；未装则按 `global-rules.md` §14 自查产物落笔纪律（读者中立、不反刍被否方案）。后一种是纪律面，没有机器检查。
 - **派生件归位**：生成物（`product/e2e/scripts/`、`testid.md` 薄桩）与它的源（用例分片）在各自收口时一起归位；生成器幂等重跑兜底。
 - 提交信息写**交付面**（做了什么、判据、取证），不写会话里的被否方案。
 
@@ -165,8 +165,8 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash atlas/install.sh --target /tmp/
   3. 大版本或里程碑集中收口。
   - **反向约束**：日常顺利收口**不得盲目触发**（`global-rules.md §12` 成本预算纪律，无信号不空跑）。
 - **输入物（就地取材）**：
-  - 会话原文或近几轮讨论纪要（`3508` 最新轮次；跨会话时从会话上下文恢复）；
-  - 本批变更清单（本批 git 提交，`git log <base>..HEAD`）与待决议题（`3509` 未决卷）；
+  - 会话原文或近几轮讨论纪要（从宿主会话历史恢复）；
+  - 本批变更清单（本批 git 提交，`git log <base>..HEAD`）与待决议题（`duty-review/QUEUE.md` 待拍板区与 `DESIGN.md` §14 未决项；两者住 Atlas 源仓，采纳仓没有这些文件时本项为空）；
   - 本地环境若已装配通用 `retro` skill，可直接复用其分析类目。
 - **三视角审视**：
   1. **人侧纠偏聚类**：同一类纠偏出现 ≥2 次 ⇒ 指令/提示词存在结构性表达缺口，评估补入契约或规范；
@@ -174,7 +174,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash atlas/install.sh --target /tmp/
   3. **冗余与摩擦**：排查是否存在白烧 token、无产出价值的 no-op 步骤或过度复杂的汇报仪式。
 - **结论三通道分流（严禁凭空造新文件）**：
   - **契约 / 门 / 补丁缺陷** ⇒ 归入 `duty-review/bugs.md` 对应环段（写通道见 §0；要改契约的起 `proposals/` 提案；采纳仓没有这两个目录时走下一行通道），走用户确认门（`global-rules.md §7`）；
-  - **未决待观察事项** ⇒ 写入 `3509` 未决卷标准条目（带背景与验证判据）；
+  - **未决待观察事项** ⇒ 写入 `duty-review/QUEUE.md` 观察室（写通道见 §0；行带 owner / 补验期限 / 升室 / 出室判据与车道）；采纳仓没有这个目录时，属流水线缺陷的项走下一行通道，其余随本轮收口记录留存；
   - **开发流程/宿主适配摩擦** ⇒ 通过 `atlas report`（`§15`）上报开源池；装配接线问题改 `patches/project-wiring/`。
   - **事故追问与回归闭环（D131）**：出错若为线上或联调逃逸 bug，必追问：“该改动可能出什么错？哪一道检查（E2E、单测、校验门、独立审查）才是接住它的正确位置？为什么这道门当时没接住？”每确认一个此类缺陷，必须同时补齐一条可复现的 E2E 回归用例或 M 系列「用坏数据试门」（连接 `duty-review/bugs.md` 与 gates 总账）。
 - **硬边界**：
@@ -205,4 +205,4 @@ python3 .atlas/scripts/atlas_defer.py list --open     # 逐条看还欠什么
 
 ## Guidance
 
-**收口时按触发表逐步跑，不得跳步**：机器面（`gates.md`）回答「门还在不在、咬不咬」，人面（本文件）回答「还有哪些事没人做」。**任何一步的结论都要落进台账或 vault** —— 只在对话里说过的结论，下一个会话看不到。
+**收口时按触发表逐步跑，不得跳步**：机器面（`gates.md`）回答「门还在不在、咬不咬」，人面（本文件）回答「还有哪些事没人做」。**任何一步的结论都要落进仓内可见的记录**（本批提交、产物或对应账本；Atlas 源包开发的账本如 `duty-review/QUEUE.md`、`duty-review/bugs.md`、`.atlas/deferred.json`） —— 只在对话里说过的结论，下一个会话看不到。

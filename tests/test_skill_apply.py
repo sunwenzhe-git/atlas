@@ -91,3 +91,48 @@ def test_apply_term_contract_has_signal(mutate: Callable[[str], str], expected: 
     assert mutated != text, "变异未改变文本"
     codes = _violations(mutated)
     assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+# ---- 回填闭环钩子三项（2026-12-10，`RFC-20261210-01`）----
+# 措辞单源 = `apply/reference.md` §5.2「设计决策 / 未决登记随批收口」。
+# 钉住该句三项齐全且位置不变；只做字面与位置匹配，不证明模型会遵守。
+
+E_HOOK_ITEMS = "E_HOOK_ITEMS"
+_HOOK_HEAD = "**闭环钩子硬**"
+_HOOK_ITEMS = ("下游重跑/重审", "决策 / 未决登记**随批收口**", "各环门照跑")
+
+
+def _hook_violations(text: str) -> list[str]:
+    sec = text.find(_HOOK_HEAD)
+    if sec == -1:
+        return [E_HOOK_ITEMS]
+    line = text[sec:text.find("\n", sec) if text.find("\n", sec) != -1 else len(text)]
+    return [] if all(k in line for k in _HOOK_ITEMS) else [E_HOOK_ITEMS]
+
+
+def test_apply_backfill_hook_items_hold() -> None:
+    assert _hook_violations(_read_skill()) == [], "atlas-apply 回填闭环钩子三项缺失或被改回旧措辞"
+
+
+def _mutate_in_hook(old: str, new: str = "") -> Callable[[str], str]:
+    """只改闭环钩子所在行（这些片段在 skill 别处也可能出现，全文替换会删错位置）。"""
+    def _m(text: str) -> str:
+        sec = text.find(_HOOK_HEAD)
+        assert sec != -1, "找不到闭环钩子行"
+        end = text.find("\n", sec)
+        end = len(text) if end == -1 else end
+        line = text[sec:end]
+        assert old in line, f"闭环钩子行里没有 {old!r}"
+        return text[:sec] + line.replace(old, new, 1) + text[end:]
+    return _m
+
+
+@pytest.mark.parametrize("mutate",
+                         [_mutate_in_hook(k) for k in _HOOK_ITEMS]
+                         + [_mutate_in_hook("决策 / 未决登记**随批收口**", "台账**随批挪卷**")],
+                         ids=["drop-rerun", "drop-settle-per-batch", "drop-gates", "rename-back"])
+def test_apply_backfill_hook_items_have_signal(mutate: Callable[[str], str]) -> None:
+    text = _read_skill()
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    assert E_HOOK_ITEMS in _hook_violations(mutated), "守卫未咬：闭环钩子三项被改而判据未红"

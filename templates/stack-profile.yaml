@@ -102,4 +102,4 @@ e2e:
 #   llm: <model-id>
 
 # 已退役（E1，2026-09-27，原型环移除）：`prototype` 段 —— atlas 不再消费任何字段；
-# 存量项目可保留（历史）或删除。见 shared/stack-profile.md §2 与知识库 `3508 §92`。
+# 存量项目可保留（历史）或删除。见 shared/stack-profile.md §2。

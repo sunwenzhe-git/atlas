@@ -189,11 +189,11 @@ backend_test:
 - execution 生产者：`_support/backend_exec_v2.py`；夹具 `tests/test_backend_exec_v2.py`（NDJSON/JSON/JUnit XML、缺 `atlas.test_id`、重复 id、报告缺失/过期、命令失败）。
 - 基线落盘：`scripts/backend_abi_v2_baseline.py`（默认 dry-run，`--write` 落盘，净减拒绝，`--force` 重置）。
 - 记录 schema：`shared/schemas/backend-abi-v2.json`。
-- parity 对照骨架：`tests/test_backend_abi_parity.py`（P0 默认 `skip`，阶段 B 启用）。比较口径固定为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。
+- parity 对照骨架 `tests/test_backend_abi_parity.py` 未建立（原定 P0 默认 `skip`、阶段 B 启用）。原定比较口径为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。
 
-## 10. v1 退役判据
+## 10. v1 退役记录
 
-v1 只在 parity 对照期保留，满足以下条件后删除其记录契约与旧门路径：
+v1 校验器 `validators/validate_ac_alignment.py` 已于 2026-12-07 随 ABI v2.1 接线退役（提交 `8a2bade`），由 `validators/validate_backend_abi_v2.py` 接替。门册把这次退役记为「v1 parity 对照已跑绿后退役」，仓内没有对应的对照测试文件或留档。原定的三条退役条件留存如下：第 1 条所指的对照骨架未建立，第 2 条在仓内没有双跑记录，第 3 条所指的 `KNOWN_DIFFERENCES` 在仓内代码中不存在：
 
 1. `tests/test_backend_abi_parity.py` 全绿；
 2. 至少一个真实后端项目 v1/v2 双跑结果一致；

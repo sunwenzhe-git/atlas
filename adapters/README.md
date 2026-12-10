@@ -18,7 +18,7 @@
 3. **每条 item 必须带 `source_file`**（项目根相对）——事实区自动渲染靠它做「表/模块 → 域」归属（`refresh_structure.py`，决策 D69/H2）。
 4. **声明**：把适配器名写进目标项目 `product/stack-profile.yaml` 的 `adapters.<category>`（改写 profile 属**确认门**动作）。
 5. **装配**：`install.sh` 会把 `adapters/` 整目录装到 `<目标>/.atlas/adapters/`；`shared/stack-profile.md` §3.3 的解析顺序：`.atlas/adapters/<名>` → `.atlas/adapters/<名>.py` → 目标项目根同名可执行文件。
-6. **测试**：放 `<仓库>/atlas/tests/test_<category>_adapter.py`，覆盖「抽取正确 + 幂等 + 失败不产半成品」。
+6. **测试**：放 Atlas 源仓的 `tests/test_adapter_<category>.py`，覆盖「抽取正确 + 幂等 + 失败不产半成品」。
 
 ## 3. 契约要点（详见 `shared/stack-profile.md` §3）
 

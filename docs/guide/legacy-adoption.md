@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | 装配与画像 | `atlas init` + 与 Agent 核对 `product/stack-profile.yaml`（草稿不用手改） | 确认 `origin: adopt` 与技术栈画像 |
 | 2 | 一次性开户与结构初始化 | `/atlas-apply adopt` | 抽取结构事实（`_meta.json`、`current/`）与 PRD 开户最小集 |
-| 3 | 生成实现期薄桩 | `python3 .atlas/scripts/gen_testid_stub.py --root .` | 产出 `.trellis/spec/conventions/testid.md` = 老页面 testid 实然盘点（非硬门前置：缺失会被 `validate_testids` 自动补齐） |
+| 3 | 生成实现期薄桩 | `python3 .atlas/scripts/gen_testid_stub.py --root .` | 产出 `.atlas/spec/conventions/testid.md` = 老页面 testid 实然盘点（非硬门前置：缺失会被 `validate_testids` 自动补齐） |
 | 4 | 首日静态体检复核 | `atlas check --fast` | 验证门禁全绿或仅有合法 WARN |
 | 5 | 需求增量流转 | `/atlas-apply <需求ID>` | 日常流转，按域增量生长 |
 
@@ -29,7 +29,7 @@ cd your-project
 atlas init
 ```
 
-> ⚠️ **这一步只完成「装配」，不等于已接入**。`atlas init` 落下的是线束与骨架：`.atlas/`、`product/`（含画像草稿与空的 `e2e/cases/`）、AGENTS.md 指针、Trellis 接线。**开户是第 2 步**——开户产物是 `product/prd/` 与 `.trellis/spec/structure/` 的**内容**（现在都还是空的）。把这两个目录当成「开户进度条」：为空 ⇒ 还没开户，说「接入」时 Agent 应当直接进 `atlas-apply adopt`，**而不是**因为 `.atlas/` 已存在就判「已接入」。
+> ⚠️ **这一步只完成「装配」，不等于已接入**。`atlas init` 落下的是线束与骨架：`.atlas/`、`product/`（含画像草稿与空的 `e2e/cases/`）、AGENTS.md 指针。**开户是第 2 步**——开户产物是 `product/prd/` 与 `.atlas/spec/structure/` 的**内容**（现在都还是空的）。把这两个目录当成「开户进度条」：为空 ⇒ 还没开户，说「接入」时 Agent 应当直接进 `atlas-apply adopt`，**而不是**因为 `.atlas/` 已存在就判「已接入」。
 
 画像草稿不用你手改 —— 第 2 步开户时 Agent 会带着你逐项核对下面三处关键声明（也可以自己先看草稿）：
 
@@ -69,7 +69,7 @@ atlas check --fast     # 秒级静态体检：全部门禁 + 生成物新鲜度
 
 ### 第 4 步：从第一条需求起，按域增量生长（`atlas-apply <需求ID>`）
 
-开户后日常完全回到 Trellis 任务卡流转；Atlas 在 workflow Phase 1.6 自动调度 `apply <需求ID>`：
+开户后日常走 Atlas 自带的执行层 `atlas workflow`（plan → dispatch → verify → finish，任务卡住 `.atlas/tasks/`）；任务卡里「1.6 项目级资产更新」一步由 `atlas-apply <需求ID>` 承接：
 
 * 过**三问门**（这条需求是否改既有能力？是否需要人确认应然 UI？是否需要可重复的端到端验收？）——决定这条需求拉起哪些环；
 * 推导影响面 → **只变更受影响域**的 PRD 章节与受影响页的用例分片，不做全库无差别校验；
@@ -101,7 +101,7 @@ atlas check --fast     # 秒级静态体检：全部门禁 + 生成物新鲜度
 
 **机制四：存量 testid 命名保持现状（`validate_testids.py`）**。契约 §4 承诺「既有实现保持现有 `data-testid`」。存量代码里哪怕存在非常规命名（如 `login_btn`、`loginButton` 等历史驼峰或下划线命名），校验器只记为 `WARN` 并附清单，**不判 FAIL**（不因接入动作强迫重构老代码）。用例分片引用已存在于源码中的既有存量命名同样放行；只有作者在用例分片中新声明了源码中不存在的违规名字时，才会触发 FAIL 严判。
 
-**机制五：后端差量棘轮（`validate_ac_alignment.py`）**——与上一次快照比对，挂载 AC 的测试数与覆盖的 AC 数**净增不得为负**；基线快照落 `.atlas/runs/backend-ac-alignment.json`。起步用缺省的 `advisory` 模式即可：覆盖缺口以报告形式呈现，不做全量补齐的强制要求；但已经挂上去的对账关系不许悄悄退回。
+**机制五：后端差量棘轮（`validators/validate_backend_abi_v2.py`）**——与上一次基线比对，覆盖**净减会被拒绝**；基线落 `.atlas/runs/backend-abi-v2-baseline.json`（由 `scripts/backend_abi_v2_baseline.py --write` 落盘）。起步用缺省的 `advisory` 模式即可：覆盖缺口以报告形式呈现，不做全量补齐的强制要求；但已经挂上去的对账关系不许悄悄退回。
 
 随时可用一条命令看全貌：
 
@@ -163,7 +163,7 @@ def test_refund_is_idempotent():
 
 当某条需求第一次触达一张老页面：
 
-1. **盘点**：跑 `python3 .atlas/scripts/gen_testid_stub.py --root .` 生成实现期薄桩（`.trellis/spec/conventions/testid.md`）。它含**两块清单**——① 分片应然（用例声明的）② **前端实然（源码按页扫描）**。对存量项目，第二块就是现成的老页面 testid 盘点表；
+1. **盘点**：跑 `python3 .atlas/scripts/gen_testid_stub.py --root .` 生成实现期薄桩（`.atlas/spec/conventions/testid.md`）。它含**两块清单**——① 分片应然（用例声明的）② **前端实然（源码按页扫描）**。对存量项目，第二块就是现成的老页面 testid 盘点表；
 2. **触达**：`apply` 增量把本次需求影响的可交互元素写进该页分片（应然清单）。契约口径是「**既有实现保持现有 `data-testid`**」——不为了对齐某种新命名去翻新旧代码，分片照既有实现写；
 3. **复核后收紧**：把页面表状态从 `实现中` 改为 `已实现` 之前，先确认该页双向差集为空。状态一改，该页立即进最严双向判定——**这正是防「刷绿」的设计**：想收紧强度，先把债还完；
 4. **不要批量改状态**：把没有对过账的页面成批标「已实现」= 立刻红。宁可留 `WARN`，它是待办清单，不是耻辱柱。
@@ -174,8 +174,8 @@ def test_refund_is_idempotent():
 
 | 项 | 现状 |
 |---|---|
-| 必需依赖 | Node 18+、Python 3.10+、**Trellis 全局包**（需求级任务状态机是 Atlas 的执行宿主；「先学 Trellis 再用 Atlas」的双重学习成本真实存在） |
+| 必需依赖 | Node 18+、Python 3.10+（执行层为 Atlas 自带的 `atlas workflow`，不依赖其它宿主插件） |
 | 浏览器级 E2E | Web 单轨（Node + Playwright）；CLI / 移动端 / 嵌入式不适用 |
 | 后端验收 | 独立 AC 对账门禁（extractor 可插拔；当前内置 pytest、Vitest/Jest、JUnit 5，并支持外部 extractor 命令） |
 | 结构事实 | 无适配器的技术栈由 agent 撰写，质量取决于代码可读性 |
-| 成熟度 | `0.1.0-beta`：遇到边缘 case 大概率需要读源码或提 Issue |
+| 成熟度 | Beta：遇到边缘 case 大概率需要读源码或提 Issue |
