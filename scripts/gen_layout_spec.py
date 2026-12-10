@@ -219,8 +219,12 @@ def compile_spec(units: list[dict], routes: dict[str, str],
       ""]
     for u in units:
         slug, blocks, relations = u["page"], u["blocks"], u["relations"]
+        # 用例名带合规 ID（`E2E-<PAGE>-9NN`，避开业务用例号段）：控制台按 ID 文法
+        # （`_support/case_id.GRAMMAR`）归组，无 ID 的 test 会被静默忽略（2026-12-10 实测）。
+        # 序号 900 起 = 版面通道专用段，与业务用例（通常 001-0xx）天然不撞。
+        page_id = re.sub(r"[^A-Za-z0-9]+", "-", slug).upper().strip("-")
         out.append(f"test.describe('版面[{slug}]', () => {{")
-        out.append(f"  test('骨架关系成立（{len(blocks)} 区块 / {len(relations)} 关系）', async ({{ page }}) => {{")
+        out.append(f"  test('E2E-{page_id}-900 版面骨架关系成立（{len(blocks)} 区块 / {len(relations)} 关系）', async ({{ page }}) => {{")
         route = routes.get(slug, "/")
         if base_query and "#" in route and "?" not in route.split("#")[0]:
             # hash 路由：query 必须落在 hash **之前**（`/console/?tenant=x#/app`），否则应用读不到

@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -245,3 +246,19 @@ def test_spec_waits_for_spa_render():
     units = [{"page": "home", "blocks": {"a": "anchor-a"}, "relations": []}]
     spec = g.compile_spec(units, {"home": "/"})
     assert "就绪窗" in spec and "waitForTimeout(500)" in spec, "M311: 缺少 SPA 就绪等待"
+
+
+# ---------- 控制台可见性（M312 钉：用例名无合规 ID 会被静默忽略） ----------
+
+def test_spec_test_names_carry_compliant_case_id():
+    """M312：版面用例名必须带 `E2E-<PAGE>-9NN` 形态的合规 ID——控制台按
+    `_support/case_id.GRAMMAR` 归组，无 ID 的 test 会被静默忽略（2026-12-10 实测）。"""
+    sys.path.insert(0, str(PKG / "_support"))
+    import case_id
+    units = [{"page": "app-list", "blocks": {"a": "b"}, "relations": []}]
+    spec = g.compile_spec(units, {"app-list": "/"})
+    ids = re.findall(r"E2E-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{3}", spec)
+    assert ids, "M312: 用例名缺少合规 ID"
+    for cid in ids:
+        assert re.fullmatch(case_id.GRAMMAR, cid), f"M312: {cid} 不符 case_id.GRAMMAR"
+    assert ids[0].endswith("-900"), "M312: 版面通道应占 900 号段，避开业务用例"
