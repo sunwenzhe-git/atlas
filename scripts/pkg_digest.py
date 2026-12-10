@@ -64,6 +64,7 @@ ASSEMBLY_COVER_FILES = ("LICENSE", "NOTICE", "package.json")
 # 不随 install.py 拷入业务采纳仓 .atlas/scripts/，不进摘要与 backflow，不触发虚假版本漂移。
 NON_ASSEMBLED_SCRIPTS = (
     "atlas_eval.py",
+    "blind_arms.py",
     "changelog_guard.py",
     "decision_record_check.py",
     "duty_signals.sh",

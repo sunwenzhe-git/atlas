@@ -25,12 +25,14 @@ E_G4 = "E_G4_BUDGET"
 E_FIVE = "E_FIVE_GATES"
 E_VALUES = "E_VALUES"
 E_CHECKER = "E_CHECKER"
+E_BLIND = "E_BLIND_TOOL"
 E_POSITION = "E_POSITION"
 
 _MARKERS = ("五道闸缺一不立项", "无消费者直接不立项", "真实任务 n≥3，或成本份额 >5%",
             "G2 证伪预登记", "直接复用 §3 四护栏", "budget_cap",
             "三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）",
             "scripts/decision_record_check.py")
+_BLIND_MARK = "盲评包与判词核对走 `scripts/blind_arms.py`，规则见 runbook §4 与 rubric v1"
 
 
 def _read_skill() -> str:
@@ -59,6 +61,8 @@ def _violations(text: str) -> list[str]:
         bad.append(E_VALUES)
     if "scripts/decision_record_check.py" not in text:
         bad.append(E_CHECKER)
+    if _BLIND_MARK not in text:
+        bad.append(E_BLIND)
 
     start = text.find("## 3.5 立项判定（投入面）")
     end = text.find("## 4. 误拦分类")
@@ -90,6 +94,7 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (_drop("budget_cap"), E_G4),
     (_drop("三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）"), E_VALUES),
     (_drop("scripts/decision_record_check.py"), E_CHECKER),
+    (_drop(_BLIND_MARK), E_BLIND),
     (lambda t: _relocate(t, "无消费者直接不立项", "## 5. token 与时间面"), E_POSITION),
     (lambda t: _relocate(t, "scripts/decision_record_check.py", "## 5. token 与时间面"),
      E_POSITION),

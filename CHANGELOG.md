@@ -6,6 +6,7 @@
 
 ## [Unreleased]
 
+- feat(atlas-ablate): 层 3 盲评出包仪器与判词机械核对 + skill 描述非空钉（`RFC-20261210-02`，harness² 窄吸收；1+2 绑拍、3 单拍；双评三轮通过，拍板原话「做吧」）——新增源仓自用 `scripts/blind_arms.py`（`order` 开跑前核两臂基线并给顺序；`pack` 由 git 枚举相对各臂基线的改动与未跟踪文件，装配体永不入包且逐路径留痕，两臂基线在 `.atlas/` 之外不同即拒，一次性随机串只进 0600 映射文件且不得在包内或同父目录，修改时间归零，臂名/来源目录名做路径与内容绊线且无放行开关，噪声带说明落包根 `NOISE.md`；`check` 按 rubric v1 固定格式先规整再机械核对，四态 `ok`/`malformed`/`inconsistent`/`unjudgeable`，多判者统一方向后相反记 `不可判（判者矛盾）`）；新增 `research/2026-11-21-ablation-rubric-v1.md`（v0 原样保留）与 runbook §2/§2a/§4 四处、`skills/atlas-ablate` 判分节一行；新增 `tests/test_skill_frontmatter.py` 逐个校验 `skills/atlas-*/SKILL.md` 的 `name` = 目录名且 `description` 非空（支持折叠写法）。M319–M322 四枚变异钉；`pkg_digest.NON_ASSEMBLED_SCRIPTS` 同批收编。
 - fix(contract): 契约与指南死指针清扫——把 47 处「让人去做一件做不了的事」的文本改为现行落点：收口清单、全局规则、门册、独立审查、单一真相源、E2E 契约、apply 契约与模板里指向已退役台账/知识库、不存在的脚本、旧布局路径的指令，以及采纳指南里过时的 Trellis 依赖说法与旧校验器、地图与概念文档里的旧命令；skill 正文「台账随批挪卷」对齐单源正文并补措辞钉（`RFC-20261210-01`，三轮双评修后通过，Tier A 回归绿灯）。
 - fix(contract): 回灌登记面退役——`ATLAS-UPSTREAM.md` 登记表（早期采纳仓副本先行时代的回灌清单，源包独立成仓后停更）不再作为契约登记面：收口步骤 5 改为「登记 = 提交（触装配面的 feat/fix 批按既有规则写 CHANGELOG 行）」，副本侧改动上移以向源仓提 issue / PR 为在途登记；同批改写复盘条款、传播义务、回灌工具与安装器提示里对它的 12 处活引用，删已退役的「vault 同步」项（`RFC-20261209-04`，两轮双评修后通过）。
 - fix(duty): 账本 append 通道补尾换行分隔——既有账本末尾无换行时，追加行粘在原末行行尾（行数不增、原末行内容被污染）；现分隔符与行数据并入同一次 write（`O_APPEND` 单次写原子性不变，并发时至多多出一个空行），补回归用例（无尾换行 / 有尾换行 / 空文件三形态）。
