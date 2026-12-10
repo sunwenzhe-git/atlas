@@ -228,6 +228,28 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261210-03",
+      "title": "skills/atlas-apply/SKILL.md:32 的「台账随批挪卷」措辞对齐单源正文「决策 / 未决登记随批收口」",
+      "why_not_now": "同族其余三处（apply/reference.md、shared/gates.md）随 RFC-20261210-01 本批对齐；skill 正文改动按 proposals/README §2.1 须附 atlas eval host Tier A 回归绿灯，为一句措辞单开快车道验证不经济，与下次触及该 skill 时同批",
+      "created_at": "2026-12-10",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-01-09",
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
