@@ -267,7 +267,7 @@ apply 只对**本次受影响集合**落笔，**不整文件覆盖**任何项目
 - **需求 ID = 任务卡 id**；**需求卡 = task 的 `prd.md`**（D19/F2）。
 - **挂载点**：`atlas workflow plan` / `atlas workflow dispatch`：
   - `plan` 建卡时把「项目级资产更新」作为 `[required · once]` 步骤写入任务卡；
-  - `dispatch` 生成的 `.atlas/tasks/<ID>/dispatch.md` 常驻 `atlas apply <需求ID>` 指令与 enforcement 行；并按 `--paths` / 任务卡 `paths` 对 `.atlas/spec/**` 的 `paths:` 索引做**最小注入**（只改前端就只注入前端域与前端约定，最多 3 份）；
+  - `dispatch` 生成的 `.atlas/tasks/<ID>/dispatch.md` 常驻任务需求、权威验收标准与「执行规范与完成定义」（含 `atlas review --unit <ID> --staged` 的审查命令，即 enforcement 行）；并按 `--paths` / 任务卡 `paths` 对 `.atlas/spec/**` 的 `paths:` 索引做**最小注入**（只改前端就只注入前端域与前端约定，最多 3 份）；
   - `verify` 是实现在后的独立审查入口（`shared/independent-review.md` 实例⑤）。
 - **E2E 触发段（2026-11-03，`RFC-20261103-07`）**：实现完成后、`atlas workflow verify` 之前执行 `scripts/e2e_trigger.py`（归因 + 委托既有执行器；**不生成脚本、不替代真跑门**，详见 `rings/e2e/reference.md` §10.2）；收尾只给控制台命令，人工 review 不代劳。
 - **任务状态**（B3）：只用 `todo` / `in_progress` / `completed` 三态（`task.json` 的 `status`）；不改状态机、不加旁路状态。`planning` 为旧词表遗留态（`RFC-20261205-02`），校验器仍扫但会提示迁移。

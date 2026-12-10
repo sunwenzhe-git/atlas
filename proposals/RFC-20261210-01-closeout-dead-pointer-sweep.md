@@ -1,4 +1,4 @@
-# RFC-20261210-01 · 契约与指南死指针清扫（18 个文件 47 处）
+# RFC-20261210-01 · 契约与指南死指针清扫（19 个文件 51 处）
 
 - **状态**：已拍板（2026-12-10，原话「都按你推荐的来」= 批准落刀 + §5 方案一）· 已落刀（拍板记录见文末）
 - **日期**：2026-12-10 · **owner**：维护者 · **车道**：【慢车道：契约面】+【快车道：`docs/`、`skills/`】（`proposals/README.md` §2.1；触及 `skills/` 的 1 处已附 Tier A 回归绿灯与措辞钉安排，见 §6）
@@ -15,7 +15,7 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 - **操作性死指针**：指令读者去做一件事，而落点不存在或已退役。照着做只能跳过。本批清扫的就是这一种。
 - **历史出处锚**：形如「依据 `3509 §94`」，只是说明某条规则当初从哪来，不是让人去做什么。这一种不动。
 
-上一批清掉了指向 `ATLAS-UPSTREAM.md` 的 12 处。本批清点出同族其余 47 处。
+上一批清掉了指向 `ATLAS-UPSTREAM.md` 的 12 处。本批清点出同族其余 51 处。
 
 ## §2 取证（2026-12-10，核对基准 = 当日 HEAD `20303af`）
 
@@ -249,6 +249,22 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 现文：`受全量出厂测试（\`python3 -m pytest .atlas/tests/\`）与机器门禁守护`
 新文：`受全量出厂测试（\`python3 -m pytest tests/\`，在 Atlas 源包根目录执行）与机器门禁守护`
 
+**补遗：初稿误列为不动项的 4 处**（落刀验收后补改）
+
+**㊽ `apply/reference.md:270`**（描述派工单里有一条生成器并不输出的指令；生成器 `_support/workflow_dispatch.py` 实际写入的是任务需求、权威验收标准与「执行规范与完成定义」）
+现文：`常驻 \`atlas apply <需求ID>\` 指令与 enforcement 行；`
+新文：`常驻任务需求、权威验收标准与「执行规范与完成定义」（含 \`atlas review --unit <ID> --staged\` 的审查命令，即 enforcement 行）；`
+
+**㊾ `docs/concepts/architecture.md:22`**（架构图里让人执行一条不存在的命令；新旧文字显示宽度相同，图框宽度不变）
+现文：`单向编排：atlas apply <ID>`
+新文：`单向编排：atlas-apply <ID>`
+
+**㊿ `docs/guide/comparison.md:137`、`:144`**（两段描述的是 v1 校验器的扫描机制；按门册 `shared/gates.md:49` 与 `docs/guide/backend-abi-v2.md` 改为现行校验器的行为）
+现文（137）：`后端轨由 \`validate_ac_alignment.py\` 对测试做 AST 级挂载对账——测试挂载不存在的 AC ID、或被 skip/xfail 却无豁免理由，直接 \`FAIL\`（退出码 \`1\`）。`
+新文（137）：`后端轨由 \`validate_backend_abi_v2.py\` 对后端测试的执行结果与 PRD 验收标准做挂载对账——被 skip/xfail 且无豁免理由的结果不计为通过，测试失败或覆盖相对基线净减直接 \`FAIL\`（退出码 \`1\`）。`
+现文（144）：`（\`validate_ac_alignment.py\`：无主 AC 与无豁免跳过直接 \`FAIL\`、覆盖对账、差量防退化；提取器由 \`adapters/ac/\` 注册`
+新文（144）：`（\`validate_backend_abi_v2.py\`：无豁免理由的跳过不计为通过、\`enforce\` 模式下无主 AC 直接 \`FAIL\`、覆盖对账、差量防退化；提取器由 \`adapters/ac/\` 注册`
+
 设计要点：
 - 不新增义务、不新建文件、不新建门。已退役台账的每处「写入」都换成该类事项现行的仓内落点，并写明不另开分节。
 - 采纳仓可达性：`duty-review/`、`DESIGN.md`、`proposals/` 不随装配分发，涉及处写明「住 Atlas 源仓」以及采纳仓怎么办（本项为空 / 走下一行通道 / 随收口记录留存）。
@@ -267,9 +283,7 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 - 原登记为另批的两组（`DEF-20261210-02`、`DEF-20261210-03`）已并入本批（㉘–㊲），落刀时随批清偿。
 - `validate_ac_alignment` 的历史性提及，不是指令：`DESIGN.md` 的 D153、D163–D168 决策行；`_support/backend_abi_v2.py:4`、`_support/stack_profile.py:7`、`scripts/atlas_check.py:77`、`docs/guide/backend-abi-v2.md:9`、`:205` 的退役说明；`tests/test_cli_commands.py:187` 里一个随手起的文件名。
 - `shared/gates.md:49` 里「v1 parity 对照已跑绿后随 `validate_ac_alignment.py` 退役删除」的说法：门册登记行，本批不改它，也不据此下结论；相关事实见 §5。
-- `apply/reference.md:270` 与 `docs/concepts/architecture.md:22` 仍写 `atlas apply <需求ID>`：前一处是对生成的派工单内容的描述，生成器实际并不输出这个标签，属「对生成物的描述过时」，须对照生成器输出一并核对，不是换一个落点就能改；后一处是 ASCII 架构图，改动须按显示宽度重排。两处留给下一次触及这两份文档时处理。
-- `docs/guide/changelog.md` 与 `scripts/run_playwright_benchmark.py` 里对 `.trellis/spec/` 的提及：变更日志与基准脚本的叙述，记的是当时的情况。
-- `docs/guide/comparison.md:137`、`:144` 仍点名 v1 校验器：这两段描述的是 v1 的扫描机制，只换名字会与事实不符；该文档另有「过时内容待修订」的在案事项，随那次处理。
+- `apply/reference.md:270`、`docs/concepts/architecture.md:22`、`docs/guide/comparison.md:137`、`:144`：初稿曾列为不动项，属于误列（它们该改，只是当时没改）。已补入改动面，见 §3 补遗。
 
 ## §5 需维护者选的一处：`backend-abi-v2.md` §10 怎么写
 
@@ -372,3 +386,4 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 - **拍板**：2026-12-10，维护者原话「都按你推荐的来」⇒ 批准落刀；`docs/guide/backend-abi-v2.md` §10 采用 §5 方案一（文档对齐事实）。
 - **落刀批**：§3 的 47 处文本落改；`tests/test_skill_apply.py` 补闭环钩子三项的措辞钉（正断言 + 三条删句变异 + 一条改回旧措辞的变异，摘守卫即红）；`CHANGELOG.md` `[Unreleased]` 一行；`DEF-20261210-01`、`DEF-20261210-02`、`DEF-20261210-03` 随批清偿；QUEUE 案 17 结案。落刀批不含发版。
 - **验收**：见提交说明；全量测试在落刀提交的干净工作树上跑。
+- **落刀后补遗**：维护者追问「为什么记在不动项」，复核确认那 4 处属于「该改而未改」、既未现在做也未登记后置，不合后置三态；已同日补改（㊽–㊿），随补遗提交入库。
