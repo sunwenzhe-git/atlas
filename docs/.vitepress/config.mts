@@ -155,7 +155,8 @@ export default defineConfig({
           { text: '代码图谱 (Code Graph)', link: '/innovations/code-graph' },
           { text: '变异证明 (Mutation Proving)', link: '/innovations/mutation-proving' },
           { text: '断言规范与累加链解耦', link: '/innovations/assertions' },
-          { text: '流水线自感知上报', link: '/innovations/self-reporting' }
+          { text: '流水线自感知上报', link: '/innovations/self-reporting' },
+          { text: '视觉面：版面结构断言', link: '/innovations/visual-skeleton' }
         ]
       },
       {

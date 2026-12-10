@@ -44,6 +44,9 @@ features:
   - icon: 📡
     title: 流水线自感知上报
     details: 规则与真实业务发生结构性冲突时不许静默绕过；结构化提炼现场后一键直推云端设计池，成熟结论再回填契约。
+  - icon: 🧭
+    title: 视觉面：版面结构断言
+    details: 页面写几行骨架声明（筛选栏在表格上方），真跑量真实位置验关系成立——摆错当场红，精确指名。补上 E2E 对版面失明的空格（v0.5.0 beta）。
 ---
 
 <div class="vp-doc" style="max-width: 960px; margin: 40px auto; padding: 0 24px;">

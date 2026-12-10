@@ -423,6 +423,24 @@ Atlas 坚持**变异证明（Mutation Proving / M 系列钉子测试）**原则�
 * **三形态 × 能力矩阵**：纯前端 = testid + E2E 启用、AC 门 `N/A`；纯后端 = testid/E2E `N/A`、AC 门启用（需可用 extractor）；全栈 = 两条通道都启用。没有 extractor 的栈会被报 `[UNVERIFIED]`（advisory WARN / enforce FAIL），不会伪装 PASS；原生 extractor 列表是能力矩阵，不是技术栈上限；
 * **刻意不做的两件事**：不新建第 4 张手工对账表（撞 single-source，还会与 AC 唯一性定义门撞行），不强制每条 AC 覆盖 14 维（那只会催生几十条同形式的形式用例）。
 
+### 5. 视觉面：版面结构断言（Layout Skeleton，v0.5.0 beta）
+
+> **治什么病**：页面元素都在、文字都对，但**摆错了位置**——筛选栏跑到表格下面、按钮被挤出屏幕、弹窗盖住表格，传统 E2E 全绿（`visible` 只答「在不在」不答「在哪」；`force:true` 还跳过遮挡检查）。机器对版面完全失明。
+
+* **怎么声明**：页面可写一份骨架（几行中文声明区块与左右/上下/内外关系）：
+
+  ```text
+  layout: app-list
+    区块: 筛选栏 = app-list-filterbar
+    区块: 卡片列表 = app-list-cards
+    筛选栏 在 卡片列表 上方
+  ```
+
+* **怎么判**：真跑时量每个区块的真实 `boundingBox`，验证声明的关系成立——**摆错就红，且精确指名是哪条关系**；锚点只用既有 `data-testid`，零账本增量。
+* **边界**：不判好看 / 间距数值；画布型页面只测外壳；可滚动容器不做「在容器内」断言（`inside` 不适用 `overflow:auto`）；词表封闭、陌生即中止（同 D98 纪律）。
+* **三类红口径**：① 判据缺陷（编译中止）② 锚点缺席/溢出 ③ 几何关系不成立——只有③是真红，归因时可分清「页面坏了」还是「声明写错」。
+* **契约**：`rings/e2e/reference.md` §13；生成器 `gen_layout_spec.py`；契约/配置细节见 `docs/innovations/visual-skeleton.md`。**（v0.5.0-beta 能力：随 `atlas workflow` 装配后可用，试行中）**
+
 ---
 
 ## 八、门禁系统（Gates）
