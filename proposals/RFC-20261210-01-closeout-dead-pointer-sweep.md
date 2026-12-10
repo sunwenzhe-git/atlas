@@ -46,8 +46,8 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 ### `shared/closeout.md`（9 处）
 
 **① 步骤 1 的 FAIL 处置**（`:58`）
-现文：` `FAIL` 必须当场查因或登记台账。`
-新文：` `FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。`
+现文：`` `FAIL` 必须当场查因或登记台账。``
+新文：`` `FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。``
 
 **② 步骤 2 自检命令**（`:64`）
 现文：`python3 atlas/tests/test_install_selfcheck.py          # 装配面 ⇔ 包面 ⇔ 契约面（源包态）`
@@ -58,8 +58,8 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 新文：`rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe --force   # 空目录探针：期望 exit 0`
 
 **④ 步骤 2 副本侧重装命令**（`:68`）
-现文：` ATLAS_ALLOW_OVERWRITE=1 bash atlas/install.sh --target <项目根>`
-新文：` ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>`
+现文：`` ATLAS_ALLOW_OVERWRITE=1 bash atlas/install.sh --target <项目根>``
+新文：`` ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>``
 
 **⑤ 步骤 7 收尾检查**（`:126`）
 现文：`提交前跑收尾检查（本工作区 = `bash .no-negative-echo/check.sh`，期望 `PASS`）。`
