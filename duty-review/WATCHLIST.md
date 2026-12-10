@@ -11,7 +11,7 @@
 | 项目 | 网址 | 已核查版本 | 日期 | 关注点（为何盯） | 触发器 | 触发次数 |
 |---|---|---|---|---|---|---|
 | nop-chaos-flux | https://github.com/entropy-cloud/nop-chaos-flux | 未核 | 2026-12-09 | flux 测试后端/视觉基线演进（版面骨架探针） | 无 release ⇒ commit Atom | 0 |
-| nop-entropy（Nop 平台） | https://github.com/entropy-cloud/nop-entropy | 未核 | 2026-12-09 | XDSL/可逆计算/差量理论（QUEUE.md:72 并注，理论正文未核） | 稀疏 release（最新 2025-12-10） | 0 |
+| nop-entropy（Nop 平台） | https://github.com/entropy-cloud/nop-entropy | 未核 | 2026-12-10 | 差量理论本体已读（reversible-computation-for-programmers.md）：**ANALYSIS-20261129-03 已判机制无新增**（差量=Atlas 装配正副本/手写区/行级锚定已承载）；后续盯=有无新形态（如 autotest 转 UI 层） | 稀疏 release（最新 2025-12-10） | 1 |
 | superpowers | https://github.com/obra/superpowers | 未核 | 2026-12-09 | 三大件（多 Agent/长周期/回归守护）是否转机器门禁 | release（17 个，中频） | 0 |
 | superpowers-evals | https://github.com/prime-radiant-inc/superpowers-evals | 未核 | 2026-12-09 | 行为验收方法论（Quorum 场景四件套/轨迹断言演进） | 无 release ⇒ commit Atom | 0 |
 | harness² | https://github.com/google-research/harness2 | 6868817 | 2026-12-10 | 三小件可抄落地后是否仍有新形态（12-Factor 镜片已评） | 无 release ⇒ commit Atom | 0 |
