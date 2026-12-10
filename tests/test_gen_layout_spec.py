@@ -158,25 +158,25 @@ def test_compile_is_deterministic(tmp_path):
     assert g.compile_spec(units, {"home": "/"}) == g.compile_spec(units, {"home": "/"})
 
 
-# ---------- 视口（M307/M308 钉：硬编码与漏读 e2e.viewport） ----------
+# ---------- 视口（M313/M314 钉：硬编码与漏读 e2e.viewport） ----------
 
 def test_spec_has_no_hardcoded_viewport_width(tmp_path):
-    """M307：生成的 spec 不得出现硬编码视口宽度（1280 等字面量）。
+    """M313：生成的 spec 不得出现硬编码视口宽度（1280 等字面量）。
 
     溢出判据必须走 `page.viewportSize()` 实测值——硬编码会在不同 viewport 声明的
     项目里把合法内容误判成溢出（2026-12-10 v2 实测发现的真缺陷）。
     """
     units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
     spec = g.compile_spec(units, {"home": "/"})
-    assert "1280" not in spec, "M307: 不得硬编码视口宽度"
-    assert "page.viewportSize()" in spec, "M307: 溢出判据须用实测视口"
+    assert "1280" not in spec, "M313: 不得硬编码视口宽度"
+    assert "page.viewportSize()" in spec, "M313: 溢出判据须用实测视口"
 
 
 def test_compile_honors_declared_viewport():
-    """M308：`e2e.viewport` 声明了就烘进 test.use（独立跑时溢出基准正确）。"""
+    """M314：`e2e.viewport` 声明了就烘进 test.use（独立跑时溢出基准正确）。"""
     units = [{"page": "home", "blocks": {"标题": "t"}, "relations": []}]
     spec = g.compile_spec(units, {"home": "/"}, viewport=(1440, 900))
-    assert "test.use({ viewport: { width: 1440, height: 900 } })" in spec, "M308: 声明视口须烘进 test.use"
+    assert "test.use({ viewport: { width: 1440, height: 900 } })" in spec, "M314: 声明视口须烘进 test.use"
 
 
 def test_compile_without_viewport_emits_no_use(tmp_path):
@@ -201,14 +201,14 @@ def test_read_viewport_parses_and_rejects(tmp_path):
         g.read_viewport(root)
 
 
-# ---------- base query 保真（M309 钉：丢宿主租户参数） ----------
+# ---------- base query 保真（M315 钉：丢宿主租户参数） ----------
 
 def test_compile_injects_base_query_before_hash():
-    """M309：hash 路由下 base query 必须补在 `#` 之前（v2 实测：丢 switchAgent 会落错租户）。"""
+    """M315：hash 路由下 base query 必须补在 `#` 之前（v2 实测：丢 switchAgent 会落错租户）。"""
     units = [{"page": "app-list", "blocks": {"页面": "root"}, "relations": []}]
     spec = g.compile_spec(units, {"app-list": "/console/#/app/all"},
                           base_query="?switchAgent=7202")
-    assert '"/console/?switchAgent=7202#/app/all"' in spec, "M309: query 须在 hash 之前"
+    assert '"/console/?switchAgent=7202#/app/all"' in spec, "M315: query 须在 hash 之前"
 
 
 def test_compile_without_base_query_is_byte_identical():
@@ -228,37 +228,37 @@ def test_read_base_query_parses_and_ignores_null(tmp_path):
     assert g.read_base_query(root) == ""
 
 
-# ---------- 生成物必须是合法 TS（M310 钉：HTML 注释写进 .ts） ----------
+# ---------- 生成物必须是合法 TS（M316 钉：HTML 注释写进 .ts） ----------
 
 def test_spec_has_no_html_comment():
-    """M310：`.ts` 里不得出现 HTML 注释（`<!-- -->`）——TS 语法错误，真跑 Playwright 直接
+    """M316：`.ts` 里不得出现 HTML 注释（`<!-- -->`）——TS 语法错误，真跑 Playwright 直接
     No tests found（2026-12-10 真跑实测发现，Python 复刻无法暴露）。"""
     units = [{"page": "home", "blocks": {"a": "b"}, "relations": []}]
     spec = g.compile_spec(units, {"home": "/"})
-    assert "<!--" not in spec and "-->" not in spec, "M310: 生成物含 HTML 注释，非合法 TS"
+    assert "<!--" not in spec and "-->" not in spec, "M316: 生成物含 HTML 注释，非合法 TS"
 
 
-# ---------- SPA 就绪等待（M311 钉：domcontentloaded 后直接采样拿白屏） ----------
+# ---------- SPA 就绪等待（M317 钉：domcontentloaded 后直接采样拿白屏） ----------
 
 def test_spec_waits_for_spa_render():
-    """M311：必须在 goto 后轮询锚点出现再采样——SPA 渲染晚于 domcontentloaded，
+    """M317：必须在 goto 后轮询锚点出现再采样——SPA 渲染晚于 domcontentloaded，
     直接采样会把「页面还没渲染」误判成「锚点缺失」（2026-12-10 v2 真跑实测）。"""
     units = [{"page": "home", "blocks": {"a": "anchor-a"}, "relations": []}]
     spec = g.compile_spec(units, {"home": "/"})
-    assert "就绪窗" in spec and "waitForTimeout(500)" in spec, "M311: 缺少 SPA 就绪等待"
+    assert "就绪窗" in spec and "waitForTimeout(500)" in spec, "M317: 缺少 SPA 就绪等待"
 
 
-# ---------- 控制台可见性（M312 钉：用例名无合规 ID 会被静默忽略） ----------
+# ---------- 控制台可见性（M318 钉：用例名无合规 ID 会被静默忽略） ----------
 
 def test_spec_test_names_carry_compliant_case_id():
-    """M312：版面用例名必须带 `E2E-<PAGE>-9NN` 形态的合规 ID——控制台按
+    """M318：版面用例名必须带 `E2E-<PAGE>-9NN` 形态的合规 ID——控制台按
     `_support/case_id.GRAMMAR` 归组，无 ID 的 test 会被静默忽略（2026-12-10 实测）。"""
     sys.path.insert(0, str(PKG / "_support"))
     import case_id
     units = [{"page": "app-list", "blocks": {"a": "b"}, "relations": []}]
     spec = g.compile_spec(units, {"app-list": "/"})
     ids = re.findall(r"E2E-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{3}", spec)
-    assert ids, "M312: 用例名缺少合规 ID"
+    assert ids, "M318: 用例名缺少合规 ID"
     for cid in ids:
-        assert re.fullmatch(case_id.GRAMMAR, cid), f"M312: {cid} 不符 case_id.GRAMMAR"
-    assert ids[0].endswith("-900"), "M312: 版面通道应占 900 号段，避开业务用例"
+        assert re.fullmatch(case_id.GRAMMAR, cid), f"M318: {cid} 不符 case_id.GRAMMAR"
+    assert ids[0].endswith("-900"), "M318: 版面通道应占 900 号段，避开业务用例"
