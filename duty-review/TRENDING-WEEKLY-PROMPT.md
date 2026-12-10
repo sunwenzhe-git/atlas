@@ -12,6 +12,15 @@
 2. 靶向需求：`duty-review/bugs.md` 活跃族 + QUEUE 当前待拍板/观察室痛点 + `/Users/sunwenzhe/Desktop/atlas-playground/EXPERIMENTS.md`（若存在）近期瓶颈（审查 token 经济、跨文档同步摩擦、运行态证据缺口）；
 3. `proposals/` 既有 ANALYSIS-* 与 RFC 清单（避免重复立项；ANALYSIS 文件号按「日期-顺延」规则取现有最大 NN 的下一个）。
 
+## 第 0.5 步：WATCHLIST 版本对比（2026-12-10 增，`ANALYSIS-20261210-02`）
+1. 读 `duty-review/WATCHLIST.md`（8 个已评估外部项目，带「上次看到哪」）。
+2. 对每行：Atom 订阅优先（`releases.atom` / `commits.atom` / `tags.atom`，不占 API 额度），API 兜底；无 release 仓对比最近 commit 短哈希。
+3. 有版本变化 ⇒ 看 changelog / 近期 commit 概述；
+   - **无可吸收点** ⇒ 只回写 WATCHLIST「已核查版本」+「触发次数 +1」，**不落 QUEUE**（无噪音）；
+   - **有可吸收点** ⇒ 按 `duty-review/README.md:52` 完整格式落「外部情报·<项目> vY 版本变化」行进 QUEUE 观察室（含升室/出室条件），**每轮 ≤5 条**；
+   - 版本对比产出并入本会话第 3 步深读范围（有可吸收点的条目一并深读）。
+4. 无任何版本变化 ⇒ 只刷新 WATCHLIST 日期列，不产生其它输出。
+
 ## 幂等入口
 若 QUEUE 观察室已有**本日批次**的扫描落行（行内带本轮扫描日期标记），跳过第 1–2 步，直接从第 3 步对既有行续跑深读。
 
