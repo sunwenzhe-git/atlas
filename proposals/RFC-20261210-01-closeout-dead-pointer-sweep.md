@@ -46,8 +46,8 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 ### `shared/closeout.md`（9 处）
 
 **① 步骤 1 的 FAIL 处置**（`:58`）
-现文：`` `FAIL` 必须当场查因或登记台账。``
-新文：`` `FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。``
+现文：` `FAIL` 必须当场查因或登记台账。`
+新文：` `FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。`
 
 **② 步骤 2 自检命令**（`:64`）
 现文：`python3 atlas/tests/test_install_selfcheck.py          # 装配面 ⇔ 包面 ⇔ 契约面（源包态）`
@@ -58,49 +58,49 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 新文：`rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe --force   # 空目录探针：期望 exit 0`
 
 **④ 步骤 2 副本侧重装命令**（`:68`）
-现文：`` ATLAS_ALLOW_OVERWRITE=1 bash atlas/install.sh --target <项目根>``
-新文：`` ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>``
+现文：` ATLAS_ALLOW_OVERWRITE=1 bash atlas/install.sh --target <项目根>`
+新文：` ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>`
 
 **⑤ 步骤 7 收尾检查**（`:126`）
-现文：`提交前跑收尾检查（本工作区 = \`bash .no-negative-echo/check.sh\`，期望 \`PASS\`）。`
-新文：`提交前跑收尾检查：工作区装有 \`.no-negative-echo/check.sh\` 时执行（期望 \`PASS\`）；未装则按 \`global-rules.md\` §14 自查产物落笔纪律（读者中立、不反刍被否方案）。后一种是纪律面，没有机器检查。`
+现文：`提交前跑收尾检查（本工作区 = `bash .no-negative-echo/check.sh`，期望 `PASS`）。`
+新文：`提交前跑收尾检查：工作区装有 `.no-negative-echo/check.sh` 时执行（期望 `PASS`）；未装则按 `global-rules.md` §14 自查产物落笔纪律（读者中立、不反刍被否方案）。后一种是纪律面，没有机器检查。`
 
 **⑥ 步骤 11 输入物·会话纪要**（`:168`）
-现文：`会话原文或近几轮讨论纪要（\`3508\` 最新轮次；跨会话时从会话上下文恢复）；`
+现文：`会话原文或近几轮讨论纪要（`3508` 最新轮次；跨会话时从会话上下文恢复）；`
 新文：`会话原文或近几轮讨论纪要（从宿主会话历史恢复）；`
 
 **⑦ 步骤 11 输入物·待决议题**（`:169`）
-现文：`与待决议题（\`3509\` 未决卷）；`
-新文：`与待决议题（\`duty-review/QUEUE.md\` 待拍板区与 \`DESIGN.md\` §14 未决项；两者住 Atlas 源仓，采纳仓没有这些文件时本项为空）；`
+现文：`与待决议题（`3509` 未决卷）；`
+新文：`与待决议题（`duty-review/QUEUE.md` 待拍板区与 `DESIGN.md` §14 未决项；两者住 Atlas 源仓，采纳仓没有这些文件时本项为空）；`
 
 **⑧ 步骤 11 结论去向·未决待观察事项**（`:177`）
-现文：`**未决待观察事项** ⇒ 写入 \`3509\` 未决卷标准条目（带背景与验证判据）；`
-新文：`**未决待观察事项** ⇒ 写入 \`duty-review/QUEUE.md\` 观察室（写通道见 §0；行带 owner / 补验期限 / 升室 / 出室判据与车道）；采纳仓没有这个目录时，属流水线缺陷的项走下一行通道，其余随本轮收口记录留存；`
+现文：`**未决待观察事项** ⇒ 写入 `3509` 未决卷标准条目（带背景与验证判据）；`
+新文：`**未决待观察事项** ⇒ 写入 `duty-review/QUEUE.md` 观察室（写通道见 §0；行带 owner / 补验期限 / 升室 / 出室判据与车道）；采纳仓没有这个目录时，属流水线缺陷的项走下一行通道，其余随本轮收口记录留存；`
 
 **⑨ Guidance 结语**（`:208`）
 现文：`**任何一步的结论都要落进台账或 vault**`
-新文：`**任何一步的结论都要落进仓内可见的记录**（本批提交、产物或对应账本；Atlas 源包开发的账本如 \`duty-review/QUEUE.md\`、\`duty-review/bugs.md\`、\`.atlas/deferred.json\`）`
+新文：`**任何一步的结论都要落进仓内可见的记录**（本批提交、产物或对应账本；Atlas 源包开发的账本如 `duty-review/QUEUE.md`、`duty-review/bugs.md`、`.atlas/deferred.json`）`
 
 ### 指向已退役台账与知识库（8 处）
 
 **⑩ `shared/global-rules.md:107`**
-现文：`- 新增纪元时必须在 \`3507\` 记一节（背景 / 被否 / 连带）+ 在本节登记映射表。`
-新文：`- 新增纪元时必须在 \`DESIGN.md\` §12 登记决策行（背景 / 被否 / 连带；\`DESIGN.md\` 住 Atlas 源仓）+ 在本节登记映射表。`
+现文：`- 新增纪元时必须在 `3507` 记一节（背景 / 被否 / 连带）+ 在本节登记映射表。`
+新文：`- 新增纪元时必须在 `DESIGN.md` §12 登记决策行（背景 / 被否 / 连带；`DESIGN.md` 住 Atlas 源仓）+ 在本节登记映射表。`
 
 **⑪ `shared/global-rules.md:117`**
-现文：`登记为台账条目族「**预算击穿**」（与产品缺陷分写，\`3509 §94\`）`
-新文：`登记到 \`duty-review/bugs.md\` 的所属环段并标注「**预算击穿**」（按 \`duty-review/README.md\` §1 的按环归档口径，不另开分节；\`3509 §94\`）`
+现文：`登记为台账条目族「**预算击穿**」（与产品缺陷分写，`3509 §94`）`
+新文：`登记到 `duty-review/bugs.md` 的所属环段并标注「**预算击穿**」（按 `duty-review/README.md` §1 的按环归档口径，不另开分节；`3509 §94`）`
 
 **⑫ `shared/global-rules.md:121`**
 现文：`——归台账（纪要卷），锚是唯一指路。`
-新文：`——归 \`DESIGN.md\` §12 决策行（含行内「不采」）或 Atlas 源仓 \`proposals/\` 的提案与评审记录，锚是唯一指路。`
+新文：`——归 `DESIGN.md` §12 决策行（含行内「不采」）或 Atlas 源仓 `proposals/` 的提案与评审记录，锚是唯一指路。`
 
 **⑬ `shared/independent-review.md:264`**
-现文：`改本契约时同步环契约的接线与 \`3507\` 决策记录。`
-新文：`改本契约时同步环契约的接线与 \`DESIGN.md\` 决策记录（住 Atlas 源仓）。`
+现文：`改本契约时同步环契约的接线与 `3507` 决策记录。`
+新文：`改本契约时同步环契约的接线与 `DESIGN.md` 决策记录（住 Atlas 源仓）。`
 
 **⑭ `shared/single-source.md:42`**
-现文：`历史归 git，历史迁移条目归台账 \`3509 §95\`）`
+现文：`历史归 git，历史迁移条目归台账 `3509 §95`）`
 新文：`历史归 git）`
 
 **⑮ `apply/reference.md:105`**
@@ -108,40 +108,40 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 新文：`取证：2026-09-23 首轮实跑。`
 
 **⑯ `templates/stack-profile.yaml:105`**
-现文：`# 存量项目可保留（历史）或删除。见 shared/stack-profile.md §2 与知识库 \`3508 §92\`。`
+现文：`# 存量项目可保留（历史）或删除。见 shared/stack-profile.md §2 与知识库 `3508 §92`。`
 新文：`# 存量项目可保留（历史）或删除。见 shared/stack-profile.md §2。`
 
 **⑰ `shared/independent-review.md:181`**（§8.4 留痕落点）
-现文：`⇒ 知识库 \`atlas/\` 的讨论纪要；`
-新文：`⇒ Atlas 源仓 \`proposals/\` 的评审记录（\`REVIEW-*.md\`）；`
+现文：`⇒ 知识库 `atlas/` 的讨论纪要；`
+新文：`⇒ Atlas 源仓 `proposals/` 的评审记录（`REVIEW-*.md`）；`
 
 ### 不存在的脚本与文件（4 处）
 
 **⑱ `rings/e2e/reference.md:434`**
-现文：`后端 AC 覆盖由 \`validators/validate_ac_alignment.py\` 承载`
-新文：`后端 AC 覆盖由 \`validators/validate_backend_abi_v2.py\` 承载`
+现文：`后端 AC 覆盖由 `validators/validate_ac_alignment.py` 承载`
+新文：`后端 AC 覆盖由 `validators/validate_backend_abi_v2.py` 承载`
 
 **⑲ `rings/e2e/reference.md:693`**（2026-09-23 的退役注记）
-现文：`登记 \`ATLAS-UPSTREAM.md\`；依据 \`3509 §B17\`。`
-新文：`依据 \`3509 §B17\`。`
+现文：`登记 `ATLAS-UPSTREAM.md`；依据 `3509 §B17`。`
+新文：`依据 `3509 §B17`。`
 
 **⑳ `shared/gates.md:35`**
-现文：`\`validate_testids\` / \`validate_e2e_index\` / \`validate_ac_alignment\` 的 FAIL detail`
-新文：`\`validate_testids\` / \`validate_e2e_index\` 的 FAIL detail`
+现文：`validate_testids` / `validate_e2e_index` / `validate_ac_alignment` 的 FAIL detail`
+新文：`validate_testids` / `validate_e2e_index` 的 FAIL detail`
 
 **㉑ `shared/gates.md:150`**（门册「包面 ⇔ 回归」行的命令格）
-现文：`\`check-all.py --only atlas\``
-新文：`\`python3 -m pytest tests/\`（或 \`npm test\`；在 Atlas 源包根目录执行）`
+现文：`check-all.py --only atlas`
+新文：`npm test`（在 Atlas 源包根目录执行，等价于仓库自带的并行测试运行器；共享契约里不得出现具体测试框架名，见 `shared/global-rules.md` §1）
 
 ### 旧布局路径（2 处）
 
 **㉒ `patches/project-wiring/README.md:41`**
-现文：`\`atlas/tests/test_project_wiring.py\``
-新文：`\`tests/test_project_wiring.py\`（住 Atlas 源仓）`
+现文：`atlas/tests/test_project_wiring.py`
+新文：`tests/test_project_wiring.py`（住 Atlas 源仓）`
 
 **㉓ `adapters/README.md:21`**
-现文：`放 \`<仓库>/atlas/tests/test_<category>_adapter.py\``
-新文：`放 Atlas 源仓的 \`tests/test_adapter_<category>.py\``
+现文：`放 `<仓库>/atlas/tests/test_<category>_adapter.py`
+新文：`放 Atlas 源仓的 `tests/test_adapter_<category>.py`
 
 ### 「台账挪卷」措辞对齐单源正文（4 处）
 
@@ -166,34 +166,34 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 ### 并入原定另批的同族写法（`docs/` 与 skill 正文，10 处）
 
 **㉘ `docs/guide/legacy-adoption.md:18`**（薄桩产出的路径）
-现文：`产出 \`.trellis/spec/conventions/testid.md\``
-新文：`产出 \`.atlas/spec/conventions/testid.md\``（依据 `scripts/gen_testid_stub.py` 的 `STUB_REL`）
+现文：`产出 `.trellis/spec/conventions/testid.md`
+新文：`产出 `.atlas/spec/conventions/testid.md`（依据 `scripts/gen_testid_stub.py` 的 `STUB_REL`）
 
 **㉙ `docs/guide/legacy-adoption.md:166`**（同一处路径）
-现文：`生成实现期薄桩（\`.trellis/spec/conventions/testid.md\`）`
-新文：`生成实现期薄桩（\`.atlas/spec/conventions/testid.md\`）`
+现文：`生成实现期薄桩（`.trellis/spec/conventions/testid.md`）`
+新文：`生成实现期薄桩（`.atlas/spec/conventions/testid.md`）`
 
 **㉚ `docs/guide/legacy-adoption.md:32`**（同一行两处）
-现文：`AGENTS.md 指针、Trellis 接线。`；`开户产物是 \`product/prd/\` 与 \`.trellis/spec/structure/\` 的**内容**`
-新文：`AGENTS.md 指针。`；`开户产物是 \`product/prd/\` 与 \`.atlas/spec/structure/\` 的**内容**`（结构事实的落点见 `shared/global-rules.md` §10）
+现文：`AGENTS.md 指针、Trellis 接线。`；`开户产物是 `product/prd/` 与 `.trellis/spec/structure/` 的**内容**`
+新文：`AGENTS.md 指针。`；`开户产物是 `product/prd/` 与 `.atlas/spec/structure/` 的**内容**`（结构事实的落点见 `shared/global-rules.md` §10）
 
 **㉛ `docs/guide/legacy-adoption.md:72`**
-现文：`开户后日常完全回到 Trellis 任务卡流转；Atlas 在 workflow Phase 1.6 自动调度 \`apply <需求ID>\`：`
-新文：`开户后日常走 Atlas 自带的执行层 \`atlas workflow\`（plan → dispatch → verify → finish，任务卡住 \`.atlas/tasks/\`）；任务卡里「1.6 项目级资产更新」一步由 \`atlas-apply <需求ID>\` 承接：`
+现文：`开户后日常完全回到 Trellis 任务卡流转；Atlas 在 workflow Phase 1.6 自动调度 `apply <需求ID>`：`
+新文：`开户后日常走 Atlas 自带的执行层 `atlas workflow`（plan → dispatch → verify → finish，任务卡住 `.atlas/tasks/`）；任务卡里「1.6 项目级资产更新」一步由 `atlas-apply <需求ID>` 承接：`
 
 **㉜ `docs/guide/legacy-adoption.md:177`**
 现文：`| 必需依赖 | Node 18+、Python 3.10+、**Trellis 全局包**（需求级任务状态机是 Atlas 的执行宿主；「先学 Trellis 再用 Atlas」的双重学习成本真实存在） |`
-新文：`| 必需依赖 | Node 18+、Python 3.10+（执行层为 Atlas 自带的 \`atlas workflow\`，不依赖其它宿主插件） |`
+新文：`| 必需依赖 | Node 18+、Python 3.10+（执行层为 Atlas 自带的 `atlas workflow`，不依赖其它宿主插件） |`
 
 **㉝ `docs/guide/backend-abi-v2.md:192`**
-现文：`parity 对照骨架：\`tests/test_backend_abi_parity.py\`（P0 默认 \`skip\`，阶段 B 启用）。比较口径固定为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。`
-新文：`parity 对照骨架 \`tests/test_backend_abi_parity.py\` 未建立（原定 P0 默认 \`skip\`、阶段 B 启用）。原定比较口径为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。`
+现文：`parity 对照骨架：`tests/test_backend_abi_parity.py`（P0 默认 `skip`，阶段 B 启用）。比较口径固定为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。`
+新文：`parity 对照骨架 `tests/test_backend_abi_parity.py` 未建立（原定 P0 默认 `skip`、阶段 B 启用）。原定比较口径为「是否阻断 + 无主 AC」，白名单外的差异即 parity 失败。`
 
 **㉞ `docs/guide/backend-abi-v2.md` §10**——需维护者选写法，见 §5。
 
 **㉟ `docs/map/gates.md:20`**
-现文：`出厂测试套件(\`check-all.py --only atlas\` 全绿为出厂条件)`
-新文：`出厂测试套件(\`python3 -m pytest tests/\` 全绿为出厂条件)`；同一格的「105 文件」是过时的手写数字，改为计数令牌写法「〔数:出厂测试文件=128〕 个文件」，由 `scripts/ledger_snapshot.py` 刷新
+现文：`出厂测试套件(`check-all.py --only atlas` 全绿为出厂条件)`
+新文：`出厂测试套件(`python3 -m pytest tests/` 全绿为出厂条件)`；同一格的「105 文件」是过时的手写数字，改为计数令牌写法「〔数:出厂测试文件=128〕 个文件」，由 `scripts/ledger_snapshot.py` 刷新
 
 **㊱ `docs/map/atlas-map.html`**（节点提示文案）
 现文：`check-all 全绿为出厂条件。`
@@ -206,64 +206,64 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 **同一已退役校验器的其余指令性引用（`validate_ac_alignment`，7 处）**
 
 **㊳ `docs/guide/legacy-adoption.md:104`**（「机制五」）
-现文：`**机制五：后端差量棘轮（\`validate_ac_alignment.py\`）**——与上一次快照比对，挂载 AC 的测试数与覆盖的 AC 数**净增不得为负**；基线快照落 \`.atlas/runs/backend-ac-alignment.json\`。`
-新文：`**机制五：后端差量棘轮（\`validators/validate_backend_abi_v2.py\`）**——与上一次基线比对，覆盖**净减会被拒绝**；基线落 \`.atlas/runs/backend-abi-v2-baseline.json\`（由 \`scripts/backend_abi_v2_baseline.py --write\` 落盘）。`（该行其余文字不动）
+现文：`**机制五：后端差量棘轮（`validate_ac_alignment.py`）**——与上一次快照比对，挂载 AC 的测试数与覆盖的 AC 数**净增不得为负**；基线快照落 `.atlas/runs/backend-ac-alignment.json`。`
+新文：`**机制五：后端差量棘轮（`validators/validate_backend_abi_v2.py`）**——与上一次基线比对，覆盖**净减会被拒绝**；基线落 `.atlas/runs/backend-abi-v2-baseline.json`（由 `scripts/backend_abi_v2_baseline.py --write` 落盘）。`（该行其余文字不动）
 
 **㊴ `rings/e2e/reference.md:182`**
-现文：`归 \`validate_ac_alignment\`，本门不读）`
-新文：`归 \`validate_backend_abi_v2\`，本门不读）`
+现文：`归 `validate_ac_alignment`，本门不读）`
+新文：`归 `validate_backend_abi_v2`，本门不读）`
 
 **㊵ `rings/e2e/reference.md:349`**
-现文：`由 \`validate_ac_alignment.py\` 另查（D153），本门不读、不并集。`
-新文：`由 \`validators/validate_backend_abi_v2.py\` 另查（D153），本门不读、不并集。`
+现文：`由 `validate_ac_alignment.py` 另查（D153），本门不读、不并集。`
+新文：`由 `validators/validate_backend_abi_v2.py` 另查（D153），本门不读、不并集。`
 
 **㊶ `rings/e2e/reference.md:669`**
-现文：`归 \`validate_ac_alignment\`（D153），不并集。`
-新文：`归 \`validate_backend_abi_v2\`（D153），不并集。`
+现文：`归 `validate_ac_alignment`（D153），不并集。`
+新文：`归 `validate_backend_abi_v2`（D153），不并集。`
 
 **㊷ `shared/gates.md:78`**
-现文：`父仓接线（\`check_solution\` / \`validate_ac_alignment\`）`
-新文：`父仓接线（\`check_solution\`）`
+现文：`父仓接线（`check_solution` / `validate_ac_alignment`）`
+新文：`父仓接线（`check_solution`）`
 
 **㊸ `shared/gates.md:79`**
-现文：`\`check_solution\` / \`validate_ac_alignment\` 全链路（`
-新文：`\`check_solution\` 全链路（`
+现文：`check_solution` / `validate_ac_alignment` 全链路（`
+新文：`check_solution` 全链路（`
 
 **㊹ `docs/gates/iron-gates.md:103`**
-现文：`归 \`validate_ac_alignment\`（D153），本门不读、不并集`
-新文：`归 \`validate_backend_abi_v2\`（D153），本门不读、不并集`
+现文：`归 `validate_ac_alignment`（D153），本门不读、不并集`
+新文：`归 `validate_backend_abi_v2`（D153），本门不读、不并集`
 
 **其余 2 处**
 
 **㊺ `docs/guide/legacy-adoption.md:181`**（成熟度行里的版本号停在旧版）
-现文：`| 成熟度 | \`0.1.0-beta\`：遇到边缘 case 大概率需要读源码或提 Issue |`
+现文：`| 成熟度 | `0.1.0-beta`：遇到边缘 case 大概率需要读源码或提 Issue |`
 新文：`| 成熟度 | Beta：遇到边缘 case 大概率需要读源码或提 Issue |`
 
 **㊻ `docs/concepts/architecture.md:78`**（让人执行一条不存在的命令；终端没有独立的 `atlas apply` 命令，见 `README.md:144`）
-现文：`强制触发 \`atlas apply <需求ID>\`；`
-新文：`强制触发 \`atlas-apply <需求ID>\`（由 Agent 在会话中执行的技能）；`
+现文：`强制触发 `atlas apply <需求ID>`；`
+新文：`强制触发 `atlas-apply <需求ID>`（由 Agent 在会话中执行的技能）；`
 
 **落刀时补入的 1 处**（验收的残留检查发现；该文件已在改动面内）
 
 **㊼ `docs/concepts/architecture.md:58`**（让人在采纳仓不存在的目录下跑测试）
-现文：`受全量出厂测试（\`python3 -m pytest .atlas/tests/\`）与机器门禁守护`
-新文：`受全量出厂测试（\`python3 -m pytest tests/\`，在 Atlas 源包根目录执行）与机器门禁守护`
+现文：`受全量出厂测试（`python3 -m pytest .atlas/tests/`）与机器门禁守护`
+新文：`受全量出厂测试（`python3 -m pytest tests/`，在 Atlas 源包根目录执行）与机器门禁守护`
 
 **补遗：初稿误列为不动项的 4 处**（落刀验收后补改）
 
 **㊽ `apply/reference.md:270`**（描述派工单里有一条生成器并不输出的指令；生成器 `_support/workflow_dispatch.py` 实际写入的是任务需求、权威验收标准与「执行规范与完成定义」）
-现文：`常驻 \`atlas apply <需求ID>\` 指令与 enforcement 行；`
-新文：`常驻任务需求、权威验收标准与「执行规范与完成定义」（含 \`atlas review --unit <ID> --staged\` 的审查命令，即 enforcement 行）；`
+现文：`常驻 `atlas apply <需求ID>` 指令与 enforcement 行；`
+新文：`常驻任务需求、权威验收标准与「执行规范与完成定义」（含 `atlas review --unit <ID> --staged` 的审查命令，即 enforcement 行）；`
 
 **㊾ `docs/concepts/architecture.md:22`**（架构图里让人执行一条不存在的命令；新旧文字显示宽度相同，图框宽度不变）
 现文：`单向编排：atlas apply <ID>`
 新文：`单向编排：atlas-apply <ID>`
 
 **㊿ `docs/guide/comparison.md:137`、`:144`**（两段描述的是 v1 校验器的扫描机制；按门册 `shared/gates.md:49` 与 `docs/guide/backend-abi-v2.md` 改为现行校验器的行为）
-现文（137）：`后端轨由 \`validate_ac_alignment.py\` 对测试做 AST 级挂载对账——测试挂载不存在的 AC ID、或被 skip/xfail 却无豁免理由，直接 \`FAIL\`（退出码 \`1\`）。`
-新文（137）：`后端轨由 \`validate_backend_abi_v2.py\` 对后端测试的执行结果与 PRD 验收标准做挂载对账——被 skip/xfail 且无豁免理由的结果不计为通过，测试失败或覆盖相对基线净减直接 \`FAIL\`（退出码 \`1\`）。`
-现文（144）：`（\`validate_ac_alignment.py\`：无主 AC 与无豁免跳过直接 \`FAIL\`、覆盖对账、差量防退化；提取器由 \`adapters/ac/\` 注册`
-新文（144）：`（\`validate_backend_abi_v2.py\`：无豁免理由的跳过不计为通过、\`enforce\` 模式下无主 AC 直接 \`FAIL\`、覆盖对账、差量防退化；提取器由 \`adapters/ac/\` 注册`
+现文（137）：`后端轨由 `validate_ac_alignment.py` 对测试做 AST 级挂载对账——测试挂载不存在的 AC ID、或被 skip/xfail 却无豁免理由，直接 `FAIL`（退出码 `1`）。`
+新文（137）：`后端轨由 `validate_backend_abi_v2.py` 对后端测试的执行结果与 PRD 验收标准做挂载对账——被 skip/xfail 且无豁免理由的结果不计为通过，测试失败或覆盖相对基线净减直接 `FAIL`（退出码 `1`）。`
+现文（144）：`（`validate_ac_alignment.py`：无主 AC 与无豁免跳过直接 `FAIL`、覆盖对账、差量防退化；提取器由 `adapters/ac/` 注册`
+新文（144）：`（`validate_backend_abi_v2.py`：无豁免理由的跳过不计为通过、`enforce` 模式下无主 AC 直接 `FAIL`、覆盖对账、差量防退化；提取器由 `adapters/ac/` 注册`
 
 设计要点：
 - 不新增义务、不新建文件、不新建门。已退役台账的每处「写入」都换成该类事项现行的仓内落点，并写明不另开分节。
@@ -356,7 +356,7 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 | 必修 | B：「台账挪卷」写法与单源正文不一致，门册里 M12 的描述写错断言片段 | ㉔–㉗ |
 | 采纳 | A / B：①、⑪、⑬ 的采纳仓说法不齐 | 各处补「住 Atlas 源仓」与采纳仓做法 |
 | 采纳 | B：分发文件数应为 10 个；残留检查须把退役记录列为不动项 | §4 §5 |
-| 采纳 | A / B：回归入口与 RUNBOOK 的说法统一 | ㉑ 加「或 `npm test`」 |
+| 采纳 | A / B：回归入口与 RUNBOOK 的说法统一 | ㉑ 改为 `npm test`；初稿写的命令含具体测试框架名，全量测试的「契约面不得出现框架名」用例报红后改正 |
 | 采纳 | A：`docs/map` 两处 `check-all.py` 写法 | 并入 `DEF-20261210-02` 的范围说明 |
 | 采纳 | B：`scripts/atlas_check.py:77` 等三处退役记录 | §4 列为不动项 |
 | 采纳 | B：补明回灌工具在单树采纳仓以退出码 2 结束 | §4 |
@@ -386,4 +386,5 @@ Atlas 早期有三卷记在仓外笔记本里的台账，编号 3507、3508、35
 - **拍板**：2026-12-10，维护者原话「都按你推荐的来」⇒ 批准落刀；`docs/guide/backend-abi-v2.md` §10 采用 §5 方案一（文档对齐事实）。
 - **落刀批**：§3 的 47 处文本落改；`tests/test_skill_apply.py` 补闭环钩子三项的措辞钉（正断言 + 三条删句变异 + 一条改回旧措辞的变异，摘守卫即红）；`CHANGELOG.md` `[Unreleased]` 一行；`DEF-20261210-01`、`DEF-20261210-02`、`DEF-20261210-03` 随批清偿；QUEUE 案 17 结案。落刀批不含发版。
 - **验收**：见提交说明；全量测试在落刀提交的干净工作树上跑。
+- **落刀后修正**：㉑ 的新文初稿把具体测试框架名写进了 `shared/gates.md`，违反 `shared/global-rules.md` §1；全量测试 `tests/test_no_framework_names.py` 报红后改为不含框架名的写法，并全批复查本批改动里无其它框架名引入。
 - **落刀后补遗**：维护者追问「为什么记在不动项」，复核确认那 4 处属于「该改而未改」、既未现在做也未登记后置，不合后置三态；已同日补改（㊽–㊿），随补遗提交入库。
