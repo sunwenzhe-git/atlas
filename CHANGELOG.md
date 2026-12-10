@@ -6,6 +6,7 @@
 
 ## [Unreleased]
 
+- fix(contract): 回灌登记面退役——`ATLAS-UPSTREAM.md` 登记表（早期采纳仓副本先行时代的回灌清单，源包独立成仓后停更）不再作为契约登记面：收口步骤 5 改为「登记 = 提交（触装配面的 feat/fix 批按既有规则写 CHANGELOG 行）」，副本侧改动上移以向源仓提 issue / PR 为在途登记；同批改写复盘条款、传播义务、回灌工具与安装器提示里对它的 12 处活引用，删已退役的「vault 同步」项（`RFC-20261209-04`，两轮双评修后通过）。
 - fix(duty): 账本 append 通道补尾换行分隔——既有账本末尾无换行时，追加行粘在原末行行尾（行数不增、原末行内容被污染）；现分隔符与行数据并入同一次 write（`O_APPEND` 单次写原子性不变，并发时至多多出一个空行），补回归用例（无尾换行 / 有尾换行 / 空文件三形态）。
 - feat(duty): 进化批四件落刀（`RFC-20261209-01`，拍板「ABCD 全要」，双评 11 意见全采纳）——**A 账本写通道**：`scripts/atlas_ledger.py` CLI + `_support/ledger.py` 原语（`O_APPEND` 单次 write，双进程并发 200 行证伪用例；M301）；`deferred.save_ledger` 写侧收编单源；duty-review/README §1 通道条文 + closeout §0 开工引用。**B 病案派工前注入（源仓自举侧）**：评审派工（onegate §4）/ 落刀开工（closeout §0）/ 巡检（README §1）按环检索 bugs.md「同根归纳」行（每环 ≤1 行 ≤6 行，不命中不附）。**C 拍板留痕区**：QUEUE 三区→四区（已拍待落刀；状态闭集 待落/已落/已撤；核销=追加行末行生效），本批自登记自核销。**D 尝试次数分档（计数族）**：plan「档位：」保留行（闭集三值，fail-closed）→ task.json `verify_attempts_tier` → 门取值链 `unit_attempts_limit`（卡档位→config `verify_attempts_tiers` 映射→全局缺省；三档数值 QUEUE 案 15 待拍、模板不预置 ⇒ 行为零变化，M302）；实测回填 n=7 分布与形态弱相关（案 15 如实呈现）。零新机器门（检测面/定点改写挂观察室）；BACKLOG:57 不适用声明。
 - feat(workflow): plan 多小项拆解默认独立卡，先后关系改显式「依赖：」声明——多小项卡默认互相独立、可并行派发；依赖只由小项正文行首保留行声明（组内序号 `01` 或完整任务号 `<unit>-NN`，多值保序去重）；无法解析 / 自依赖 / 不在组内 / 成环 / 单卡含声明 / 空值声明六形态 fail-closed（exit 2，不落任何卡）；重跑 plan 改写非 todo 卡依赖或标题时 stderr WARN。测试 +12 用例（workflow 全量 235 绿），双轮独立评审终判通过，`DESIGN.md` D221。

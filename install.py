@@ -394,7 +394,7 @@ def main() -> None:
     if (not DRY_RUN and os.path.isdir(os.path.join(TARGET, ".atlas"))
             and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
         say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在），本次运行会整包覆盖。")
-        say("      副本侧可能有未回灌的本地改动（见目标项目 ATLAS-UPSTREAM.md）；覆盖会回退副本侧已落地改动。")
+        say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
         say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
         say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")
         say("      - 只想预览改动：加 --dry-run")
@@ -448,8 +448,8 @@ def main() -> None:
                         say(f"         本副本（{copy_stamp}）与当前源包（{src}）不一致——覆盖自负。")
                 else:
                     say("         摘要不可核（副本无 .atlas/VERSION 或源包摘要不可算）——覆盖自负。")
-                say("         副本侧若有未回灌的本地改动，覆盖即丢失：先按 ATLAS-UPSTREAM.md 回灌")
-                say("         （scripts/backflow.py 三态对账）再刷新更稳。")
+                say("         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌")
+                say("         （比对副本与源包目录）再刷新更稳。")
 
     # 探测目标项目实际使用的平台目录
     platform_dirs: list[str] = []

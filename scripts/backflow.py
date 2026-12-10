@@ -6,7 +6,7 @@
     python3 atlas/scripts/backflow.py --root .            # dry-run（缺省）：差异报告
     python3 atlas/scripts/backflow.py --root . --apply    # 同步（源包独有差异 ⇒ 拒绝，除非 --force）
 
-语义（2026-10-12 单源批，ATLAS-UPSTREAM #198；回灌纪律 = `ATLAS-UPSTREAM.md`）：
+语义（2026-10-12 单源批，ATLAS-UPSTREAM #198；回灌纪律 = `shared/closeout.md` 步骤 5）：
 
   * **清单** = `install.sh` 装配的包面目录（`BACKFLOW_DIRS` 与 install.sh 循环逐项一致，
     出厂测试守恒）——不碰发布行专属件（README / DESIGN / docs / skills …）。
@@ -21,7 +21,7 @@
   * **`--apply` 后自动跑源包回归**（`<源包>/tests`，缺省开、`--no-verify` 跳过）：
     红 ⇒ exit 4 + 指路——「回灌后立即验证」纪律步的机器化。
   * **语义在飞无法机器判（写明盲区）**：本器只保「字节一致 + 窗口内未改写 + 回归绿」；
-    「这份差异是完成态还是在途半成品」是语义 ⇒ 人工核对 ATLAS-UPSTREAM 在途批。
+    「这份差异是完成态还是在途半成品」是语义 ⇒ 人工核对副本侧改动是否完成态。
   * 判定：dry-run 恒 0（报告是产物）；`--apply` 被拒 → 2；并发窗口中止 → 3；
     源包回归红 → 4；成功 → 0。
 """
@@ -151,7 +151,7 @@ def apply(copy_root: Path, src_root: Path, force: bool,
         lines.append(f"源包回归：{summary}（ok）")
     lines.append("下一步：①（已跑 verify 则跳过）双侧 pytest 复核；② ATLAS_ALLOW_OVERWRITE=1 bash "
                  "atlas/install.sh --target .（重落装配戳；并发在途窗口内让位）；"
-                 "③ ATLAS-UPSTREAM.md 登记批号并改状态为「已回灌源包」。")
+                 "③ 源包侧按 shared/closeout.md 步骤 5 提交。")
     return 0, "\n".join(lines)
 
 
