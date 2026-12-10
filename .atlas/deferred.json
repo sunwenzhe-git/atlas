@@ -272,6 +272,28 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261210-05",
+      "title": "变异钉 M307 重号消歧：版面骨架「硬编码视口宽度」钉改用未占用编号，并同步门册与测试文档字符串",
+      "why_not_now": "两个会话同日各登记了一颗 M307（账本尾换行分隔守卫 / 版面骨架硬编码视口），双向登记检查不查重号所以未报红；消歧要改 tests/test_gen_layout_spec.py，该文件有并行会话未提交的改动，不能在其在飞时改号",
+      "created_at": "2026-12-10",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2026-12-11",
+      "owner": "@维护者",
+      "surfaces": [
+        "门"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
