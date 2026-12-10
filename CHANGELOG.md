@@ -4,7 +4,12 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.4] - 2026-12-10
+
+- feat(e2e): 版面骨架声明 → 视觉面结构断言通道（`RFC-20261209-02` / D223，双评修后通过）——页面写几行骨架声明（`区块: 名 = testid` + 关系行 `上方/下方/左边/右边/内` + `版式:` 继承），`scripts/gen_layout_spec.py` 确定性编译为 `layout.spec.ts` 随真跑量真实 `boundingBox` 验关系成立，摆错当场红且精确指名。词表四行型封闭（陌生即中止）；版式继承（槽位全绑校验 + 自有区块合法 + 差异关系限版式未声明对）；锚点只用既有 testid 零账本增量；三类红口径（①判据缺陷 ②锚点缺席/溢出 ③几何关系不成立）；`atlas_check` 增「版面骨架对账」WARN（生成物干跑对账，零新增阻断门）；契约 `rings/e2e/reference.md` §13（含 §13.4 `inside` 不适用可滚动容器）。M303–M306 + M313–M318 十枚变异钉；真跑 Playwright 修复五缺陷（视口硬编码 / 漏读 viewport / 丢 base query / HTML 注释写进 .ts / 无 SPA 就绪等待）；用例名带 `E2E-<PAGE>-900` 合规 ID（控制台归组）。试点实证：v2 真实仓两页全绿、playground 真红捕获。对外呈现：README 七节 + `docs/innovations/visual-skeleton.md` + 官网（v0.5.0-beta 口径）。
+- feat(duty): 外部项目版本追踪 WATCHLIST（`ANALYSIS-20261210-02`，评审修后通过）——`duty-review/WATCHLIST.md` 8 个已评估外部项目（flux / nop-entropy / superpowers / evals / harness² / BMad / OpenSpec / spec-kit），触发器分类型（有 release 盯 release / 无 release 盯 commit Atom），每周六随 Trending 周扫对比版本（周扫 prompt 第 0.5 步），产出按既有「外部情报·」格式进 QUEUE 观察室（每轮 ≤5 条），吸收与否人拍板；`duty-review/TRENDING-WEEKLY-PROMPT.md` 同步。
+- docs(site): 视觉面版面结构断言对外呈现（README 七节 + innovations 篇 + 官网首页 + vitepress 导航）。
+- chore(duty): RFC-20261210-01/02 落刀核销补 sha + 观察室两行（钉唯一性缺口 / 盲评仪器）+ WATCHLIST nop 行回写（本体已读、ANALYSIS-20261129-03 判机制无新增，盯新形态）。
 
 - feat(atlas-ablate): 层 3 盲评出包仪器与判词机械核对 + skill 描述非空钉（`RFC-20261210-02`，harness² 窄吸收；1+2 绑拍、3 单拍；双评三轮通过，拍板原话「做吧」）——新增源仓自用 `scripts/blind_arms.py`（`order` 开跑前核两臂基线并给顺序；`pack` 由 git 枚举相对各臂基线的改动与未跟踪文件，装配体永不入包且逐路径留痕，两臂基线在 `.atlas/` 之外不同即拒，一次性随机串只进 0600 映射文件且不得在包内或同父目录，修改时间归零，臂名/来源目录名做路径与内容绊线且无放行开关，噪声带说明落包根 `NOISE.md`；`check` 按 rubric v1 固定格式先规整再机械核对，四态 `ok`/`malformed`/`inconsistent`/`unjudgeable`，多判者统一方向后相反记 `不可判（判者矛盾）`）；新增 `research/2026-11-21-ablation-rubric-v1.md`（v0 原样保留）与 runbook §2/§2a/§4 四处、`skills/atlas-ablate` 判分节一行；新增 `tests/test_skill_frontmatter.py` 逐个校验 `skills/atlas-*/SKILL.md` 的 `name` = 目录名且 `description` 非空（支持折叠写法）。M319–M322 四枚变异钉；`pkg_digest.NON_ASSEMBLED_SCRIPTS` 同批收编。
 - fix(contract): 契约与指南死指针清扫——把 47 处「让人去做一件做不了的事」的文本改为现行落点：收口清单、全局规则、门册、独立审查、单一真相源、E2E 契约、apply 契约与模板里指向已退役台账/知识库、不存在的脚本、旧布局路径的指令，以及采纳指南里过时的 Trellis 依赖说法与旧校验器、地图与概念文档里的旧命令；skill 正文「台账随批挪卷」对齐单源正文并补措辞钉（`RFC-20261210-01`，三轮双评修后通过，Tier A 回归绿灯）。

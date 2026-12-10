@@ -6,6 +6,21 @@
 
 ---
 
+## [v0.5.0-beta.4] - 2026-12-10
+
+- feat(e2e): 版面骨架声明 → 视觉面结构断言通道（`RFC-20261209-02` / D223，双评修后通过）——页面写几行骨架声明（`区块: 名 = testid` + 关系行 `上方/下方/左边/右边/内` + `版式:` 继承），`scripts/gen_layout_spec.py` 确定性编译为 `layout.spec.ts` 随真跑量真实 `boundingBox` 验关系成立，摆错当场红且精确指名。词表四行型封闭（陌生即中止）；版式继承（槽位全绑校验 + 自有区块合法 + 差异关系限版式未声明对）；锚点只用既有 testid 零账本增量；三类红口径（①判据缺陷 ②锚点缺席/溢出 ③几何关系不成立）；`atlas_check` 增「版面骨架对账」WARN（生成物干跑对账，零新增阻断门）；契约 `rings/e2e/reference.md` §13（含 §13.4 `inside` 不适用可滚动容器）。M303–M306 + M313–M318 十枚变异钉；真跑 Playwright 修复五缺陷（视口硬编码 / 漏读 viewport / 丢 base query / HTML 注释写进 .ts / 无 SPA 就绪等待）；用例名带 `E2E-<PAGE>-900` 合规 ID（控制台归组）。试点实证：v2 真实仓两页全绿、playground 真红捕获。对外呈现：README 七节 + `docs/innovations/visual-skeleton.md` + 官网（v0.5.0-beta 口径）。
+- feat(duty): 外部项目版本追踪 WATCHLIST（`ANALYSIS-20261210-02`，评审修后通过）——`duty-review/WATCHLIST.md` 8 个已评估外部项目（flux / nop-entropy / superpowers / evals / harness² / BMad / OpenSpec / spec-kit），触发器分类型（有 release 盯 release / 无 release 盯 commit Atom），每周六随 Trending 周扫对比版本（周扫 prompt 第 0.5 步），产出按既有「外部情报·」格式进 QUEUE 观察室（每轮 ≤5 条），吸收与否人拍板；`duty-review/TRENDING-WEEKLY-PROMPT.md` 同步。
+- docs(site): 视觉面版面结构断言对外呈现（README 七节 + innovations 篇 + 官网首页 + vitepress 导航）。
+- chore(duty): RFC-20261210-01/02 落刀核销补 sha + 观察室两行（钉唯一性缺口 / 盲评仪器）+ WATCHLIST nop 行回写（本体已读、ANALYSIS-20261129-03 判机制无新增，盯新形态）。
+
+- feat(atlas-ablate): 层 3 盲评出包仪器与判词机械核对 + skill 描述非空钉（`RFC-20261210-02`，harness² 窄吸收；1+2 绑拍、3 单拍；双评三轮通过，拍板原话「做吧」）——新增源仓自用 `scripts/blind_arms.py`（`order` 开跑前核两臂基线并给顺序；`pack` 由 git 枚举相对各臂基线的改动与未跟踪文件，装配体永不入包且逐路径留痕，两臂基线在 `.atlas/` 之外不同即拒，一次性随机串只进 0600 映射文件且不得在包内或同父目录，修改时间归零，臂名/来源目录名做路径与内容绊线且无放行开关，噪声带说明落包根 `NOISE.md`；`check` 按 rubric v1 固定格式先规整再机械核对，四态 `ok`/`malformed`/`inconsistent`/`unjudgeable`，多判者统一方向后相反记 `不可判（判者矛盾）`）；新增 `research/2026-11-21-ablation-rubric-v1.md`（v0 原样保留）与 runbook §2/§2a/§4 四处、`skills/atlas-ablate` 判分节一行；新增 `tests/test_skill_frontmatter.py` 逐个校验 `skills/atlas-*/SKILL.md` 的 `name` = 目录名且 `description` 非空（支持折叠写法）。M319–M322 四枚变异钉；`pkg_digest.NON_ASSEMBLED_SCRIPTS` 同批收编。
+- fix(contract): 契约与指南死指针清扫——把 47 处「让人去做一件做不了的事」的文本改为现行落点：收口清单、全局规则、门册、独立审查、单一真相源、E2E 契约、apply 契约与模板里指向已退役台账/知识库、不存在的脚本、旧布局路径的指令，以及采纳指南里过时的 Trellis 依赖说法与旧校验器、地图与概念文档里的旧命令；skill 正文「台账随批挪卷」对齐单源正文并补措辞钉（`RFC-20261210-01`，三轮双评修后通过，Tier A 回归绿灯）。
+- fix(contract): 回灌登记面退役——`ATLAS-UPSTREAM.md` 登记表（早期采纳仓副本先行时代的回灌清单，源包独立成仓后停更）不再作为契约登记面：收口步骤 5 改为「登记 = 提交（触装配面的 feat/fix 批按既有规则写 CHANGELOG 行）」，副本侧改动上移以向源仓提 issue / PR 为在途登记；同批改写复盘条款、传播义务、回灌工具与安装器提示里对它的 12 处活引用，删已退役的「vault 同步」项（`RFC-20261209-04`，两轮双评修后通过）。
+- fix(duty): 账本 append 通道补尾换行分隔——既有账本末尾无换行时，追加行粘在原末行行尾（行数不增、原末行内容被污染）；现分隔符与行数据并入同一次 write（`O_APPEND` 单次写原子性不变，并发时至多多出一个空行），补回归用例（无尾换行 / 有尾换行 / 空文件三形态）。
+- feat(duty): 进化批四件落刀（`RFC-20261209-01`，拍板「ABCD 全要」，双评 11 意见全采纳）——**A 账本写通道**：`scripts/atlas_ledger.py` CLI + `_support/ledger.py` 原语（`O_APPEND` 单次 write，双进程并发 200 行证伪用例；M301）；`deferred.save_ledger` 写侧收编单源；duty-review/README §1 通道条文 + closeout §0 开工引用。**B 病案派工前注入（源仓自举侧）**：评审派工（onegate §4）/ 落刀开工（closeout §0）/ 巡检（README §1）按环检索 bugs.md「同根归纳」行（每环 ≤1 行 ≤6 行，不命中不附）。**C 拍板留痕区**：QUEUE 三区→四区（已拍待落刀；状态闭集 待落/已落/已撤；核销=追加行末行生效），本批自登记自核销。**D 尝试次数分档（计数族）**：plan「档位：」保留行（闭集三值，fail-closed）→ task.json `verify_attempts_tier` → 门取值链 `unit_attempts_limit`（卡档位→config `verify_attempts_tiers` 映射→全局缺省；三档数值 QUEUE 案 15 待拍、模板不预置 ⇒ 行为零变化，M302）；实测回填 n=7 分布与形态弱相关（案 15 如实呈现）。零新机器门（检测面/定点改写挂观察室）；BACKLOG:57 不适用声明。
+- feat(workflow): plan 多小项拆解默认独立卡，先后关系改显式「依赖：」声明——多小项卡默认互相独立、可并行派发；依赖只由小项正文行首保留行声明（组内序号 `01` 或完整任务号 `<unit>-NN`，多值保序去重）；无法解析 / 自依赖 / 不在组内 / 成环 / 单卡含声明 / 空值声明六形态 fail-closed（exit 2，不落任何卡）；重跑 plan 改写非 todo 卡依赖或标题时 stderr WARN。测试 +12 用例（workflow 全量 235 绿），双轮独立评审终判通过，`DESIGN.md` D221。
+- feat(atlas): frontend-design skill 全退役——skill 本体（304KB / 53 份 references）+ `validate_design_exemptions` 豁免对账门 + `product/design.md` 视觉档案契约整体拆除（零现役消费者：试跑仓从未产出档案、门恒 SKIP）。接线面同批清理：install.py 装配自检行、`atlas_check` 注册元组与三态前置、`shared/gates.md` 门行、`shared/layout.md` 资产条目、`rings/prd` 走查对照分句、消融守卫词表与语料成对、docs 十处（README/guide/ecosystem/map 两文件/concepts/iron-gates/design 两文件/RUNBOOK）、installer golden 8 场景重录。评审 `proposals/REVIEW-20261209-01`（修后通过，1 Critical + 7 Major 全采纳）。
+
 ## [v0.5.0-beta.3] - 2026-12-08
 
 - feat(atlas-ablate): 层 2 语料补齐增量谱系与源仓专用门——`validate_increment_lineage` 物化为真实坏谱系（父需求 + 变更节点漏 `record.json`）；`仓库面治理` / `后置登记` 改为真实夹具并标 `host=source`，语料入口按宿主模式分流（源仓复用 `scripts/atlas_check.py`）；采纳仓宿主 25/25 命中、源仓宿主 2/2 `guard_needed`。
