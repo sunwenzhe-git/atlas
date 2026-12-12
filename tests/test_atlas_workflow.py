@@ -291,7 +291,10 @@ def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
     assert dispatch_file.is_file()
     text = dispatch_file.read_text(encoding="utf-8")
     assert "AC-HOME-001" in text
-    assert "atlas review --unit T-03 --staged" in text
+    # 单写者入口：verify 内含实例⑤独立审查；派工单不得再引导单跑 review
+    # （否则同一暂存内容被审两轮，且直跑 review 绕过 verify 预算门）。
+    assert "atlas workflow verify --unit T-03" in text
+    assert "atlas review --unit T-03 --staged" not in text
 
     meta = json.loads((t_dir / "task.json").read_text(encoding="utf-8"))
     assert meta["status"] == "in_progress"
