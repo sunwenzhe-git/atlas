@@ -11,6 +11,9 @@
 协议：基线 N 轮（默认 3）→ 逐机制摘除 → 单轮观测 → 逐字节还原并复算 sha256。
 输出：证据目录下的 catalog / baseline / runs / matrix / summary。
 本工具只出观测矩阵，不宣称净收益、不建议删除、不自动修复。
+成本面：`share` = 基线中该机制目标行自身耗时 ÷ 中位行耗时Σ；`cost_candidates` =
+        份额超过 max(5%, 基线实测极差 ÷ 中位行耗时Σ) 的机制，未剔除保险型，
+        不是短名单；`drift_check` = 各单摘轮负 Δ 之和 ÷ 中位行耗时Σ。
 """
 from __future__ import annotations
 
@@ -28,7 +31,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+COST_FLOOR = 0.05  # 成本门槛下限（份额）；门槛 = max(COST_FLOOR, 实测极差 ÷ 中位行耗时Σ)
 EXCLUDE_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv",
     ".mypy_cache", ".pytest_cache", ".ruff_cache",
@@ -277,6 +281,79 @@ def _fast_baseline(copy_root: Path, check_rel: str, rounds: int, timeout: int) -
         "row_sums": sums,
         "median_row_sum": median,
         "noise": max(sums) - min(sums),
+        "row_ms": _row_ms(runs),
+    }
+
+
+def _median(values: list[int]) -> int:
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def _row_ms(runs: list[dict]) -> dict[str, int]:
+    """各基线轮同一行的 `duration_ms` 中位数（行集合跨轮稳定由调用方保证）。"""
+    return {
+        str(row.get("name")): _median([
+            int(r.get("duration_ms") or 0)
+            for run in runs for r in run["rows"]
+            if str(r.get("name")) == str(row.get("name"))])
+        for row in runs[-1]["rows"]
+    }
+
+
+def _cost_threshold(baseline: dict) -> dict:
+    """成本门槛 = max(5%, 基线实测极差 ÷ 中位行耗时Σ)，两项同为份额量纲。
+
+    基线不足 2 轮时极差不是估计值：`noise_share` 记 None，门槛退到下限。
+    """
+    median = int(baseline["median_row_sum"])
+    noise_share = (baseline["noise"] / median
+                   if median > 0 and baseline.get("rounds", 0) >= 2 else None)
+    return {"floor": COST_FLOOR, "noise_share": noise_share,
+            "value": max(COST_FLOOR, noise_share) if noise_share is not None
+            else COST_FLOOR}
+
+
+def _entry_share(entry: dict, baseline: dict) -> float | None:
+    """份额 = 基线中该机制目标行自身耗时 ÷ 中位行耗时Σ。
+
+    只读基线行自身 `duration_ms`，不读 `delta_row_sum_ms`（整轮合计差含轮间
+    漂移）。基线无该行（非 fast 面 / 条件行未出现）⇒ None，不折算成 0。
+    """
+    median = int(baseline["median_row_sum"])
+    if median <= 0:
+        return None
+    targets: list[str] = []
+    for label in entry.get("rows", []):
+        targets.extend(_match(label, list(baseline["signature"])))
+    if not targets:
+        return None
+    row_ms = baseline.get("row_ms") or {}
+    return sum(row_ms.get(name, 0) for name in dict.fromkeys(targets)) / median
+
+
+def _cost_block(baseline: dict, entries: list[dict]) -> dict:
+    """成本面：门槛、成本候选（未剔除保险型）与漂移自检。"""
+    threshold = _cost_threshold(baseline)
+    candidates = [
+        {"id": e["id"], "rows": e.get("rows", []), "share": e["share"]}
+        for e in entries
+        if e.get("share") is not None and e["share"] > threshold["value"]
+    ]
+    neg_delta = sum(-e["delta_row_sum_ms"] for e in entries
+                    if e.get("delta_row_sum_ms") is not None
+                    and e["delta_row_sum_ms"] < 0)
+    median = int(baseline["median_row_sum"])
+    return {
+        "basis": "baseline_row_ms_over_median_row_sum",
+        "threshold": threshold,
+        "insurance_excluded": False,
+        "candidates": candidates,
+        "drift_check": {
+            "neg_delta_sum_ms": neg_delta,
+            "median_row_sum_ms": median,
+            "ratio": round(neg_delta / median, 3) if median > 0 else None,
+        },
     }
 
 
@@ -364,6 +441,7 @@ def run_full(root: Path, out: Path, rounds: int, timeout: int,
                     "median_row_sum": baseline["median_row_sum"],
                     "noise": baseline["noise"],
                     "signature": baseline["signature"],
+                    "row_ms": baseline["row_ms"],
                     "rows": baseline["rows"]},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"基线：{baseline['rounds']} 轮稳定；行耗时Σ={baseline['row_sums']} ms；"
@@ -499,6 +577,11 @@ def _write_matrix(out: Path, catalog: dict, baseline: dict,
         "invalid": sum(1 for e in entries if str(e.get("verdict", "")).startswith("测量无效")),
         "restore_failed": sum(1 for e in entries if not e.get("restore_ok", True)),
     }
+    for entry in entries:
+        share = _entry_share(entry, baseline)
+        entry["share"] = None if share is None else round(share, 4)
+    cost = _cost_block(baseline, entries)
+    candidates = cost.pop("candidates")
     matrix = {
         "schema_version": SCHEMA_VERSION,
         "generated": _now(),
@@ -511,11 +594,16 @@ def _write_matrix(out: Path, catalog: dict, baseline: dict,
         "baseline_full": ({"valid": slow_run["valid"], "ok": slow_run.get("ok"),
                            "rows": slow_run.get("rows", [])}
                           if slow_run else None),
+        "cost": cost,
+        "cost_candidates": candidates,
         "entries": entries,
     }
     (out / "matrix.json").write_text(
         json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    drift = cost["drift_check"]
+    drifted = (drift["ratio"] or 0) > 1
+    noise_share = cost["threshold"]["noise_share"]
     lines = [
         "# 全量消融矩阵",
         "",
@@ -525,9 +613,21 @@ def _write_matrix(out: Path, catalog: dict, baseline: dict,
         f"还原失败：{counts['restore_failed']}",
         f"- 基线：{baseline['rounds']} 轮，行耗时Σ={baseline['row_sums']} ms，"
         f"中位={baseline['median_row_sum']} ms，噪声带={baseline['noise']} ms",
+        f"- 成本门槛：max(5%, 实测极差 ÷ 中位行耗时Σ) = "
+        f"{cost['threshold']['value']:.1%}（实测极差份额 "
+        + (f"{noise_share:.1%}" if noise_share is not None
+           else "未估计（基线不足 2 轮）")
+        + "）；份额 = 基线行自身耗时 ÷ 中位行耗时Σ",
+        "- 成本候选（未剔除保险型，不是短名单）："
+        + ("、".join(f"`{c['id']}` {c['share']:.1%}" for c in candidates)
+           or "无"),
+        f"- 漂移自检：单摘轮负 Δ 之和 {drift['neg_delta_sum_ms']} ms ÷ 行耗时Σ "
+        f"{drift['median_row_sum_ms']} ms = {drift['ratio']}"
+        + ("（> 1：Δ 由轮间漂移主导，不作成本证据）" if drifted
+           else "（≤ 1：未检出漂移，不等于 Δ 可信）"),
         "",
-        "| 机制 | 类型 | 面 | 基线 → 摘除后 | 其他行变化 | Δ行耗时 ms | 可归因 | 判定 |",
-        "|---|---|---|---|---|---|---|---|",
+        "| 机制 | 类型 | 面 | 基线 → 摘除后 | 其他行变化 | 份额 | Δ行耗时 ms | 可归因 | 判定 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for entry in entries:
         base = entry.get("baseline_status") or {}
@@ -543,13 +643,22 @@ def _write_matrix(out: Path, catalog: dict, baseline: dict,
         delta = entry.get("delta_row_sum_ms")
         delta_text = "—" if delta is None else str(delta)
         attributable = "是" if entry.get("attributable") else "否"
+        if attributable == "是" and drifted:
+            attributable = "是（漂移）"
+        share = entry.get("share")
+        share_text = "—" if share is None else f"{share:.1%}"
         lines.append(
             f"| `{entry['id']}` | {entry['kind']} | {entry.get('surface', '—')} | "
-            f"{transition} | {changed} | {delta_text} | {attributable} | "
+            f"{transition} | {changed} | {share_text} | {delta_text} | {attributable} | "
             f"{entry.get('verdict', '—')} |")
     lines += [
         "",
         "> 只出观测矩阵：不宣称净收益、不建议删除。Δ 在噪声带内或仅单样本时标「不可归因」。",
+        "> Δ 是整轮合计差（含轮间漂移），不是该门自身耗时；成本只读「份额」列，"
+        "漂移自检比值 > 1 时 Δ 与「可归因」不作成本证据（该列同轮标「漂移」），"
+        "比值 ≤ 1 只表示未检出漂移。",
+        "> 成本候选未剔除保险型；短名单 = 非保险型 ∧（份额 > 成本门槛 ∨ 观测窗内触发 0 次），"
+        "由报告层合成。",
         "> 未覆盖项必须带原因；`E2E`/factory 等非 fast 行若基线为 FAIL/SKIP/N/A，不当作 ok。",
     ]
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

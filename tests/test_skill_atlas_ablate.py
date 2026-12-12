@@ -220,3 +220,257 @@ def test_ablate_surface_contract_has_signal(
     assert mutated != text, "变异未改变文本"
     codes = _surface_violations(mutated)
     assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+# ---------------------------------------- v3.2 口径修正（RFC-20261212-01）
+
+E_SHARE_BASIS = "E_SHARE_BASIS"
+E_COST_GATE = "E_COST_GATE"
+E_COST_CANDIDATES = "E_COST_CANDIDATES"
+E_SHORTLIST_RULE = "E_SHORTLIST_RULE"
+E_BUDGET = "E_BUDGET"
+E_DESC_BUDGET = "E_DESC_BUDGET"
+E_INSURANCE_OPEN = "E_INSURANCE_OPEN"
+E_WARMUP_NOTE = "E_WARMUP_NOTE"
+E_SUPPLEMENT_TERMS = "E_SUPPLEMENT_TERMS"
+E_RERUN_CAP = "E_RERUN_CAP"
+E_RERUN_STILL = "E_RERUN_STILL"
+E_RERUN_EXHAUSTED = "E_RERUN_EXHAUSTED"
+E_EXERCISE_TIME = "E_EXERCISE_TIME"
+E_EXERCISE_SOURCES = "E_EXERCISE_SOURCES"
+E_SEED_BLIND_CELL = "E_SEED_BLIND_CELL"
+E_SEED_TWO_CELLS = "E_SEED_TWO_CELLS"
+E_OLD_WORDING = "E_OLD_WORDING"
+E_POSITION_DESC = "E_POSITION_DESC"
+E_RB_GATE = "E_RB_GATE"
+E_RB_BUNDLE = "E_RB_BUNDLE"
+E_RB_BASE = "E_RB_BASE"
+E_RB_REWORK = "E_RB_REWORK"
+E_RB_SEED = "E_RB_SEED"
+E_RB_RERUN = "E_RB_RERUN"
+E_RB_BLIND = "E_RB_BLIND"
+E_RB_SUPPLEMENT = "E_RB_SUPPLEMENT"
+E_RB_LEDGER = "E_RB_LEDGER"
+E_RB_POSITION_3 = "E_RB_POSITION_3"
+E_RB_POSITION_4 = "E_RB_POSITION_4"
+E_RB_POSITION_9 = "E_RB_POSITION_9"
+E_BUNDLE_PRE = "E_BUNDLE_PRE"
+E_EXERCISE_DEF = "E_EXERCISE_DEF"
+E_NOT_EXERCISED = "E_NOT_EXERCISED"
+E_ZERO_SIGNAL = "E_ZERO_SIGNAL"
+E_SUPPLEMENT_CAP = "E_SUPPLEMENT_CAP"
+E_SEED_ONE = "E_SEED_ONE"
+E_SEED_READING = "E_SEED_READING"
+E_B_RERUN = "E_B_RERUN"
+E_REWORK_BASIS = "E_REWORK_BASIS"
+E_DRIFT_FIELD = "E_DRIFT_FIELD"
+E_DRIFT_SUM = "E_DRIFT_SUM"
+E_SHARE_FIELD = "E_SHARE_FIELD"
+E_LEDGER_EXERCISE = "E_LEDGER_EXERCISE"
+E_LEDGER_REWORK = "E_LEDGER_REWORK"
+E_INHERIT = "E_INHERIT"
+E_POSITION_L1 = "E_POSITION_L1"
+E_POSITION_L3 = "E_POSITION_L3"
+E_POSITION_LEDGER = "E_POSITION_LEDGER"
+E_POSITION_MATRIX = "E_POSITION_MATRIX"
+
+_H_L1 = "### 层 1 —— 成本账本（分钟级，先跑）"
+_H_L2 = "### 层 2 —— 守卫收益（语料矩阵，小时级）"
+_H_L3 = "### 层 3 —— 产出面 A/B（campaign，走 runbook）"
+_H_25 = "## 2.5 源码面减法（死重清单，2026-12-08 扩展）"
+_H_6 = "## 6. 跨代账本（落 `research/`，本文件只链接）"
+_H_7 = "## 7. 矩阵读法（2026-11-21 实测教训，v2 前端 20 机制全量实证）"
+_H_8 = "## 8. 继承纪律（每条对应一次实测教训）"
+
+_V32_L1 = {
+    E_SHARE_BASIS: "耗时份额 = 基线中该机制目标行自身耗时 ÷ 中位行耗时Σ",
+    E_COST_GATE: "成本门槛 = max(5%, 基线实测极差 ÷ 中位行耗时Σ)",
+    E_COST_CANDIDATES: "`cost_candidates`",
+    E_SHORTLIST_RULE: "份额 > 成本门槛 ∨ 观测窗内触发 0 次",
+    E_INSURANCE_OPEN: "**未剔除保险型**",
+    E_WARMUP_NOTE: "首轮疑似预热",
+}
+_V32_L3 = {
+    E_BUNDLE_PRE: "候选组含 ≥2 个机制时，进层 3 前须做完双摘三重证据",
+    E_EXERCISE_TIME: "两臂跑完后、揭盲前登记",
+    E_EXERCISE_SOURCES: "会话窗内的 `.atlas/runs/check-events.jsonl`",
+    E_EXERCISE_DEF: "行使 = 任一处该行出现过 SKIP / N/A / ABSENT 之外的状态",
+    E_NOT_EXERCISED: "不进分母，不得读作「摘了没损失」",
+    E_ZERO_SIGNAL: "行使了但没触发",
+    E_SUPPLEMENT_TERMS: "三题对该组全未考到、份额超阈、且本代拟立案时",
+    E_SUPPLEMENT_CAP: "上限 1 道",
+    E_SEED_ONE: "每代 1 题且只跑 A 臂",
+    E_SEED_READING: "病态仍在而盲评未判负 = 仪器盲",
+    E_SEED_TWO_CELLS: "降级只看盲评格",
+    E_SEED_BLIND_CELL: "盲评灵敏度（不配对）",
+    E_B_RERUN: "先同题同夹具复跑 B 臂一次",
+    E_RERUN_STILL: "复跑仍负才",
+    E_RERUN_CAP: "每代复跑上限 2 跑",
+    E_RERUN_EXHAUSTED: "不可判（复跑预算用尽）",
+    E_REWORK_BASIS: "不取预算扣账次数",
+}
+_V32_LEDGER = {
+    E_LEDGER_EXERCISE: "行使（A 臂，是/否/不适用）",
+    E_LEDGER_REWORK: "臂盲 AC 判定 | 返工轮次 | 种子探针结果",
+}
+_V32_MATRIX = {
+    E_DRIFT_FIELD: "`drift_check`",
+    E_DRIFT_SUM: "把 Δ 相加当成本占比同样不成立",
+    E_SHARE_FIELD: "份额只读 `share`",
+}
+_V32_DESC = {
+    E_DESC_BUDGET: "层 3 基数 7 跑",
+}
+_V32_GLOBAL = {
+    E_BUDGET: "层 3 每代基数 7 跑",
+    E_INHERIT: "未考到 ≠ 零信号",
+}
+# 旧口径措辞不得在 SKILL.md 复现（返工计数 / 轮间极差上界 / 旧预算数字等）。
+_OLD_WORDING = ("12–30", "返工计数", "轮间极差上界", "2 seeded", "10 跑",
+                "2 个种子缺陷任务", "判分（v3.1）")
+_H_9 = "## 9. 撞到就停（不要自作主张）"
+_RUNBOOK = PKG_ROOT / "research" / "2026-11-21-ablation-outcome-campaign-runbook.md"
+_RB_H3 = "## 3. 捆绑摘除 A/B 协议（短名单进层 3 后）"
+_RB_H4 = "## 4. 判分协议（质量面仪器）"
+_RB_H9 = "## 9. 账本表形（每代一节）"
+_RB_H10 = "## 10. 首代启动清单"
+_RB_S3 = {
+    E_RB_GATE: "成本门槛 ∨ 0 触发假设",
+    E_RB_BUNDLE: "进层 3 前须做完",
+    E_RB_BASE: "种子探针 1 跑 = 基数 7 跑",
+}
+_RB_S4 = {
+    E_RB_REWORK: "返工轮次 = 审查轮次 + verify 轮次",
+    E_RB_SEED: "每代 1 题、只跑 A 臂",
+    E_RB_BLIND: "盲评灵敏度（不配对）",
+    E_RB_SUPPLEMENT: "补后仍未考到即记 `未考到`，不再补",
+    E_RB_RERUN: "每代上限 2 跑",
+}
+_RB_S9 = {
+    E_RB_LEDGER: "| 行使(A臂) | 后置门册红集 | 臂盲AC判定 | 返工轮次 | 种子探针 |",
+}
+
+
+def _v32_violations(text: str) -> list[str]:
+    bad: list[str] = []
+    for code, mark in _V32_GLOBAL.items():
+        if mark not in text:
+            bad.append(code)
+    for old in _OLD_WORDING:
+        if old in text:
+            bad.append(E_OLD_WORDING)
+    body_start = text.find("# atlas-ablate ——")
+    desc = text[:body_start] if body_start != -1 else ""
+    for code, mark in _V32_DESC.items():
+        if mark not in text:
+            bad.append(code)
+        elif mark not in desc:
+            bad.append(E_POSITION_DESC)
+    scoped = (
+        (_V32_L1, _H_L1, _H_L2, E_POSITION_L1),
+        (_V32_L3, _H_L3, _H_25, E_POSITION_L3),
+        (_V32_LEDGER, _H_6, _H_7, E_POSITION_LEDGER),
+        (_V32_MATRIX, _H_7, _H_8, E_POSITION_MATRIX),
+    )
+    for marks, start, end, pos_code in scoped:
+        s, e = text.find(start), text.find(end)
+        body = text[s:e] if s != -1 and e != -1 and s < e else None
+        for code, mark in marks.items():
+            if mark not in text:
+                bad.append(code)
+            elif body is None or mark not in body:
+                bad.append(pos_code)
+    return bad
+
+
+def _read_runbook() -> str | None:
+    if _RUNBOOK.is_file():
+        return _RUNBOOK.read_text(encoding="utf-8")
+    if ASSEMBLED:
+        return None
+    pytest.fail("源包态缺 campaign runbook —— 判据失效，fail-closed")
+
+
+def _runbook_violations(text: str) -> list[str]:
+    bad: list[str] = []
+    scoped = (
+        (_RB_S3, _RB_H3, _RB_H4, E_RB_POSITION_3),
+        (_RB_S4, _RB_H4, _RB_H9, E_RB_POSITION_4),
+        (_RB_S9, _RB_H9, _RB_H10, E_RB_POSITION_9),
+    )
+    for marks, start, end, pos_code in scoped:
+        s, e = text.find(start), text.find(end)
+        body = text[s:e] if s != -1 and e != -1 and s < e else None
+        for code, mark in marks.items():
+            if mark not in text:
+                bad.append(code)
+            elif body is None or mark not in body:
+                bad.append(pos_code)
+    return bad
+
+
+def test_ablate_v32_contract_holds() -> None:
+    bad = _v32_violations(_read_skill())
+    assert bad == [], "atlas-ablate v3.2 口径契约违规：" + "、".join(bad)
+
+
+def test_ablate_runbook_v32_contract_holds() -> None:
+    text = _read_runbook()
+    if text is None:
+        return
+    bad = _runbook_violations(text)
+    assert bad == [], "campaign runbook v3.2 口径契约违规：" + "、".join(bad)
+
+
+_V32_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop(mark), code)
+    for marks in (_V32_DESC, _V32_L1, _V32_L3, _V32_LEDGER, _V32_MATRIX, _V32_GLOBAL)
+    for code, mark in marks.items()
+]
+_V32_MUTATIONS += [
+    (lambda t: _relocate(t, _V32_DESC[E_DESC_BUDGET], _H_9), E_POSITION_DESC),
+    (lambda t: _relocate(t, _V32_L1[E_COST_GATE], _H_9), E_POSITION_L1),
+    (lambda t: _relocate(t, _V32_L3[E_EXERCISE_DEF], _H_9), E_POSITION_L3),
+    (lambda t: _relocate(t, _V32_LEDGER[E_LEDGER_REWORK], _H_9), E_POSITION_LEDGER),
+    (lambda t: _relocate(t, _V32_MATRIX[E_DRIFT_FIELD], _H_9), E_POSITION_MATRIX),
+    (lambda t: t.replace("返工轮次", "返工计数", 1), E_OLD_WORDING),
+    (lambda t: t.replace("## 2. 漏斗制三层", "旧口径：每代 12–30 次任务跑\n## 2. 漏斗制三层", 1),
+     E_OLD_WORDING),
+]
+
+
+@pytest.mark.parametrize("mutate,expected", _V32_MUTATIONS,
+                         ids=[f"v32-{i:02d}->{code}"
+                              for i, (_, code) in enumerate(_V32_MUTATIONS)])
+def test_ablate_v32_contract_has_signal(
+        mutate: Callable[[str], str], expected: str) -> None:
+    text = _read_skill()
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    codes = _v32_violations(mutated)
+    assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+_RB_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop(mark), code)
+    for marks in (_RB_S3, _RB_S4, _RB_S9) for code, mark in marks.items()
+]
+_RB_MUTATIONS += [
+    (lambda t: _relocate(t, _RB_S3[E_RB_BASE], _RB_H10), E_RB_POSITION_3),
+    (lambda t: _relocate(t, _RB_S4[E_RB_SEED], _RB_H10), E_RB_POSITION_4),
+    (lambda t: _relocate(t, _RB_S9[E_RB_LEDGER], _RB_H3), E_RB_POSITION_9),
+]
+
+
+@pytest.mark.parametrize("mutate,expected", _RB_MUTATIONS,
+                         ids=[f"rb-{i:02d}->{code}"
+                              for i, (_, code) in enumerate(_RB_MUTATIONS)])
+def test_ablate_runbook_v32_contract_has_signal(
+        mutate: Callable[[str], str], expected: str) -> None:
+    text = _read_runbook()
+    if text is None:
+        return
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    codes = _runbook_violations(mutated)
+    assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
