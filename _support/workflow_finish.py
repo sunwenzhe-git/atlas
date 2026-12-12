@@ -248,7 +248,7 @@ def check_task_review_passed(root: Path, unit: str, *,
     # 查找匹配的 review 报告目录
     reviews_dir = root / "product" / "reviews"
     if not reviews_dir.is_dir():
-        return False, "未找到 product/reviews 目录（尚未执行独立审查）", "no_review_report"
+        return False, f"未找到 product/reviews 目录（尚未执行独立审查；须先运行 atlas workflow verify --unit {unit}）", "no_review_report"
 
     candidates = sorted(
         p for p in reviews_dir.iterdir()
@@ -256,7 +256,7 @@ def check_task_review_passed(root: Path, unit: str, *,
             REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$", p.name)
     )
     if not candidates:
-        return False, f"未找到任务 {unit} 的审查报告（须先执行 atlas review --unit {unit} --staged）", "no_review_report"
+        return False, f"未找到任务 {unit} 的审查报告（须先执行 atlas workflow verify --unit {unit}，其内含独立审查）", "no_review_report"
 
     latest_dir = candidates[-1]
     review_file = latest_dir / "review.json"

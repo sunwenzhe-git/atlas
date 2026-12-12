@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-- fix(workflow): 派工单不再引导单跑实例⑤审查——`dispatch` 的任务卡完成清单与「执行规范与完成定义」第 4 步统一指向 `atlas workflow verify`（verify 内置暂存区独立审查与测试并轨），消除「先 `atlas review --staged` 再 `verify`」导致的同一暂存内容被完整审两轮；`apply/reference.md` 同步描述，`tests/test_atlas_workflow.py` 增「派工单不得出现单跑 review」断言。隔离实测（普通任务夹具，控制流证据，不代表审查质量）：旧指示 review 调用 2 次 / round 2，单入口 1 次 / round 1，verify 与 finish 均 rc=0。
+- fix(workflow): 派工单不再引导单跑实例⑤审查——`dispatch` 的任务卡完成清单与「执行规范与完成定义」第 4 步统一指向 `atlas workflow verify`（verify 内置暂存区独立审查与测试并轨），消除「先 `atlas review --staged` 再 `verify`」导致的同一暂存内容被完整审两轮；`apply/reference.md` 同步描述，`tests/test_atlas_workflow.py` 增「派工单不得出现单跑 review」断言。同批清掉同类残留 4 处：`finish` 缺报告时的阻断提示改指 `verify`，`shared/closeout.md` / `shared/layout.md` / `rings/structure/reference.md` 的「review --staged 之前」时序统一改为「核验（verify 内含独立审查）之前」。隔离实测（普通任务夹具，控制流证据，不代表审查质量）：旧指示 review 调用 2 次 / round 2，单入口 1 次 / round 1，verify 与 finish 均 rc=0。
 - feat(atlas-ablate): v3.2 口径修正——成本份额工具化与消融自减负（`RFC-20261212-01` / D224，双子 agent 评审 + 交叉复核收敛）——`scripts/ablate_all.py` 新增 `share`（基线行自身耗时 ÷ 中位行耗时Σ）、`cost.threshold`（max(5%, 实测极差 ÷ 中位行耗时Σ)）、`cost_candidates`（未剔除保险型）与 `drift_check`（负 Δ 之和 ÷ 行耗时Σ），成本候选不再靠人工从整轮差里读；层 3 新增行使登记（候选行在 A 臂未行使 ⇒ 未考到、不进分母；行使未触发 = 零信号；取证看会话窗门事件与后置全门册两处）、B 臂单样本判负先复跑（每代上限 2 跑）、≥2 机制捆绑前须做完双摘三重证据；种子探针 4 跑降 1 跑（门册命中与盲评命中分两格记，降级只看盲评格）；每代基数 10 跑降 7 跑，复跑与补题走例外通道；runbook 账本表形补「行使」「返工轮次」两列，并追加 G1 成本占比更正（≈25% → ≈17%）。M323–M324 两枚变异钉（门册 §2.5 登记）；`tests/test_ablate_all.py` 11 条、`tests/test_skill_atlas_ablate.py` +52 条措辞钉（含 runbook §3/§4/§9）。
 
 ## [v0.5.0-beta.4] - 2026-12-10

@@ -310,6 +310,9 @@ def test_finish_blocks_without_review(tmp_path: Path) -> None:
     p = run(root, "finish", "--unit", "T-04")
     assert p.returncode == 2
     assert "无法收口" in p.stderr or "未找到" in p.stderr
+    # 阻断提示必须指向单写者入口 verify，不得把人引向绕行面 review --staged。
+    assert "atlas workflow verify --unit T-04" in p.stderr
+    assert "atlas review --unit T-04 --staged" not in p.stderr
 
 
 def test_finish_succeeds_with_valid_review(tmp_path: Path) -> None:

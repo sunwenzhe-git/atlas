@@ -189,7 +189,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
   3. `validate_backend_abi_v2` 报 AC 偏差 / 零挂载。
 - **动作**：逐条按 `apply/reference.md` §5.3 归因（`spec_gap` / `spec_amend` / `out_of_scope`），把结论写进本轮报告或回填登记。**不得只写「已知悉」**。
 - **边界**：语义判断，**无机器门**（机器侧只提供信号，`结构漂移` 门本身不判该不该加）。
-- **约定沉淀时序硬约束**：若本轮需向 `.atlas/spec/conventions/<topic>.md` 增量沉淀项目特有技术约定，**必须在 `atlas review --staged` 之前**完成落盘并随实现一并 `git add` 进审查范围（不得改写 `testid.md`），严禁在独立审查通过后、执行 `finish` 前补写暂存（会触发 `_scope_matches` `extra_other` 阻断收口）。
+- **约定沉淀时序硬约束**：若本轮需向 `.atlas/spec/conventions/<topic>.md` 增量沉淀项目特有技术约定，**必须在核验（`atlas workflow verify` 内含的独立审查）之前**完成落盘并随实现一并 `git add` 进审查范围（不得改写 `testid.md`），严禁在独立审查通过后、执行 `finish` 前补写暂存（会触发 `_scope_matches` `extra_other` 阻断收口）。
 
 ### 步骤 13 — 清账（2026-12-07 补，`RFC-20261207-04`）
 
