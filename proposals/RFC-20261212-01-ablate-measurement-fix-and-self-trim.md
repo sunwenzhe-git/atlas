@@ -159,6 +159,23 @@ runbook §12 人工例外 G1 的「成本占比 ≈25%」由两个整轮差相�
 3. **补题每候选组 1 道**：一代有多个候选组全未考到时，例外通道的跑数按组数增长，超出「≤ 4 跑」的字面。
 4. **零触发支与保险型剔除仍由报告层人工完成**。
 
+### §4.6 落刀实测（功能提交 `a617db8`，2026-12-12）
+
+| 检查 | 结果 |
+|---|---|
+| 全量 `python3 tests/run_parallel.py` | 3120 passed / 9 skipped / 14 subtests passed / 0 failed / 0 errors（8 工作进程 133 任务，墙钟 257 s） |
+| `python3 scripts/atlas_check.py --fast` | OK（「后置登记」门：本次改动新增文本无未登记后置措辞） |
+| `python3 scripts/ledger_snapshot.py`（不带参数 = 只核对） | 派生数字全对齐 |
+| 空目录探针：`bash install.sh` 装进一个新建的空目录（带 `--force`） | exit 0，自检 `[OK] atlas 自检器`；装出的 `.atlas/scripts/ablate_all.py`、`.atlas/shared/gates.md`、`.agents/skills/atlas-ablate/SKILL.md` 与包内 sha256 逐一同值 |
+| Tier A 宿主回归 `atlas eval host`（base `119b996` → cand `a617db8`，atlas-playground 5 例） | pass2pass 5 / pass2fail 0 / anchor_missing 0 / new_red 0；gate_green 13 → 13 |
+| 清账 `python3 scripts/atlas_defer.py report` | 总计 13｜open 6｜到期 0｜临期 1｜done 6｜dropped 1；临期 = `DEF-20261210-04`（维护者名下，2027-01-09 到期，内容 = comparison.md 过时内容修订；非本批引入，本批不动） |
+| 全仓措辞 `atlas_defer.py report --unregistered` | 本批新增行 0 命中；现存命中均在 `docs/` 历史文本 |
+| 宿主副本 `~/.agents/skills/atlas-ablate/SKILL.md` | 与仓内 sha256 同值（`755646fa…`） |
+
+落刀过程中被门咬出并当场修的两处：① 测试声明了 M323 / M324 而门册未登记 ⇒ 变异钉登记完整性门红，补 `shared/gates.md` §2.5 登记行；② 门册 214 → 215 行 ⇒ 地图行数锚红，同步 `docs/map/gates.md` 与 `docs/map/atlas-map.html`。两处修复后按上表重跑。
+
+推送与发版不在本批范围，由维护者另行拍板。
+
 ---
 
 ## §5 明确不做
