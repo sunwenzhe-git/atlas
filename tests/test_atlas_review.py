@@ -274,6 +274,14 @@ def test_true_cli_flag_shape_lock() -> None:
     assert set(mod.review_argv("x", "a", "b", Path("o"), Path("g"))) >= set(mod.REVIEW_FLAGS)
 
 
+def test_closeout_step10_has_no_reuse_bypass() -> None:
+    """步骤 10 只声明 verify 不替代本步；不得回退成「verify PASS 即免域审」。"""
+    text = CLOSEOUT.read_text(encoding="utf-8")
+    assert "任务 verify 不替代本步" in text
+    assert "自动第 2–6 步" in text
+    assert "步骤10复用" not in text
+
+
 def test_cli_missing_clean_error(tmp_path: Path) -> None:
     root = make_project(tmp_path, cli="/nonexistent/ocr")
     p = run(root, *BASE)

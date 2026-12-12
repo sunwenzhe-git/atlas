@@ -35,6 +35,7 @@
 | **项目级长效架构决策 (ADR)** | `product/adr/`（唯一权威，按 `NNNN-<slug>.md` 编号） | 域级 PRD 引用架构决策编号；单需求内微观取舍归域级 PRD；修订批次细节归 `product/reviews/` |
 | **独立审查校准账本** | `product/reviews/calibration.jsonl`（**append-only**，跨实例共用） | 三条指标：一致率 / 漏报率 / 分歧率；形态与回退规则见 `shared/independent-review.md` §7 |
 | **运行目录（`.atlas-run/`）文件归属清单** | `rings/e2e/reference.md` §7.1「运行目录二分」表 | `shared/global-rules.md` §17 只写通则、不复制清单；改进 / 诊断 / 执行类消费者按表定读取面 |
+| **约定沉淀时机与覆盖确认**（何时写 `conventions/`、覆盖前确认） | `shared/layout.md` §4.1 第 3–4 条 | `shared/closeout.md` 步骤 12、`rings/structure/reference.md` 只引本条，不复述 |
 | **仓库面（顶层目录/文件白名单 + 重复正文登记）** | `docs/governance/repo-surface.json`（`RFC-20261204-06`） | `scripts/repo_surface.py` 只读检查：未登记顶层条目 / `kind` 不符 / 未登记的两处正文；**CLI 缺省 shadow，`atlas_check` 接线为 FAIL 阻断**（`RFC-20261204-07`）；人读职责在 `purpose` 字段，`duplicate_allow` 登记已判定保留的重复对 |
 
 ## 3. 迁移纪律（真相源搬家 = 一等事件）

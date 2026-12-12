@@ -20,7 +20,7 @@
 | 环退役 / 真相源迁移 / 产物改名 | 8（生命周期三件套） |
 | 改 `DESIGN.md` §12 决策（尤其含「被否：」的行）/ 撤回或收窄某项能力宣称 | **1（含宣称 sweep）**：以该裁决的否决词**全仓 grep** 逐命中判「宣称 or 历史锚」，否决词同批登记进 `tests/test_canonical_consistency.py` 判据⑦黑名单（词表=治标面，随裁决生长；语义自洽终归人——首跑咬合 2026-10-15 四处，`DESIGN.md` D79 ③） |
 | 域实现完成 + 该域 E2E 全 green | **9**（域收口验收走查） |
-| 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查） |
+| 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查；单任务域且 verify 报告 scope 一致可记录复用） |
 | 独立审查报告落盘（①②④⑤ 任一实例） | 1（含 `validate_review_report --dir <报告目录>`，2026-10-06 起） |
 | 影响面报告已产出（`.atlas/tasks/<ID>/impact.json` 存在）的收口 | 1（`atlas workflow finish` 入口自动跑唯一 `impact_reconcile`：predicted vs 实际 diff 双向差集 ⇒ WARN（B191-1，2026-10-07 起）；v2 报告绑定预测快照 `prediction_id`、actual 含 untracked、逐文件 known/cold/stale/invalid（RFC-20261127-03 P1，2026-11-30 起）；无实现前快照 ⇒ 显式 SKIP `prediction_missing`，不得用收口 diff 反推预测。**人侧只消费同摘要报告并处置 waiver，不重复执行**；手动 CLI 兼容） |
 | 需求变更/缺陷修复类任务 | **4（A 档）** → 1 → 7；verify 在评审前自动回推并暂存产物 → `change_backflow` 锚 → finish；finish 自动补跑后必须 reverify。无任务卡的重复/非缺陷/不修项走 `rings/prd/reference.md` §12.4 分诊关闭，不套本步骤 |
@@ -144,15 +144,16 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
 ### 步骤 10 — 实现代码独立审查（实例 ⑤，2026-09-29 接入）
 
 - **何时**：域实现落码后、域收口前（不依赖真栈，E2E 真跑前即可跑）。
+- **默认入口（一键，自动第 2–6 步）**：`atlas review --unit <需求ID> --from main --to <分支>` 自动执行下列第 2–6 步（`--dry-run` 预览命令与 N）；第 1 步的 background 默认由需求卡 / 受影响域 PRD / 用例目录指针生成，若该域有 `shared/independent-review.md` §10.5 的 `REVIEW-<域>.md` 指引，须用 `--background` 显式追加或人工核对。无 CLI / 会话执行器时首跑以「待审」exit 2 产出派工包，不是一次走全；手工分步只在排障或会话执行器替补时用，判据以本步骤为准。
+- **与任务 `verify` 的关系（2026-12-12）**：`atlas workflow verify` 审 `HEAD..INDEX` 暂存面；本步审 `main..<分支>` 分支范围（`shared/independent-review.md` §10 的对象 = 一条需求的 diff）。两者范围不同，**任务 verify 不替代本步**；单任务域也照跑本步，不设自动复用。
 - **前置**：`product/stack-profile.yaml` 的 `impl_review` 有可执行 CLI（`cli` + `llm` 非空）⇒ CLI 执行器；否则（段未配置 / `llm` 为 null / 显式 `executor: session`）⇒ **会话执行器**（issue #68；契约依据 `shared/independent-review.md` §10）：`atlas review` 先产 `review-request.md` 派工包并以「待审」退出（**不是通过**），当前会话派 fresh-context 子代理产出 `<报告目录>/cli.json` 后复跑。
-- **动作六步**：
+- **手工分步（排障 / 会话执行器替补；判据与一键相同）**：
   1. 组 background（Markdown 文件：需求卡摘要 + 受影响域 AC + 相关用例断言 + 审查焦点三问（`shared/independent-review.md` §10.4，只引路径不复制正文）；**不喂整仓**）；该域若有按域审查指引（`shared/independent-review.md` §10.5 的 `product/reviews/REVIEW-<域>.md`）⇒ **同样只给指针**；缺该文件 = 合法降级，按 §10.4 三问审即可，不因此报红；
   2. `<cli> review --preview --from main --to <分支>`，记下 **Will review N**（`.md` 等不支持扩展名会被 CLI 排除 ⇒ N 用 preview 数，**不得**用 git diff 全量计数）；
   3. `<cli> review --audience agent --format json --output <报告目录>/cli.json --background-file <bg> --from main --to <分支>`（CLI 名取 `impl_review.cli`）；
   4. 先生成实审集内容清单（v4，`RFC-20261103-01`）：`python3 .atlas/scripts/review_scope.py manifest --root . --reviewed-files <实审集> --out <报告目录>/scope-manifest.json`（实审集 = CLI `manifest.coverage.completed` 或显式 `--reviewed-files`，与 step 2 的 preview N 同集；**不收全工作区**）。再跑转换器：`python3 .atlas/scripts/cli_review_convert.py --input <报告目录>/cli.json --out <报告目录> --unit <需求ID> --round <N> --expected-files <preview 的 Will review 数> --scope-manifest <报告目录>/scope-manifest.json`；差量复审（r2+）追加 `--delta-only --base-sha <r1-head> --head-sha <修复后 head>`；`reviewed_files` 默认取 CLI `manifest.coverage.completed`，无 coverage 时用 `--reviewed-files a,b,c`（v3 delta 缺 `head_sha`/`reviewed_files` 拒绝产出）。评审后内容变化且用户**显式确认放行**时，追加 `--accept-scope-drift <当前 scope_sha256> --accept-by <name> --accept-reason <text> --user-confirmed`（报告标记 `reviewed=false`，不伪装成已复审）；
   5. `python3 .atlas/scripts/validate_review_report.py --dir <报告目录> --scope-manifest <报告目录>/scope-manifest.json`（报告形态 + 应审/实审对账 + v4 内容复算门，2026-10-06 起 / v4 2026-11-03；**只对本轮新产出报告带该参数**，旧轮复验不带 ⇒ WARN 不追溯判红；FAIL ⇒ 修复产出侧后重出，不得带病收口）。
   6. `python3 .atlas/scripts/review_closure.py --dir <报告目录> [--emit-skeleton <file>]`（D5 跨轮闭环 observer：prior open Critical/Major 未 carried/resolves ⇒ WARN；关闭按该指纹最后一次证据判，中间轮关过不必重贴；跨轮必须同 `--unit`，否则孤儿文件 WARN；v4 跨轮内容漂移（prior 实审文件变了且未纳入最新实审集）⇒ `scope_drift` WARN，`review_scope_drift` 签字齐全 ⇒ `scope_drift_accepted` 不告警；<2 轮 SKIP；不阻断；不替代步骤 5。待填声明用 `--emit-skeleton` 出骨架，填完经转换器 `--resolves` 落盘）。
-- **一键入口（2026-11-03，`RFC-20261103-05`）**：`atlas review --unit <需求ID> --from main --to <分支>` 按上述六步自动走全（`--dry-run` 预览命令与 N）；手工分步仍有效，判据以本步骤为准。
 - **会话执行器替补（2026-11-20，issue #68）**：无 CLI 时第 2/3 步由派工包替代——`review-request.md` 给 fresh-context 子代理指针清单与 `cli.json` 骨架（含 `manifest.coverage.selected[]`，缺失须显式 `--expected-files`）；子代理只审不改，产物落 `<报告目录>/cli.json` 后复跑 `atlas review`/`atlas workflow verify`，第 4–6 步照旧。**待审 ≠ 通过**，`finish` 仍只认 `review.json` PASS。
 - **报告落点**：`product/reviews/<日期>-impl-review-<范围>/`（`cli.json` 留档为输入侧证据）。
 - **门禁**：有 `Critical` ⇒ 域不收口，修复回流 执行层 Execute、改完重跑（round +1）；`M < N` ⇒ 查静默跳过；finding 判明「AC / 断言本身错」⇒ 回退环改判 `prd` / `e2e` 入 backfill 队列。
@@ -189,7 +190,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
   3. `validate_backend_abi_v2` 报 AC 偏差 / 零挂载。
 - **动作**：逐条按 `apply/reference.md` §5.3 归因（`spec_gap` / `spec_amend` / `out_of_scope`），把结论写进本轮报告或回填登记。**不得只写「已知悉」**。
 - **边界**：语义判断，**无机器门**（机器侧只提供信号，`结构漂移` 门本身不判该不该加）。
-- **约定沉淀时序硬约束**：若本轮需向 `.atlas/spec/conventions/<topic>.md` 增量沉淀项目特有技术约定，**必须在核验（`atlas workflow verify` 内含的独立审查）之前**完成落盘并随实现一并 `git add` 进审查范围（不得改写 `testid.md`），严禁在独立审查通过后、执行 `finish` 前补写暂存（会触发 `_scope_matches` `extra_other` 阻断收口）。
+- **约定沉淀时序**：见 `shared/layout.md` §4.1 第 4 条（单源）。
 
 ### 步骤 13 — 清账（2026-12-07 补，`RFC-20261207-04`）
 

@@ -111,8 +111,8 @@ layout:
    - `paths:` **必须写多行 YAML 块列表**（`- <glob>`），严禁流式数组与 `**` / `**/*` / `*` 通配逃逸；
    - 同主题优先合并进已有 `<topic>.md`，剥头正文控制在 **80 行以内**（超限会触发注入截断与 `WARN`）；
    - **反引号路径纪律**：正文反引号内只写真实存在的仓内源码/测试/同级文档路径（缺失会被 `来源可定位` 判 `FAIL`）；虚构反例或伪代码请放进 fenced 代码块。
-4. **时机与覆盖确认**：
-   - **必须在核验（`atlas workflow verify` 内含的独立审查）之前**完成落盘并随代码一并 `git add` 送审，禁止审查后、收口前补写暂存；
+4. **时机与覆盖确认**（本条为单源；`shared/closeout.md` 步骤 12 与 `rings/structure/reference.md` 只引本条，不复述）：
+   - **必须在核验（`atlas workflow verify` 内含的独立审查）之前**完成落盘并随代码一并 `git add` 送审，禁止审查后、收口前补写暂存（审查后、`finish` 前补写会触发 `_scope_matches` `extra_other` 阻断收口）；
    - 新增 `<topic>.md` 可直接随本轮代码送审；**修改/覆盖已有 `<topic>.md`** 时须在会话中展示 diff 并获用户确认后落盘（`global-rules.md` §7）。
 
 ## 5. solution 根（多仓方案层，Phase 1）
