@@ -277,6 +277,9 @@ def test_true_cli_flag_shape_lock() -> None:
 def test_closeout_step10_has_no_reuse_bypass() -> None:
     """步骤 10 只声明 verify 不替代本步；不得回退成「verify PASS 即免域审」。"""
     text = CLOSEOUT.read_text(encoding="utf-8")
+    # 触发表只指向步骤 10，不另写复用条件。
+    triggers = [line for line in text.splitlines() if line.startswith("| 域实现完成（")]
+    assert triggers == ["| 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查） |"]
     assert "任务 verify 不替代本步" in text
     assert "自动第 2–6 步" in text
     assert "步骤10复用" not in text

@@ -291,10 +291,13 @@ def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
     assert dispatch_file.is_file()
     text = dispatch_file.read_text(encoding="utf-8")
     assert "AC-HOME-001" in text
-    # 单写者入口：verify 内含实例⑤独立审查；派工单不得再引导单跑 review
-    # （否则同一暂存内容被审两轮，且直跑 review 绕过 verify 预算门）。
-    assert "atlas workflow verify --unit T-03" in text
-    assert "atlas review --unit T-03 --staged" not in text
+    # 只查生成器的执行说明，需求原文可以提及 review。verify 已包含暂存区审查。
+    heading = "## 5. 执行规范与完成定义 (Instructions for Agent)"
+    assert text.count(heading) == 1
+    instructions = text.partition(heading)[2]
+    assert "atlas workflow verify --unit T-03" in instructions
+    assert "atlas review" not in instructions
+    assert "atlas_review.py" not in instructions
 
     meta = json.loads((t_dir / "task.json").read_text(encoding="utf-8"))
     assert meta["status"] == "in_progress"

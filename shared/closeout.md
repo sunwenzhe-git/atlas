@@ -20,7 +20,7 @@
 | 环退役 / 真相源迁移 / 产物改名 | 8（生命周期三件套） |
 | 改 `DESIGN.md` §12 决策（尤其含「被否：」的行）/ 撤回或收窄某项能力宣称 | **1（含宣称 sweep）**：以该裁决的否决词**全仓 grep** 逐命中判「宣称 or 历史锚」，否决词同批登记进 `tests/test_canonical_consistency.py` 判据⑦黑名单（词表=治标面，随裁决生长；语义自洽终归人——首跑咬合 2026-10-15 四处，`DESIGN.md` D79 ③） |
 | 域实现完成 + 该域 E2E 全 green | **9**（域收口验收走查） |
-| 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查；单任务域且 verify 报告 scope 一致可记录复用） |
+| 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查） |
 | 独立审查报告落盘（①②④⑤ 任一实例） | 1（含 `validate_review_report --dir <报告目录>`，2026-10-06 起） |
 | 影响面报告已产出（`.atlas/tasks/<ID>/impact.json` 存在）的收口 | 1（`atlas workflow finish` 入口自动跑唯一 `impact_reconcile`：predicted vs 实际 diff 双向差集 ⇒ WARN（B191-1，2026-10-07 起）；v2 报告绑定预测快照 `prediction_id`、actual 含 untracked、逐文件 known/cold/stale/invalid（RFC-20261127-03 P1，2026-11-30 起）；无实现前快照 ⇒ 显式 SKIP `prediction_missing`，不得用收口 diff 反推预测。**人侧只消费同摘要报告并处置 waiver，不重复执行**；手动 CLI 兼容） |
 | 需求变更/缺陷修复类任务 | **4（A 档）** → 1 → 7；verify 在评审前自动回推并暂存产物 → `change_backflow` 锚 → finish；finish 自动补跑后必须 reverify。无任务卡的重复/非缺陷/不修项走 `rings/prd/reference.md` §12.4 分诊关闭，不套本步骤 |
