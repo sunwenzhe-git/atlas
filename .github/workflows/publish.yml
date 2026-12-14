@@ -50,7 +50,25 @@ jobs:
 
       # 不带 --otp / 不带 token：npm CLI 用 GitHub OIDC 换取短期发布凭据并自动附 provenance。
       - name: Publish
-        run: npm publish --tag beta
+        run: |
+          {
+            echo "### 发布环境"
+            echo "node=$(node --version) npm=$(npm --version) registry=$(npm config get registry)"
+            echo "ref=$GITHUB_REF repo=$GITHUB_REPOSITORY"
+            echo "oidc_url=${ACTIONS_ID_TOKEN_REQUEST_URL:0:60}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          npm publish --tag beta 2>&1 | tee /tmp/npm-publish.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo "### npm publish 失败输出（公开摘要，供排障）"
+              echo '```text'
+              tail -80 /tmp/npm-publish.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
       - name: Point latest to this version
         run: npm dist-tag add "$(node -p "require('./package.json').name")@$VERSION" latest
