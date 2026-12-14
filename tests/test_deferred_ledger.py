@@ -306,6 +306,18 @@ def test_scan_flags_unregistered_phrase(tmp_path):
     assert result["hits"][0]["file"] == "proposals/x.md"
 
 
+def test_scan_distinguishes_session_from_commitment(tmp_path):
+    _init_repo(tmp_path)
+    (tmp_path / "proposals").mkdir()
+    (tmp_path / "proposals" / "x.md").write_text(
+        "工具按需创建工作树并在后续会话复用。\n"
+        "后续会修复路径问题。\n"
+        "后续会话再做。\n"
+        "后续会话复用工作树，迁移后续再做。\n", encoding="utf-8")
+    hits = deferred.scan_added(tmp_path)["hits"]
+    assert [hit["line"] for hit in hits] == [2, 3, 4]
+
+
 def test_scan_reference_quote_code_and_exempt_are_not_hits(tmp_path):
     _init_repo(tmp_path)
     _write(tmp_path, [_item(status="dropped", reason="登记过")])
