@@ -2253,13 +2253,16 @@ def test_plan_reserves_archive_directory_without_task_json(tmp_path: Path) -> No
     assert not (root / ".atlas" / "tasks" / "T-38").exists()
 
 
-def test_requirement_root_symlink_loop_returns_finding(tmp_path: Path) -> None:
-    """M238：verify 后续 resolve 不再捕获 symlink loop 时，本用例必须红。"""
+@pytest.mark.parametrize("ref", ["loop", "loop/child"])
+def test_requirement_root_symlink_loop_returns_finding(tmp_path: Path, ref: str) -> None:
+    """M238：落点或其父目录成环时，不能退化为普通的落点缺失。"""
     root = make_clean_project(tmp_path)
-    (root / "loop").symlink_to(root / "loop")
-    _make_claim_card(root, "T-A", "loop", ["R-01"])
+    (root / "loop").symlink_to(root / "loop", target_is_directory=True)
+    _make_claim_card(root, "T-A", ref, ["R-01"])
+    _make_claim_card(root, "T-B", "product/requirements/missing", ["R-02"])
     findings = requirement_root_findings(root)
-    assert any("路径不可解析" in f or "无法解析" in f for f in findings)
+    assert any(f"需求落点 {ref} 路径不可解析" in f for f in findings)
+    assert any("需求落点 product/requirements/missing 非法或不存在" in f for f in findings)
 
 
 def test_requirement_root_invalid_utf8_returns_finding(tmp_path: Path) -> None:

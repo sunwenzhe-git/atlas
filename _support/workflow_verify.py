@@ -234,8 +234,13 @@ def requirement_root_findings(root: Path) -> list[str]:
             seen_ids[task_id] = req_ref
         if req_ref is None:
             continue
+        candidate = root / req_ref
         try:
-            candidate = (root / req_ref).resolve()
+            # Python 3.13+ 的非严格解析会忽略符号链接循环；归档后的逻辑路径则允许不存在。
+            try:
+                candidate = candidate.resolve(strict=True)
+            except FileNotFoundError:
+                candidate = candidate.resolve()
         except (OSError, RuntimeError) as exc:
             ledger_findings.append(f"需求落点 {req_ref} 路径不可解析：{exc}")
             continue
