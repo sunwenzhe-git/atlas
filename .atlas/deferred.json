@@ -294,6 +294,30 @@
       },
       "status": "done",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261214-01",
+      "title": "旧形态全局 PRD 骨架识别兼容臂（RFC-20261214-02 R2/R3）",
+      "why_not_now": "beta.7 及更早生成的父仓里，全局 prd.md 的 §五 域列不带反引号；该形态与模板升级前的骨架形态需继续识别，否则存量父仓升级即红。到期删除 _global_prd_skeleton_legacy 与相关判定分支。",
+      "created_at": "2026-12-14",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@维护者",
+      "surfaces": [
+        "门"
+      ],
+      "closeout": {
+        "kind": "delete",
+        "delete_paths": [
+          "_support/solution.py"
+        ],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }

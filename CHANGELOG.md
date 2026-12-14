@@ -4,6 +4,27 @@
 
 ---
 
+## [Unreleased]
+
+### 多仓接入（issue #86 / RFC-20261214-02）
+
+- fix(solution): `atlas solution task create --apply` 从**真实命令行入口**不再崩溃（`ModuleNotFoundError: No module named '_support'`，自 v0.4.0-beta.8 起失效）——按路径加载的 `workflow_plan` 自引导包根，并补一条从命令行入口真跑的子进程级测试；装配副本过期时 `atlas solution` 命令补提示（跑 `atlas update`）。
+- fix(solution): 开户骨架的判定拆成「域级」「全局」两个独立判断——填完定义源不再让全局 PRD 的骨架豁免跟着消失（此前首填那一刻 PRD 门转红、报「缺必填章节」）；骨架判据从「逐字节相等」改为「无实质内容」，改 `status` / 去尾空格 / CRLF 差异不再整块失豁免，而正文任何增删改仍转红。
+- fix(solution): 没有首锁（成员仓未提交）时也认得出原样骨架，不再按普通 PRD 报占位符红。
+- fix(solution): 骨架 §五 的域列改为校验器认得出的形态；旧形态继续识别（兼容期至 2027-06-30），且渲染器与 `extra` 判据同批落刀。
+- fix(solution): 定义源被删除时报 `definition_source_missing` 并给恢复命令，不再误报 `prd_date_missing`。
+- fix(cli): `ATLAS_PYTHON` 现在也被主 CLI 采用；给了但不可用时点名变量并退出，不再静默回退到别的解释器。
+- feat(solution): `adopt` / `init` 成功后打印多仓玩法摘要与三条下一步；`solution check` 把成员就绪拆成「未装线束 / 已装线束·未开户」两档（资产根读成员自己的配置，不写死 `product/`）；四处 FAIL 补起点。
+- docs: 新增《多仓接入玩法》一页（职责矩阵 / 成员开户 / 第一条跨仓需求 walkthrough / 需求路由 / 日常锁维护），README 场景 E 与 quick-start 场景 F 均加入口。
+
+### 事实抽取（RFC-20261214-02 批 3；**采纳仓重跑 `refresh_structure --apply` 后请按 diff 核对接口表与数据表**）
+
+- fix(api): Go 路由组前缀按函数作用域合成——`g := r.Group("/api/v1")` 之后 `g.GET("/users")` 产出 `/api/v1/users`；前缀定不出来的一律不产出并逐文件进新增的 `api_coverage.skipped`（此前会把组内相对路径当完整路径发出，不同端点还会撞成同一条）。
+- fix(models): Go 数据模型只收有持久化证据的结构体（`gorm:` / `db:` / `bson:` / `xorm:` tag 或 `TableName()`）；`*.pb.go` 整体排除；被排除的逐文件进新增的 `models_coverage.skipped`（此前 proto 生成件与只带 `json` tag 的请求 DTO 都被当成表）。
+- fix(structure): 链条模式下 `api_coverage` / `models_coverage` 的缺口会在刷新面再响一次（此前被 `capture_output` 吞掉，等于静默丢弃）。
+
+---
+
 ## [v0.5.0-beta.7] - 2026-12-14
 
 - fix(solution): 多仓初始化时识别原样 PRD 骨架，首次填写可保留原锁和版本号，真实定义变更仍须升版评审；修正自定义资产根校验，补齐成员初始化提示（#85）。
