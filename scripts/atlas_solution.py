@@ -419,6 +419,9 @@ def main(argv: list[str] | None = None) -> int:
             if not args.json and not core.lock_path(root).is_file():
                 print("[WARN] 未生成首锁：请确认所有成员仓均已克隆、有提交且位于分支上，"
                       "再运行 atlas solution lock --update。")
+            if not args.json:
+                for line in core.render_adopt_epilogue(name, adopted):
+                    print(line)
             return 0
 
         if args.cmd == "status":
