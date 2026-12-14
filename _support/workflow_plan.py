@@ -20,8 +20,15 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from _support.layout import LayoutError, load_layout
-from _support.workflow_causes import TIER_VALUES
+# 本模块会被**按文件路径**加载（`solution_task._write_task_card` 等），此时包根不在
+# `sys.path` 上，下面两行裸导入会报 `ModuleNotFoundError`——#86：`atlas solution task
+# create --apply` 自 v0.4.0-beta.8 起在真实入口直接崩、任务卡不落盘。与
+# `solution_e2e.py` 同款自引导（issue #86 / RFC-20261214-02 R9）。
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.workflow_causes import TIER_VALUES  # noqa: E402
 
 AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}")
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

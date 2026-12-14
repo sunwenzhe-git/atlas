@@ -90,8 +90,26 @@ function windowsPythonPaths(env = process.env) {
     .filter((p) => p && !/\\windowsapps\\/i.test(p));
 }
 
-/** 实跑 `--version`，返回可用的解释器描述；没有 3.10+ 返回 null。 */
+/** 实跑 `--version`，返回可用的解释器描述；没有 3.10+ 返回 null。
+ *
+ * `ATLAS_PYTHON` 是显式覆盖（install.sh / pi 扩展 / E2E 载体都认它）：给了就**只认它**，
+ * 不可用直接返回 null，不回退到默认候选——显式指定就不替人换，与 install.sh 同口径。
+ * 否则会出现「`ATLAS_PYTHON=... bash install.sh` 装得上、装完每条 atlas 命令却报找不到
+ * Python」（issue #86 缺陷 4 残余 / RFC-20261214-02 R5）。
+ */
 function resolvePython(platform = process.platform, env = process.env) {
+  const override = (env.ATLAS_PYTHON || '').trim();
+  if (override) {
+    const res = spawnSync(override, ['--version'], {
+      encoding: 'utf8',
+      env,
+      timeout: 5000,
+    });
+    if (res.error || res.status !== 0) return null;
+    const version = parsePythonVersion(`${res.stdout || ''}${res.stderr || ''}`);
+    if (!versionSupported(version)) return null;
+    return { cmd: override, args: [], version, overridden: true };
+  }
   const candidates = [];
   for (const cand of pythonCandidates(platform)) {
     if (platform === 'win32' && cand.cmd === 'python') {

@@ -323,3 +323,36 @@ def test_windows_argv_split_preserves_paths_and_quotes() -> None:
         "--ok",
     ]
     assert split_command(r"python it's --ok") == ["python", "it's", "--ok"]
+
+
+# ---------------------------------------------------------------- R5：CLI 认 ATLAS_PYTHON
+
+def _run_cli(env_extra: dict) -> subprocess.CompletedProcess[str]:
+    """跑真实 CLI 的一条会用到 Python 的命令（`solution status` 恒走 runPython）。"""
+    env = dict(os.environ, **env_extra)
+    return subprocess.run(
+        ["node", str(PKG_ROOT / "bin" / "atlas.js"), "solution", "status"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=env, cwd=str(PKG_ROOT),
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑 CLI")
+def test_cli_honours_atlas_python_override() -> None:
+    """R5：可用的 `ATLAS_PYTHON` 必须被 CLI 采用（#86 缺陷 4 建议 2 的后半）。
+
+    断言方式：给一个**只存在于该变量里**的解释器，命令仍要跑进业务逻辑
+    （不是「未找到可用的 Python」）。这里用真实解释器，因此只证「变量被读到」。
+    """
+    res = _run_cli({"ATLAS_PYTHON": sys.executable})
+    assert "未找到可用的 Python" not in (res.stdout + res.stderr), res.stderr
+    assert "ATLAS_PYTHON 指向的解释器不可用" not in res.stderr, res.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑 CLI")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 路径 /bin/false")
+def test_cli_rejects_unusable_atlas_python_without_falling_back() -> None:
+    """R5 证伪条件：`ATLAS_PYTHON` 不可用 ⇒ 退出码 2 且点名变量，**不回退**到别的解释器。"""
+    res = _run_cli({"ATLAS_PYTHON": "/bin/false"})
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "ATLAS_PYTHON 指向的解释器不可用" in res.stderr, res.stderr

@@ -93,8 +93,15 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
 function requirePython() {
   const py = resolvePython();
   if (py) return py;
+  if ((process.env.ATLAS_PYTHON || '').trim()) {
+    // 显式覆盖给了但不可用：不回退，点名变量（与 install.sh 同口径）。
+    console.error(`\n[Atlas] 错误: ATLAS_PYTHON 指向的解释器不可用或低于 Python 3.10：${process.env.ATLAS_PYTHON}`);
+    console.error('        修正该变量，或取消它让 Atlas 自动探测。\n');
+    process.exit(2);
+  }
   console.error('\n[Atlas] 错误: 未找到可用的 Python 3.10+（python3 / python / python3.15…python3.10 / py -3）。');
   console.error('        POSIX 请确认 `python3 --version`，或安装 python3.10+（如 python3.12）并加入 PATH；');
+  console.error('        也可设 `ATLAS_PYTHON=<解释器完整路径>` 直接指定；');
   console.error('        Windows 请安装 Python 3.10+ 并确认 `python --version` 可用。\n');
   process.exit(2);
 }
@@ -613,6 +620,23 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_solution.py');
     const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_solution.py');
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
+
+    // 装配副本新鲜度握手（同 check 分支；issue #86 / RFC-20261214-02 R9）：副本是旧快照时
+    // `task create --apply` 会报 `ModuleNotFoundError: No module named '_support'`（源包侧已修，
+    // 但采纳仓里的副本要 `atlas update` 才更新），不提示的话用户只会看到一条看不懂的堆栈。
+    try {
+      const assembledPkgPath = path.join(targetDir, '.atlas', 'package.json');
+      const cliPkgPath = path.join(PKG_ROOT, 'package.json');
+      if (fs.existsSync(assembledPkgPath) && fs.existsSync(cliPkgPath)) {
+        const assembledVersion = JSON.parse(fs.readFileSync(assembledPkgPath, 'utf8')).version;
+        const cliVersion = JSON.parse(fs.readFileSync(cliPkgPath, 'utf8')).version;
+        if (assembledVersion && cliVersion && assembledVersion !== cliVersion) {
+          console.log(`[提示] 源包已前进于装配态（CLI v${cliVersion} vs 装配 v${assembledVersion}），多仓命令可能过时——跑 atlas update 刷新装配副本。`);
+        }
+      }
+    } catch {
+      // 握手失败不阻断命令
+    }
 
     const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
       stdio: 'inherit',

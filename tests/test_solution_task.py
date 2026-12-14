@@ -295,3 +295,31 @@ def test_contract_ac_reference_skips_ac_missing(tmp_path: Path) -> None:
     data["requirements"][0]["acs"] = ["AC-SOLUTION-002"]
     assert [f["code"] for f in task_core.ac_source_status(
         tmp_path, data)["findings"]] == ["ac_missing"]
+
+
+def test_cli_apply_creates_task_cards_from_the_real_entrypoint(tmp_path: Path) -> None:
+    """R9：从**真实命令行入口**跑 `task create --apply`，任务卡必须落盘（#86 附三）。
+
+    这条用例的存在理由：既有用例全部进程内直调 `create_tasks()`，那时包根恰好在
+    `sys.path` 上，所以「按路径加载的 `workflow_plan.py` 裸导入 `_support`」这类
+    缺陷永远暴露不出来。实测（v0.5.0-beta.7）：`node bin/atlas.js solution task create
+    --requirement REQ-001 --apply` 与装配副本
+    `python3 .atlas/scripts/atlas_solution.py task create --requirement REQ-001 --apply`
+    都报 `ModuleNotFoundError: No module named '_support'`，exit 1，任务卡不落盘；
+    而同一函数进程内调用成功——正是「门看着绿、东西用不了」。
+    """
+    make_solution(tmp_path)
+    script = PKG_ROOT / "scripts" / "atlas_solution.py"
+    # 关键：用 -I 隔离启动，且 cwd 不是包根——模拟采纳仓里的真实调用（包根不在 sys.path）。
+    res = subprocess.run(
+        [sys.executable, "-I", str(script), "--root", str(tmp_path),
+         "task", "create", "--requirement", "REQ-001", "--apply"],
+        capture_output=True, text=True, cwd=str(tmp_path),
+    )
+    assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
+    assert "ModuleNotFoundError" not in res.stderr, res.stderr
+    cards = sorted(p.name for p in (tmp_path / "a" / ".atlas" / "tasks").glob("*/task.json"))
+    assert cards, "任务卡未落盘（--apply 没生效）"
+    payload = json.loads((next((tmp_path / "a" / ".atlas" / "tasks").glob("*/task.json"))).read_text(
+        encoding="utf-8"))
+    assert payload["meta"]["solution"] == "demo"
