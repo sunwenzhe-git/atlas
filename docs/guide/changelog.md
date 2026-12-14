@@ -6,6 +6,13 @@
 
 ---
 
+## [v0.5.0-beta.6] - 2026-12-14
+
+- test(workflow): 派工单回归测试改为检查生成器执行说明，覆盖原命令、参数换序与脚本直跑三种单跑审查形态；收口触发表「域实现完成」行只指向步骤 10，与正文“任务 verify 不替代本步”统一，避免被读成 verify 通过即可免域审。
+- docs(review): 按域审查模板增补可选提示——本域常用数字指标时，列出哪些既有行为不能为数字变坏（提速不得删内容或默认展开、提覆盖率不得软化断言、提转化不得缩分母）。
+- fix(workflow): Python 3.13 及以上版本核验需求落点时，符号链接循环仍报告“路径不可解析”，正常归档引用仍可回查。
+- fix(defer): 后置登记不再把“在后续会话复用”当作承诺，仍检查“后续会修复”和“后续会话再做”。
+
 ## [v0.5.0-beta.5] - 2026-12-12
 
 - fix(workflow): 派工单不再引导单跑实例⑤审查——`dispatch` 的任务卡完成清单与「执行规范与完成定义」第 4 步统一指向 `atlas workflow verify`（verify 内置暂存区独立审查与测试并轨），消除「先 `atlas review --staged` 再 `verify`」导致的同一暂存内容被完整审两轮；`apply/reference.md` 同步描述，`tests/test_atlas_workflow.py` 增「派工单不得出现单跑 review」断言。同批清掉同类残留 4 处：`finish` 缺报告时的阻断提示改指 `verify`，`shared/closeout.md` / `shared/layout.md` / `rings/structure/reference.md` 的「review --staged 之前」时序统一改为「核验（verify 内含独立审查）之前」。隔离实测（普通任务夹具，控制流证据，不代表审查质量）：旧指示 review 调用 2 次 / round 2，单入口 1 次 / round 1，verify 与 finish 均 rc=0。
