@@ -537,7 +537,8 @@ def _contract_ac_findings(text: str, manifest: dict, rel: str) -> list[Finding]:
             out.append(Finding(
                 "contract_ac_table_missing", "error",
                 f"contract_ac_table_missing: {rel} 的 prd_schema=2 且该域被引用，"
-                "但找不到 §五-b 契约 AC 表", rel))
+                "但找不到 §五-b 契约 AC 表；起点：照 .atlas/templates/prd/domain.md "
+                "的「§五-b 字段契约 AC」小节补齐六列表格", rel))
         return out
     header, rows = found
     if tuple(header) != CONTRACT_COLUMNS:

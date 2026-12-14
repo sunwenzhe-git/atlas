@@ -113,7 +113,8 @@ def selector_problem(rows: list[dict]) -> str | None:
             return None
         if cross:
             return "多成员需求禁止 cross_repo_e2e: none，必须声明 case_ids"
-        return "多成员需求必须声明 case_ids"
+        return ("多成员需求必须声明 case_ids；起点：atlas solution e2e init → 写跨仓用例 → "
+                "在 atlas.solution.yaml 的 requirements[] 该需求的一行填 case_ids")
     if ids:
         return None
     if cross:

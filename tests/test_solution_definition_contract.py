@@ -366,3 +366,79 @@ def test_readers_d16_ac_coverage_uses_definition_path(tmp_path: Path) -> None:
     assert coverage["attached"] == 1
     assert coverage["zero_attached"] == []
     assert coverage["state"] == "ready"
+
+
+# ------------------------------------------------ 开户骨架豁免（RFC-20261214-02 R1/R2/R3）
+
+def _global_skeleton(root: Path) -> Path:
+    return root / "product" / "prd" / "prd.md"
+
+
+def test_global_skeleton_exemption_is_independent_of_domain_skeleton(
+        tmp_path: Path, monkeypatch) -> None:
+    """R1：域级填掉之后，全局骨架的豁免不能跟着消失（否则首填那一刻门转红）。"""
+    root = init_v2(tmp_path, monkeypatch)
+    prd_path(root).write_text(
+        "---\ndoc: prd-domain\ndomain: \"solution\"\ndomain_code: \"SOLUTION\"\n"
+        "prd_version: 1\nprd_schema: 2\ndate: \"2026-12-01\"\n---\n\n# 已填定义源\n",
+        encoding="utf-8")
+    global_text = _global_skeleton(root).read_text(encoding="utf-8")
+    domain_pending, global_pending = core.pending_prd_skeleton(
+        root, prd_path(root), global_text)
+    assert domain_pending is False, "域级已填，不该再判骨架"
+    assert global_pending is True, "全局仍是骨架，必须独立豁免"
+
+
+def test_global_skeleton_recognises_the_legacy_bare_domain_column(
+        tmp_path: Path, monkeypatch) -> None:
+    """R2 兼容臂：beta.7 及更早生成的旧形态（域列不带反引号）仍算骨架。"""
+    root = init_v2(tmp_path, monkeypatch)
+    legacy = core._global_prd_skeleton_legacy("demo", "2026-12-01")
+    assert "| solution |" in legacy and "| `solution` |" not in legacy
+    assert core._global_prd_is_skeleton(legacy, "demo", "2026-12-01") is True
+
+
+def test_global_skeleton_rejects_real_content_and_accepts_non_content_edits(
+        tmp_path: Path, monkeypatch) -> None:
+    """R1 证伪条件：加正文/编号必须转红；只加注释、改空白仍算骨架。"""
+    root = init_v2(tmp_path, monkeypatch)
+    base = core._global_prd_skeleton("demo", "2026-12-01")
+    assert core._global_prd_is_skeleton(base, "demo", "2026-12-01") is True
+    # 非内容改动：HTML 注释、行尾空白、CRLF
+    assert core._global_prd_is_skeleton(base + "\n<!-- note -->\n", "demo", "2026-12-01") is True
+    assert core._global_prd_is_skeleton(base.replace("\n", "  \n"), "demo", "2026-12-01") is True
+    assert core._global_prd_is_skeleton(base.replace("\n", "\r\n"), "demo", "2026-12-01") is True
+    # 真内容：任何章节正文 / 编号
+    for extra in ("\n## 一、产品定位\n\n- 是什么：x\n",
+                  "\n| `FN-X-001` | 功能 |\n",
+                  "\n| `AC-X-001` | Given/When/Then |\n"):
+        assert core._global_prd_is_skeleton(base + extra, "demo", "2026-12-01") is False, extra
+
+
+def test_domain_skeleton_is_recognised_without_any_lock(tmp_path: Path) -> None:
+    """R3：成员仓没提交、没有首锁时，原样骨架仍要认作骨架（不得按普通 PRD 报红）。"""
+    root = make_repo(tmp_path / "root")
+    # 成员仓有目录但**没有提交** —— 这是「init/adopt 不写首锁」的真实路径。
+    (root / "web").mkdir()
+    core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    assert not (root / core.LOCK_NAME).is_file(), "前提：这条路径本来就不写首锁"
+    global_text = _global_skeleton(root).read_text(encoding="utf-8")
+    domain_pending, global_pending = core.pending_prd_skeleton(
+        root, prd_path(root), global_text)
+    assert domain_pending is True, "无锁但文件是原样骨架 ⇒ 应认作骨架"
+    assert global_pending is True
+
+
+def test_domain_skeleton_without_lock_rejects_hand_written_draft(tmp_path: Path) -> None:
+    """R3 证伪条件：无锁时，含占位符的手写草稿不得被当成骨架放过。"""
+    root = make_repo(tmp_path / "root")
+    (root / "web").mkdir()
+    core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    date = core._prd_front_matter(prd_path(root)).get("date")
+    prd_path(root).write_text(
+        f"---\ndoc: prd-domain\ndomain: \"solution\"\ndomain_code: \"SOLUTION\"\n"
+        f"prd_version: 1\nprd_schema: 2\ndate: \"{date}\"\n---\n\n"
+        "# 手写草稿\n\n| FN-X-001 | [必填：还没想好] |\n", encoding="utf-8")
+    global_text = _global_skeleton(root).read_text(encoding="utf-8")
+    domain_pending, _ = core.pending_prd_skeleton(root, prd_path(root), global_text)
+    assert domain_pending is False, "含占位符但不是原样骨架 ⇒ 必须按普通 PRD 校验"

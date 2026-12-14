@@ -441,13 +441,19 @@ def validate(root: Path) -> Result:
     all_domains = domains
     solution = prd_dir / "solution-prd.md"
     global_skeleton = False
+    domain_pending = False
     if solution in domains and (root / "atlas.solution.yaml").is_file():
         from _support.solution import pending_prd_skeleton
-        pending, global_skeleton = pending_prd_skeleton(root, solution, prd_text)
-        if pending:
+        domain_pending, global_skeleton = pending_prd_skeleton(root, solution, prd_text)
+        if domain_pending:
             domains = [p for p in domains if p != solution]
             res.add("跨仓定义源", "WARN", "solution-prd.md 仍是开户骨架；首次填写后同步全局 §五 与追溯总表，"
                     "提交 PRD 后执行 atlas solution lock --update")
+        elif global_skeleton:
+            # 域级已填、全局仍是骨架：豁免「缺必填章节」并明说下一步（RFC-20261214-02 R1）。
+            res.add("跨仓定义源", "WARN",
+                    "定义源已填写，全局 prd.md 仍是开户骨架（只有 §五）；"
+                    f"按 {lay.print_value('prd')}/ 模板写全一～十一章后按完整形态校验")
 
     # ---- 参数 0：目录规范（平铺契约，rings/prd/reference.md §2）
     illegal: list[str] = []
@@ -659,6 +665,10 @@ def validate(root: Path) -> Result:
     listed = sorted(set(DOMAIN_SLUG.findall(sec5)))
     disk = sorted(p.name[: -len("-prd.md")] for p in domains)
     extra = [s for s in listed if s not in disk]
+    # 全局骨架期间，`solution` 必然「清单有、磁盘无」（域级骨架已从 `domains` 移除）
+    # ——那不是漂移，是「还没填」，不得计作不一致（RFC-20261214-02 R2 / 评审 A-1）。
+    if global_skeleton:
+        extra = [s for s in extra if s != "solution"]
     orphan = [s for s in disk if s not in listed]
     # `增量起步` 下允许「已列但无域级文件」—— 那正是「本轮未覆盖」的域，由参数 4 ⑥ 判
     # （每个未覆盖域必须在追溯总表有登记行；2026-09-28 补，`3509 §B75`）。

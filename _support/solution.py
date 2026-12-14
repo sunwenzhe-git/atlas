@@ -712,7 +712,9 @@ def validate_manifest(data: dict, root: Path, phase1: bool = True, *,
         case_rows = [r for r in rows if r["case_ids_present"]]
         none_rows = [r for r in rows if r["cross_repo_e2e_present"]]
         if len(case_rows) > 1:
-            raise SolutionError(f"requirement {rid} 有多行携带 case_ids（选择器歧义）")
+            raise SolutionError(
+                f"requirement {rid} 有多行携带 case_ids（选择器歧义）；"
+                "同一需求只在其中一行写 case_ids（其余行留空即可，选择器对整条需求生效）")
         if len(none_rows) > 1:
             raise SolutionError(f"requirement {rid} 有多行携带 cross_repo_e2e")
         if case_rows and none_rows:
@@ -832,12 +834,48 @@ def _atlas_baseline(member: Path) -> str | None:
     return baseline if isinstance(baseline, str) else None
 
 
+def _member_assets_root(member: Path) -> str:
+    """成员仓自己的资产根（读它的 `atlas.config.yaml`，缺省 `product`）。
+
+    不得写死 `product/`——自定义资产根的成员会被误判成「未开户」（RFC-20261214-02 R6b，
+    评审 A 的发现 + 沙箱实证）。
+    """
+    config = member / CONFIG_NAME
+    if config.is_file():
+        try:
+            for raw in config.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw.split("#", 1)[0].strip()
+                if line.startswith("assets_root:"):
+                    value = line.split(":", 1)[1].strip().strip("'\"")
+                    if value:
+                        return value
+        except OSError:
+            pass
+    return "product"
+
+
 def _has_atlas_assets(member: Path) -> bool:
+    """成员是否**装了线束**（`atlas init` 过）。不判「开没开户」——那是下一档。"""
+    root = _member_assets_root(member)
     return any((member / p).exists() for p in (
         "atlas.config.yaml",
-        "product/stack-profile.yaml",
+        f"{root}/stack-profile.yaml",
         ".atlas/spec/structure/_meta.json",
     ))
+
+
+def member_onboarding(member: Path) -> str:
+    """成员开户三态（与 `extensions/pi.ts` 的 `Onboarding` 同口径）。
+
+    `none` = 没装线束；`partial` = 装了线束但没开户；`done` = 已开户。
+    「开户」的标志 = 成员**自己的资产根**下有 `prd/prd.md` 与结构事实。
+    """
+    if not _has_atlas_assets(member):
+        return "none"
+    root = _member_assets_root(member)
+    has_prd = (member / root / "prd" / "prd.md").is_file()
+    has_structure = (member / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
+    return "done" if has_prd and has_structure else "partial"
 
 
 def _ignore_patterns(path: Path) -> list[str]:
@@ -1216,6 +1254,13 @@ def _definition_lock_fields(root: Path, definition: dict) -> dict:
     """
     rel = str(definition["path"])
     path = root / rel
+    # 缺失就是缺失（RFC-20261214-02 R4 / issue #86 缺陷 1 ②）：文件不存在时
+    # `_prd_front_matter` 返回空 dict，旧实现会报成「front matter 缺 date」，
+    # 把人指向错误的方向。定义源不可缺失，先判存在性。
+    if not path.is_file():
+        raise SolutionError(
+            f"definition_source_missing: {rel} 不存在。定义源不可缺失："
+            f"git checkout HEAD -- {rel} 恢复，或回填后重试")
     fm = _prd_front_matter(path)
     prd_date = fm.get("date") or ""
     if not prd_date:
@@ -1552,19 +1597,65 @@ def _locked_skeleton(root: Path, data: dict, lock: dict) -> bool:
     return True
 
 
+def _lock_never_existed(root: Path) -> bool:
+    """锁文件在该仓**任何分支**的历史里都没出现过（R3 条件 2）。
+
+    只看当前分支会漏掉别的分支上写过的锁；`--all` 才完整。非 git 仓 / 无 HEAD 视为「从未存在」。
+    """
+    if not (root / ".git").exists():
+        return True
+    rc, out, _ = _git(root, "log", "--all", "--format=%H", "--", LOCK_NAME)
+    return rc == 0 and not out.strip()
+
+
+def _matches_domain_skeleton(root: Path, path: Path, data: dict) -> bool:
+    """无锁分支的证据：文件与「按文件自身 front matter 重算的骨架」相等（R3 条件 4）。
+
+    **不得用「今天」重算**（评审 A-3）：日期取自文件自身，否则次日必失配。
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fm = _front_matter_of(text)
+    name = str(data.get("solution") or "").strip()
+    date = str(fm.get("date") or "").strip()
+    if not name or not date or fm.get("domain") != "solution":
+        return False
+    return text == _domain_prd_skeleton(root, name, date)
+
+
 def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool, bool]:
-    """返回域级、全局文件是否仍为原样骨架；证据不全时按普通 PRD 校验。"""
+    """返回「域级是否原样骨架」「全局是否原样骨架」。
+
+    两个判定**相互独立**（RFC-20261214-02 R1）：域级填掉之后，全局骨架的豁免不能跟着消失
+    ——那会让首次填写那一刻 PRD 门转红，报「缺必填章节 一/二/三/…」，而提示语只说
+    「同步全局 §五 与追溯总表」。证据不全时一律按普通 PRD 校验（fail-closed）。
+
+    全局判定不依赖锁：`product` / `date` 取自文件自身 front matter。合法流程
+    「adopt → 填域级 → 提交 → lock --update」可以不经过「提交骨架锁」这一步。
+    """
     try:
         raw = path.read_bytes().replace(b"\r\n", b"\n")
-        if "[必填".encode() not in raw:
-            return False, False
+        domain_skeleton = "[必填".encode() in raw
+        data = load_manifest(root)
         lock = read_lock(root)
-        if not lock or not _locked_skeleton(root, load_manifest(root), lock):
-            return False, False
-        old = lock["definition"]
-        if path != root / old["path"] or hashlib.sha256(raw).hexdigest() != old["sha256"]:
-            return False, False
-        return True, global_text == _global_prd_skeleton(lock["solution"], old["prd_date"])
+        if lock and _locked_skeleton(root, data, lock):
+            old = lock["definition"]
+            if path != root / old["path"] or hashlib.sha256(raw).hexdigest() != old["sha256"]:
+                domain_skeleton = False
+            global_skeleton = _global_prd_is_skeleton(
+                global_text, str(lock.get("solution") or ""), str(old.get("prd_date") or ""))
+            return domain_skeleton, global_skeleton
+        # ---- 无锁分支（R3）：五条同时成立才算骨架
+        if (domain_skeleton
+                and not lock_path(root).is_file()
+                and _lock_never_existed(root)
+                and data.get("version") == 2
+                and (data.get("definition") or {}).get("path")
+                == f"{_assets_root(root)}/prd/solution-prd.md"
+                and _matches_domain_skeleton(root, path, data)):
+            fm = _front_matter_of(path.read_text(encoding="utf-8", errors="replace"))
+            return True, _global_prd_is_skeleton(
+                global_text, str(data.get("solution") or ""), str(fm.get("date") or ""))
+        return False, False
     except (SolutionError, OSError, UnicodeError):
         return False, False
 
@@ -1796,7 +1887,12 @@ def _definition_dirty(root: Path, data: dict) -> str:
     rc, out, _ = _git(root, "status", "--porcelain", "--", rel)
     if rc != 0:
         return ""
-    return out.strip()
+    status = out.strip()
+    # 已删除的定义源要说「删了」，不能让人去「提交」一个不存在的文件（RFC-20261214-02 R4）。
+    if status.startswith("D ") or status.startswith(" D"):
+        return (f"D {rel}（定义源被删除；定义源不可缺失，"
+                f"用 git checkout -- {rel} 恢复）")
+    return status
 
 
 def write_lock(root: Path, data: dict, require_clean: bool = False,
@@ -2065,6 +2161,12 @@ def _prd_skeletons(root: Path, name: str, assets_root: str) -> None:
 
 
 def _global_prd_skeleton(name: str, today: str) -> str:
+    """全局 PRD 骨架（**现行形态**：域 slug 带反引号）。
+
+    反引号是 `validate_prd.DOMAIN_SLUG` 认得出的形态（issue #86 / RFC-20261214-02 R2）。
+    改这一行必须与 `validate_prd` 的 `extra` 判据**同批落刀**：反引号会让 `solution` 被
+    识别成「已列」，而域级骨架此时已从磁盘域列表移除 ⇒ 不豁免就会报「清单多=['solution']」。
+    """
     return f"""---
 doc: prd-global
 product: "{name}"
@@ -2081,8 +2183,62 @@ status: draft
 
 | 域 slug | 中文名 | 一句话职责 | 域级文件 |
 |---|---|---|---|
-| solution | 跨仓需求 | 跨仓需求与验收 | `solution-prd.md` |
+| `solution` | 跨仓需求 | 跨仓需求与验收 | `solution-prd.md` |
 """
+
+
+def _global_prd_skeleton_legacy(name: str, today: str) -> str:
+    """全局 PRD 骨架（**旧形态**：域 slug 不带反引号）。
+
+    beta.7 及更早版本生成的存量父仓里就是这个形态——它是真实内容，不认就等于升级即红。
+    兼容期到 2027-06-30（`.atlas/deferred.json` 登记），到期连同本函数一起删除。
+    """
+    return _global_prd_skeleton(name, today).replace(
+        "| `solution` |", "| solution |", 1)
+
+
+def _normalize_prd_text(text: str) -> str:
+    """骨架比较用的归一化：只抹掉**非内容**差异。
+
+    容忍：CRLF、行尾空白、连续空行、纯 HTML 注释行（markdown 里不是内容）。
+    不容忍：任何正文增删改 —— 那必须转红（评审 A-6 的证伪条件 #1）。
+    """
+    lines: list[str] = []
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.rstrip()
+        if line.strip().startswith("<!--") and line.strip().endswith("-->"):
+            continue
+        lines.append(line)
+    while lines and not lines[-1]:
+        lines.pop()
+    while lines and not lines[0]:
+        lines.pop(0)
+    return "\n".join(lines)
+
+
+def _is_prd_skeleton_text(text: str, name: str, today: str) -> bool:
+    """「无实质内容」判定（RFC-20261214-02 R1 / 评审 A-6、B-12）。
+
+    判据 = 归一化后等于任一已知骨架形态，且不含任何 FN / R / AC 编号。
+    不用「逐字节相等」——那会让改 `status`、去尾空格、CRLF 差异整块失豁免；
+    但**正文任何增删改都会转红**，不是「只要没编号就算骨架」的橡皮图章。
+    """
+    if _FN_RE.search(text) or _AC_RE.search(text) or _RULE_RE.search(text):
+        return False
+    norm = _normalize_prd_text(text)
+    return any(norm == _normalize_prd_text(skeleton)
+               for skeleton in (_global_prd_skeleton(name, today),
+                                _global_prd_skeleton_legacy(name, today)))
+
+
+_FN_RE = re.compile(r"`?FN-[A-Z0-9-]+-\d+`?")
+_AC_RE = re.compile(r"`?AC-[A-Z0-9-]+-\d+`?")
+_RULE_RE = re.compile(r"`?[A-Z0-9-]+-R-\d+`?")
+
+
+def _global_prd_is_skeleton(text: str, name: str, today: str) -> bool:
+    """全局 `prd.md` 是否仍是无实质内容的开户骨架（现行形态或旧形态都认）。"""
+    return _is_prd_skeleton_text(text, name, today)
 
 
 def _domain_prd_skeleton(root: Path, name: str, today: str) -> str:
@@ -2431,6 +2587,29 @@ def adopt_solution(root: Path, name: str, members: list[tuple[str, str, str]] | 
                                       for m in entries],
                          assets_root=assets_root, install=install)
     return path, load_manifest(root)["members"]
+
+
+def render_adopt_epilogue(name: str, members: list[dict]) -> list[str]:
+    """`adopt` / `init` 成功后的交尾（RFC-20261214-02 R6a / issue #86 缺陷 3）。
+
+    与单仓 `atlas init` 的交尾同形：告诉人和 agent「谁持有什么、哪些提醒是预期的、
+    下一步敲什么」。文案单源在 `shared/solution.md` §3，这里只渲染。
+    """
+    lines = [
+        "",
+        f"多仓玩法（solution「{name}」，Phase 1 = federated）：",
+        "  · 父仓持有：atlas.solution.yaml / 锁 / 父级 PRD（定义源 + 全局）/ 跨仓 E2E / 成员清单",
+        "  · 各成员持有：自己的 PRD、结构事实、E2E；成员目录保持 untracked",
+        "  · 预期提醒：「未装线束」= 成员还没跑 atlas init；"
+        "「已装线束·未开户」= 装了但还没开户——两者都不是错误",
+        "下一步：",
+        "  1) 各成员仓：atlas init（已有 Atlas 资产的仓跳过），再对 Agent 说「接入 Atlas 工作流」完成开户",
+        "  2) 父仓：填写 <资产根>/prd/solution-prd.md（定义源）后运行 atlas solution lock --update",
+        "  3) 父仓：atlas solution check 复查；成员 " + "、".join(
+            str(m.get("name") or "") for m in members) + " 的提醒应逐条收敛",
+        "完整玩法见 docs/guide/solution.md（README 场景 E 与 quick-start 场景 F 均有入口）。",
+    ]
+    return lines
 
 
 # ---------------------------------------------------------------- status / check
@@ -3357,7 +3536,9 @@ def _crosswalk_and_contract_checks(root: Path, data: dict) -> list[dict]:
     if text is None:
         out.append({"code": "crosswalk_unresolvable", "severity": "error",
                     "message": f"crosswalk_unresolvable: {rel} 缺失或不可读；"
-                               "C-01…C-11 整表抑制",
+                               "C-01…C-11 整表抑制。起点：按 "
+                               f"{_assets_root(root)}/ 下 .atlas/templates/prd/ac-crosswalk.md "
+                               "的表格形态在 " + str(Path(rel).parent) + "/ 下创建该文件",
                     "path": rel})
         if requirements:
             out.append({"code": "evidence_columns_unbound", "severity": "error",
@@ -3618,8 +3799,13 @@ def check_solution(root: Path, strict: bool = False,
         if not s["git"]:
             add(prefix, level, "不是 git 仓")
         if not s["atlas_assets"]:
-            add(prefix, "WARN", "未检测到 Atlas 资产；--member 只登记成员，不代为初始化。"
-                "这是未开户成员的预期提醒；在该成员仓运行 atlas init 后回父仓重跑 atlas solution check。")
+            add(prefix, "WARN", "未装线束：该成员仓还没运行 atlas init（--member 只登记路径，"
+                "不代为初始化）。在成员仓运行 atlas init 后回父仓重跑 atlas solution check。")
+        elif member_onboarding(root / s["path"]) != "done":
+            # 两档分开（RFC-20261214-02 R6b / issue #86 附三 #2）：`atlas init` 之后
+            # 「未检测到 Atlas 资产」就消失了，但成员里还是模板——把「装了」和「开了」分开说。
+            add(prefix, "WARN", "已装线束·未开户：在成员仓对 Agent 说「接入 Atlas 工作流」"
+                "（存量项目 /atlas-apply adopt）完成开户后，回父仓重跑 atlas solution check。")
         if s["ignored"]:
             add(prefix, level, "成员路径命中 ignore：" + "、".join(s["ignored"]))
         if s["tracked"]:
@@ -3643,6 +3829,21 @@ def check_solution(root: Path, strict: bool = False,
     prd = root / prd_rel
     if prd.is_file() and "[必填" in prd.read_text(encoding="utf-8", errors="replace"):
         add(Path(prd_rel).name, "WARN", "仍是模板骨架（含 [必填] 占位），需补齐完整域 PRD")
+    # 全局 PRD 仍是骨架也要出声（RFC-20261214-02 R1）：它是产品级需求源，域级填完
+    # 之后最容易漏掉的一份。
+    global_prd = root / _assets_root(root) / "prd" / "prd.md"
+    if global_prd.is_file():
+        try:
+            if _global_prd_is_skeleton(global_prd.read_text(encoding="utf-8", errors="replace"),
+                                       str(data.get("solution") or ""),
+                                       str(_front_matter_of(
+                                           global_prd.read_text(encoding="utf-8",
+                                                                errors="replace")
+                                       ).get("date") or "")):
+                add("prd.md", "WARN", "全局 PRD 仍是开户骨架（只有 §五）；"
+                    "按模板写全一～十一章后按完整形态校验")
+        except OSError:
+            pass
     profile = root / _assets_root(root) / "stack-profile.yaml"
     if profile.is_file():
         profile_text = profile.read_text(encoding="utf-8", errors="replace")

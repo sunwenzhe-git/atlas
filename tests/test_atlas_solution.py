@@ -248,9 +248,52 @@ def test_adopt_member_guidance(tmp_path: Path) -> None:
         core.adopt_solution(tmp_path, "demo", install=False)
     assert all(s in str(err.value) for s in ("atlas init", "solution adopt", "--member", "unified"))
     core.adopt_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    # 两档分开（RFC-20261214-02 R6b）：没装线束 ⇒「未装线束」，且要给出 atlas init 动作。
     warnings = [c["detail"] for c in core.check_solution(tmp_path)["checks"]
-                if c["status"] == "WARN" and "未检测到 Atlas 资产" in c["detail"]]
+                if c["status"] == "WARN" and "未装线束" in c["detail"]]
     assert len(warnings) == 1 and "atlas init" in warnings[0] and "--member" in warnings[0]
+
+
+def test_installed_but_not_onboarded_member_gets_its_own_warning(tmp_path: Path) -> None:
+    """R6b：`atlas init` 过但没开户的成员，要报「已装线束·未开户」而不是沉默。
+
+    反面对照：补齐 `<资产根>/prd/prd.md` + 结构事实之后，这条 WARN 必须消失
+    （否则等于给所有成员钉一条永不收敛的提醒）。
+    """
+    member = make_repo(tmp_path / "web")
+    (member / "atlas.config.yaml").write_text("version: 1\nlayout:\n  assets_root: product\n",
+                                              encoding="utf-8")
+    (member / "product").mkdir()
+    (member / "product" / "stack-profile.yaml").write_text("origin: adopt\n", encoding="utf-8")
+    core.adopt_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+
+    def onboarding_warnings() -> list[str]:
+        return [c["detail"] for c in core.check_solution(tmp_path)["checks"]
+                if c["status"] == "WARN" and "已装线束·未开户" in c["detail"]]
+
+    assert len(onboarding_warnings()) == 1, "装了线束但没开户 ⇒ 必须出声"
+    (member / "product" / "prd").mkdir()
+    (member / "product" / "prd" / "prd.md").write_text("# 全局 PRD\n", encoding="utf-8")
+    (member / ".atlas" / "spec" / "structure").mkdir(parents=True)
+    (member / ".atlas" / "spec" / "structure" / "_meta.json").write_text("{}", encoding="utf-8")
+    assert onboarding_warnings() == [], "开户完成后该 WARN 必须消失"
+
+
+def test_custom_assets_root_member_is_not_misjudged(tmp_path: Path) -> None:
+    """R6b 判据必须读成员自己的 assets_root，不得写死 `product/`（评审 A 的发现）。"""
+    member = make_repo(tmp_path / "web")
+    (member / "atlas.config.yaml").write_text("version: 1\nlayout:\n  assets_root: 产品\n",
+                                              encoding="utf-8")
+    (member / "产品" / "prd").mkdir(parents=True)
+    (member / "产品" / "prd" / "prd.md").write_text("# 全局 PRD\n", encoding="utf-8")
+    (member / "产品" / "stack-profile.yaml").write_text("origin: adopt\n", encoding="utf-8")
+    (member / ".atlas" / "spec" / "structure").mkdir(parents=True)
+    (member / ".atlas" / "spec" / "structure" / "_meta.json").write_text("{}", encoding="utf-8")
+    assert core.member_onboarding(member) == "done", "自定义资产根的已开户成员不得被判成未开户"
+    core.adopt_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    details = [c["detail"] for c in core.check_solution(tmp_path)["checks"]
+               if "未开户" in c["detail"] or "未装线束" in c["detail"]]
+    assert details == [], details
 
 
 def test_adopt_unavailable_member_does_not_create_lock(tmp_path: Path) -> None:
