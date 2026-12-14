@@ -931,6 +931,9 @@ def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
     api_items: list[dict] = []
     api_pointers: list[dict] = []
     model_items: list[dict] = []
+    # 覆盖缺口（RFC-20261214-02 R7/R8）：链条模式用 capture_output 收走适配器 stderr，
+    # 缺口在这里再响一次（与 render_routes 同款；只 WARN，不改行为）。
+    coverage_gaps: list[tuple[str, dict]] = []
     for a in apps:
         name = a.get("name")
         if not name:
@@ -941,9 +944,21 @@ def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
                 api_items.extend(d["items"])
             elif d.get("spec_entry"):
                 api_pointers.append({"app": name, "spec_entry": d["spec_entry"]})
+            if (d.get("api_coverage") or {}).get("skipped"):
+                coverage_gaps.append((f"api/{name}", d["api_coverage"]))
         m = load_adapter(out_dir / "models" / f"{name}.json")
-        if m is not None and m.get("items"):
-            model_items.extend(m["items"])
+        if m is not None:
+            if m.get("items"):
+                model_items.extend(m["items"])
+            if (m.get("models_coverage") or {}).get("skipped"):
+                coverage_gaps.append((f"models/{name}", m["models_coverage"]))
+    for label, cov in coverage_gaps:
+        print(f"WARN: {label} 适配器覆盖不完整（{len(cov['skipped'])} 个文件 / "
+              f"{cov.get('skipped_items', 0)} 条未产出）——接线前置未满足时不得接线，"
+              "登记 _meta.json.adapter_gaps", file=sys.stderr)
+        for s in cov["skipped"][:5]:
+            print(f"  ↳ {s.get('file')}：{s.get('reason')}（{s.get('items', 0)} 条）",
+                  file=sys.stderr)
     render_apis(base, api_items, api_pointers, apps, domains, apply, results)
     render_models(base, model_items, apps, domains, apply, results)
 

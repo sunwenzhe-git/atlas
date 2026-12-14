@@ -346,62 +346,207 @@ def extract_java_routes(root: Path, f: Path) -> list[dict]:
 
 
 GO_METHOD_RE = re.compile(
-    r"\b\w+\.(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any|Get|Post|Put|Delete|Patch|Options|Head)"
-    r"\s*\(\s*\"([^\"]+)\""
+    r"\b(?P<recv>[\w.]+)\.(?P<verb>GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any|Get|Post|Put|Delete|Patch|Options|Head)"
+    r"\s*\(\s*\"(?P<path>[^\"]+)\""
 )
 GO_HANDLE_RE = re.compile(
     r"\b(?:http|mux|router|r)\.(?:HandleFunc|Handle)\s*\(\s*\""
     r"((?:(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+)?[^\"]+)\""
 )
+# 组声明：`x := base.Group("字面量"[, ...])`。参数可能是多行 / 复合字面量，
+# 所以不在这里吃参数——先只认「哪个名字由哪个 base 建出来」，参数另用配对扫描取。
+GO_GROUP_ASSIGN_RE = re.compile(
+    r"(?P<lhs>[\w.]+)\s*:?=\s*(?P<base>[\w.]+)\.Group\s*\(")
+GO_GROUP_ANY_RE = re.compile(r"(?P<recv>[\w.]+)\.Group\s*\(")
+GO_FUNC_START_RE = re.compile(r"^func\b")
 
 
-def extract_go_routes(root: Path, f: Path) -> list[dict]:
-    """Go 常见路由注册（net/http、gin/echo/chi/fiber 风格）→ api items。
+def _balanced_paren(text: str, open_idx: int) -> int:
+    """从 `(` 位置起找配对的 `)`，跳过字符串 / 反引号 / 行注释。
+
+    返回 `)` 的下标；找不到返回 -1。跨行是常态（Go 里 Group 参数换行很常见）。
+    """
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif ch == "`":
+            i += 1
+            while i < n and text[i] != "`":
+                i += 1
+        elif text.startswith("//", i):
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _first_arg_literal(args: str) -> str | None:
+    """取 Group(...) 参数里的首个字面量；不是纯字面量返回 None（定不了就不猜）。"""
+    first = args.split(",", 1)[0].strip()
+    m = re.fullmatch(r'"([^"\\]*)"', first)
+    return m.group(1) if m else None
+
+
+def _join_route(prefix: str, path: str) -> str:
+    parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def _go_scopes(text: str) -> list[tuple[int, int]]:
+    """粗分函数作用域：顶格 `func` 到下一个顶格 `func`（或文末）。
+
+    只用来**隔离同名组变量**——不追求精确的 AST 边界。副作用是「花括号数错位」
+    也不会跨函数传染（每个作用域独立结算）。
+    """
+    starts = [m.start() for m in re.finditer(r"(?m)^func\b", text)]
+    if not starts:
+        return [(0, len(text))]
+    bounds = [(starts[i], starts[i + 1] if i + 1 < len(starts) else len(text))
+              for i in range(len(starts))]
+    return bounds
+
+
+def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], set[str]]], set[str]]:
+    """按函数作用域扫出「组变量 → 前缀」。
+
+    返回 `(scopes, unknowable_global)`，每个 scope = `(start, end, known, unknowable)`。
+    **必须按作用域分开**（评审 A-2 实测）：同名组变量在两个函数里各指不同前缀时，
+    一张文件级表会让后者覆盖前者，两处注册都被套成同一个前缀（实测 `/b/x` 出现两次）。
+
+    规则：
+    - 接收者含 `.`（`s.g`）一律不记别名、一律不可知；
+    - 同一作用域内同一名字对应过多个不同前缀 ⇒ 不可知；
+    - 参数不是纯字面量（跨行 / 复合字面量 / 变量）⇒ 不可知，**不得回退成原样产出**。
+    """
+    pkg_known: dict[str, str] = {}
+    pkg_unknowable: set[str] = set()
+    scopes: list[tuple[int, int, dict[str, str], set[str]]] = []
+    for start, end in _go_scopes(text):
+        local: dict[str, set[str]] = {}
+        unknown: set[str] = set()
+        for m in GO_GROUP_ASSIGN_RE.finditer(text, start, end):
+            lhs, base = m.group("lhs"), m.group("base")
+            open_idx = m.end() - 1
+            close_idx = _balanced_paren(text, open_idx)
+            if close_idx < 0:
+                unknown.add(lhs)
+                continue
+            literal = _first_arg_literal(text[open_idx + 1:close_idx])
+            if "." in lhs:
+                # `s.g = r.Group("/api")`：字段不是本地别名，任何 `s.g.GET` 都定不了
+                unknown.add(lhs.rsplit(".", 1)[-1])
+                unknown.add(lhs)
+                continue
+            base_values = local.get(base)
+            base_prefix = (next(iter(base_values)) if base_values and len(base_values) == 1
+                           else pkg_known.get(base))
+            if base in unknown or base in pkg_unknowable:
+                literal = None
+            if literal is None:
+                local.setdefault(lhs, set())
+                unknown.add(lhs)
+                continue
+            value = _join_route(base_prefix or "", literal)
+            local.setdefault(lhs, set()).add(value)
+        known: dict[str, str] = dict(pkg_known)
+        for name, values in local.items():
+            if len(values) == 1 and name not in unknown:
+                known[name] = next(iter(values))
+            else:
+                known.pop(name, None)
+                unknown.add(name)
+        scopes.append((start, end, known, unknown | pkg_unknowable))
+    return scopes, pkg_unknowable
+
+
+def _scope_at(scopes, offset: int):
+    for start, end, known, unknown in scopes:
+        if start <= offset < end:
+            return known, unknown
+    return {}, set()
+
+
+def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
+    """Go 常见路由注册（net/http、gin/echo/chi/fiber 风格）→ (items, coverage)。
 
     `r.GET("/x")` 等记动词；`http.HandleFunc("GET /x")` 取前缀动词；无动词记 `ANY`
     （ServeMux 的旧写法不承载动词，不猜）。`_test.go` 不扫。
+
+    路由组前缀合成（RFC-20261214-02 R7）：`g := r.Group("/api/v1")` 之后 `g.GET("/users")`
+    产出 `/api/v1/users`；**定不了前缀的一律不产出**，逐文件记进 `coverage.skipped`
+    ——把组内相对路径当完整路径发出去比少报更糟。
     """
     rel = f.relative_to(root).as_posix()
     if f.name.endswith("_test.go"):
-        return []
+        return [], {"skipped_items": 0, "skipped": []}
     raw = read_source(f, rel, ADAPTER)
     if raw is None:
-        return []
+        return [], {"skipped_items": 0, "skipped": []}
     text = strip_js_comments(raw)
+    scopes, _pkg_unknown = _go_group_prefixes(text)
     items: list[dict] = []
-    for i, ln in enumerate(text.splitlines(), 1):
-        for m in GO_METHOD_RE.finditer(ln):
-            path = m.group(2)
-            # 路由路径必须以 / 开头；q.Get("delay_ms") 这类 query 读取不是路由
-            if not path.startswith("/"):
-                continue
-            method = m.group(1).upper()
-            items.append({
-                "method": method,
-                "path": path,
-                "summary": None,
-                "source_module": rel,
-                "source_file": f"{rel}:{i}",
-            })
-        for m in GO_HANDLE_RE.finditer(ln):
-            raw = m.group(1).strip()
-            parts = raw.split(None, 1)
-            if len(parts) == 2 and parts[0] in (
-                "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"
-            ):
-                method, path = parts[0], parts[1]
-            else:
-                method, path = "ANY", raw
-            if not path.startswith("/"):
-                continue
-            items.append({
-                "method": method,
-                "path": path,
-                "summary": None,
-                "source_module": rel,
-                "source_file": f"{rel}:{i}",
-            })
-    return items
+    skipped_rows: list[tuple[int, str, str]] = []  # (行号, 方法, 原因)
+
+    for m in GO_METHOD_RE.finditer(text):
+        line_no = text.count("\n", 0, m.start()) + 1
+        path = m.group("path")
+        # 路由路径必须以 / 开头；q.Get("delay_ms") 这类 query 读取不是路由
+        if not path.startswith("/"):
+            continue
+        recv = m.group("recv")
+        method = m.group("verb").upper()
+        known, unknown = _scope_at(scopes, m.start())
+        key = recv.rsplit(".", 1)[-1] if "." in recv else recv
+        if "." in recv or key in unknown:
+            skipped_rows.append((line_no, method, f"路由组 {recv} 的前缀无法静态确定（{path}）"))
+            continue
+        items.append({
+            "method": method,
+            "path": _join_route(known.get(key) or "", path),
+            "summary": None,
+            "source_module": rel,
+            "source_file": f"{rel}:{line_no}",
+        })
+    for m in GO_HANDLE_RE.finditer(text):
+        line_no = text.count("\n", 0, m.start()) + 1
+        raw_path = m.group(1).strip()
+        parts = raw_path.split(None, 1)
+        if len(parts) == 2 and parts[0] in (
+            "GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"
+        ):
+            method, path = parts[0], parts[1]
+        else:
+            method, path = "ANY", raw_path
+        if not path.startswith("/"):
+            continue
+        items.append({
+            "method": method,
+            "path": path,
+            "summary": None,
+            "source_module": rel,
+            "source_file": f"{rel}:{line_no}",
+        })
+    coverage = {"skipped_items": 0, "skipped": []}
+    if skipped_rows:
+        coverage["skipped_items"] = len(skipped_rows)
+        coverage["skipped"].append({
+            "file": rel,
+            "reason": "；".join(sorted({reason for _, _, reason in skipped_rows})),
+            "items": len(skipped_rows),
+        })
+    return items, coverage
 
 
 
@@ -546,6 +691,8 @@ def main() -> int:
     desc_files: list[str] = find_descriptors(root, scope)
     schema_sources: list[str] = []
     items: list[dict] = []
+    # 覆盖缺口（RFC-20261214-02 R7）：与 routes 的 `route_coverage.skipped` 同形。
+    api_coverage: dict = {"skipped_items": 0, "skipped": []}
     for f in iter_scope_files(root, suffixes, scope):
         rel = f.relative_to(root).as_posix()
         if f.suffix == ".py":
@@ -565,7 +712,11 @@ def main() -> int:
         elif f.suffix == ".java":
             items.extend(extract_java_routes(root, f))
         elif f.suffix == ".go":
-            items.extend(extract_go_routes(root, f))
+            go_items, go_cov = extract_go_routes(root, f)
+            items.extend(go_items)
+            if go_cov["skipped"]:
+                api_coverage["skipped_items"] += go_cov["skipped_items"]
+                api_coverage["skipped"].extend(go_cov["skipped"])
         else:
             items.extend(extract_js_routes(root, f))
             items.extend(extract_ts_rpc(root, f))
@@ -601,7 +752,14 @@ def main() -> int:
             "source_files": sorted({i["source_module"] for i in items}),
             "adapter_version": VERSION,
             "scan_scope": scope.payload(),
+            "api_coverage": api_coverage,
         }
+        if api_coverage["skipped"]:
+            print(f"WARN[{ADAPTER}]: 覆盖不完整（{len(api_coverage['skipped'])} 个文件 / "
+                  f"{api_coverage['skipped_items']} 条端点未产出）——接线前置未满足时不得接线，"
+                  "登记 _meta.json.adapter_gaps", file=sys.stderr)
+            for s in api_coverage["skipped"][:5]:
+                print(f"  ↳ {s['file']}：{s['reason']}（{s['items']} 条）", file=sys.stderr)
     print(f"[{ADAPTER}] 扫描面：{scope.describe()}")
     write_json(ADAPTER, args.out, payload)
     return 0

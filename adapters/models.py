@@ -586,21 +586,29 @@ def _go_table_name(clean: str, struct: str, tags: str) -> str:
     return struct
 
 
-def parse_go_models(text: str, rel: str) -> list[dict]:
+# 持久化证据的 tag 键（RFC-20261214-02 R8 / 评审 A-4）：gorm / db / bson / xorm。
+# **只带 json / protobuf / validate 的不算**——请求 DTO 与生成件都不是数据表。
+_GO_PERSIST_TAGS = ("gorm", "db", "bson", "xorm")
+# protoc 生成件整体排除（`*.pb.go` 里是 message 的内部字段，不是表）。
+_GO_GENERATED_RE = re.compile(r"\.pb\.go$")
+
+
+def parse_go_models(text: str, rel: str,
+                    excluded: list[str] | None = None) -> list[dict]:
     clean = strip_js_comments(text)
     items: list[dict] = []
     for m in GO_STRUCT_RE.finditer(clean):
         struct, body = m.group(1), m.group(2)
         table = _go_table_name(clean, struct, "")
         rows: list[dict] = []
-        has_tag = False
+        has_persist = False
         body_start = m.start(2)
         for line_index, line in enumerate(body.splitlines()):
             fm = GO_FIELD_RE.match(line)
             if not fm:
                 continue
             field, typ, tags = fm.group(1), fm.group(2), fm.group(3) or ""
-            has_tag = has_tag or bool(tags.strip())
+            has_persist = has_persist or any(_go_tag(tags, k) for k in _GO_PERSIST_TAGS)
             gorm = _go_tag(tags, "gorm")
             db = _go_tag(tags, "db")
             js = _go_tag(tags, "json")
@@ -631,9 +639,12 @@ def parse_go_models(text: str, rel: str) -> list[dict]:
                 "source_file": rel,
                 "line": clean.count("\n", 0, body_start) + line_index + 1,
             })
-        # 无 tag 且无 TableName 的 struct 多为 service/infra，不是数据模型；
-        # 宁可少收，不把 `server{mu,counters}` 这种当表（真实仓烟测暴露）。
-        if not rows or (not has_tag and table == struct):
+        # 纳入证据 = 至少一个字段带**持久化** tag，或结构体有 TableName() 方法
+        # （RFC-20261214-02 R8 / 评审 A-4）：只带 json / protobuf / validate 的
+        # 请求 DTO 与生成件不是数据表。宁可少收，不把 `server{mu,counters}` 当表。
+        if not rows or (not has_persist and table == struct):
+            if excluded is not None and rows:
+                excluded.append(struct)
             continue
         items.extend(rows)
     return items
@@ -736,14 +747,29 @@ def main() -> int:
         items.extend(java_items)
         enums.extend(java_enums)
         source_files.extend(java_sources)
+    # 覆盖缺口（RFC-20261214-02 R8 / 评审 A-4）：与 routes 的 `route_coverage.skipped`
+    # 同形。`refresh_structure.py` 的链条模式会用 `capture_output=True` 吞掉 stderr，
+    # 所以缺口必须进 JSON，渲染侧才看得见。
+    models_coverage: dict = {"skipped_items": 0, "skipped": []}
     for f in iter_go(root, scope):
         rel = f.relative_to(root).as_posix()
+        if _GO_GENERATED_RE.search(rel):
+            continue  # protoc 生成件整体排除，不算缺口（生成件里没有数据模型）
         text = read_source(f, rel, ADAPTER)
         if text is None:
             continue
         if "type " not in text or "struct" not in text:
             continue
-        file_items = parse_go_models(text, rel)
+        excluded: list[str] = []
+        file_items = parse_go_models(text, rel, excluded=excluded)
+        if excluded:
+            models_coverage["skipped_items"] += len(excluded)
+            models_coverage["skipped"].append({
+                "file": rel,
+                "reason": "结构体无持久化证据（无 gorm/db/bson/xorm tag 且无 TableName()）",
+                "items": len(excluded),
+                "structs": excluded[:10],
+            })
         if not file_items:
             continue
         source_files.append(rel)
@@ -756,7 +782,15 @@ def main() -> int:
         "source_files": sorted(source_files),
         "adapter_version": VERSION,
         "scan_scope": scope.payload(),
+        "models_coverage": models_coverage,
     }
+    if models_coverage["skipped"]:
+        print(f"WARN[{ADAPTER}]: 覆盖不完整（{len(models_coverage['skipped'])} 个文件 / "
+              f"{models_coverage['skipped_items']} 个结构体未产出）——接线前置未满足时不得接线，"
+              "登记 _meta.json.adapter_gaps", file=sys.stderr)
+        for s in models_coverage["skipped"][:5]:
+            print(f"  ↳ {s['file']}：{s['reason']}（{s['items']} 个："
+                  f"{'、'.join(s['structs'])}）", file=sys.stderr)
     print(f"[{ADAPTER}] 扫描面：{scope.describe()}")
     dst = Path(args.out)
     dst.parent.mkdir(parents=True, exist_ok=True)

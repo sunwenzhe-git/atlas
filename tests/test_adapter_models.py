@@ -525,3 +525,44 @@ type server struct {
         root = Path(td)
         mk(root, code, name="server.go")
         assert run(root)["items"] == []
+
+
+# -------------------------------- Go 持久化证据与生成件排除（RFC-20261214-02 R8）
+
+def test_go_persist_tags_include_bson_and_xorm() -> None:
+    """R8：证据集必须含 bson / xorm —— 它们是真实的持久化模型，不是 DTO。"""
+    files = {
+        "mongo.go": 'package m\n\ntype MongoDoc struct {\n\tID string `bson:"_id"`\n}\n',
+        "xorm.go": 'package m\n\ntype XormUser struct {\n\tID int64 `xorm:"pk"`\n}\n',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for n, t in files.items():
+            mk(root, t, name=n)
+        assert sorted({i["table"] for i in run(root)["items"]}) == ["MongoDoc", "XormUser"]
+
+
+def test_go_json_only_struct_is_not_a_table_and_is_reported() -> None:
+    """R8：只带 json tag 的请求 DTO 不是表；被排除的要逐文件点名（丢弃必须可见）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, 'package m\n\ntype Req struct {\n\tPage int `json:"page"`\n}\n', name="dto.go")
+        mk(root, 'package m\n\ntype Order struct {\n\tID uint `gorm:"primaryKey"`\n}\n',
+           name="order.go")
+        out = run(root)
+        assert sorted({i["table"] for i in out["items"]}) == ["Order"]
+        cov = out["models_coverage"]
+        assert cov["skipped_items"] == 1
+        assert cov["skipped"][0]["file"] == "backend/app/dto.go"
+        assert "Req" in cov["skipped"][0]["structs"]
+
+
+def test_go_pb_go_files_are_excluded_entirely() -> None:
+    """R8：protoc 生成件整体排除，且**不算缺口**（生成件里本来就没有数据模型）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, 'package m\n\ntype Msg struct {\n\tState int `gorm:"column:state"`\n}\n',
+           name="x.pb.go")
+        out = run(root)
+        assert out["items"] == []
+        assert out["models_coverage"]["skipped"] == []

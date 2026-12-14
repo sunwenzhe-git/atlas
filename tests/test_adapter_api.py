@@ -506,3 +506,110 @@ def test_schema_marker_literals_are_not_descriptor_evidence() -> None:
         assert data.get("spec_entry") is None, data
         assert [(i["method"], i["path"]) for i in data["items"]] == [("GET", "/ping")], data
         assert data["source_files"] == ["app/main.py"], data
+
+
+# ---------------------------------------- Go 路由组前缀合成（RFC-20261214-02 R7）
+
+GO_GROUPS = '''\
+package router
+
+func New(r *gin.Engine) {
+	g := r.Group("/api/v1")
+	g.GET("/users", listUsers)
+	g.POST("/users", createUser)
+	v2 := g.Group("/v2")
+	v2.GET("/users", listV2)
+	r.GET("/health", health)
+}
+'''
+
+
+def test_go_router_group_prefix_is_synthesised() -> None:
+    """R7 正例：组内注册要合成完整路径，嵌套组逐层累加。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": GO_GROUPS})
+        triples = sorted((i["method"], i["path"]) for i in run_backend(root)["items"])
+        assert triples == [
+            ("GET", "/api/v1/users"),
+            ("GET", "/api/v1/v2/users"),
+            ("GET", "/health"),
+            ("POST", "/api/v1/users"),
+        ], triples
+
+
+def test_go_unresolvable_group_prefix_is_not_emitted() -> None:
+    """R7 核心：前缀定不了 ⇒ 不产出 + 逐文件进 `api_coverage.skipped`（不得回退成相对路径）。"""
+    src = '''package router
+
+func New(r *gin.Engine) {
+	dyn := r.Group(base)
+	dyn.GET("/things", listThings)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        assert out["items"] == [], out["items"]
+        cov = out["api_coverage"]
+        assert cov["skipped_items"] == 1
+        assert cov["skipped"][0]["file"] == "backend/router.go"
+        assert "dyn" in cov["skipped"][0]["reason"]
+
+
+def test_go_same_group_name_in_two_functions_keeps_both_prefixes() -> None:
+    """R7 反例（评审 A-2 第一类）：同名组变量在两个函数里，不得互相覆盖。"""
+    src = '''package router
+
+func A(r *gin.Engine) {
+	g := r.Group("/a")
+	g.GET("/x", h)
+}
+
+func B(r *gin.Engine) {
+	g := r.Group("/b")
+	g.GET("/x", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        triples = sorted(i["path"] for i in run_backend(root)["items"])
+        assert triples == ["/a/x", "/b/x"], triples
+
+
+def test_go_receiver_field_is_never_synthesised() -> None:
+    """R7 反例（评审 A-2 第二类）：`s.g.GET` 不得套用同函数局部 `g` 的前缀。"""
+    src = '''package router
+
+func A(s *S, r *gin.Engine) {
+	g := r.Group("/b")
+	s.g.GET("/x", h)
+	g.GET("/y", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/b/y"], paths
+        assert out["api_coverage"]["skipped_items"] == 1
+
+
+def test_go_multiline_group_args_do_not_fall_back_to_relative_path() -> None:
+    """R7 反例（评审 A-2 第三类）：`Group(` 参数跨行时不得把组内相对路径当完整路径发出。"""
+    src = '''package router
+
+func A(r *gin.Engine) {
+	g := r.Group("/api",
+		gin.Recovery())
+	g.GET("/x", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        paths = [i["path"] for i in run_backend(root)["items"]]
+        assert paths == ["/api/x"], paths
