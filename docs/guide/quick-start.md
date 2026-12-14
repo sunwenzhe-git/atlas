@@ -173,6 +173,8 @@ atlas solution lock --update
 ```
 
 - 父级 `init` 只建立 `atlas.solution.yaml`、首版锁（成员齐全且不在 detached HEAD 时）与父级 PRD 骨架；不迁移成员资产，`unified` 属 Phase 2。
+
+完整的玩法说明（职责矩阵 / 成员开户 / 第一条跨仓需求 walkthrough / 需求路由 / 日常锁维护）见 [多仓接入玩法](./solution.md)。
 - solution 根需先 `git init`（成员目录保持 untracked、不 ignore）；`atlas solution check` 在根非 git 时会 WARN。
 - 成员仓保持独立、untracked 且不被 ignore；solution 根只跟踪 Atlas 资产、清单与锁。
 - Phase 1 不搬移成员 PRD/结构/E2E，不做成员代码提交；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / 跨仓图谱等属 Phase 4 可选增强。

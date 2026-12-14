@@ -292,6 +292,7 @@ atlas solution diff
 - 父仓 `git diff` 看不到成员文件内容，成员改动用 `atlas solution diff` 对账。
 - 锁是提交进父仓、可对账的 pin；CI 按锁逐成员 clone + checkout 后跑 `atlas solution check --strict`，版本对不上直接红。
 - `unified`（成员不再各自开户、资产收归父级）属 Phase 2，当前不提供。
+- 完整玩法说明见 [多仓接入玩法](docs/guide/solution.md)。
 - ⚠️ 成员目录是 untracked：在父仓执行 `git clean -ffdx` 会连未提交工作一起删除。
 
 ---
