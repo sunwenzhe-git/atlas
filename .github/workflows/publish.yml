@@ -10,9 +10,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "可选：发布成功后为这个已有 tag 补建 GitHub Release（如 v0.5.0-beta.6）"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -52,3 +57,13 @@ jobs:
 
       - name: Show published dist-tags
         run: npm view "$(node -p "require('./package.json').name")" dist-tags
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.release_tag }}"
+          [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 || \
+            gh release create "$tag" --title "$tag" --prerelease --generate-notes --verify-tag
