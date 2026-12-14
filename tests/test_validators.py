@@ -3609,6 +3609,33 @@ def test_adopt_empty_asset_is_na_not_fail() -> None:
         assert checks.get("参数1 文档头完整") == "FAIL", checks
 
 
+def test_solution_skeleton_is_not_an_extra_domain(tmp_path: Path) -> None:
+    import subprocess
+    from _support import solution
+
+    web = tmp_path / "web"
+    subprocess.run(["git", "init", "-q", str(web)], check=True)
+    subprocess.run(["git", "-C", str(web), "-c", "user.name=a", "-c", "user.email=a@b",
+                    "commit", "--allow-empty", "-qm", "init"], check=True)
+    mk_adopt_opening(tmp_path)
+    prd = tmp_path / "product/prd"
+    before = (prd / "prd.md").read_bytes()
+    assert _p4(tmp_path)["status"] == "PASS"
+    solution.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    assert (prd / "prd.md").read_bytes() == before
+    checks = vpr.validate(tmp_path).checks
+    assert not [c for c in checks if c["status"] == "FAIL"], checks
+    assert any(c["status"] == "WARN" and "骨架" in c["detail"] for c in checks)
+    for filename in ("demo1-prd.md", "solution-prd.md"):
+        path = prd / filename
+        original = path.read_bytes()
+        path.write_bytes(original + b"\nTODO\n")
+        bad = vpr.validate(tmp_path).checks
+        assert any(c["status"] == "FAIL" and filename in c["detail"]
+                   and c["check"] == "参数2 零占位符" for c in bad), bad
+        path.write_bytes(original)
+
+
 def test_prd_adopt_opening_min_set_passes() -> None:
     """契约 §4「开户最小集」：`origin: adopt` 开户 = 全局最小必填集 + 每域一份**最小**域级 PRD
     （一/二/四/五 四节；三 六件套与 六 Assumptions **整节不出现**）。

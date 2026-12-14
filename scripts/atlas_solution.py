@@ -416,6 +416,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(data, ensure_ascii=False, indent=2) if args.json
                   else f"[OK] solution 清单已创建: {path}\n成员: "
                        + "、".join(m["name"] for m in adopted))
+            if not args.json and not core.lock_path(root).is_file():
+                print("[WARN] 未生成首锁：请确认所有成员仓均已克隆、有提交且位于分支上，"
+                      "再运行 atlas solution lock --update。")
             return 0
 
         if args.cmd == "status":

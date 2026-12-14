@@ -240,21 +240,51 @@ def test_installer_auto_probe_uses_python_fallback(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _isolated_installer_path(tmp_path: Path) -> Path:
+    """只含 dirname 的最小 PATH：全不可用场景不得捡宿主解释器。"""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    dirname = shutil.which("dirname")
+    assert dirname
+    (bindir / "dirname").symlink_to(dirname)
+    return bindir
+
+
+def _fail_stub(path: Path) -> None:
+    path.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
+def test_installer_auto_probe_uses_versioned_python_fallback(tmp_path: Path) -> None:
+    bash = shutil.which("bash")
+    assert bash
+    bin_dir = _isolated_installer_path(tmp_path)
+    for name in ("python3", "python"):
+        _fail_stub(bin_dir / name)
+    (bin_dir / "python3.12").symlink_to(sys.executable)
+    env = dict(os.environ, PATH=str(bin_dir), ATLAS_PYTHON="")
+    result = subprocess.run([bash, str(PKG_ROOT / "install.sh"), "--help"],
+                            capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
 def test_installer_auto_probe_fails_when_all_candidates_fail(tmp_path: Path) -> None:
     bash = shutil.which("bash")
     assert bash
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name in ("python3", "python", "py"):
-        stub = bin_dir / name
-        stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-        stub.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_dir}:/usr/bin:/bin", ATLAS_PYTHON="")
+    bin_dir = _isolated_installer_path(tmp_path)
+    names = ("python3", "python", "py", "python3.15", "python3.14", "python3.13",
+             "python3.12", "python3.11", "python3.10")
+    for name in names:
+        _fail_stub(bin_dir / name)
+    env = dict(os.environ, PATH=str(bin_dir), ATLAS_PYTHON="")
     result = subprocess.run([bash, str(PKG_ROOT / "install.sh"), "--help"],
                             capture_output=True, text=True, encoding="utf-8",
                             errors="replace", env=env)
     assert result.returncode == 2, result.stdout + result.stderr
+    assert "python3.15" in result.stderr
 
 
 def test_gitattributes_force_expected_line_endings() -> None:

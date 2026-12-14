@@ -242,6 +242,62 @@ def test_adopt_detects_members_with_atlas_assets(tmp_path: Path) -> None:
     assert core.manifest_path(tmp_path).is_file()
 
 
+def test_adopt_member_guidance(tmp_path: Path) -> None:
+    make_repo(tmp_path / "web")
+    with pytest.raises(core.SolutionError) as err:
+        core.adopt_solution(tmp_path, "demo", install=False)
+    assert all(s in str(err.value) for s in ("atlas init", "solution adopt", "--member", "unified"))
+    core.adopt_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    warnings = [c["detail"] for c in core.check_solution(tmp_path)["checks"]
+                if c["status"] == "WARN" and "未检测到 Atlas 资产" in c["detail"]]
+    assert len(warnings) == 1 and "atlas init" in warnings[0] and "--member" in warnings[0]
+
+
+def test_adopt_unavailable_member_does_not_create_lock(tmp_path: Path) -> None:
+    res = run_cli(tmp_path, "--root", str(tmp_path), "adopt", "--name", "demo",
+                  "--member", "web=web", "--no-install")
+    assert res.returncode == 0 and "未生成首锁" in res.stdout and "lock --update" in res.stdout, res
+    assert core.manifest_path(tmp_path).exists()
+    assert not core.lock_path(tmp_path).exists()
+
+
+@pytest.mark.parametrize("refresh_template", [False, True])
+def test_adopt_first_definition_then_replacement(tmp_path: Path, refresh_template: bool) -> None:
+    git(tmp_path, "init", "-q")
+    make_repo(tmp_path / "web", {"atlas.config.yaml": "version: 1\n"})
+    core.adopt_solution(tmp_path, "demo", assets_root="docs", install=False)
+    path = tmp_path / "docs/prd/solution-prd.md"
+    initial = core.read_lock(tmp_path)
+    day = initial["definition"]["prd_date"]
+    if not refresh_template:
+        # 存量 v2 首锁没有骨架指纹。
+        initial["definition"].pop("skeleton_sha256")
+        _write_lock_json(tmp_path, initial)
+    validate = [sys.executable, str(PKG_ROOT / "validators/validate_prd.py"), "--root", str(tmp_path)]
+    res = subprocess.run(validate, capture_output=True, text=True)
+    assert res.returncode == 0 and "WARN" in res.stdout and "骨架" in res.stdout, res.stdout
+    commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME, "atlas.config.yaml", "docs")
+    args = ("--root", str(tmp_path), "lock", "--update")
+    if refresh_template:
+        assert run_cli(tmp_path, *args).returncode == 0
+        commit_root(tmp_path, core.LOCK_NAME)
+        template = tmp_path / ".atlas/templates/prd/domain.md"
+        template.parent.mkdir(parents=True)
+        template.write_text("新版模板\n", encoding="utf-8")
+        assert subprocess.run(validate, capture_output=True).returncode == 0
+    path.write_text(first_definition("2099-01-01" if refresh_template else day), encoding="utf-8")
+    commit_root(tmp_path, "docs")
+    first = run_cli(tmp_path, *args)
+    assert first.returncode == 0 and "[REVIEW]" not in first.stdout, first.stderr
+    locked = core.read_lock(tmp_path)
+    assert locked["definition"]["commit"] and locked["definition"]["prd_version"] == 1
+    path.write_text(path.read_text(encoding="utf-8") + "\n改动\n", encoding="utf-8")
+    commit_root(tmp_path, "docs", core.LOCK_NAME)
+    again = run_cli(tmp_path, *args)
+    assert again.returncode != 0 and "definition_source_replaced" in again.stderr, again.stderr
+    assert core.read_lock(tmp_path) == locked
+
+
 def test_cli_status_json(tmp_path: Path) -> None:
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
@@ -319,11 +375,10 @@ def test_check_pass_positive(tmp_path: Path) -> None:
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
                        install=False)
     (tmp_path / ".atlas").mkdir()
-    # init 已按 v2 首锁写入 definition 摘要；本用例要整体替换 PRD，先丢弃旧锁再重建。
-    (tmp_path / core.LOCK_NAME).unlink(missing_ok=True)
+    # 首次填写沿用开户首锁与当天日期。
+    day = core.read_lock(tmp_path)["definition"]["prd_date"]
     (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
-        "---\ndomain: solution\ndate: 2026-12-07\n---\n\n# solution\n\n无占位符\n",
-        encoding="utf-8")
+        first_definition(day), encoding="utf-8")
     # 干净样本包含已初始化的父仓 E2E 骨架（RFC-20261108-02：未初始化是 WARN）。
     e2e_kernel.init(tmp_path)
     core.write_lock(tmp_path, core.load_manifest(tmp_path))
@@ -597,6 +652,12 @@ PRD_AC = (
     "| AC-DEMO-001 | Given / When / Then | DEMO-R-001 |\n"
 )
 
+def first_definition(day: str) -> str:
+    return (PRD_AC.replace("date: 2026-12-07", f"domain_code: SOLUTION\nprd_schema: 2\ndate: {day}")
+            + "\n#### §五-b 字段契约 AC\n\n| 契约AC | 字段 | 类型 | 必填 | 异常码 | 关联AC |\n"
+            "|---|---|---|---|---|---|\n| AC-CONTRACT-001 | id | string | 是 | 400 | AC-DEMO-001 |\n")
+
+
 AC_REQ = {"id": "REQ-001", "acs": ["AC-DEMO-001"], "member": "web",
           "task_slug": "req-001", "scope": "实现 demo", "cross_repo_e2e": "none"}
 
@@ -723,10 +784,10 @@ def test_r2_defined_acs_pass_default_and_strict(tmp_path: Path) -> None:
         install=False, requirements=[AC_REQ],
     )
     (tmp_path / ".atlas").mkdir()
-    # init 已按 v2 首锁写入 definition 摘要；本用例要整体替换 PRD，先丢弃旧锁再重建。
-    (tmp_path / core.LOCK_NAME).unlink(missing_ok=True)
+    # 首次填写沿用开户首锁与当天日期。
+    day = core.read_lock(tmp_path)["definition"]["prd_date"]
     (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
-        PRD_AC, encoding="utf-8")
+        first_definition(day), encoding="utf-8")
     e2e_kernel.init(tmp_path)
     core.write_lock(tmp_path, core.load_manifest(tmp_path))
     commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME)

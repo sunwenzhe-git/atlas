@@ -487,6 +487,16 @@ def render_routes(base: Path, data: dict, apps: list[dict], domains: list[dict],
     existed = path.is_file()
     old = old_rows_by_key(path, ROUTES_HEADER, ["应用", "页面/路由"])
     items = data.get("items") or []
+    cov = data.get("route_coverage") or {}
+    skipped = cov.get("skipped") or []
+    if skipped:
+        # 链条模式下适配器 stderr 被 run_chain 收走；缺口在刷新面再响一次（只 WARN，不改行为）。
+        print(f"WARN: routes 适配器覆盖不完整（{len(skipped)} 个文件 / "
+              f"{cov.get('skipped_items', 0)} 条未产出）——接线前置未满足时不得接线，"
+              "登记 _meta.json.adapter_gaps", file=sys.stderr)
+        for s in skipped[:5]:
+            print(f"  ↳ {s.get('file')}：{s.get('reason')}（{s.get('items', 0)} 条）",
+                  file=sys.stderr)
     if not items and existed:
         raw_rows = parse_rows(path.read_text(encoding="utf-8", errors="replace"))
         if bool(old) or len(raw_rows) >= 2:

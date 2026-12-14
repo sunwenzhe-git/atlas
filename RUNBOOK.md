@@ -11,7 +11,7 @@ Atlas 自带执行层（`atlas workflow`），**没有宿主执行器要安装�
 
 ```bash
 node --version      # >= 18
-python3 --version   # >= 3.10（Windows 用 python --version）
+python3 --version   # >= 3.10；旧版/缺失时自动降序探测 python3.15…3.10（Windows 用 python --version / py -3）
 ```
 
 - 换机 / 换工作区后重做本步即可；不存在“全局 CLI 与项目 pin 版本对齐”的步骤。

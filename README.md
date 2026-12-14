@@ -277,15 +277,18 @@ atlas check --fast
 
 #### 场景 E：多个独立子仓（solution）
 
-前后端已是多个独立 git 仓时，不要在父目录直接 `atlas init`；父级只做一次 `solution init`：
+前后端已是多个独立 Git 仓时，推荐在各成员仓分别运行 `atlas init`（已有 Atlas 资产的仓跳过），再在父仓运行：
 
 ```bash
-atlas solution init --name <方案名> --member web=web --member api=api
+atlas solution adopt --name <方案名>
 atlas solution diff
-atlas solution check --strict
 ```
 
-- 父级只建立 `atlas.solution.yaml`、锁与父级 PRD 骨架，不迁移成员资产；成员仍是普通 git 仓，日常在自己的分支开发，不受影响。
+首次检查前，在父仓提交清单、配置、锁和父级资产，保留成员目录为未跟踪状态。父仓已有提交后运行 `atlas solution check` 和 `atlas check --fast`，历史检查才能读取 `HEAD`。
+
+自动识别只查直属子目录中带 Atlas 资产的 Git 仓。也可用 `atlas solution adopt --name <方案名> --member web=web --member api=api` 显式列出全部成员。`--member` 只登记路径；未初始化的成员会持续 WARN，在对应仓运行 `atlas init` 后回父仓复查即可。
+
+- 父级只建立 `atlas.solution.yaml`、锁与父级 PRD 骨架，不迁移成员资产。首次填写 `solution-prd.md` 时保留版本号，补齐全局域清单和追溯总表，先提交 PRD，再运行 `atlas solution lock --update` 并提交锁。详见 [跨仓定义源](shared/solution.md#4-父级-prd)。
 - 父仓 `git diff` 看不到成员文件内容，成员改动用 `atlas solution diff` 对账。
 - 锁是提交进父仓、可对账的 pin；CI 按锁逐成员 clone + checkout 后跑 `atlas solution check --strict`，版本对不上直接红。
 - `unified`（成员不再各自开户、资产收归父级）属 Phase 2，当前不提供。

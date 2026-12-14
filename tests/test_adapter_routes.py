@@ -141,7 +141,8 @@ def test_declarative_route_table_in_tsx() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         mk(root, {"frontend/src/entry/main/routes.tsx": ROUTER_TSX})
-        items = run(root)["items"]
+        out = run(root)
+        items = out["items"]
         assert sorted(i["path"] for i in items) == ["/api-key", "/app", "/login", "/market"], items
         market = next(i for i in items if i["path"] == "/market")
         assert market["component"] == "Market", market
@@ -149,6 +150,9 @@ def test_declarative_route_table_in_tsx() -> None:
         assert market["source_file"] == "frontend/src/entry/main/routes.tsx:11", market
         # 常量 path 的条目静默跳过（保留其邻居，不是整表丢弃）
         assert not any("IFRAME" in str(i) for i in items), items
+        # 正常平铺表 = 站点级；不得因「有 element 引用」被误判成已挂载
+        cov = out["route_coverage"]
+        assert (cov["site_level"], cov["mounted"]) == (1, 0), cov
 
 
 def test_commented_out_route_is_not_a_route() -> None:
@@ -368,3 +372,309 @@ export default () => (
         cov = out["route_coverage"]
         assert (cov["declared"], cov["site_level"], cov["skipped_items"]) == (1, 0, 1), cov
         assert "无挂载方" in cov["skipped"][0]["reason"], cov
+
+
+# ---- 声明式表的嵌套 children（issue #85 缺陷2，2026-12-14）----
+#
+# 旧解析只取数组的顶层对象、再对整个对象文本跑正则：父对象带 `children` 时，子条目被整段
+# 吞掉；无路径 layout 还会让「父偷子字段」——子 `path` 被当成父路径产出。以下用例钉住：
+# 内联 children 递归展开（相对 / 绝对 / 无路径 layout / 多层）、字段与行号隔离、动态/零产出
+# 进 `route_coverage.skipped` 且 WARN、被 children 引用的表按挂载处理（不得泄漏裸子路径）。
+
+_NESTED_ROUTES = """\
+export const routes = [
+  {
+    path: '/user',
+    name: 'user',
+    element: <UserLayout />,
+    children: [
+      {
+        path: 'profile',
+        name: 'userProfile',
+        element: <Profile />,
+      },
+      {
+        path: '/absolute',
+        name: 'absoluteChild',
+        element: <Absolute />,
+      },
+      {
+        element: <PassThrough />,
+        children: [
+          {
+            path: 'deep/:id',
+            name: 'deep',
+            element: <Deep />,
+          },
+        ],
+      },
+    ],
+  },
+]
+"""
+
+
+def test_nested_children_are_expanded_with_field_isolation() -> None:
+    """内联 children 递归展开：相对 `/user/profile`、绝对 `/absolute`、无路径 layout 继承
+    祖先 `/user/deep/:id`；每个条目的 name / component / 行号只取**自己对象**的顶层字段。
+
+    变异：退回「只取顶层对象 + 整对象正则」⇒ 只剩 `/user` 且 `/user` 的子字段可能被父偷走。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": _NESTED_ROUTES})
+        out = run(root)
+        by_path = {i["path"]: i for i in out["items"]}
+        assert sorted(by_path) == ["/absolute", "/user", "/user/deep/:id", "/user/profile"], sorted(by_path)
+        assert (by_path["/user"]["name"], by_path["/user"]["component"]) == ("user", "UserLayout")
+        assert by_path["/user"]["source_file"].endswith(":2"), by_path["/user"]
+        assert (by_path["/user/profile"]["name"],
+                by_path["/user/profile"]["component"]) == ("userProfile", "Profile")
+        assert by_path["/user/profile"]["source_file"].endswith(":7"), by_path["/user/profile"]
+        assert (by_path["/absolute"]["name"],
+                by_path["/absolute"]["component"]) == ("absoluteChild", "Absolute")
+        assert by_path["/absolute"]["source_file"].endswith(":12"), by_path["/absolute"]
+        assert (by_path["/user/deep/:id"]["name"],
+                by_path["/user/deep/:id"]["component"]) == ("deep", "Deep")
+        assert by_path["/user/deep/:id"]["source_file"].endswith(":20"), by_path["/user/deep/:id"]
+        assert by_path["/user/deep/:id"]["params"] == ["id"]
+        assert not any(i["path"] in ("/profile", "/deep/:id") for i in out["items"]), out["items"]
+        cov = out["route_coverage"]
+        assert (cov["declared"], cov["site_level"], cov["mounted"]) == (1, 1, 0), cov
+        assert cov["skipped"] == [], cov
+
+
+def test_children_use_only_static_own_fields() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.ts": """
+const routes = [
+  { path: 'flat/', name: 'children: dynamic' },
+  { meta: { path: '/not-a-page' }, children: [{ path: '/child', component: Child }] },
+  { path: '/admin', children: [enabled && { path: 'conditional' }, { path: 'ok' }] },
+]
+"""})
+        out = run(root)
+        assert sorted(i["path"] for i in out["items"]) == ["/admin", "/admin/ok", "/child", "flat/"]
+        skipped = out["route_coverage"]["skipped"]
+        assert len(skipped) == 1 and "dynamic" not in skipped[0]["reason"]
+
+
+def test_dynamic_children_are_skipped_and_counted() -> None:
+    """`children` 是动态表达式（非内联数组）⇒ 父路由照常产出，子树不猜；逐文件写进
+    `route_coverage.skipped` 并在 stderr 出声。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+export const routes = [
+  {
+    path: '/dynamic',
+    element: <Shell />,
+    children: getDynamicChildren(),
+  },
+]
+"""})
+        out = run(root)
+        assert [i["path"] for i in out["items"]] == ["/dynamic"], out["items"]
+        cov = out["route_coverage"]
+        assert len(cov["skipped"]) == 1 and cov["skipped"][0]["file"].endswith("router/index.tsx"), cov
+        assert "children" in cov["skipped"][0]["reason"] and "动态" in cov["skipped"][0]["reason"], cov
+        p = subprocess.run([sys.executable, str(ADAPTER), "--root", str(root),
+                            "--out", str(root / "out2.json")], capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0
+        assert "WARN" in p.stderr and "children" in p.stderr, p.stderr
+
+
+def test_zero_output_declared_table_is_skipped_and_counted() -> None:
+    """声明了路由表但一条都产不出（path 全是非常量）⇒ 逐文件写进 `route_coverage.skipped`
+    且 WARN，不得让「有表但零产出」静默通过接线前置。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+export const routes = [
+  { path: BASE_PATH, element: <Denied /> },
+]
+"""})
+        out = run(root)
+        assert out["items"] == [], out["items"]
+        cov = out["route_coverage"]
+        assert len(cov["skipped"]) == 1 and cov["skipped"][0]["items"] == 1, cov
+        assert "0 条" in cov["skipped"][0]["reason"] and "非常量" in cov["skipped"][0]["reason"], cov
+        p = subprocess.run([sys.executable, str(ADAPTER), "--root", str(root),
+                            "--out", str(root / "out2.json")], capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0
+        assert "WARN" in p.stderr, p.stderr
+
+
+def test_children_referenced_table_is_skipped_not_leaked() -> None:
+    """`children: <导入的声明表>` 不做跨文件内联：被引用表整表跳过并计数，
+    绝不作为站点级表泄漏裸子路径。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {
+            "frontend/src/entry/main/routes.tsx": """\
+import adminRoutes from '@/modules/admin'
+
+export const routes = [
+  { path: '/admin', element: <AdminShell />, children: adminRoutes },
+]
+""",
+            "frontend/src/modules/admin/index.tsx": """\
+export const adminRoutes = [
+  { path: 'users', element: <Users /> },
+  { path: 'roles', element: <Roles /> },
+]
+""",
+        })
+        out = run(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/admin"], paths
+        assert "/users" not in paths and "/roles" not in paths, paths
+        cov = out["route_coverage"]
+        assert (cov["declared"], cov["site_level"], cov["mounted"]) == (2, 1, 0), cov
+        assert len(cov["skipped"]) == 1, cov
+        assert cov["skipped"][0]["file"].endswith("modules/admin/index.tsx"), cov
+        assert "children" in cov["skipped"][0]["reason"] and "整表" in cov["skipped"][0]["reason"], cov
+
+
+def test_children_referenced_local_table_is_not_also_standalone() -> None:
+    """同文件里被 `children: childRoutes` 引用的本地数组只按子树产出（带父前缀），
+    不得再当成独立站点级表泄漏 `list`。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+const childRoutes = [
+  { path: 'list', element: <List /> },
+]
+
+export const routes = [
+  { path: '/items', element: <ItemsShell />, children: childRoutes },
+]
+"""})
+        out = run(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/items", "/items/list"], paths
+        assert "/list" not in paths, paths
+        cov = out["route_coverage"]
+        assert (cov["declared"], cov["site_level"], cov["mounted"]) == (1, 1, 0), cov
+
+
+def test_repeated_run_is_byte_idempotent() -> None:
+    """同一输入重复跑两遍 ⇒ 产物逐字段一致（嵌套展开不得引入非确定性顺序）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": _NESTED_ROUTES})
+        first = json.dumps(run(root), ensure_ascii=False, sort_keys=True)
+        second = json.dumps(run(root), ensure_ascii=False, sort_keys=True)
+        assert first == second
+
+
+def test_absolute_child_keeps_cross_file_mount_prefix() -> None:
+    """绝对子路径只重置**本地**父路径；跨文件挂载前缀仍要叠加（`/a` + `/abs` = `/a/abs`）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {
+            "frontend/src/entry/main/routes.tsx": """\
+import { lazy } from 'react'
+const Mod = lazy(() => import('@/modules/mod'))
+export const routes = [{ path: '/a', element: <Mod /> }]
+""",
+            "frontend/src/modules/mod/index.tsx": """\
+export const modRoutes = [
+  {
+    path: '/local',
+    element: <LocalShell />,
+    children: [
+      { path: 'rel', element: <Rel /> },
+      { path: '/abs', element: <Abs /> },
+    ],
+  },
+]
+""",
+        })
+        out = run(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/a", "/a/abs", "/a/local", "/a/local/rel"], paths
+        assert "/abs" not in paths and "/rel" not in paths, paths
+        assert out["route_coverage"]["mounted"] == 1, out["route_coverage"]
+
+
+def test_backtick_interpolation_and_string_concat_are_not_literals() -> None:
+    """反引号插值（`${}`）与字符串拼接（`+`）不是静态字面量：不得产出假路径，
+    按常量路径计数进 skipped。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+export const routes = [
+  { path: `/user/${id}`, element: <A /> },
+  { path: '/b' + suffix, element: <B /> },
+  { path: '/ok', element: <C /> },
+]
+"""})
+        out = run(root)
+        assert [i["path"] for i in out["items"]] == ["/ok"], out["items"]
+        cov = out["route_coverage"]
+        assert len(cov["skipped"]) == 1 and cov["skipped"][0]["items"] == 2, cov
+        assert "非常量" in cov["skipped"][0]["reason"], cov
+
+
+def test_index_and_empty_path_resolve_to_parent_path() -> None:
+    """`index: true` 与 `path: ''` 都落在父路径上；不得掉成 `/` 或裸 `profile`。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+export const routes = [
+  {
+    path: '/user',
+    element: <Shell />,
+    children: [
+      { index: true, element: <IndexPage /> },
+      { path: '', element: <EmptyPage /> },
+      { path: 'profile', element: <Profile /> },
+    ],
+  },
+]
+"""})
+        out = run(root)
+        paths = [i["path"] for i in out["items"]]
+        assert paths.count("/user") == 3, paths
+        assert "/user/profile" in paths, paths
+        assert "/" not in paths and "profile" not in paths, paths
+        assert out["route_coverage"]["skipped"] == [], out["route_coverage"]
+
+
+def test_partial_dynamic_entries_counted_without_dropping_table() -> None:
+    """部分条目动态（path 非常量）⇒ 同表其它条目照常产出；丢弃条数按已知常量条目计。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/router/index.tsx": """\
+export const routes = [
+  { path: BASE, element: <A /> },
+  { path: '/kept', element: <B /> },
+]
+"""})
+        out = run(root)
+        assert [i["path"] for i in out["items"]] == ["/kept"], out["items"]
+        cov = out["route_coverage"]
+        assert len(cov["skipped"]) == 1 and cov["skipped"][0]["items"] == 1, cov
+        assert cov["skipped_items"] == 1, cov
+
+
+def test_jsx_backtick_interpolation_is_not_literal() -> None:
+    """JSX 形态同样不得把反引号插值当字面量产出假路径。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {"frontend/src/entry/main/routes.tsx": """\
+import { Route, Routes } from 'react-router-dom'
+export const AppRoutes = () => (
+  <Routes>
+    <Route path={`/user/${id}`} element={<User />} />
+    <Route path="/ok" element={<Ok />} />
+  </Routes>
+)
+"""})
+        out = run(root)
+        assert [i["path"] for i in out["items"]] == ["/ok"], out["items"]
+        cov = out["route_coverage"]
+        assert len(cov["skipped"]) == 1 and cov["skipped"][0]["items"] == 1, cov
+        assert "非常量" in cov["skipped"][0]["reason"], cov

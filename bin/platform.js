@@ -48,10 +48,13 @@ function resolveBash(platform = process.platform) {
 // Atlas 校验器要求 Python 3.10+。Windows 原生没有 python3（python.org 只装
 // python.exe / py.exe；`python3.exe` 多为 WindowsApps 商店 stub），所以：
 //   * win32  : py -3 → where python（排除 WindowsApps）→ 实跑 --version 验版式
-//   * POSIX  : python3 → python
+//   * POSIX  : python3 → python → python3.15…3.10（逐一实跑 --version 验版式）
 // 只认能跑出 `Python 3.10+` 的解释器；版本不符或 stub 一律跳过。
 
 const PYTHON_MIN = 10;
+// POSIX 版本化兜底：python3 常被系统旧版占据（如 macOS /usr/bin 的 3.9），
+// 合规解释器可能只以 python3.12 之类的名字存在；按 3.15 → 3.10 降序实测。
+const PYTHON_FALLBACK_MINORS = [15, 14, 13, 12, 11, 10];
 
 function pythonCandidates(platform = process.platform) {
   if (platform === 'win32') {
@@ -63,6 +66,7 @@ function pythonCandidates(platform = process.platform) {
   return [
     { cmd: 'python3', args: [] },
     { cmd: 'python', args: [] },
+    ...PYTHON_FALLBACK_MINORS.map((minor) => ({ cmd: `python3.${minor}`, args: [] })),
   ];
 }
 

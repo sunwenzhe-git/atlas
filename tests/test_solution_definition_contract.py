@@ -150,6 +150,40 @@ def test_command_contract_lock_update_without_definition_change_has_no_review(
 
 # ---------------------------------------------------------------- ② 写侧拒绝
 
+def test_first_lock_of_existing_uncommitted_prd_is_not_a_template(tmp_path: Path) -> None:
+    root = make_repo(tmp_path / "root")
+    make_repo(root / "web")
+    path = prd_path(root)
+    path.parent.mkdir(parents=True)
+    text = "---\ndomain: solution\ndate: 2026-12-01\nprd_version: 1\n---\n# 真实定义\n"
+    path.write_text(text, encoding="utf-8")
+    core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    assert lock_json(root)["definition"]["commit"] is None
+    path.write_text(text + "同版本替换\n", encoding="utf-8")
+    with pytest.raises(core.SolutionError, match="definition_source_replaced"):
+        core.write_lock(root, core.load_manifest(root))
+
+
+def test_first_lock_cannot_be_replayed_after_refresh(tmp_path: Path) -> None:
+    root = make_repo(tmp_path / "root")
+    make_repo(root / "web")
+    core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
+    lock = root / core.LOCK_NAME
+    initial = lock.read_bytes()
+    data = core.load_manifest(root)
+    commit_all(root, "init")
+    core.write_lock(root, data)
+    commit_all(root, "lock")
+    lock.write_bytes(initial)
+    path = prd_path(root)
+    date = lock_json(root)["definition"]["prd_date"]
+    path.write_text(f"---\ndomain: solution\ndomain_code: SOLUTION\nprd_schema: 2\ndate: {date}\n---\n# 首次填写\n",
+                    encoding="utf-8")
+    commit_all(root, "replay")
+    with pytest.raises(core.SolutionError, match="definition_source_replaced"):
+        core.write_lock(root, data)
+
+
 def test_write_side_d03_rejects_same_version_content_replacement(
         tmp_path: Path, monkeypatch) -> None:
     """D-03：同 domain/code/version 副本替换 ⇒ `lock --update` 拒绝（版本未升）。"""

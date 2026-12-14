@@ -541,13 +541,12 @@ def _manifest_version(raw, root: Path | None = None) -> int:
     return int(value)
 
 
-def _definition_path(root: Path, raw) -> str:
+def _definition_path(assets: str, raw) -> str:
     """`definition.path` 校验：任意 `<assets_root>/prd/<名>-prd.md`（B 批 §4.1）。
 
     路径先走 `_safe_rel`（禁绝对 / `..` / 保留首段），再限目录与后缀；
     不要求文件名是 `solution-prd.md`——域名级 PRD 可以叫 `auth-prd.md` 等。
     """
-    assets = _assets_root(Path(root))
     prefix = f"{assets}/prd/"
     rel = _safe_rel(str(raw or "").strip(), "definition.path")
     rest = rel[len(prefix):] if rel.startswith(prefix) else ""
@@ -559,7 +558,7 @@ def _definition_path(root: Path, raw) -> str:
     return rel
 
 
-def _manifest_definition(raw, root: Path) -> dict | None:
+def _manifest_definition(raw, assets: str) -> dict | None:
     """`definition` 归一：null ⇒ None；否则只收 domain / path。"""
     if raw is None:
         return None
@@ -569,10 +568,11 @@ def _manifest_definition(raw, root: Path) -> dict | None:
     path = str(raw.get("path") or "").strip()
     if not domain or not path:
         raise SolutionError("definition.domain / definition.path 都不能为空")
-    return {"domain": domain, "path": _definition_path(root, path)}
+    return {"domain": domain, "path": _definition_path(assets, path)}
 
 
-def validate_manifest(data: dict, root: Path, phase1: bool = True) -> dict:
+def validate_manifest(data: dict, root: Path, phase1: bool = True, *,
+                      init_assets_root: str | None = None) -> dict:
     version = _manifest_version(data.get("version"), root)
     name = _validate_name(data.get("solution"), "solution 名称")
     mode = str(data.get("mode", "")).strip()
@@ -737,7 +737,7 @@ def validate_manifest(data: dict, root: Path, phase1: bool = True) -> dict:
                 f"acceptance_cutover 必须是 YYYY-MM-DD: {cutover!r}") from exc
     return {
         "version": version,
-        "definition": _manifest_definition(data.get("definition"), root),
+        "definition": _manifest_definition(data.get("definition"), init_assets_root or _assets_root(root)),
         "acceptance_cutover": cutover,
         "acceptance_cutover_review": cutover_review,
         "min_atlas": (str(data.get("min_atlas")).strip()
@@ -1500,8 +1500,77 @@ def render_definition_change(summary: dict, review_id: str | None = None) -> lis
     return lines
 
 
-def _reject_silent_definition_change(existing: dict | None, fields: dict | None,
-                                     anchor_review: str | None) -> None:
+def _matches_prd_skeleton(root: Path, name: str, fields: dict) -> bool:
+    """旧锁没有骨架指纹时，按开户时的名称和日期复算。"""
+    if fields.get("domain") != "solution" or fields.get("domain_code") != "SOLUTION":
+        return False
+    text = _domain_prd_skeleton(root, name, fields.get("prd_date"))
+    return "[必填" in text and hashlib.sha256(text.encode()).hexdigest() == fields.get("sha256")
+
+
+def _locked_skeleton(root: Path, data: dict, lock: dict) -> bool:
+    """只认默认落点的原始骨架；提交过骨架与发布过真实定义是两件事。"""
+    old = lock.get("definition")
+    rel = f"{_assets_root(root)}/prd/solution-prd.md"
+    if (data.get("version") != 2 or lock.get("schema_version") != LOCK_SCHEMA_VERSION
+            or data.get("definition") != {"domain": "solution", "path": rel}
+            or not isinstance(old, dict) or old.get("path") != rel
+            or old.get("domain") != "solution" or old.get("domain_code") != "SOLUTION"
+            or not isinstance(lock.get("solution"), str) or not isinstance(old.get("prd_date"), str)
+            or not old.get("sha256") or not old.get("prd_date")):
+        return False
+    sha = old["sha256"]
+    if "skeleton_sha256" in old:
+        if old["skeleton_sha256"] != sha:
+            return False
+    elif not _matches_prd_skeleton(root, lock["solution"], old):
+        return False
+    commit = old.get("commit")
+    if commit:
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+            return False
+        raw = _git_bytes(root, "cat-file", "blob", f"{commit}:{rel}")
+        if (raw is None or "[必填".encode() not in raw
+                or hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() != sha):
+            return False
+    elif lock.get("acceptance_cutover"):
+        return False
+    if (root / ".git").exists():
+        rc, shallow, _ = _git(root, "rev-parse", "--is-shallow-repository")
+        if rc or shallow.strip() != "false":
+            return False
+        if _head(root):
+            try:
+                for _, text in iter_lock_history(root):
+                    prior = load_lock_strict(root, text, current=False).get("definition")
+                    if prior is not None and (not isinstance(prior, dict) or prior.get("sha256") != sha
+                                              or prior.get("path") != rel or prior.get("domain") != "solution"
+                                              or (prior.get("commit") and not commit)):
+                        return False
+            except (ChainUnverifiable, LockHistoryUnparsable):
+                return False
+    return True
+
+
+def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool, bool]:
+    """返回域级、全局文件是否仍为原样骨架；证据不全时按普通 PRD 校验。"""
+    try:
+        raw = path.read_bytes().replace(b"\r\n", b"\n")
+        if "[必填".encode() not in raw:
+            return False, False
+        lock = read_lock(root)
+        if not lock or not _locked_skeleton(root, load_manifest(root), lock):
+            return False, False
+        old = lock["definition"]
+        if path != root / old["path"] or hashlib.sha256(raw).hexdigest() != old["sha256"]:
+            return False, False
+        return True, global_text == _global_prd_skeleton(lock["solution"], old["prd_date"])
+    except (SolutionError, OSError, UnicodeError):
+        return False, False
+
+
+def _reject_silent_definition_change(root: Path, data: dict, existing: dict | None,
+                                     fields: dict | None, anchor_review: str | None) -> None:
     """写侧拒绝三种静默吸收（RFC §2.6 命令承载 / §7 D-03、D-04、D-30 / §8 规则 1）。
 
     - D-03：版本未升而内容变化（同版本换 blob）⇒ 拒绝；
@@ -1532,6 +1601,15 @@ def _reject_silent_definition_change(existing: dict | None, fields: dict | None,
                if old.get(key) != fields.get(key)]
     if not changed:
         return
+    if ("sha256" in changed and "path" not in changed and version_known
+            and new_version == old_version and fields["domain_code"] == "SOLUTION"
+            and type(old.get("prd_schema")) is int and fields["prd_schema"] >= old["prd_schema"]
+            and _locked_skeleton(root, data, existing)):
+        text = (root / fields["path"]).read_text(encoding="utf-8")
+        if (_front_matter_of(text).get("domain") == "solution"
+                and "[必填" not in text and "[条件必填" not in text
+                and hashlib.sha256(text.encode()).hexdigest() == fields["sha256"]):
+            return
     if "sha256" in changed and version_known and new_version == old_version:
         raise SolutionError(
             f"definition_source_replaced: {fields.get('path')} 的内容已变，但 "
@@ -1580,7 +1658,14 @@ def lock_payload(root: Path, data: dict, assets_root: str | None = None,
     if data.get("version") == 2:
         existing = _existing_lock_for_write(root)
         # 写侧拒绝静默吸收：路径/版本/日期/摘要变化必须带评审，版本未升而内容变直接拒。
-        _reject_silent_definition_change(existing, definition_fields, anchor_review)
+        _reject_silent_definition_change(root, data, existing, definition_fields, anchor_review)
+        # 只在开户骨架上保留指纹；模板升级不改变旧骨架身份，首次填写后自动消失。
+        if definition_fields:
+            old = (existing or {}).get("definition") or {}
+            sha = definition_fields["sha256"]
+            if ((not existing and _matches_prd_skeleton(root, data["solution"], definition_fields))
+                    or (isinstance(old, dict) and old.get("skeleton_sha256") == old.get("sha256") == sha)):
+                definition_fields["skeleton_sha256"] = sha
         payload["definition"] = definition_fields
         # `acceptance_cutover` 从**首次** `lock --update`（PRD 已入库）起才进锁。
         # `init` 的首锁 `definition.commit == null`，若同时写非 null cutover，
@@ -1969,7 +2054,18 @@ def _prd_skeletons(root: Path, name: str, assets_root: str) -> None:
     (root / assets_root / "e2e" / "scripts").mkdir(parents=True, exist_ok=True)
     (root / assets_root / "reviews").mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
-    _write_if_missing(prd_dir / "prd.md", f"""---
+    _write_if_missing(prd_dir / "prd.md", _global_prd_skeleton(name, today))
+    _write_if_missing(prd_dir / "solution-prd.md", _domain_prd_skeleton(root, name, today))
+    _write_if_missing(prd_dir / "README.md", """# PRD 追溯总表
+
+| 域 | 域级文件 | 模块 | 页面 | 功能数 | 规则数 | AC 数 |
+|---|---|---|---|---|---|---|
+| solution | solution-prd.md | — | — | 0 | 0 | 0 |
+""")
+
+
+def _global_prd_skeleton(name: str, today: str) -> str:
+    return f"""---
 doc: prd-global
 product: "{name}"
 version: 0.1.0
@@ -1986,7 +2082,10 @@ status: draft
 | 域 slug | 中文名 | 一句话职责 | 域级文件 |
 |---|---|---|---|
 | solution | 跨仓需求 | 跨仓需求与验收 | `solution-prd.md` |
-""")
+"""
+
+
+def _domain_prd_skeleton(root: Path, name: str, today: str) -> str:
     template = root / ".atlas" / "templates" / "prd" / "domain.md"
     if not template.is_file():
         template = Path(__file__).resolve().parents[1] / "templates" / "prd" / "domain.md"
@@ -1997,14 +2096,7 @@ status: draft
                         f'domain_name: "{name} 跨仓需求"')
     text = text.replace('domain_code: "[必填：ID 前缀，如 DUBBING-CONFIG，用于 FN-/R-/AC- 编号]"',
                         'domain_code: "SOLUTION"')
-    text = text.replace('date: "[必填：YYYY-MM-DD]"', f'date: "{today}"')
-    _write_if_missing(prd_dir / "solution-prd.md", text)
-    _write_if_missing(prd_dir / "README.md", """# PRD 追溯总表
-
-| 域 | 域级文件 | 模块 | 页面 | 功能数 | 规则数 | AC 数 |
-|---|---|---|---|---|---|---|
-| solution | solution-prd.md | — | — | 0 | 0 | 0 |
-""")
+    return text.replace('date: "[必填：YYYY-MM-DD]"', f'date: "{today}"')
 
 
 def init_solution(root: Path, name: str, members: list[tuple],
@@ -2034,7 +2126,8 @@ def init_solution(root: Path, name: str, members: list[tuple],
     # 写清单前硬拒绝：成员已被父仓跟踪（含 gitlink）时不进入 solution 模型。
     _assert_members_untracked(root, entries)
     # atlas.config.yaml 是资产根的单一来源；已存在时不得用 CLI 默认值覆盖。
-    effective_assets = _assets_root(root) if (root / CONFIG_NAME).is_file() else assets_root
+    effective_assets = validate_assets_root(
+        root, _assets_root(root) if (root / CONFIG_NAME).is_file() else assets_root, lexical=False)
     definition = None
     min_atlas = None
     # v1 不写 acceptance_cutover（v18：缺省只给 migration_required WARN）；
@@ -2078,7 +2171,7 @@ def init_solution(root: Path, name: str, members: list[tuple],
         "requirements": requirements or [],
         "requirements_present": bool(requirements),
         "unknown": [],
-    }, root, phase1=True)
+    }, root, phase1=True, init_assets_root=effective_assets)
     if install:
         _install_atlas(root, effective_assets)
     _write_config(root, effective_assets)
@@ -2098,7 +2191,7 @@ def init_solution(root: Path, name: str, members: list[tuple],
     # init 即钉住一组可复现版本；成员尚未 clone 时暂不写，避免 head=None 的“假锁”。
     data = load_manifest(root)
     states = [member_state(root, m) for m in data["members"]]
-    if all(s["git"] and s.get("branch") not in (None, "HEAD") for s in states):
+    if all(s["git"] and s.get("head") and s.get("branch") not in (None, "HEAD") for s in states):
         write_lock(root, data)
     return path
 
@@ -2231,7 +2324,7 @@ def migrate_manifest(root: Path, to: int = 2,
     added: list[str] = []
     if definition is None:
         chosen = (definition_path or "").strip() or _single_prd_path(root, _assets_root(root))
-        chosen = _definition_path(root, chosen)
+        chosen = _definition_path(_assets_root(root), chosen)
         if not (root / chosen).is_file():
             raise SolutionError(
                 f"--definition-path 指向的文件不存在: {chosen}；未写入任何文件")
@@ -2241,7 +2334,7 @@ def migrate_manifest(root: Path, to: int = 2,
     else:
         if definition_path and definition_path.strip() != (definition.get("path") or ""):
             raise SolutionError("清单已有 definition.path；migrate 只补缺，不覆盖已有字段")
-        _manifest_definition(definition, root)
+        _manifest_definition(definition, _assets_root(root))
     scalars: dict[str, str] = {}
     resolved_cutover = resolve_cutover(cutover, anchor_review)
     existing_cutover = str(data.get("acceptance_cutover") or "").strip()
@@ -2329,13 +2422,15 @@ def adopt_solution(root: Path, name: str, members: list[tuple[str, str, str]] | 
     root = Path(root).resolve()
     entries = _member_entries(members or detect_members(root), root)
     if not entries:
-        raise SolutionError("未检测到带 Atlas 资产的成员仓；请用 --member name=path 显式指定")
+        raise SolutionError(
+            "未检测到带 Atlas 资产的成员仓（仅自动识别直属子目录中的 Git 仓）。"
+            "推荐在各成员仓运行 atlas init，再回父仓运行 atlas solution adopt。"
+            "也可用 --member name=path 显式指定；未初始化的成员会持续 WARN。"
+            "当前仅支持成员各自持有资产（federated），不支持父仓统一持有（unified）。")
     path = init_solution(root, name, [(m["name"], m["path"], m.get("kind", "fullstack"))
                                       for m in entries],
                          assets_root=assets_root, install=install)
-    data = load_manifest(root)
-    write_lock(root, data)
-    return path, data["members"]
+    return path, load_manifest(root)["members"]
 
 
 # ---------------------------------------------------------------- status / check
@@ -3523,7 +3618,8 @@ def check_solution(root: Path, strict: bool = False,
         if not s["git"]:
             add(prefix, level, "不是 git 仓")
         if not s["atlas_assets"]:
-            add(prefix, "WARN", "未检测到 Atlas 资产（atlas.config.yaml / product/stack-profile.yaml / 结构 meta）")
+            add(prefix, "WARN", "未检测到 Atlas 资产；--member 只登记成员，不代为初始化。"
+                "这是未开户成员的预期提醒；在该成员仓运行 atlas init 后回父仓重跑 atlas solution check。")
         if s["ignored"]:
             add(prefix, level, "成员路径命中 ignore：" + "、".join(s["ignored"]))
         if s["tracked"]:

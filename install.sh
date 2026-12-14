@@ -41,7 +41,7 @@ if [ ! -f "$SCRIPT_DIR/install.py" ]; then
 fi
 
 # 解释器探测（Git Bash 里 python.org 只提供 python.exe，没有 python3）：
-#   ATLAS_PYTHON 显式覆盖 > python3 > python > py -3；都不行 ⇒ fail-closed（exit 2）。
+#   ATLAS_PYTHON 显式覆盖 > python3 > python > python3.15…3.10 > py -3；都不行 ⇒ fail-closed（exit 2）。
 _atlas_py_ok() {
   "$1" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' \
     >/dev/null 2>&1
@@ -55,7 +55,7 @@ if [ -n "${ATLAS_PYTHON:-}" ]; then
     exit 2
   fi
 else
-  for cand in python3 python py; do
+  for cand in python3 python python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 py; do
     command -v "$cand" >/dev/null 2>&1 || continue
     if [ "$cand" = "py" ]; then
       if py -3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' \
@@ -72,7 +72,7 @@ else
   done
 fi
 if [ -z "$PY" ]; then
-  echo "错误：未找到可用的 Python 3.10+（试过 python3 / python / py -3）。" >&2
+  echo "错误：未找到可用的 Python 3.10+（试过 python3 / python / python3.15…3.10 / py -3）。" >&2
   echo "      若已安装，请用 ATLAS_PYTHON 指定完整路径。" >&2
   exit 2
 fi

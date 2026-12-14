@@ -89,12 +89,13 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
  * 到达它。Windows 原生 PowerShell/CMD 只要装了 Python 即可运行——Git Bash / WSL2
  * 不再是必要条件（`resolvePython` 按 py -3 / 真实 python 路径探测，版本校验 3.10+）。
  */
-/** 统一 Python 入口：win32 `py -3`/真实 python，POSIX python3——校验 3.10+。 */
+/** 统一 Python 入口：win32 `py -3`/真实 python，POSIX python3/版本化兜底——校验 3.10+。 */
 function requirePython() {
   const py = resolvePython();
   if (py) return py;
-  console.error('\n[Atlas] 错误: 未找到可用的 Python 3.10+（python3 / python / py -3）。');
-  console.error('        POSIX 请确认 `python3 --version`；Windows 请安装 Python 3.10+ 并确认 `python --version` 可用。\n');
+  console.error('\n[Atlas] 错误: 未找到可用的 Python 3.10+（python3 / python / python3.15…python3.10 / py -3）。');
+  console.error('        POSIX 请确认 `python3 --version`，或安装 python3.10+（如 python3.12）并加入 PATH；');
+  console.error('        Windows 请安装 Python 3.10+ 并确认 `python --version` 可用。\n');
   process.exit(2);
 }
 

@@ -438,6 +438,16 @@ def validate(root: Path) -> Result:
         return res
 
     prd_text = prd.read_text(encoding="utf-8")
+    all_domains = domains
+    solution = prd_dir / "solution-prd.md"
+    global_skeleton = False
+    if solution in domains and (root / "atlas.solution.yaml").is_file():
+        from _support.solution import pending_prd_skeleton
+        pending, global_skeleton = pending_prd_skeleton(root, solution, prd_text)
+        if pending:
+            domains = [p for p in domains if p != solution]
+            res.add("跨仓定义源", "WARN", "solution-prd.md 仍是开户骨架；首次填写后同步全局 §五 与追溯总表，"
+                    "提交 PRD 后执行 atlas solution lock --update")
 
     # ---- 参数 0：目录规范（平铺契约，rings/prd/reference.md §2）
     illegal: list[str] = []
@@ -640,9 +650,9 @@ def validate(root: Path) -> Result:
 
     need = MIN_SECTIONS if cover == "增量起步" else ALL_SECTIONS
     absent = [n for n in need if section_of(prd_text, n) is None]
-    if absent:
+    if absent and not global_skeleton:
         shape_issues.append(f"缺必填章节：{'/'.join(absent)}（形态={form} 覆盖度={cover}）")
-    elif cover != "增量起步" and not (section_of(prd_text, "十一") or "").strip():
+    elif not absent and cover != "增量起步" and not (section_of(prd_text, "十一") or "").strip():
         shape_issues.append("`十一 修订记录` 正文为空（不设则写 `不适用（理由：…）`）")
 
     sec5 = section_of(prd_text, "五") or ""
@@ -926,8 +936,8 @@ def validate(root: Path) -> Result:
                 res.add("需求变更包追溯", "NA", "无 requirements/ 需求落点（空态）")
             else:
                 legal_domains = set(DOMAIN_SLUG.findall(sec5)) | {
-                    p.name[: -len("-prd.md")] for p in domains}
-                for d in sorted(prd_dir.glob("*-prd.md")):
+                    p.name[: -len("-prd.md")] for p in all_domains}
+                for d in domains:
                     try:
                         dtext = d.read_text(encoding="utf-8", errors="replace")
                     except OSError:

@@ -186,14 +186,11 @@ def _balanced(text: str, start: int, opener: str, closer: str) -> int:
     return -1
 
 
-def _top_level_objects(text: str) -> list[tuple[int, str]]:
-    """取数组文本中 depth==1 的 {...} 块，返回 (绝对偏移, 块文本)。"""
-    out: list[tuple[int, str]] = []
-    i, n = 0, len(text)
-    quote = ""
-    depth = 0
-    obj_start = -1
-    while i < n:
+def _js_entries(text: str):
+    """按最外层逗号切分数组元素或对象字段，保留相对偏移；字符串里的标点不参与。"""
+    start, depth, quote = 1, 0, ""
+    i = 1
+    while i < len(text):
         ch = text[i]
         if quote:
             if ch == "\\":
@@ -203,24 +200,58 @@ def _top_level_objects(text: str) -> list[tuple[int, str]]:
                 quote = ""
         elif ch in "'\"`":
             quote = ch
-        elif ch == "{":
-            if depth == 0:
-                obj_start = i
+        elif ch in "([{":
             depth += 1
-        elif ch == "}":
+        elif depth == 0 and ch in ",]}":
+            entry = text[start:i].lstrip()
+            if entry:
+                yield i - len(entry), entry.rstrip()
+            start = i + 1
+        elif ch in ")]}":
             depth -= 1
-            if depth == 0 and obj_start >= 0:
-                out.append((obj_start, text[obj_start:i + 1]))
-                obj_start = -1
         i += 1
-    return out
+
+
+def _route_fields(obj: str) -> dict[str, tuple[int, str]]:
+    """本层键 → (值起点, 值文本)。父对象不读 children 或 meta 内的同名键。"""
+    fields = {}
+    for off, field in _js_entries(obj):
+        m = re.match(r"""['\"]?([\w$]+)['\"]?\s*:\s*""", field)
+        if m:
+            fields[m[1]] = (off + m.end(), field[m.end():])
+        elif field in ("children", "path"):
+            fields[field] = (off, field)
+    return fields
+
+
+def _route_item(own: str, path: str, line: int, rel: str) -> dict:
+    """用一个对象**自己的**顶层字段造条目。"""
+    nm = re.search(r"""(?:name|titleKey)\s*:\s*['"`]([^'"`]+)['"`]""", own)
+    comp = None
+    im = re.search(r"""import\(\s*['"`]([^'"`]+)['"`]\s*\)""", own)
+    if im:
+        imp = im.group(1)
+        comp = (posixpath.normpath(posixpath.join(posixpath.dirname(rel), imp))
+                if imp.startswith(".") else imp)
+    else:
+        cm = (re.search(r"component\s*:\s*([A-Za-z_$][\w$.]*)", own)
+              or re.search(r"element\s*:\s*<\s*([A-Za-z_$][\w$.]*)", own))
+        if cm:
+            comp = cm.group(1)
+    return {
+        "path": path,
+        "name": nm.group(1) if nm else None,
+        "component": comp,
+        "auth": None,
+        "params": re.findall(r":([A-Za-z_]\w*)", path) or None,
+        "source_file": f"{rel}:{line}",
+        "status": None,
+    }
 
 
 # 路由数组的绑定名判据（**廉价信号**）：绑定名含 `rout`（大小写不敏感）且值是对象数组。
 # 不加名字闸就会把配置里任意 `{ path: … }` 数组误收成路由——那比漏收更糟（把缺口伪装成配门）。
 _ROUT_NAME_RE = re.compile(r"rout", re.I)
-# 对象里**有 `path` 键**（值不是字面量 ⇒ 常量路径，静态不可求值）
-_PATH_KEY_RE = re.compile(r"(?<![\w$])path\s*:")
 # 声明式：`const routesList: RouteConfig[] = [` / `export const routes = [`（类型标注可省）
 _DECL_ARRAY_RE = re.compile(
     r"(?m)^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*"
@@ -232,64 +263,81 @@ _OBJ_ARRAY_RE = re.compile(r"(?<![\w$.])(rout[\w$]*)\s*[:=]\s*\[", re.I)
 
 def _route_array_starts(text: str) -> list[int]:
     """文件里所有「路由数组」字面量的 `[` 偏移，去重升序（一个文件可有多张表）。"""
-    starts: set[int] = set()
-    for m in _DECL_ARRAY_RE.finditer(text):
-        if _ROUT_NAME_RE.search(m.group(1)):
-            starts.add(m.end() - 1)
-    for m in _OBJ_ARRAY_RE.finditer(text):
-        starts.add(m.end() - 1)
+    starts = {m.end() - 1 for m in _DECL_ARRAY_RE.finditer(text) if _ROUT_NAME_RE.search(m[1])}
+    starts.update(m.end() - 1 for m in _OBJ_ARRAY_RE.finditer(text))
     return sorted(starts)
 
 
-def parse_js_router(text: str, rel: str) -> tuple[list[dict], int]:
-    """声明式路由表 → (items[], 常量路径条目数)。
-
-    `name?` 收 `name` 与 `titleKey` 两键（后者是主流前端同族的展示标题键，语义列由 agent 定）；
-    `component?` 依次看 `import(…)` → `element: <X …>` → `component: X`。
-    `path` **只认字符串字面量**（单引号 / 双引号 / 反引号）：`path: SOME_CONST` 无法静态求值
-    ⇒ 跳过（宁缺，不产假路径），但**计数出声**（2026-10-15 补）：静默跳过会让 §9 报告的
-    「取证范围」少报——若整个文件都是常量路径，它连 `source_files` 都进不去。
-    """
+def parse_js_router(text: str, rel: str) -> tuple[list[dict], int, list[dict], list[tuple[int, str]]]:
+    """逐表展开内联与同文件 children；无法静态确定的条目和外部引用交给覆盖报告。"""
     src = strip_js_comments(text)
     items: list[dict] = []
     n_const = 0
-    for arr_start in _route_array_starts(src):
-        arr_end = _balanced(src, arr_start, "[", "]")
-        if arr_end < 0:
-            continue
-        body = src[arr_start:arr_end + 1]
-        for off, obj in _top_level_objects(body):
-            pm = re.search(r"""path\s*:\s*['"`]([^'"`]+)['"`]""", obj)
-            if not pm:
-                if _PATH_KEY_RE.search(obj):     # 有 path 键、值不是字面量 ⇒ 常量路径
-                    n_const += 1
+    child_refs: list[dict] = []
+    dynamics: list[tuple[int, str]] = []
+    arrays = _route_array_starts(src)
+    local = {m[1]: m.end() - 1 for m in _DECL_ARRAY_RE.finditer(src)}
+    referenced: set[int] = set()
+
+    def expand(start: int, prefix: str | None, stack: tuple[int, ...]) -> None:
+        nonlocal n_const
+        line = src.count("\n", 0, start) + 1
+        if start in stack or len(stack) >= 64:
+            dynamics.append((line, "children 引用成环或嵌套过深"))
+            return
+        end = _balanced(src, start, "[", "]")
+        if end < 0:
+            dynamics.append((line, "路由数组未闭合"))
+            return
+        for off, obj in _js_entries(src[start:end + 1]):
+            base = start + off
+            row = src.count("\n", 0, base) + 1
+            if not obj.startswith("{") or _balanced(obj, 0, "{", "}") != len(obj) - 1:
+                dynamics.append((row, "children 或路由数组含动态项，无法静态展开"))
                 continue
-            path = pm.group(1)
-            nm = re.search(r"""(?:name|titleKey)\s*:\s*['"`]([^'"`]+)['"`]""", obj)
-            comp = None
-            im = re.search(r"""import\(\s*['"`]([^'"`]+)['"`]\s*\)""", obj)
-            if im:
-                imp = im.group(1)
-                if imp.startswith("."):
-                    comp = posixpath.normpath(posixpath.join(posixpath.dirname(rel), imp))
+            fields = _route_fields(obj)
+            child_prefix = prefix
+            if "path" in fields or fields.get("index", (0, ""))[1] == "true":
+                value = fields.get("path", (0, "''"))[1]
+                literal = re.fullmatch(r"""(['"`])([^'"`]*)\1""", value)
+                if not literal or (literal[1] == "`" and "${" in value):
+                    n_const += 1
+                    child_prefix = None
+                elif prefix is None and not literal[2].startswith("/"):
+                    dynamics.append((row, "父级 path 非常量，相对子路径不可求值"))
                 else:
-                    comp = imp
+                    path = literal[2]
+                    # 本地绝对路径重置父级；跨文件挂载前缀由 collect_js_routes 统一叠加。
+                    if stack and not path.startswith("/") and "://" not in path:
+                        path = compose_prefix(prefix or "", path)
+                    child_prefix = path or "/"
+                    own = ", ".join(f"{k}: {fields[k][1]}" for k in fields
+                                    if k in ("name", "titleKey", "component", "element", "lazy"))
+                    items.append(_route_item(own, child_prefix, row, rel))
+            if "children" not in fields:
+                continue
+            pos, child = fields["children"]
+            if child.startswith("[") and _balanced(child, 0, "[", "]") == len(child) - 1:
+                target = base + pos
+            elif child in local:
+                target = local[child]
+                referenced.add(target)
+            elif re.fullmatch(r"[A-Za-z_$][\w$]*", child):
+                child_refs.append({"symbol": child, "line": row})
+                continue
             else:
-                cm = (re.search(r"component\s*:\s*([A-Za-z_$][\w$.]*)", obj)
-                      or re.search(r"element\s*:\s*<\s*([A-Za-z_$][\w$.]*)", obj))
-                if cm:
-                    comp = cm.group(1)
-            line = src.count("\n", 0, arr_start + off) + 1
-            items.append({
-                "path": path,
-                "name": nm.group(1) if nm else None,
-                "component": comp,
-                "auth": None,
-                "params": re.findall(r":([A-Za-z_]\w*)", path) or None,
-                "source_file": f"{rel}:{line}",
-                "status": None,
-            })
-    return items, n_const
+                dynamics.append((row, "children 为动态表达式，子树未产出"))
+                continue
+            expand(target, child_prefix, stack + (start,))
+
+    # 先定位被引用的本地表，声明顺序不影响是否作为站点级表产出。
+    for match in re.finditer(r"""(?<![\w$])['"]?children['"]?\s*:\s*([\w$]+)""", src):
+        if match[1] in local:
+            referenced.add(local[match[1]])
+    for start in arrays:
+        if start not in referenced:
+            expand(start, "", ())
+    return items, n_const, child_refs, dynamics
 
 
 def collect_file_based_routes(root: Path, apps: list[dict], app_path: str | None,
@@ -346,6 +394,15 @@ def collect_file_based_routes(root: Path, apps: list[dict], app_path: str | None
 _JSX_ANY_ROUTE_RE = re.compile(r"<\s*/?\s*Route\b")
 _JSX_ATTR_STR = r"""['"`]([^'"`]+)['"`]|\{\s*['"`]([^'"`]+)['"`]\s*\}"""
 _JSX_PATH_RE = re.compile(rf"\bpath\s*=\s*(?:{_JSX_ATTR_STR})")
+
+
+def _jsx_path_is_literal(m: re.Match, attrs: str) -> bool:
+    """JSX `path` 是否真字面量：反引号插值 / 字符串拼接不算（与数组形态同纪律）。"""
+    value = m.group(1) or m.group(2) or ""
+    if "`" in m.group(0) and "${" in value:
+        return False
+    return attrs[m.end():].lstrip()[:1] not in ("+", ".", "(")
+
 _JSX_COMP_RE = re.compile(r"""\b(?:component|element)\s*=\s*\{\s*<\s*([A-Za-z_$][\w$.]*)""")
 _BASENAME_LIT_RE = re.compile(rf"\bbasename\s*=\s*(?:{_JSX_ATTR_STR})")
 _BASENAME_ANY_RE = re.compile(r"\bbasename\s*=")
@@ -418,6 +475,8 @@ def parse_jsx_routes(text: str, rel: str) -> tuple[list[dict], int, str | None]:
                 stack.pop()
             continue
         pm = _JSX_PATH_RE.search(attrs)
+        if pm is not None and not _jsx_path_is_literal(pm, attrs):
+            pm = None
         if pm is None:
             if _BASENAME_ANY_RE.search(attrs):
                 pass  # 非 Route 上的 basename，不参与
@@ -452,7 +511,7 @@ def _basename_declared(text: str) -> bool:
 
 
 def _symbol_specs(text: str) -> dict[str, str]:
-    """同文件内的「组件符号 → 模块标识符」表（挂载边的首要输入）。"""
+    """同文件内的「组件 / 路由表符号 → 模块标识符」表（挂载边的首要输入）。"""
     out: dict[str, str] = {}
     for rx in (_LAZY_IMPORT_RE, _PLAIN_IMPORT_RE):
         for m in rx.finditer(text):
@@ -549,25 +608,49 @@ def collect_js_routes(root: Path, apps: list[dict], app_path: str | None,
     for rel, info in tables.items():
         its: list[dict] = []
         n_const = 0
+        child_refs: list[dict] = []
+        dynamics: list[tuple[int, str]] = []
         if info["arr"]:
-            got, nc = parse_js_router(info["src"], rel)
+            got, nc, refs, dyn = parse_js_router(info["src"], rel)
             its += got
             n_const += nc
+            child_refs += refs
+            dynamics += dyn
         if info["jsx"]:
             got, nc, base = parse_jsx_routes(strip_js_comments(info["src"]), rel)
             its += got
             n_const += nc
         else:
             base = None
-        parsed[rel] = {"items": its, "n_const": n_const, "base": base, "src": info["src"]}
+        parsed[rel] = {"items": its, "n_const": n_const, "base": base, "src": info["src"],
+                       "child_refs": child_refs, "dynamic": dynamics}
         if n_const:
             print(f"[{ADAPTER}] WARN: {rel} 有 {n_const} 条常量路径（path 非字面量，"
                   f"静态不可求值）已跳过——取证范围少报这些条目", file=sys.stderr)
 
     # ③ 挂载边：站点级表的 `(前缀, 目标文件)`；目标必须是**也声明表**的文件
     edges: dict[str, list[str]] = {}
+    forced_skip: dict[str, list[str]] = {}
+    syms_by_rel = {rel: _symbol_specs(info["src"]) for rel, info in parsed.items()}
+    # children: <标识符> 不做跨文件内联；能定位到声明表 ⇒ 整表跳过（防裸子路径泄漏），
+    # 定位不到 ⇒ 子树未产出。两种都进 route_coverage.skipped。
     for rel, info in parsed.items():
-        syms = _symbol_specs(info["src"])
+        syms = syms_by_rel[rel]
+        for ref in info.get("child_refs") or []:
+            ident = ref["symbol"]
+            spec = ident if (ident.startswith(".") or "/" in ident) else syms.get(ident)
+            tgt = resolve_spec(spec, rel, set(parsed) & known) if spec else None
+            if tgt and tgt != rel:
+                forced_skip.setdefault(tgt, []).append(
+                    f"被 {rel}:{ref['line']} 的 children 引用（{ident}，跨文件未内联）")
+            else:
+                info["dynamic"].append(
+                    (ref["line"], f"children 引用 {ident} 未能解析到声明路由表"
+                                  "（动态不可求值），子树未产出"))
+    for rel, info in parsed.items():
+        if rel in forced_skip:            # 整表将被丢弃，不得再产生挂载边
+            continue
+        syms = syms_by_rel[rel]
         for it in info["items"]:
             comp = it.get("component")
             if not comp:
@@ -630,10 +713,25 @@ def collect_js_routes(root: Path, apps: list[dict], app_path: str | None,
 
     # ⑧ 合成 + 计数出声
     for rel, info in parsed.items():
-        if rel in unresolved:
-            coverage["skipped_items"] += len(info["items"])
-            coverage["skipped"].append({"file": rel, "reason": unresolved[rel],
-                                        "items": len(info["items"])})
+        reasons = [reason for _, reason in info["dynamic"]]
+        skipped = info["n_const"]
+        if skipped:
+            reasons.append(f"{skipped} 条 path 非常量（静态不可求值）已跳过")
+        if rel in forced_skip:
+            reasons.extend(forced_skip[rel])
+            reasons.append("整表跳过以防裸子路径泄漏")
+        elif rel in unresolved:
+            reasons.append(unresolved[rel])
+        elif not info["items"]:
+            reasons.append("声明路由表产出 0 条")
+        drop = rel in forced_skip or rel in unresolved
+        if drop:
+            skipped += len(info["items"])
+        if reasons:
+            coverage["skipped_items"] += skipped
+            coverage["skipped"].append({"file": rel, "reason": "；".join(dict.fromkeys(reasons)),
+                                        "items": skipped})
+        if drop or not info["items"]:
             continue
         pre = prefix.get(rel, "")
         coverage["site_level" if pre == "" else "mounted"] += 1
@@ -728,9 +826,10 @@ def main() -> int:
     print(f"[{ADAPTER}] {len(items)} 条路由 / {len(source_files)} 个源文件 -> {dst}")
     # 出声（D82 条 3）：声明数 / 站点级 / 已挂载 / 丢弃 —— 覆盖率不得静默
     print(f"[{ADAPTER}] 覆盖：声明路由表的文件 {cov['declared']} 个 → 站点级 {cov['site_level']}、"
-          f"已挂载 {cov['mounted']}、未解析 {len(cov['skipped'])}（丢弃 {cov['skipped_items']} 条）")
+          f"已挂载 {cov['mounted']}；含缺口文件 {len(cov['skipped'])}（已知丢弃 {cov['skipped_items']} 条）")
     for s in cov["skipped"]:
-        print(f"[{ADAPTER}]   ↳ {s['file']}：{s['reason']}（{s['items']} 条未产出）", file=sys.stderr)
+        print(f"[{ADAPTER}] WARN: 覆盖不完整 {s['file']}：{s['reason']}"
+              f"（{s['items']} 条未产出）", file=sys.stderr)
     return 0
 
 

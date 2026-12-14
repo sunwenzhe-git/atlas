@@ -85,7 +85,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 
 - `init` / `adopt` 写清单前执行 `git ls-files -s`：成员路径已被父仓跟踪（普通文件或 `160000` gitlink）直接拒绝，并给出 `git rm --cached` / 移除 `.gitmodules` 的修复指引；不再降级为 WARN。
 - `init` 只在成员齐全且都不在 detached HEAD 时自动写入首版锁；成员未 clone 时暂不写，避免 `head: null` 的假锁。
-- `adopt` 不移动、不复制成员资产；自动识别直属子目录中「git 仓 + Atlas 资产」的成员。
+- `adopt` 不移动、不复制成员资产；推荐在各成员仓先运行 `atlas init`，再从父仓自动识别直属子目录中「Git 仓 + Atlas 资产」的成员。显式 `--member name=path` 列出全部成员时不做自动识别，也不改变 `assets: member`；未初始化的成员会收到 WARN，补齐后运行 `atlas solution check`。首锁条件与 `init` 相同。
 - `diff` 只读对账：按成员输出自锁以来的 commit / diffstat、已暂存 / 未暂存 / 工作区改动；锁中 commit 不在本地时显式提示先 fetch。
 - `check` 的 manifest schema / 路径逃逸是输入错误（exit 2）；默认模式下成员非 git、缺 Atlas 资产、被 ignore、被跟踪/gitlink、锁漂移、PRD 骨架未补齐 ⇒ WARN。
 - `check --strict` 把以下升为 `FAIL` 并返回 exit 1：锁缺失、锁未被父仓跟踪或与父仓 `HEAD` 不一致、锁↔清单 `url/path` 不一致、成员 dirty 或 dirty 无法判断、缺 URL、成员/契约版本漂移；`requirements[].acs` 引用方案 PRD 中不存在的 AC 定义行**默认即 FAIL**（宽限旗标 `--allow-dangling-acs` 已于 0.5.0 移除；PRD 缺失 / 路径不匹配 / 零定义共用空集 guard ⇒ FAIL，同口径）。除 AC 定义行外，其余默认仍为 WARN。采纳仓不跑 `solution check --strict` 就等于没有这道门（最小 CI 样例见 §5.1）。
@@ -107,8 +107,9 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 ## 4. 父级 PRD
 
 - `prd.md` 是产品级需求源；`solution-prd.md` 是跨仓域级 PRD，必须按 `templates/prd/domain.md` 完整形态落盘：`domain: solution`、`domain_code: SOLUTION`、`AC-SOLUTION-NNN`（三位）、FN/R/AC、§五三列 AC 表、结构类 AC 清单；`prd.md` §五列出 `solution`，README 追溯行 7 列且计数一致。
-- Phase 1 的 `solution check` 只提示「骨架未补齐」；完整形态由既有 PRD 校验器在用户补齐后验证。
-- PRD front matter 增整数 `prd_version`（身份，递增）与 `prd_schema`（结构档位）；`init` / `migrate` 写 `prd_version: 1`、`prd_schema: 1`，已有值一律不动。
+- `validate_prd` 对清单和锁能证明的原样 `solution-prd.md` 骨架报 WARN，不将它计作已填写的域。配套全局骨架仅免缺章节检查；已有域和已编辑的 PRD 正常校验。
+- **首次填写**：保留 `domain: solution`、`domain_code: SOLUTION` 和 `prd_version: 1`，填写真实内容、同步全局 §五 与追溯总表，提交 PRD 后执行 `atlas solution lock --update`，再提交锁。即使空骨架已提交并刷新过锁，首次填写也不需要评审号。路径变更、版本变化、日期倒退或结构降档不享受此例外。
+- PRD front matter 的整数 `prd_version` 表示身份（递增），`prd_schema` 表示结构档位；`init` 取域模板的初值（当前为 1、2），`migrate` 对缺失字段补 1。
 - `prd_schema: 2` 起 Assumptions 表**立即**要求 `证据状态` / `证据指针` 两列，缺列 ⇒ `evidence_columns_missing` FAIL；`prd_schema: 1` 享缓冲：`2027-06-30`（含）前只报 `evidence_deadline_approaching` WARN，`2027-07-01` 起 FAIL。无 Assumptions 表（写「无」或开户最小集整节缺席）不判缺列。D 批加证据列时把模板升到 2。
 
 ## 5. 跨仓契约锁
@@ -123,7 +124,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - 父仓只存清单、锁与父级 PRD/骨架；成员代码与成员 Atlas 资产留在成员仓，不迁移（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
 - `--allow-unverifiable-chain` 是**窄开关**：只把「锁里声明的 `definition.commit` 提交对象在本地缺失」这一类 `definition_commit_unverifiable` 降为 WARN；不降「已首次刷新后又被改回 null」，也不复用 `--lenient`。
 - 锁版本：v1 清单写 `schema_version: 1`；v2 清单首次 `lock --update` 写 `2`（`LOCK_SCHEMA_VERSION`，以清单 v2 为准，与 `init` 的 `reader_version` 分支在 0.3.x/0.4.0 上等价）。
-- **定义源锁**（v2）：锁 `definition` 记录 `domain / path / prd_version / prd_schema / prd_date / sha256 / blob / commit`；`sha256` 按 CRLF 归一后计算，`blob` 为 `git hash-object` 结果。
+- **定义源锁**（v2）：锁 `definition` 记录 `domain / path / prd_version / prd_schema / prd_date / sha256 / blob / commit`；`sha256` 按 CRLF 归一后计算，`blob` 为 `git hash-object` 结果。原始骨架额外保存 `skeleton_sha256`，首次填写后移除。旧锁按方案名、日期和域模板复算；内容、已提交的文件或锁历史无法证明是同一骨架时，仍执行正常变更检查。
 - **`definition.commit` 首刷语义**：`init` 首锁 `commit: null` 合法，`check` 只报 `definition_commit_pending` WARN；`lock --update` 在定义源已入库后写入真实 commit。此后 `commit` 再为 null ⇒ `definition_commit_unverifiable` FAIL，不得落 WARN。判据扫**锁文件的完整历史**（`git log -m --full-history --format=%H HEAD -- atlas.solution.lock.json`），必须同时带 `--full-history` 与 `-m`，否则 merge 会漏掉历史非 null 提交。残余：force-push 抹掉那条提交后主判据也看不见，只剩 `acceptance_cutover != null` 能兜。
 - **`definition_unbound`**：清单 v2 + 锁 `schema_version: 2` 而 `definition` 缺失或为 `null` ⇒ FAIL；v2 清单 + 锁 1 是 B-0 的合法中间态，不判。修复只能在 0.3.x 跑 `migrate --to 2` 补齐。
 - **`acceptance_cutover` 一致性**：`init` 首锁刻意不写 cutover（避免「快速正向」把刚建的仓判成已刷新）；首次 `lock --update` 起清单与锁都写。已刷新后任一侧有值且两侧不等 ⇒ `acceptance_cutover_mismatch` FAIL（该码为本批补的命名）。

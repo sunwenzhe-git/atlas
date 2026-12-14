@@ -21,13 +21,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def run_cmd(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+def run_cmd(cmd: list[str], cwd: Path | None = None,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
         cwd=cwd or PKG_ROOT,
         capture_output=True,
         text=True,
-        env=os.environ.copy(),
+        env=env if env is not None else os.environ.copy(),
     )
 
 
@@ -302,6 +303,12 @@ def test_python_candidates_are_platform_ordered():
     assert node_json("p.pythonCandidates('darwin')") == [
         {"cmd": "python3", "args": []},
         {"cmd": "python", "args": []},
+        {"cmd": "python3.15", "args": []},
+        {"cmd": "python3.14", "args": []},
+        {"cmd": "python3.13", "args": []},
+        {"cmd": "python3.12", "args": []},
+        {"cmd": "python3.11", "args": []},
+        {"cmd": "python3.10", "args": []},
     ]
 
 
@@ -322,6 +329,67 @@ def test_resolve_python_finds_local_interpreter():
     assert py is not None, "本机必须有 Python 3.10+ 才能跑 Atlas 测试"
     assert py["version"]["major"] == 3
     assert py["version"]["minor"] >= 10
+
+
+def _isolated_bin(tmp_path: Path) -> Path:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    return bindir
+
+
+def _fail_stub(path: Path) -> None:
+    path.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _node_bin() -> str:
+    node = shutil.which("node")
+    assert node, "本机必须有 node 才能跑 CLI 探测用例"
+    return node
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+def test_resolve_python_falls_back_to_versioned_command(tmp_path: Path):
+    """默认 python3/python 失效时，降序实测 python3.15…3.10 的版本化命令名。"""
+    bindir = _isolated_bin(tmp_path)
+    for name in ("python3", "python"):
+        _fail_stub(bindir / name)
+    (bindir / "python3.12").symlink_to(sys.executable)
+    script = (
+        f"const p = require({json.dumps(str(PLATFORM_JS))});"
+        "console.log(JSON.stringify(p.resolvePython()));"
+    )
+    res = run_cmd([_node_bin(), "-e", script],
+                  env=dict(os.environ, PATH=str(bindir)))
+    assert res.returncode == 0, res.stderr
+    py = json.loads(res.stdout)
+    assert py["cmd"] == "python3.12", py
+    assert py["version"]["minor"] >= 10
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+def test_cli_uses_versioned_python_fallback(tmp_path: Path):
+    bindir = _isolated_bin(tmp_path)
+    for name in ("python3", "python"):
+        _fail_stub(bindir / name)
+    (bindir / "python3.12").symlink_to(sys.executable)
+    res = run_cmd([_node_bin(), str(ATLAS_BIN), "defer", "--help"],
+                  env=dict(os.environ, PATH=str(bindir)))
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "add" in res.stdout and "scan" in res.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+def test_cli_python_missing_hint_lists_versioned_candidates(tmp_path: Path):
+    bindir = _isolated_bin(tmp_path)
+    for name in ("python3", "python", "py", "python3.15", "python3.14", "python3.13",
+                 "python3.12", "python3.11", "python3.10"):
+        _fail_stub(bindir / name)
+    res = run_cmd([_node_bin(), str(ATLAS_BIN), "defer", "--help"],
+                  env=dict(os.environ, PATH=str(bindir)))
+    assert res.returncode == 2, res.stdout + res.stderr
+    assert "python3.15" in res.stderr
+    assert "Python 3.10+" in res.stderr
 
 
 def test_normalize_bash_args_rewrites_windows_paths_only():

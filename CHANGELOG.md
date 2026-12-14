@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+- fix(solution): 多仓初始化时识别原样 PRD 骨架，首次填写可保留原锁和版本号，真实定义变更仍须升版评审；修正自定义资产根校验，补齐成员初始化提示（#85）。
+- fix(routes): 展开嵌套子路由，逐文件报告无法确定的子树与空产出，防止部分结果被当成完整路由表（#85）。
+- fix(cli): macOS / Linux 的默认 Python 不可用或过旧时，CLI 与安装脚本自动尝试版本化命令名（#85）。
+
 - chore(release): npm 发布改用 GitHub Actions Trusted Publishing（OIDC），发版脚本推 tag 后由工作流发布并补建 Release，不再需要长期 npm token；`--local-publish` 保留本机发布通道。
 
 ## [v0.5.0-beta.6] - 2026-12-14
