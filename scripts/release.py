@@ -9,7 +9,9 @@
 4. 多处版本落点同步：package.json, README.md(双连字符), docs config, CHANGELOG；
    guide changelog 由根 CHANGELOG 生成镜像（不再手写第二份）；
    发版提交白名单：chore(release) 提交只准含版本落点，夹带即拒（含手工预制提交旁路）；
-5. Git 提交、打 Tag、推送、GitHub Release 补建与 NPM 发布（--tag beta + latest dist-tag）；
+5. Git 提交、打 Tag、推送；默认由 tag 触发 GitHub Actions「Publish to npm」用 npm
+   Trusted Publishing（OIDC）发布并补建 Release——无需 npm token；--local-publish
+   保留旧的本机直接发布通道（需要 npm 登录/令牌）。NPM 发布带 --tag beta + latest dist-tag；
 6. 轮询并验证 npm registry 异步生效状态。
 
 用法：
@@ -527,10 +529,8 @@ def cmd_publish_only(raw_version: str) -> None:
     if already.returncode == 0 and version in already.stdout:
         print(f"  ℹ️ NPM 上已存在 {PKG_NAME}@{version}，跳过 publish（仅补齐 tag/Release）。")
         return
-    print(f"\n📦 正在发布 NPM 包 {PKG_NAME}@{version} (--tag beta)...")
-    run_cmd("npm publish --tag beta")
-    run_cmd(f"npm dist-tag add {PKG_NAME}@{version} latest")
-    verify_npm_live(version)
+    print("\n⏳ 由 GitHub Actions「Publish to npm」用 OIDC 发布（无需 npm token）。")
+    verify_npm_live(version, max_wait_sec=600)
 
 
 def verify_npm_live(version: str, max_wait_sec: int = 180) -> bool:
@@ -752,7 +752,7 @@ def cmd_status() -> None:
 
 
 def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: bool = False,
-                full_tests: bool = False) -> None:
+                full_tests: bool = False, local_publish: bool = False) -> None:
     """执行发布流程。"""
     next_ver = compute_next_beta_version(target_version)
     tag_name = f"v{next_ver}"
@@ -842,21 +842,24 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     run_cmd(f"git push -f origin {tag_name}", use_proxy=True)
     print("  ✅ Git 提交与 Tag 推送成功！")
 
-    # 7. GitHub Release（跟随 tag；失败只告警，不阻断 npm）
-    print("\n🐙 正在创建 GitHub Release...")
-    try:
-        create_github_release(tag_name, next_ver)
-    except Exception as e:
-        print(f"  ⚠️ GitHub Release 创建异常（不阻断发版）：{e}")
+    # 7. 发布通道：默认交给 tag 触发的 publish.yml（npm Trusted Publishing / OIDC，
+    #    无长期 token；同时补建 GitHub Release）。--local-publish 保留旧的本机发布兜底。
+    if local_publish:
+        print("\n🐙 正在创建 GitHub Release...")
+        try:
+            create_github_release(tag_name, next_ver)
+        except Exception as e:
+            print(f"  ⚠️ GitHub Release 创建异常（不阻断发版）：{e}")
+        print(f"\n📦 正在发布 NPM 包 {PKG_NAME}@{next_ver} (--tag beta)...")
+        run_cmd("npm publish --tag beta")
+        print(f"🔖 更新 NPM dist-tag latest -> {next_ver}...")
+        run_cmd(f"npm dist-tag add {PKG_NAME}@{next_ver} latest")
+    else:
+        print("\n⏳ 已推送 tag；由 GitHub Actions「Publish to npm」用 OIDC 发布并补建 Release"
+              "（无需 npm token）。")
 
-    # 8. NPM 发布
-    print(f"\n📦 正在发布 NPM 包 {PKG_NAME}@{next_ver} (--tag beta)...")
-    run_cmd("npm publish --tag beta")
-    print(f"🔖 更新 NPM dist-tag latest -> {next_ver}...")
-    run_cmd(f"npm dist-tag add {PKG_NAME}@{next_ver} latest")
-
-    # 9. 轮询验证
-    ok = verify_npm_live(next_ver)
+    # 8. 轮询验证（OIDC 通道需等工作流启动，给足窗口）
+    ok = verify_npm_live(next_ver, max_wait_sec=180 if local_publish else 600)
     if ok:
         print(f"\n🎉 恭喜！{PKG_NAME}@{next_ver} 已正式在 NPM 生效！")
     else:
@@ -874,6 +877,8 @@ def main() -> None:
     parser.add_argument("--version", "-v", type=str, default=None, help="显式指定目标版本号")
     parser.add_argument("--publish-only", type=str, default=None,
                         help="CI 红后修复续跑：按已提交版本等 CI 全绿后打 tag/Release/publish")
+    parser.add_argument("--local-publish", action="store_true",
+                        help="旧通道：本机直接 npm publish（需 npm 登录/令牌）；缺省走 tag 触发的 OIDC 工作流")
     args = parser.parse_args()
 
     if args.status:
@@ -882,10 +887,10 @@ def main() -> None:
         cmd_publish_only(args.publish_only)
     elif args.check or args.dry_run:
         cmd_release(target_version=args.version, auto=True, dry_run=True,
-                    full_tests=args.full_tests)
+                    full_tests=args.full_tests, local_publish=args.local_publish)
     else:
         cmd_release(target_version=args.version, auto=args.auto, dry_run=False,
-                    full_tests=args.full_tests)
+                    full_tests=args.full_tests, local_publish=args.local_publish)
 
 
 if __name__ == "__main__":
