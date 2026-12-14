@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- chore(release): npm 发布改用 GitHub Actions Trusted Publishing（OIDC），发版脚本推 tag 后由工作流发布并补建 Release，不再需要长期 npm token；`--local-publish` 保留本机发布通道。
+
 ## [v0.5.0-beta.6] - 2026-12-14
 
 - test(workflow): 派工单回归测试改为检查生成器执行说明，覆盖原命令、参数换序与脚本直跑三种单跑审查形态；收口触发表「域实现完成」行只指向步骤 10，与正文“任务 verify 不替代本步”统一，避免被读成 verify 通过即可免域审。
