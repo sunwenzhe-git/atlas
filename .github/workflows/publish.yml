@@ -1,0 +1,54 @@
+name: Publish to npm
+
+# npm Trusted Publishing（GitHub Actions OIDC）：不存长期 npm token。
+# 前置（一次性，npmjs.com → 包 Settings → Trusted Publishing）：
+#   Organization/user = sunwenzhe-git，Repository = atlas，
+#   Workflow filename = publish.yml，Allowed actions 勾 npm publish + npm dist-tag。
+# 首次配置后 2 天内须完成首发布，否则配置过期。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Trusted Publishing 要求 npm >= 11.5.1；dist-tag 经 OIDC 需 >= 11.21.0。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Upgrade npm for OIDC dist-tags
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Check tag matches package version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/v}"
+            test "$tag" = "$version" || { echo "tag $tag != package version $version"; exit 1; }
+          fi
+
+      # 不带 --otp / 不带 token：npm CLI 用 GitHub OIDC 换取短期发布凭据并自动附 provenance。
+      - name: Publish
+        run: npm publish --tag beta
+
+      - name: Point latest to this version
+        run: npm dist-tag add "$(node -p "require('./package.json').name")@$VERSION" latest
+
+      - name: Show published dist-tags
+        run: npm view "$(node -p "require('./package.json').name")" dist-tags
