@@ -1038,3 +1038,69 @@ def test_models_unreadable_file_is_recorded_as_coverage_gap(tmp_path) -> None:
     cov = json.loads(out.read_text(encoding="utf-8"))["models_coverage"]
     assert cov["skipped"], f"读不出的文件必须进 skipped：{cov}"
     assert any("broken.py" in s["file"] for s in cov["skipped"]), cov
+
+
+def test_api_excluded_does_not_block_apply_or_chain_writeback(tmp_path) -> None:
+    """issue #95 端到端闭环：真实 `adapters/api.py` 产出的 `api_coverage.excluded` 非空
+    且 `skipped` 为空时，`refresh_structure --apply` 与 `--chain` 均不得拦写事实表。
+    """
+    root = tmp_path
+    build(root)
+    # 造一组真实 Go 源码（1 条直注册 + 1 条死 RegisterRoutes）
+    (root / "app" / "router.go").parent.mkdir(parents=True, exist_ok=True)
+    (root / "app" / "router.go").write_text(
+        'package app\n\nfunc Setup(r *gin.Engine) {\n\tr.GET("/health", ok)\n}\n',
+        encoding="utf-8",
+    )
+    (root / "app" / "dead.go").write_text(
+        'package app\n\ntype DeadHandler struct{}\n\n'
+        'func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) {\n'
+        '\tr.GET("/dead", h.dead)\n}\n',
+        encoding="utf-8",
+    )
+    write_profile(root, "product: demo\napps:\n  - name: app\n    path: app\n"
+                        "    kind: backend\n    role: api\n    stack: go\n"
+                        "adapters:\n  api: api\n")
+    # 1) 真实调用 adapters/api.py CLI
+    api_json = root / ".adapter-out" / "api" / "app.json"
+    p_api = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "adapters" / "api.py"),
+         "--root", str(root), "--app", "app", "--out", str(api_json)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p_api.returncode == 0, p_api.stdout + p_api.stderr
+    payload = json.loads(api_json.read_text(encoding="utf-8"))
+    assert payload["api_coverage"]["skipped"] == [], payload
+    assert payload["api_coverage"]["excluded_items"] == 1, payload
+    assert [i["path"] for i in payload["items"]] == ["/health"], payload
+
+    # 2) refresh_structure --apply 正常放行（首次写盘 + 已有事实时不被 artifact_blocked 拦截）
+    r1 = run(root, "--apply")
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    assert "api 产物不可用" not in r1.stderr, r1.stderr
+    shared_api = root / ".atlas" / "spec" / "structure" / "global" / "apis-shared.md"
+    assert shared_api.is_file(), r1.stdout
+    assert "/health" in shared_api.read_text(encoding="utf-8")
+    assert "/dead" not in shared_api.read_text(encoding="utf-8")
+    r2 = run(root, "--apply")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "api 产物不可用" not in r2.stderr, r2.stderr
+
+    # 3) --chain 端到端（清掉预置产物并重置事实表，验证链条自跑 .atlas/adapters/api.py 后写盘）
+    api_json.unlink()
+    shared_api.write_text("# stale\n", encoding="utf-8")
+    ad = root / ".atlas" / "adapters"
+    ad.mkdir(parents=True, exist_ok=True)
+    for mod_name in ("api.py", "_lib.py"):
+        (ad / mod_name).write_text((PKG_ROOT / "adapters" / mod_name).read_text(encoding="utf-8"),
+                                   encoding="utf-8")
+    sup = root / ".atlas" / "_support"
+    sup.mkdir(parents=True, exist_ok=True)
+    for p in (PKG_ROOT / "_support").glob("*.py"):
+        (sup / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    r_chain = run(root, "--chain", "--apply")
+    assert r_chain.returncode == 0, r_chain.stdout + r_chain.stderr
+    assert "api 产物不可用" not in r_chain.stderr, r_chain.stderr
+    assert api_json.is_file(), "chain 应重新生成 api 适配器产物"
+    assert "/health" in shared_api.read_text(encoding="utf-8")
+    assert "/dead" not in shared_api.read_text(encoding="utf-8")

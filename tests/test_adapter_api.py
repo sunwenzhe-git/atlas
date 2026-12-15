@@ -640,11 +640,9 @@ func RegisterRoutes(g *gin.RouterGroup) {
         assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
 
 
-def test_go_group_param_without_any_call_site_is_skipped_not_half_path() -> None:
-    """反面对照：组参数没有任何调用点 ⇒ 不可知，进 skipped，**不得**产出半截路径。
-
-    同时钉住「不可知传染」守卫（评审 B-6 消融点）：派生组 `addon := g.Group("/addon")`
-    也必须一并不可知——摘掉该守卫后本条会产出 `/addon/query`。
+def test_go_group_param_without_any_call_site_is_excluded_not_half_path() -> None:
+    """issue #95：可证明零调用点的组参数注册函数 ⇒ 进 `api_coverage.excluded`，不进 `skipped`，
+    且**不得**产出半截路径（含派生组 `addon := g.Group("/addon")` 一并排除，零半截泄漏）。
     """
     src = '''package router
 
@@ -659,9 +657,40 @@ func RegisterRoutes(g *gin.RouterGroup) {
         mk_backend(root, {"backend/router.go": src})
         out = run_backend(root)
         assert out["items"] == [], out["items"]
-        assert out["api_coverage"]["skipped_items"] == 2
-        reasons = out["api_coverage"]["skipped"][0]["reason"]
+        cov = out["api_coverage"]
+        assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+        assert cov["excluded_items"] == 2, cov
+        assert len(cov["excluded"]) == 1, cov
+        assert "RegisterRoutes" in cov["excluded"][0]["funcs"], cov
+
+
+def test_go_group_param_with_unknowable_call_site_and_derived_group_stays_skipped() -> None:
+    """B-6 消融守卫：有调用点但前缀不可知时，组参数及其派生组 `addon` 仍必须全进 `skipped`，
+    不得因 #95 分档而降级或泄漏 `/addon/query`。
+    """
+    src = '''package router
+
+func Setup(r *gin.Engine) {
+	dyn := r.Group(base)
+	RegisterRoutes(dyn)
+}
+
+func RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/tasks", h)
+	addon := g.Group("/addon")
+	addon.GET("/query", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        assert out["items"] == [], out["items"]
+        cov = out["api_coverage"]
+        assert cov["skipped_items"] == 2, cov
+        reasons = cov["skipped"][0]["reason"]
         assert "g" in reasons and "addon" in reasons, reasons
+        assert cov["excluded"] == [], cov
 
 
 def test_go_shared_type_group_params_are_not_inherited() -> None:
@@ -711,10 +740,12 @@ func Caller(r *gin.Engine) {
 
 
 def test_go_string_literal_is_not_a_call_site() -> None:
-    """评审 A-6：字符串里的 `f(api)` 不是调用点，不得凭空继承出前缀。"""
+    """评审 A-6：字符串里的 `f(api)` 不是调用点，不得凭空继承出 `/api/x`。"""
     src = '''package router
 
 func X(r *gin.Engine) {
+	api := r.Group("/api")
+	_ = api
 	msg := "remember: f(api) later"
 	_ = msg
 }
@@ -728,7 +759,9 @@ func f(g *gin.RouterGroup) {
         mk_backend(root, {"backend/router.go": src})
         out = run_backend(root)
         assert out["items"] == [], out["items"]
-        assert out["api_coverage"]["skipped_items"] == 1
+        cov = out["api_coverage"]
+        assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+        assert cov["excluded_items"] == 1, cov
 
 
 def test_go_cross_file_package_group_prefix_inherits() -> None:
@@ -1136,3 +1169,763 @@ func Setup(r *gin.Engine) {
     paths = sorted(i["path"] for i in out["items"])
     assert paths == ["/api/v1/p"], paths
     assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def _run_backend_proc(root: Path, app: str = "api") -> tuple[dict, subprocess.CompletedProcess]:
+    out = root / f"out-{app}.json"
+    p = subprocess.run([sys.executable, str(ADAPTER), "--root", str(root),
+                        "--app", app, "--out", str(out)],
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    return json.loads(out.read_text(encoding="utf-8")), p
+
+
+def test_go_dead_register_routes_does_not_pollute_live_routes() -> None:
+    """issue #95 核心场景：同包死 `RegisterRoutes` 与仅测试调用的 handler 进 `excluded`，
+    不进 `skipped`，不产出半截路径，也不污染有效路由。
+    """
+    files = {
+        "backend/router.go": '''package router
+
+func Setup(r *gin.Engine) {
+	r.GET("/health", healthCheck)
+	api := r.Group("/api/v1")
+	live := &LiveHandler{}
+	live.RegisterRoutes(api)
+}
+''',
+        "backend/live_handler.go": '''package router
+
+type LiveHandler struct{}
+
+func (h *LiveHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/users", h.list)
+}
+''',
+        "backend/dead_handler.go": '''package router
+
+type DeadHandler struct{}
+
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/health", h.health)
+	sub := r.Group("/dead")
+	sub.GET("/item", h.item)
+}
+''',
+        "backend/test_only_handler.go": '''package router
+
+type TestOnlyHandler struct{}
+
+func (h *TestOnlyHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.POST("/mock", h.mock)
+}
+''',
+        "backend/test_only_handler_test.go": '''package router
+
+import "testing"
+
+func TestRoutes(t *testing.T) {
+	h := &TestOnlyHandler{}
+	h.RegisterRoutes(nil)
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out, proc = _run_backend_proc(root)
+    paths = sorted(i["path"] for i in out["items"])
+    assert paths == ["/api/v1/users", "/health"], paths
+    cov = out["api_coverage"]
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+    assert cov["excluded_items"] == 3, cov
+    excluded_files = sorted(row["file"] for row in cov["excluded"])
+    assert excluded_files == ["backend/dead_handler.go", "backend/test_only_handler.go"], cov
+    assert "按契约排除" in proc.stderr, proc.stderr
+
+
+def test_go_dotted_and_expression_receiver_call_stays_skipped() -> None:
+    """B1 守卫：点分/链式/表达式接收者调用（如 `s.h.RegisterRoutes(api)`、`NewH().RegisterRoutes(api)`）
+    绝对不得被误判为零调用点进 `excluded`，必须留在 `skipped`。
+    """
+    files = {
+        "backend/handler.go": '''package router
+
+type UserHandler struct{}
+type OrderHandler struct{}
+
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+func (h *OrderHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/orders", h.list) }
+func NewOrderHandler() *OrderHandler { return &OrderHandler{} }
+''',
+        "backend/router.go": '''package router
+
+type Server struct { userHandler *UserHandler }
+
+func Setup(r *gin.Engine, s *Server) {
+	api := r.Group("/api/v1")
+	s.userHandler.RegisterRoutes(api)
+	NewOrderHandler().RegisterRoutes(api)
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 2, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_embedded_struct_receiver_call_stays_skipped() -> None:
+    """F-01 守卫：结构体嵌入 `type Server struct { *UserHandler }` 下 `s.RegisterRoutes(api)`，
+    `recv_type` 解析为 `Server` 但 `group_defs` 无 `(Server, RegisterRoutes)` ⇒ 必须留 `skipped`。
+    """
+    src = '''package router
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+
+type Server struct { *UserHandler }
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	s := &Server{}
+	s.RegisterRoutes(api)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_func_value_and_pkg_init_ref_stays_skipped() -> None:
+    """B2 + F-02 守卫：函数/方法值传递（`mount(h.RegisterRoutes)`）以及首个 `^func` 之前的
+    包级 `var` 初始化引用（`var _ = mount(RegisterRoutes)`），均不得误归 `excluded`。
+    """
+    src_pkg_init = '''package router
+
+var _ = mount(RegisterRoutes)
+
+func RegisterRoutes(g *gin.RouterGroup) { g.GET("/init", h) }
+'''
+    src_method_val = '''package router
+
+type ItemHandler struct{}
+func (h *ItemHandler) RegisterRoutes(g *gin.RouterGroup) { g.GET("/items", h.list) }
+
+func Setup() {
+	h := &ItemHandler{}
+	mount(h.RegisterRoutes)
+}
+'''
+    for label, src in (("pkg_init", src_pkg_init), ("method_val", src_method_val)):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mk_backend(root, {"backend/router.go": src})
+            out = run_backend(root)
+            assert out["items"] == [], (label, out["items"])
+            cov = out["api_coverage"]
+            assert cov["skipped_items"] == 1, (label, cov)
+            assert cov["excluded"] == [] and cov["excluded_items"] == 0, (label, cov)
+
+
+def test_go_interface_decl_does_not_falsely_trigger_call_site() -> None:
+    """接口声明 `type Registrar interface { RegisterRoutes(...) }` 不是调用点，
+    不得把未被实现的死方法误判为「有调用点进 skipped」。
+    """
+    src = '''package router
+
+type Registrar interface {
+	RegisterRoutes(r *gin.RouterGroup)
+}
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/dead", h.list) }
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    cov = out["api_coverage"]
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+    assert cov["excluded_items"] == 1, cov
+
+
+def test_go_occluded_huge_or_unreadable_sibling_keeps_uncalled_in_skipped() -> None:
+    """B3 + F-06 守卫：同目录存在 >1 MiB 或不可读（非 UTF-8）兄弟 `.go` 文件时，
+    同包零匹配定义无法证明无调用点，必须保守留在 `skipped`。
+    """
+    mod = _load_api_adapter()
+    handler_src = '''package router
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/maybe", h.list) }
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/handler.go": handler_src,
+            "backend/sdk_gen.go": (
+                "package router\n\ntype Client struct{}\n\n"
+                + _go_generated_client(2 * mod._GO_PACKAGE_FILE_MAX_BYTES)
+            ),
+        })
+        out = run_backend(root, timeout=30)
+        assert out["api_coverage"]["skipped_items"] == 1, out["api_coverage"]
+        assert out["api_coverage"]["excluded"] == [], out["api_coverage"]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mk_backend(root, {"backend/handler.go": handler_src})
+            (root / "backend" / "broken.go").write_bytes(b"\xff\xfe\x00invalid utf-8 \xc3\x28\n")
+            out = run_backend(root)
+            assert out["api_coverage"]["skipped_items"] == 2, out["api_coverage"]
+            skipped_files = {row["file"] for row in out["api_coverage"]["skipped"]}
+            assert skipped_files == {"backend/handler.go", "backend/broken.go"}, out["api_coverage"]
+            assert out["api_coverage"]["excluded"] == [], out["api_coverage"]
+
+
+def test_go_cross_package_call_and_di_stays_skipped() -> None:
+    """B4 + F-04 + F-07 守卫：跨包调用、跨文件同包装配（wire + mount）、三包 DI、
+    以及跨 `--app` 边界调用均必须留 `skipped`；不导入该包的无关同仓调用不得误阻断真死方法。
+    """
+    # 1) 直接跨包 + 2) 同外包拆分 import 与调用（wire.go + mount.go）
+    for extra in (
+        {"backend/router/router.go": '''package router
+
+import "demo/backend/handler"
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	uh := &handler.UserHandler{}
+	uh.RegisterRoutes(api)
+}
+'''},
+        {
+            "backend/server/wire.go": '''package server
+
+import "demo/backend/handler"
+
+func NewReg() interface{} { return &handler.UserHandler{} }
+''',
+            "backend/server/mount.go": '''package server
+
+type Reg interface { RegisterRoutes(r *gin.RouterGroup) }
+func Mount(r *gin.Engine, reg Reg) {
+	api := r.Group("/api/v1")
+	reg.RegisterRoutes(api)
+}
+''',
+        },
+        # 3) 三包 DI：app/ 导入 handler/，router/ 通过接口调用 RegisterRoutes
+        {
+            "backend/app/di.go": '''package app
+
+import "demo/backend/handler"
+
+func Provide() interface{} { return &handler.UserHandler{} }
+''',
+            "backend/router/router.go": '''package router
+
+type Reg interface { RegisterRoutes(r *gin.RouterGroup) }
+func Setup(r *gin.Engine, reg Reg) {
+	api := r.Group("/api/v1")
+	reg.RegisterRoutes(api)
+}
+''',
+        },
+    ):
+        files = {
+            "backend/handler/user.go": '''package handler
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+''',
+            **extra,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mk_backend(root, files)
+            out = run_backend(root)
+            assert out["api_coverage"]["skipped_items"] == 1, (extra, out["api_coverage"])
+            assert out["api_coverage"]["excluded"] == [], (extra, out["api_coverage"])
+
+    # 4) 跨 --app 边界：--app svc_a 不得收窄掉 svc_b 对 svc_a 的跨包导入调用
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "product").mkdir(parents=True, exist_ok=True)
+        (root / "product" / "stack-profile.yaml").write_text(
+            "product: 夹具\napps:\n"
+            "  - name: svc_a\n    path: svc_a\n    kind: backend\n    role: api\n    stack: go\n"
+            "  - name: svc_b\n    path: svc_b\n    kind: backend\n    role: api\n    stack: go\n",
+            encoding="utf-8",
+        )
+        mk_plain(root, {
+            "svc_a/handler/user.go": '''package handler
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+''',
+            "svc_b/router/router.go": '''package router
+
+import "demo/svc_a/handler"
+
+func Setup(r *gin.Engine) {
+	uh := &handler.UserHandler{}
+	uh.RegisterRoutes(r.Group("/api"))
+}
+''',
+        })
+        out, _ = _run_backend_proc(root, app="svc_a")
+        assert out["api_coverage"]["skipped_items"] == 1, out["api_coverage"]
+        assert out["api_coverage"]["excluded"] == [], out["api_coverage"]
+
+    # 5) 负对照：pkg_a 有无人导入的死方法，pkg_b 被 router 导入并调同名 RegisterRoutes ⇒ pkg_a 进 excluded
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/dead_pkg/dead.go": '''package dead_pkg
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/dead", h.list) }
+''',
+            "backend/live_pkg/live.go": '''package live_pkg
+
+type LiveHandler struct{}
+func (h *LiveHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/live", h.list) }
+''',
+            "backend/router/router.go": '''package router
+
+import "demo/backend/live_pkg"
+
+func Setup(r *gin.Engine) {
+	lh := &live_pkg.LiveHandler{}
+	lh.RegisterRoutes(r.Group("/api"))
+}
+''',
+        })
+        out = run_backend(root)
+        skipped_files = [row["file"] for row in out["api_coverage"]["skipped"]]
+        excluded_files = [row["file"] for row in out["api_coverage"]["excluded"]]
+        assert "backend/dead_pkg/dead.go" in excluded_files, out["api_coverage"]
+        assert "backend/dead_pkg/dead.go" not in skipped_files, out["api_coverage"]
+        assert "backend/live_pkg/live.go" in skipped_files, out["api_coverage"]
+
+
+def test_go_scope_mixed_excluded_and_unknown_prefers_skipped() -> None:
+    """F-03 / R2 / REV-95-01 守卫：无论先后顺序，同一变量混用排除来源与非排除来源
+    （含已知字面量或动态组）⇒ `unknown`（`skipped`）优先级严格高于 `excluded`。
+    """
+    src_dead_then_dyn = '''package router
+
+func Dead(g *gin.RouterGroup, r *gin.Engine) {
+	g.GET("/dead", h)
+	sub := g.Group("/a")
+	sub = r.Group(dyn)
+	sub.GET("/mixed", h)
+}
+'''
+    src_dead_then_live = '''package router
+
+func Dead(g *gin.RouterGroup, r *gin.Engine) {
+	g.GET("/dead", h)
+	sub := g.Group("/a")
+	sub = r.Group("/b")
+	sub.GET("/mixed", h)
+}
+'''
+    src_live_then_dead = '''package router
+
+func Dead(g *gin.RouterGroup, r *gin.Engine) {
+	g.GET("/dead", h)
+	sub := r.Group("/b")
+	sub = g.Group("/a")
+	sub.GET("/mixed", h)
+}
+'''
+    for label, src in (
+        ("dead_then_dyn", src_dead_then_dyn),
+        ("dead_then_live", src_dead_then_live),
+        ("live_then_dead", src_live_then_dead),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            mk_backend(root, {"backend/router.go": src})
+            out = run_backend(root)
+        assert out["items"] == [], (label, out["items"])
+        cov = out["api_coverage"]
+        assert cov["excluded_items"] == 1, (label, cov)
+        assert cov["skipped_items"] == 1, (label, cov)
+        assert "sub" in cov["skipped"][0]["reason"], (label, cov)
+
+
+def test_go_rune_literal_quotes_do_not_blank_live_calls() -> None:
+    """评审 R1 守卫：Go 单引号 rune 字面量（`'"'` / `` '`' `` / `'\\''`）不得触发
+    字符串抹空，导致后续在线 `uh.RegisterRoutes(api)` 被抹成零调用点而误归 `excluded`。
+    """
+    src = '''package router
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+
+func helper(ch byte) bool {
+	return ch == '"' || ch == '`' || ch == '\\''
+}
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	uh := &UserHandler{}
+	uh.RegisterRoutes(api)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    assert [i["path"] for i in out["items"]] == ["/api/v1/users"], out["items"]
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+    assert out["api_coverage"]["excluded"] == [], out["api_coverage"]
+
+
+def test_go_huge_utf8_comment_and_three_pkg_huge_di_router() -> None:
+    """REV-95-02 + REV-95-03 守卫：
+    1) 外包 >1 MiB 文件前 16KB 边界恰好落入合法多字节中文注释时，不得触发伪 `UnicodeDecodeError`
+       把无关包死方法退回 `skipped`；
+    2) 三包 DI（`app/` 导入 `handler/`、`router/` 为 >1 MiB 大文件且超过 16KB 处才调用接口）
+       时，`handler/` 不得误进 `excluded`。
+    """
+    mod = _load_api_adapter()
+    # 1) 构造 16K 边界落入中文注释的大文件（不导入 dead_pkg）
+    pad_prefix = "package sdk\n\n// "
+    # 约 5500 个中文字符覆盖 ~16500 字节，保证第 16384 字节在中文字符内部
+    cn_comment = pad_prefix + ("中" * 6000) + "\n\nfunc Big() {}\n"
+    huge_unrelated = cn_comment + _go_generated_client(2 * mod._GO_PACKAGE_FILE_MAX_BYTES)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/dead_pkg/dead.go": '''package dead_pkg
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/dead", h.list) }
+''',
+            "backend/sdk/client.go": huge_unrelated,
+        })
+        out = run_backend(root, timeout=30)
+    assert [r["file"] for r in out["api_coverage"]["excluded"]] == ["backend/dead_pkg/dead.go"], out["api_coverage"]
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+    # 2) 三包 DI 且 router/ 为 >1 MiB 文件（前 16KB 含 import + func，后半段才有接口调用）
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/handler/user.go": '''package handler
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+''',
+            "backend/app/di.go": '''package app
+
+import "demo/backend/handler"
+
+func Provide() interface{} { return &handler.UserHandler{} }
+''',
+            "backend/router/big_router.go": (
+                "package router\n\nimport \"fmt\"\n\nfunc noop() { _ = fmt.Sprint(1) }\n\n"
+                + _go_generated_client(2 * mod._GO_PACKAGE_FILE_MAX_BYTES)
+                + "\ntype Reg interface { RegisterRoutes(r *gin.RouterGroup) }\n"
+                "func Mount(r *gin.Engine, reg Reg) { reg.RegisterRoutes(r.Group(\"/api\")) }\n"
+            ),
+        })
+        out = run_backend(root, timeout=30)
+    assert out["api_coverage"]["skipped_items"] == 1, out["api_coverage"]
+    assert out["api_coverage"]["excluded"] == [], out["api_coverage"]
+
+
+def test_go_package_cache_is_isolated_by_root() -> None:
+    """评审 R3 / REV-95-05 守卫：同进程以不同 `root`（如子目录 vs 仓根）调 `extract_go_routes`
+    不得串用 `_GO_PACKAGE_CACHE` 导致 `excluded` 相对路径错配。
+    """
+    mod = _load_api_adapter()
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td)
+        sub_root = repo / "sub"
+        handler = sub_root / "pkg" / "handler.go"
+        handler.parent.mkdir(parents=True, exist_ok=True)
+        handler.write_text(
+            "package pkg\n\ntype H struct{}\n"
+            "func (h *H) RegisterRoutes(r *gin.RouterGroup) { r.GET(\"/x\", h.list) }\n",
+            encoding="utf-8",
+        )
+        # 1) 以 sub_root 调用
+        _items1, cov1 = mod.extract_go_routes(sub_root, handler)
+        assert cov1["excluded"][0]["file"] == "pkg/handler.go", cov1
+        # 2) 同进程以 repo 调用，外部包 repo/caller/main.go 导入 pkg 并调用
+        caller = repo / "caller" / "main.go"
+        caller.parent.mkdir(parents=True, exist_ok=True)
+        caller.write_text(
+            "package caller\n\nimport \"demo/sub/pkg\"\n\n"
+            "func Boot(r *gin.Engine) { (&pkg.H{}).RegisterRoutes(r.Group(\"/api\")) }\n",
+            encoding="utf-8",
+        )
+        _items2, cov2 = mod.extract_go_routes(repo, handler)
+        assert cov2["skipped_items"] == 1, cov2
+        assert cov2["skipped"][0]["file"] == "sub/pkg/handler.go", cov2
+        assert cov2["excluded"] == [], cov2
+
+
+def test_go_cross_package_replace_module_stays_skipped() -> None:
+    """复审 Critical-1 守卫：多 module + `replace` 布局（module path 尾段与本地目录名/包名
+    都不一致）下，跨包导入调用点必须被识别，在线路由不得被误归 `excluded`。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/shared/go.mod": "module example.com/corelib\n\ngo 1.22\n",
+            "backend/shared/handler.go": '''package handler
+
+type RouterGroup struct{}
+
+func (g *RouterGroup) GET(path string, h func()) {}
+
+type DeadHandler struct{}
+
+func (h *DeadHandler) RegisterRoutes(r *RouterGroup) { r.GET("/dead", func() {}) }
+''',
+            "backend/app/go.mod": (
+                "module example.com/app\n\ngo 1.22\n\n"
+                "require example.com/corelib v0.0.0\n\n"
+                "replace example.com/corelib => ../shared\n"
+            ),
+            "backend/app/cmd/main.go": '''package main
+
+import "example.com/corelib"
+
+func main() {
+	h := &handler.DeadHandler{}
+	h.RegisterRoutes(&handler.RouterGroup{})
+}
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_unrelated_huge_file_with_imported_pkg_stays_skipped() -> None:
+    """复审 Major-2 口径钉：本包已被外包导入时，任一外部 >1 MiB 文件都可能藏着经接口
+    分派的调用（即使其头部未导入本包）⇒ 导出候选保守留 `skipped`（与 RFC §2.1 B4.2 一致）。
+    """
+    mod = _load_api_adapter()
+    huge = "package sdk\n\nimport \"fmt\"\n\nfunc Noop() { _ = fmt.Sprint(1) }\n\n" + (
+        _go_generated_client(2 * mod._GO_PACKAGE_FILE_MAX_BYTES))
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/handler/dead.go": '''package handler
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/dead", h.list) }
+''',
+            "backend/router/router.go": '''package router
+
+import "demo/backend/handler"
+
+func Setup(r *gin.Engine) {
+	h := &handler.DeadHandler{}
+	h.RegisterRoutes(r.Group("/api"))
+}
+''',
+            "backend/sdk/client.go": huge,
+        })
+        out = run_backend(root, timeout=30)
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_marker_comment_filename_matching_fn_does_not_trigger_ref() -> None:
+    """复审 Minor-4 守卫：包证据面文件分隔行（文件名）与函数名同名时，不得被 B2 值引用
+    扫描误当函数值引用（否则死函数会从 `excluded` 退回 `skipped`）。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/RegisterRoutes.go": '''package backend
+
+func RegisterRoutes(g *gin.RouterGroup) { g.GET("/dead", h.list) }
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["excluded_items"] == 1, cov
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+
+
+def test_go_unreadable_file_is_recorded_as_coverage_gap() -> None:
+    """复审 Major-3 守卫：读不出的 Go 源文件是工具缺口，必须记 `skipped[]`（不得静默丢路由）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {})
+        bad = root / "backend" / "broken.go"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_bytes(b"package backend\nfunc Setup(r *gin.Engine) { r.GET(\"/live\", h) }\n\xff\xfe\xc3\x28\n")
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped"], cov
+    assert any("broken.go" in row["file"] for row in cov["skipped"]), cov
+
+
+def test_go_shared_params_zero_call_site_are_excluded() -> None:
+    """复审 Minor-5 守卫：零调用点函数里共享类型的组参数（位置不可靠只在有调用点时才有意义）
+    随其他组参数一并进 `excluded`，不再卡 `skipped`。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/handler.go": '''package backend
+
+func RegisterRoutes(parent, api *gin.RouterGroup) {
+	parent.GET("/p", h.p)
+	api.GET("/a", h.a)
+}
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+    assert cov["excluded_items"] == 2, cov
+
+
+def test_go_dead_alias_of_excluded_group_param_is_excluded() -> None:
+    """复审 F-01 最小版守卫：死函数内 `alias := g` 的纯别名沿用排除归属，不泄漏完整路径。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/handler.go": '''package backend
+
+func (h *DeadHandler) RegisterRoutes(g *gin.RouterGroup) {
+	alias := g
+	alias.GET("/aliased", h.x)
+	g.GET("/direct", h.y)
+}
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert out["items"] == [], out["items"]
+    assert cov["excluded_items"] == 2, cov
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+
+
+def test_go_rune_literal_does_not_break_balanced_paren() -> None:
+    """复审 Minor-5 守卫：调用实参含 rune 字面量引号（`mount('"', api)`）时，rune 内容抹空
+    后配对扫描仍能找到右括号，在线调用不得被误降为 `skipped`。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/router.go": '''package backend
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api")
+	mount('"', api)
+}
+
+func mount(ch rune, g *gin.RouterGroup) {
+	g.GET("/users", h.list)
+}
+''',
+        })
+        out = run_backend(root)
+    assert [i["path"] for i in out["items"]] == ["/api/users"], out["items"]
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_replace_redirect_elsewhere_still_stays_skipped() -> None:
+    """增量复审 F-01 守卫：仓内其他 module 的 replace 把同一导入路径指到别处时，
+    `_import_matches_pkg` 不得因「精确解析不相等」就短路回退——尾段命中仍须保守留 `skipped`。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/legacy/go.mod": (
+                "module example.com/legacy\n\ngo 1.22\n\n"
+                "replace example.com/core => ../../third_party/core\n"
+            ),
+            "backend/app/go.mod": "module example.com/app\n\ngo 1.22\n",
+            "backend/app/main.go": '''package main
+
+import "example.com/core/handler"
+
+func main() {
+	h := &handler.H{}
+	h.RegisterRoutes(nil)
+}
+''',
+            "backend/core/handler/h.go": '''package handler
+
+type H struct{}
+
+func (h *H) RegisterRoutes(r *gin.RouterGroup) { r.GET("/live", h.live) }
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+    assert out["items"] == [], out["items"]
+
+
+def test_go_local_group_alias_keeps_prefix() -> None:
+    """增量复审 F-03 守卫：本地组变量纯别名 `v1 := api` 必须继承前缀，不得产出半截路径。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/router.go": '''package router
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api")
+	v1 := api
+	v1.GET("/users", h)
+}
+''',
+        })
+        out = run_backend(root)
+    assert [i["path"] for i in out["items"]] == ["/api/users"], out["items"]
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_raw_string_fake_alias_does_not_change_prefix() -> None:
+    """增量复审 F-05 守卫：raw string 内的 `api := g` 不是源码，不得伪造/污染真实组前缀。"""
+    mod = _load_api_adapter()
+    text = (
+        "func f() {\n"
+        "  api := r.Group(\"/real\")\n"
+        "  _ = `\napi := g\n`\n"
+        "  api.GET(\"/p\", h)\n"
+        "}\n"
+    )
+    known, unknown, _excluded = mod._derive_scope(
+        text, 0, len(text), {"g": "/seed"}, {"g"})
+    assert known.get("api") == "/real", (known, unknown)
+    assert "api" not in unknown, (known, unknown)
+
+
+def test_go_mod_replace_local_path_classification_cross_platform() -> None:
+    """增量复审 E-03 守卫：Windows 盘符 / UNC 本地 replace 路径必须按本地路径分类。"""
+    mod = _load_api_adapter()
+    for local in ("./shared", "../shared", "/abs/shared", "C:/work/shared", "C:\\work\\shared",
+                  "\\\\server\\share\\shared"):
+        assert mod._go_mod_replace_is_local(local), local
+    for remote in ("example.com/corelib", "example.com/corelib/v2"):
+        assert not mod._go_mod_replace_is_local(remote), remote
