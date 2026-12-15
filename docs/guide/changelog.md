@@ -6,6 +6,17 @@
 
 ---
 
+## [v0.5.0-beta.12] - 2026-12-15
+
+### api 适配器零调用点组参数分档（issue #95，2026-12-15）
+
+- fix(api): `api_coverage` 对齐 `models_coverage` 拆为 `skipped`（阻断接线）与 `excluded`（`excluded_items` + `excluded[]`，不阻断接线与 `--apply`/`--chain`）。可证明零调用点的 Go 组类型参数注册方法/函数（及其派生子组）不产出 `items` 也不再计入 `skipped`，改记 `api_coverage.excluded` 并向 stderr 打印 `[api] 按契约排除...`。
+- fix(api): 零调用点准入守住四重保守边界（B1 同包全文本含点分/链式/表达式/结构体嵌入未命中接收者调用入 `skipped`；B2 同包函数/方法值引用入 `skipped`（文件分隔行不参与扫描）；B3 同包存在 `> 1 MiB` 或不可读兄弟文件留 `skipped`；B4 从仓根出发按外部目录级聚合判断跨包导入+调用/引用与超限/不可读头部兜底，导入路径按仓内 `go.mod` 的 `module`/`replace` 解析本地目录，含跨文件同包与三包 DI 接口分派），并维护 `seen_calls` 与 `unknown > excluded` 作用域优先级，避免在线路由被误排进 `excluded`；读不出的 Go 源文件自身记入 `skipped` 工具缺口。
+
+> **升级须知（已装配的 Go 采纳仓）**：`api` 产物在 `items` 形态下新增 `excluded` / `excluded_items` 两键，原落入 `skipped` 的零调用点死 `RegisterRoutes` 方法会迁至 `excluded`，不再阻塞 `refresh_structure --apply` 与接线前置。
+
+---
+
 ## [v0.5.0-beta.11] - 2026-12-15
 
 ### 采纳仓实测反馈（issues #91–#93，2026-12-15）
