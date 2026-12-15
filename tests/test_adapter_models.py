@@ -629,3 +629,26 @@ export interface Order {
         assert "CreateOrderRequest" not in tables
         assert all(i["relation"] != "CreateOrderRequest" for i in out["items"]), out["items"]
         assert all(e["table"] != "CreateOrderRequest" for e in out["enums"]), out["enums"]
+
+
+def test_contract_suffix_lists_match_code() -> None:
+    """契约 `shared/stack-profile.md` 的载荷/模型后缀清单必须与代码一致。
+
+    曾多写 4 个后缀（Params/Input/Output/Body）与代码不一致——文档说排除、
+    代码实际照收，读者按文档预期会误判。
+    """
+    import re
+    import pathlib as _pl
+    stack = (_pl.Path(__file__).resolve().parents[1] / "shared" / "stack-profile.md").read_text(
+        encoding="utf-8")
+    code = (_pl.Path(__file__).resolve().parents[1] / "adapters" / "models.py").read_text(
+        encoding="utf-8")
+    m = re.search(r"_TS_DTO_NAME_RE = re\.compile\(\s*r\"\(\?:([^)]+)\)\$\"", code)
+    assert m, "未找到 _TS_DTO_NAME_RE"
+    code_suffixes = {s for s in m.group(1).split("|") if s}
+    line = next((ln for ln in stack.splitlines() if "载荷后缀" in ln and "*Request" in ln), "")
+    assert line, "契约里未找到载荷后缀清单"
+    # 只取反引号包起来的 `*Xxx` 形态（正文里的中文与「载荷后缀」等词不算）
+    doc_suffixes = set(re.findall(r"`\*(\w+)`", line.split("⇒")[0]))
+    assert doc_suffixes == code_suffixes, (
+        f"契约与代码的载荷后缀不一致：契约={sorted(doc_suffixes)} 代码={sorted(code_suffixes)}")

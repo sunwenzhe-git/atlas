@@ -672,6 +672,25 @@ def _scope_at(scopes, offset: int):
     return {}, set()
 
 
+def _go_package_text(root: Path, f: Path) -> str:
+    """同目录（= 同一个 Go package）全部 `.go` 文件的合并文本。
+
+    Go 的 package 是**目录级**的：`router.go` 里 `api := r.Group("/api/v1")` 后调
+    `RegisterRoutes(api)`、函数体在 `handler.go`——这是最主流的分文件布局。
+    只扫单文件文本时，handler 文件里找不到同文件调用点 ⇒ 组参数一律不可知 ⇒
+    整批进 skipped（采纳方实测：beta.8 的 129 条半截路径变成 1 条 + 128 条 skipped）。
+    """
+    parts: list[str] = []
+    for sib in sorted(f.parent.glob("*.go")):
+        if sib.name.endswith("_test.go"):
+            continue
+        sib_rel = sib.relative_to(root).as_posix()
+        raw = read_source(sib, sib_rel, ADAPTER)
+        if raw is not None:
+            parts.append(strip_js_comments(raw))
+    return "\n".join(parts)
+
+
 def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
     """Go 常见路由注册（net/http、gin/echo/chi/fiber 风格）→ (items, coverage)。
 
@@ -681,6 +700,9 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
     路由组前缀合成（RFC-20261214-02 R7）：`g := r.Group("/api/v1")` 之后 `g.GET("/users")`
     产出 `/api/v1/users`；**定不了前缀的一律不产出**，逐文件记进 `coverage.skipped`
     ——把组内相对路径当完整路径发出去比少报更糟。
+
+    前缀解析的**证据面 = 同目录全部 `.go` 文件**（`_go_package_text`），与 Go 的
+    package 语义一致；本文件只负责从自己的文本里挑注册点。
     """
     rel = f.relative_to(root).as_posix()
     if f.name.endswith("_test.go"):
@@ -689,7 +711,13 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
     if raw is None:
         return [], {"skipped_items": 0, "skipped": []}
     text = strip_js_comments(raw)
-    scopes, _pkg_unknown = _go_group_prefixes(text)
+    # 前缀解析用整包文本；注册点仍只取本文件（避免同一条端点被每个文件各报一次）。
+    pkg_text = _go_package_text(root, f)
+    scopes, _pkg_unknown = _go_group_prefixes(pkg_text)
+    # 把本文件在包文本里的偏移换算出来，注册点按该偏移取作用域。
+    base = pkg_text.find(text)
+    if base < 0:
+        base = 0
     items: list[dict] = []
     skipped_rows: list[tuple[int, str, str]] = []  # (行号, 方法, 原因)
 
@@ -701,7 +729,7 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
             continue
         recv = m.group("recv")
         method = m.group("verb").upper()
-        known, unknown = _scope_at(scopes, m.start())
+        known, unknown = _scope_at(scopes, base + m.start())
         key = recv.rsplit(".", 1)[-1] if "." in recv else recv
         if "." in recv or key in unknown:
             skipped_rows.append((line_no, method, f"路由组 {recv} 的前缀无法静态确定（{path}）"))

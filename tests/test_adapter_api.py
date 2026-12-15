@@ -729,3 +729,33 @@ func f(g *gin.RouterGroup) {
         out = run_backend(root)
         assert out["items"] == [], out["items"]
         assert out["api_coverage"]["skipped_items"] == 1
+
+
+def test_go_cross_file_package_group_prefix_inherits() -> None:
+    """采纳方实测（2026-12-15 第二轮）：Go 最常见的「router.go 装配 + handler 分文件」
+    布局必须能继承前缀。只扫单文件文本时，handler 文件里找不到同文件调用点 ⇒
+    组参数一律不可知 ⇒ 整批进 skipped（实测 129 条里 128 条被 skipped）。"""
+    files = {
+        "backend/router.go": '''package router
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	RegisterRoutes(api)
+}
+''',
+        "backend/handler.go": '''package router
+
+func RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/tasks", h)
+	addon := g.Group("/addon")
+	addon.GET("/query", h)
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/api/v1/addon/query", "/api/v1/tasks"], paths
+        assert out["api_coverage"]["skipped"] == [], out["api_coverage"]

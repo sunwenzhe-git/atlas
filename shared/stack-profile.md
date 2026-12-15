@@ -155,7 +155,9 @@
   - **Go 路由组前缀合成口径**（同 R7）：`g := r.Group("字面量")` ⇒ `g` 的前缀 = base 前缀接字面量，嵌套组逐层累加；按**函数作用域**隔离（同名组变量在两个函数里不得互相覆盖）；接收者含 `.`（`s.g`）一律不合成；同一作用域内同一名字对应多个不同前缀、或 `Group(` 首参不是纯字面量（跨行 / 复合字面量 / 变量）⇒ 不可知，**不产出**并进 `skipped`，不得回退成原样产出。
   - **跨函数传参追一层**（2026-12-15 补，残留 ③）：`api := r.Group("/api/v1"); RegisterRoutes(api)` 之后，`RegisterRoutes` 的组类型参数继承调用点前缀；**全部调用点前缀一致才继承**，不一致或有任一调用点定不出来 ⇒ 不可知；组类型参数没有任何调用点 ⇒ 不可知。**函数定义本身不是调用点**（否则形参名会把真实调用点的已知前缀盖掉）。
   - 与既有的「RPC 形态不合成 URL」不冲突：那条禁的是无中生有地编 URL，这里合成的是同一文件里明写的字面量前缀，与 Python / Spring / Nest 已有的前缀合成同一性质。
-- **TS 侧的持久化证据**（2026-12-15 补，残留 ④）：interface 名带明确载荷后缀（`*Request` / `*Response` / `*Payload` / `*Params` / `*Dto` / `*Command` / `*Input` / `*Output` / `*Body`）⇒ 排除并进 `models_coverage.skipped`；带明确模型后缀（`*Entity` / `*Model` / `*Record` / `*Row` / `*Document` / `*Schema`）⇒ 收；其余普通 interface 照收（不误伤存量）。**刻意不含 `Query` / `View` / `State` / `Config`**——`PageQuery` 这类既是载荷名也是真查询模型，误伤比漏收更糟。
+- **TS 侧的持久化证据**（2026-12-15 补，残留 ④）：interface 名带**最明确的**载荷后缀（`*Request` / `*Response` / `*Payload` / `*Dto` / `*DTO` / `*Command`）⇒ 排除并进 `models_coverage.skipped`；带明确模型后缀（`*Entity` / `*Model` / `*Record` / `*Row` / `*Document` / `*Schema`）⇒ 收；其余普通 interface 照收（不误伤存量）。
+  - **刻意不收进载荷清单的后缀**（会误伤真实模型，误伤比漏收更糟）：`Query`（`PageQuery` 是真查询模型）、`View` / `State` / `Config`、`Params`（`SysParams` 是真配置表）、`Body` / `Input` / `Output` / `Resp` / `Cmd` / `Args` / `Props` / `Event` / `Message` / `Result` / `Filter` / `Form` / `Settings`。这些名字既可能是载荷也可能是真表，等真实样本再定。
+  - **代码单源**：`adapters/models.py::_TS_DTO_NAME_RE` 与 `_TS_MODEL_NAME_RE`。改任一侧必须同批改本节（本节曾多写 4 个后缀、与代码不一致）。
 - **`models_coverage`（仅 `models`；2026-12-14 补，`RFC-20261214-02` R8）**：同形。记录被「无持久化证据」排除的结构体。**纳入证据 = 至少一个字段带 `gorm:` / `db:` / `bson:` / `xorm:` tag，或结构体有 `TableName()` 方法**；只带 `json` / `protobuf` / `validate` 的请求 DTO 与生成件不是表。`*.pb.go` 整体排除且**不计缺口**（生成件里没有数据模型）。
 
 - **`tests` 的 `run_command` 由测试文件的后缀族与配置族推定，配置只在同族内细化命令**（2026-10-15 补，issue #4）：具体框架/命令识别在 `adapters/tests.py`（框架知识合法落点）；`shared/` 只约定「按后缀族推定、配置族冲突不产矛盾条目」的规则。**配置探测扫整项目**，不随 `--app` 收窄——配置是项目级的、落在项目根；只有测试文件盘点按 app 收窄（否则逐 app 调用拿不到根级配置，命令被静默降级成 `null`）。
