@@ -4,6 +4,17 @@
 
 ---
 
+## [Unreleased]
+
+### `refresh_structure.domain_of()` 剥除 `source_file` 行号后缀（issue #97，2026-12-15）
+
+- fix(structure): `scripts/refresh_structure.py::domain_of` 在做 `fnmatch` 匹配前剥除 `source_file` 末尾的 `:行号` / `:起-止行号` 后缀（`_LINE_SUFFIX_RE`，与 `validate_structure.py` 同正则）。修复前 `adapters/api.py` 与 `adapters/routes.py` 产出的带行号 `source_file` 在非通配结尾 glob 下恒不命中，导致 `api` 项全部落入 `global/apis-shared.md`（域级 `current/<domain>/apis.md` 不更新）且 `routes.md` 新增行「域」列算成 `—`；`app_of` 与持久化 `来源文件` 列保留行号不变。
+- fix(structure): `render_apis` 在 `items` 或 `pointers` 非空且无 shared 行（`srows` 为空）时，清理已有的适配器托管 `global/apis-shared.md`（有 `atlas:facts` 标记后用户尾注时只清事实表、保留尾注；无标记手写文件与 dry-run 均不动），避免升级重跑后 bug 期残留表与域级表并存造成漂移。
+
+> **升级须知（已装配且受影响的采纳仓）**：升级后重跑 `refresh_structure.py --apply`（或 `--chain`），接口事实会自动分回各域 `current/<domain>/apis.md`，纯适配器托管的冗余 `global/apis-shared.md` 会自动清理；`global/routes.md` 中既有被标为 `—` 的行可按需要刷新/补齐域列。
+
+---
+
 ## [v0.5.0-beta.13] - 2026-12-15
 
 ### api 适配器 B4 跨包证据面按构建单元收窄（issue #96，2026-12-15）

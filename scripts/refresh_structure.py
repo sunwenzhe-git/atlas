@@ -347,11 +347,23 @@ def app_of(source_file: str, apps: list[dict]) -> dict | None:
     return best
 
 
+# 适配器（api / routes）产出的 `source_file` 常带 `:行号` / `:起-止行号` 后缀，
+# 而 domain globs 是纯路径模式；匹配前剥除行号后缀（与 validate_structure 同正则）。
+_LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
+
+
+def _strip_line_suffix(source_file: str) -> str:
+    return _LINE_SUFFIX_RE.sub("", (source_file or "").strip())
+
+
 def domain_of(source_file: str, domains: list[dict]) -> str | None:
+    sf = _strip_line_suffix(source_file)
+    if not sf:
+        return None
     best, score = None, -1
     for d in domains:
         for g in d.get("globs") or []:
-            if fnmatch.fnmatch(source_file, g) and _lit(g) > score:
+            if fnmatch.fnmatch(sf, g) and _lit(g) > score:
                 score, best = _lit(g), d["id"]
     return best
 
@@ -628,14 +640,28 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
     scell_rows += [cells(it) for it in shared]
     scds, skeys = dedup_by_row_key(scell_rows, ["方法", "路径"])
     srows = [merge_cells({}, API_HEADER, ["方法", "路径"], enum, c) for c in scds]
+    spath = base / "global" / "apis-shared.md"
     if srows:
-        spath = base / "global" / "apis-shared.md"
         sexisted = spath.is_file()
         sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
         record_drift(spath, sold, skeys, "apis", results, sexisted)
         write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
                             "> 无 domain globs 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs。", ""]
                     + render_table(API_HEADER, srows, where="global/apis-shared.md"), apply, results)
+    elif (items or pointers) and spath.is_file():
+        old_text = spath.read_text(encoding="utf-8")
+        if BEGIN in old_text and END in old_text:
+            sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
+            record_drift(spath, sold, [], "apis", results, True)
+            tail = old_text.split(END, 1)[1].strip()
+            if tail:
+                write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
+                                    "> 无 domain globs 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs。", ""]
+                            + render_table(API_HEADER, [], where="global/apis-shared.md"), apply, results)
+            else:
+                results.append({"file": str(spath), "changed": True})
+                if apply:
+                    spath.unlink()
 
 
 def render_models(base: Path, items: list[dict], apps: list[dict], domains: list[dict], apply: bool, results: list[dict]) -> None:

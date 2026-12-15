@@ -1104,3 +1104,196 @@ def test_api_excluded_does_not_block_apply_or_chain_writeback(tmp_path) -> None:
     assert api_json.is_file(), "chain 应重新生成 api 适配器产物"
     assert "/health" in shared_api.read_text(encoding="utf-8")
     assert "/dead" not in shared_api.read_text(encoding="utf-8")
+
+
+# ---- issue #97：domain_of() 剥除 source_file 的 `:行号` 后缀 + 清 bug 期冗余 apis-shared.md ----
+
+def test_domain_of_strips_line_suffix() -> None:
+    """`domain_of` 必须剥掉 `:行号` / `:起-止行号` 后再按 glob 匹配；`app_of` 行为不变。"""
+    rs = _load_rs()
+    domains = [
+        {"id": "orders", "globs": ["internal/handler/*.go"]},
+        {"id": "exact", "globs": ["internal/handler/foo_handler.go"]},
+    ]
+    assert rs.domain_of("internal/handler/foo_handler.go:32", domains) == "exact"
+    assert rs.domain_of("internal/handler/bar_handler.go:10-20", domains) == "orders"
+    assert rs.domain_of("internal/handler/bar_handler.go", domains) == "orders"
+    assert rs.domain_of("internal/other/x.go:5", domains) is None
+    assert rs.domain_of("", domains) is None
+    assert rs.domain_of(None, domains) is None
+    apps = [{"name": "x", "path": "x", "role": "api"}]
+    assert (rs.app_of("x/y.go:1", apps) or {}).get("name") == "x"
+
+
+def test_render_apis_with_line_suffix_routes_to_domain_and_cleans_stale_shared(tmp_path) -> None:
+    """issue #97 端到端：真实 `adapters/api.py` 产出带 `:行号` 的 `source_file` → 命中域落
+    `current/<domain>/apis.md`，并清理 bug 期误建的无尾注 `global/apis-shared.md`；未命中域仍落 shared。
+    """
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = {
+        "atlas_version": "0.1.0", "product": "demo",
+        "baseline": {"branch": "main", "commit": "fixture-baseline"},
+        "apps": [{"name": "app", "path": ".", "kind": "backend", "role": "api", "stack": "go"}],
+        "categories": {},
+        "domains": [
+            {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+             "globs": ["internal/handler/order*.go"]},
+        ],
+    }
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    write_profile(root, "product: demo\napps:\n  - name: app\n    path: .\n"
+                        "    kind: backend\n    role: api\n    stack: go\n"
+                        "adapters:\n  api: api\n")
+    (root / "internal" / "handler").mkdir(parents=True, exist_ok=True)
+    (root / "internal" / "handler" / "order.go").write_text(
+        'package handler\n\nfunc Setup(r *gin.Engine) {\n\tr.GET("/orders", listOrders)\n}\n',
+        encoding="utf-8",
+    )
+
+    api_json = root / ".adapter-out" / "api" / "app.json"
+    p_api = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "adapters" / "api.py"),
+         "--root", str(root), "--app", "app", "--out", str(api_json)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p_api.returncode == 0, p_api.stdout + p_api.stderr
+    items = json.loads(api_json.read_text(encoding="utf-8"))["items"]
+    assert len(items) == 1 and re_has_line(items[0]["source_file"]), items
+
+    # 预置 bug 期误建的 global/apis-shared.md（纯适配器渲染块，无用户尾注）
+    shared_api = sd / "global" / "apis-shared.md"
+    shared_api.parent.mkdir(parents=True, exist_ok=True)
+    shared_api.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口 / 真相源入口\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| GET | /orders |  |  |  | order |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+
+    r1 = run(root, "--apply")
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    dom_apis = sd / "current" / "orders" / "apis.md"
+    assert dom_apis.is_file(), f"应落域级 apis.md；实际 stdout={r1.stdout}"
+    assert "| GET | /orders |" in dom_apis.read_text(encoding="utf-8")
+    assert not shared_api.exists(), "无 shared 条目且无用户尾注时应清理 bug 期残留的 apis-shared.md"
+
+    # 若同时存在真正无域归属的端点，只该端点落 shared，已归属端点留域级
+    (root / "internal" / "sys").mkdir(parents=True, exist_ok=True)
+    (root / "internal" / "sys" / "health.go").write_text(
+        'package sys\n\nfunc Health(r *gin.Engine) {\n\tr.GET("/health", ok)\n}\n',
+        encoding="utf-8",
+    )
+    p_api2 = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "adapters" / "api.py"),
+         "--root", str(root), "--app", "app", "--out", str(api_json)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p_api2.returncode == 0, p_api2.stdout + p_api2.stderr
+    r2 = run(root, "--apply")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert shared_api.is_file()
+    shared_txt = shared_api.read_text(encoding="utf-8")
+    assert "/health" in shared_txt and "/orders" not in shared_txt
+
+
+def re_has_line(sf: str) -> bool:
+    import re
+    return bool(re.search(r":\d+$", sf))
+
+
+def test_render_routes_new_row_with_line_suffix_sets_domain(tmp_path) -> None:
+    """`render_routes`：精确 glob（无尾 `*`）下，带 `:行号` 与 `:起-止行号` 的新路由行「域」列必须命中域。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["domains"] = [
+        {"id": "home", "name": "首页", "apps": ["app"], "status": "候选",
+         "globs": ["app/pages/home.tsx"]},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (root / ".adapter-out" / "routes.json").write_text(json.dumps({
+        "category": "routes",
+        "items": [{"path": "/home", "source_file": "app/pages/home.tsx:42", "status": "已实现"}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    r1 = run(root, "--apply")
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    routes_md = sd / "global" / "routes.md"
+    txt1 = routes_md.read_text(encoding="utf-8")
+    assert "| app | /home | home |" in txt1, txt1
+    assert "| app | /home | — |" not in txt1, txt1
+
+    # 增量新增带行段的新行，域列同样命中
+    (root / ".adapter-out" / "routes.json").write_text(json.dumps({
+        "category": "routes",
+        "items": [
+            {"path": "/home", "source_file": "app/pages/home.tsx:42", "status": "已实现"},
+            {"path": "/home/detail", "source_file": "app/pages/home.tsx:88-95", "status": "已实现"},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    r2 = run(root, "--apply")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    txt2 = routes_md.read_text(encoding="utf-8")
+    assert "| app | /home/detail | home |" in txt2, txt2
+    assert "app/pages/home.tsx:88-95" in txt2, txt2
+
+
+def test_render_apis_empty_shared_preserves_tail_handwritten_and_dry_run(tmp_path) -> None:
+    """`apis-shared.md` 清理边界：dry-run 不删；有用户尾注只清事实表保留尾注；纯手写无标记文件不删。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["apps"] = [{"name": "app", "path": "app", "kind": "backend", "role": "api", "stack": "py"}]
+    meta["domains"] = [
+        {"id": "home", "name": "首页", "apps": ["app"], "status": "候选",
+         "globs": ["app/pages/home.py"]},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (root / ".adapter-out" / "api" / "app.json").write_text(json.dumps({
+        "category": "api",
+        "items": [{"method": "GET", "path": "/home", "summary": "首页",
+                   "source_module": "home", "source_file": "app/pages/home.py:12"}],
+    }, ensure_ascii=False), encoding="utf-8")
+    shared_api = sd / "global" / "apis-shared.md"
+    shared_api.parent.mkdir(parents=True, exist_ok=True)
+
+    # 1) dry-run 不得删除纯适配器生成的 apis-shared.md
+    shared_api.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口 / 真相源入口\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| GET | /home |  |  |  | home |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+    assert run(root).returncode == 0
+    assert shared_api.is_file(), "dry-run 不得删除盘面文件"
+
+    # 2) 有标记后用户尾注时：清掉陈旧行但保留用户尾注
+    shared_api.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口 / 真相源入口\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| GET | /home |  |  |  | home |\n"
+        "<!-- atlas:facts:end -->\n\n## 手工补充说明\n\n- 保留我\n",
+        encoding="utf-8",
+    )
+    r_tail = run(root, "--apply")
+    assert r_tail.returncode == 0, r_tail.stdout + r_tail.stderr
+    assert shared_api.is_file()
+    tail_txt = shared_api.read_text(encoding="utf-8")
+    assert "| GET | /home |" not in tail_txt
+    assert "## 手工补充说明" in tail_txt and "- 保留我" in tail_txt
+
+    # 3) 无标记纯手写文件（如 F33 指针手写页）：不删也不覆盖
+    hand = "# 跨域共享接口\n\n| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n|---|---|---|---|---|---|\n| — | OpenAPI | 真相源入口 |  |  | app |\n"
+    shared_api.write_text(hand, encoding="utf-8")
+    r_hand = run(root, "--apply")
+    assert r_hand.returncode == 0, r_hand.stdout + r_hand.stderr
+    assert shared_api.read_text(encoding="utf-8") == hand
