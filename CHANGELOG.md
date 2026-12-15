@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.14] - 2026-12-15
 
 ### `refresh_structure.domain_of()` 剥除 `source_file` 行号后缀（issue #97，2026-12-15）
 
