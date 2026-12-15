@@ -6,6 +6,17 @@
 
 ---
 
+## [v0.5.0-beta.9] - 2026-12-15
+
+### 多仓接入残留修复（2026-12-15，采纳方实测反馈）
+
+- fix(pkg): `docs/guide` 纳入 npm 分发白名单——README 场景 E 与 adopt 交尾都指向 `docs/guide/solution.md`，此前安装包里找不到该文件。
+- fix(solution): 全局 PRD 骨架豁免跨越 `lock --update`——填完定义源并重锁后不再转 FAIL「缺必填章节」（此前文档写的下一步正好把门打红）。
+- fix(api): 组类型参数跨函数传参继承调用点前缀（`RegisterRoutes(api)` 形态）；函数定义本身不再被当成调用点，避免形参名盖掉真实前缀。
+- fix(models): TS 侧按持久化证据过滤请求 / 响应载荷（`*Request` / `*Response` / `*Payload` / `*Dto` / `*Command`），被排除的进 `models_coverage.skipped`，其枚举与指向它的 `relation` 一并清理；`*Query` / `*View` / `*State` / `*Config` / `*Params` 等歧义后缀不误伤。
+
+> **升级须知（Go 与 TS 两个采纳仓必读）**：本版起 `apis` 事实表的行键会从「组内相对路径」变为「完整路径」，`data-models` 会掉掉被判定为请求载荷的行。重跑 `refresh_structure --apply` 后 diff 会显示为「删旧行 + 加新行」，且**语义列（用途 / 请求要点 / 响应要点）不会继承**（行键变了，按旧键取不到）——需按 diff 重新填写。若既有 E2E 的 `seed:` 引用了被排除的实体，该用例会翻红：那实体本来不是表，请改用真实模型。
+
 ## [v0.5.0-beta.8] - 2026-12-14
 
 ### 多仓接入（issue #86 / RFC-20261214-02）
