@@ -33,6 +33,7 @@
     "install.py",
     "install.sh",
     "NOTICE",
+    "docs/guide",
     "README.md",
     "CHANGELOG.md",
     "DESIGN.md"

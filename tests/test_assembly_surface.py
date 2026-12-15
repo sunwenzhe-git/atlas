@@ -401,3 +401,16 @@ def test_copy_drift_handles_legacy_modified_missing_and_post_rfc_stray(tmp_path:
     assert d_min["state"] == "ok" and d_min["modified"] == ["scripts/release.py"], d_min
 
 
+
+
+def test_docs_guide_ships_in_npm_package() -> None:
+    """残留①（2026-12-15）：README 场景 E / adopt 交尾都指向 `docs/guide/solution.md`，
+    该文件必须随 npm 包分发——否则采纳仓里读不到（附三 问题 1/4/6 的正文全在那里）。
+
+    变异：把 `docs/guide` 从 `package.json.files` 删掉 ⇒ 本钉红。
+    """
+    files = json.loads((PKG_ROOT / "package.json").read_text(encoding="utf-8")).get("files") or []
+    assert "docs/guide" in files, (
+        "docs/guide 未进 npm 分发白名单：README 场景 E 与 adopt 交尾指向的 "
+        "docs/guide/solution.md 在采纳仓里会 404")
+    assert (PKG_ROOT / "docs" / "guide" / "solution.md").is_file()
