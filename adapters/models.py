@@ -326,6 +326,32 @@ _TS_DECL_DIRS = {
 _TS_DECL_FILE_RE = re.compile(r"^(?:api|apis|types?|models?|dtos?|schemas?)\.(?:ts|tsx)$")
 
 
+# TS 侧的「持久化证据」（RFC-20261214-02 R8 同纪律，2026-12-15 残留 ④）：
+# interface 名以这些词结尾的多为请求 / 响应 / 事件载荷，不是数据表。
+# 只收**明确的**请求 / 响应载荷后缀。刻意不含 `Query` / `View` / `State` / `Config` ——
+# 它们既可能是请求载荷也可能是查询模型（`PageQuery` 就是真表），误伤比漏收更糟。
+_TS_DTO_NAME_RE = re.compile(
+    r"(?:Request|Response|Resp|Payload|Params|Dto|DTO|Command|Cmd|"
+    r"Input|Output|Body)$")
+# 明确的数据模型后缀（有它就不按 DTO 排除）
+_TS_MODEL_NAME_RE = re.compile(r"(?:Entity|Model|Record|Row|Table|Document|Doc|Schema)$")
+
+
+def _ts_is_persist_model(table: str, members: list[str]) -> bool:
+    """TS interface 是否有持久化证据。
+
+    判据（保守，宁可少收）：
+    - 名字带明确模型后缀（`*Entity` / `*Model` / `*Record` / `*Row` / `*Document` / `*Schema`）⇒ 收；
+    - 名字带请求 / 响应 / 载荷后缀（`*Request` / `*Response` / `*Payload` / `*Dto` …）⇒ 排除；
+    - 其余（普通 interface）⇒ 收（保持既有行为，不因本批误伤存量）。
+    """
+    if _TS_MODEL_NAME_RE.search(table):
+        return True
+    if _TS_DTO_NAME_RE.search(table):
+        return False
+    return True
+
+
 def _ts_decl_file(rel: str) -> bool:
     """该文件是否**契约层声明文件**（模型抽取的准入判据）。"""
     segs = rel.split("/")
@@ -716,6 +742,9 @@ def main() -> int:
 
     # TS 侧：契约层声明文件里 `export` 的 interface / type 声明体（前端 adopt 的 E 类事实）。
     n_enum_decls = n_alias_refs = 0
+    # 覆盖缺口（RFC-20261214-02 R8）：与 routes 的 route_coverage.skipped 同形。
+    # 声明放在 TS / Go 两段之前，两段都往里记。
+    models_coverage: dict = {"skipped_items": 0, "skipped": []}
     for f in iter_ts(root, scope):
         rel = f.relative_to(root).as_posix()
         if not _ts_decl_file(rel):
@@ -729,6 +758,24 @@ def main() -> int:
         file_items, file_enums, stats = parse_ts_models(strip_js_comments(text))
         n_enum_decls += stats["enum_decls"]
         n_alias_refs += stats["alias_refs"]
+        if file_items:
+            # 按结构体粒度过滤请求 / 响应 DTO（同 R8 的 Go 侧纪律），被挡的进覆盖缺口。
+            kept: list[dict] = []
+            dropped: dict[str, int] = {}
+            for it in file_items:
+                if _ts_is_persist_model(it["table"], []):
+                    kept.append(it)
+                else:
+                    dropped[it["table"]] = dropped.get(it["table"], 0) + 1
+            if dropped:
+                models_coverage["skipped_items"] += len(dropped)
+                models_coverage["skipped"].append({
+                    "file": rel,
+                    "reason": "TS interface 无持久化证据（请求 / 响应 / 载荷命名）",
+                    "items": len(dropped),
+                    "structs": sorted(dropped)[:10],
+                })
+            file_items = kept
         if not file_items:
             continue
         source_files.append(rel)
@@ -747,10 +794,6 @@ def main() -> int:
         items.extend(java_items)
         enums.extend(java_enums)
         source_files.extend(java_sources)
-    # 覆盖缺口（RFC-20261214-02 R8 / 评审 A-4）：与 routes 的 `route_coverage.skipped`
-    # 同形。`refresh_structure.py` 的链条模式会用 `capture_output=True` 吞掉 stderr，
-    # 所以缺口必须进 JSON，渲染侧才看得见。
-    models_coverage: dict = {"skipped_items": 0, "skipped": []}
     for f in iter_go(root, scope):
         rel = f.relative_to(root).as_posix()
         if _GO_GENERATED_RE.search(rel):

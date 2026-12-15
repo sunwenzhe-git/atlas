@@ -566,3 +566,28 @@ def test_go_pb_go_files_are_excluded_entirely() -> None:
         out = run(root)
         assert out["items"] == []
         assert out["models_coverage"]["skipped"] == []
+
+
+def test_ts_request_dto_is_excluded_and_reported() -> None:
+    """残留④（2026-12-15）：TS 侧请求 DTO（`*Request`）不是数据表，要排除并点名。
+
+    反面对照：`*Query` 这类既可能是载荷也可能是查询模型的，**不得**误伤。
+    """
+    src = """\
+export interface CreatePipelineRequest {
+  name: string;
+}
+export interface PageQuery {
+  page: number;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, src, name="types.ts")
+        out = run(root)
+        tables = {i["table"] for i in out["items"]}
+        assert "CreatePipelineRequest" not in tables, tables
+        assert "PageQuery" in tables, tables
+        cov = out["models_coverage"]
+        assert cov["skipped_items"] == 1
+        assert "CreatePipelineRequest" in cov["skipped"][0]["structs"]
