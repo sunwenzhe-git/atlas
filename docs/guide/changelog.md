@@ -6,6 +6,20 @@
 
 ---
 
+## [v0.5.0-beta.10] - 2026-12-15
+
+### plan 拆卡改为显式清单（issue #87，2026-12-15）
+
+- fix(workflow): `atlas workflow plan --requirement` 恒单卡——不再把 `###` 标题、编号列表与验收勾选框当任务标记（此前模板化确认稿被拆 9 卡、标题残留 `**`）；多卡改走 `--tasks <清单文件>`，清单内每条 `- [ ]` 一张卡，条目正文继续支持「依赖：」「档位：」；单卡含「依赖：」仍拒绝并提示 `--tasks`；裸 slug / CHG-id / BUG-id 在 plan / fact-snapshot / preview 统一解析（多命中 exit 2）。
+- fix(workflow): 重跑 plan 不再默认删除不再生成的 `<unit>-NN` 子卡——默认只报告，`--prune-orphans` 显式清理，且含 `dispatch.md`/`deferred.md`/`attempts.jsonl`/`work/` 的卡始终保留。
+
+> **升级须知（已用 `plan --requirement` 建过多卡的仓）**：旧子卡不会再被自动删除（默认只列 ID 提醒）；确认不再需要后跑一次 `plan ... --prune-orphans`，或把原需求改写成 `- [ ]` 清单继续用 `--tasks` 维护。单卡模式的卡正文仍是需求落点指针，不复制正文。
+
+### 第二轮采纳方实测反馈（2026-12-15）
+
+- fix(api): 组前缀解析的证据面扩到**同目录整包**（Go package 是目录级）。此前只扫单文件文本，最常见的「`router.go` 装配 + `handler.go` 分文件」布局下，handler 里找不到同文件调用点 ⇒ 组参数一律不可知 ⇒ 整批进 skipped（实测 129 条里 128 条被 skipped，仅 1 条裸 `/health` 通过）。
+- fix(models): 契约 `shared/stack-profile.md` 的载荷后缀清单与代码对齐（此前多写 `Params` / `Input` / `Output` / `Body` 四个，文档说排除、代码实际照收，读者按文档预期会误判）。新增一条钉子锁住「契约⇔代码一致」。
+
 ## [v0.5.0-beta.9] - 2026-12-15
 
 ### 多仓接入残留修复（2026-12-15，采纳方实测反馈）
