@@ -613,3 +613,45 @@ func A(r *gin.Engine) {
         mk_backend(root, {"backend/router.go": src})
         paths = [i["path"] for i in run_backend(root)["items"]]
         assert paths == ["/api/x"], paths
+
+
+def test_go_cross_function_group_param_inherits_prefix() -> None:
+    """残留③（2026-12-15）：`api := r.Group("/api/v1"); RegisterRoutes(api)` 的组参数
+    必须继承调用点前缀；不继承就会产出 `/tasks` 这类半截路径（实测 129 条 0 条带前缀）。"""
+    src = '''package router
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	RegisterRoutes(api)
+}
+
+func RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/tasks", h)
+	addon := g.Group("/addon")
+	addon.GET("/query", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        paths = sorted(i["path"] for i in out["items"])
+        assert paths == ["/api/v1/addon/query", "/api/v1/tasks"], paths
+        assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_group_param_without_any_call_site_is_skipped_not_half_path() -> None:
+    """反面对照：组参数没有任何调用点 ⇒ 不可知，进 skipped，**不得**产出半截路径。"""
+    src = '''package router
+
+func RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/tasks", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        assert out["items"] == [], out["items"]
+        assert out["api_coverage"]["skipped_items"] == 1
+        assert "g" in out["api_coverage"]["skipped"][0]["reason"]

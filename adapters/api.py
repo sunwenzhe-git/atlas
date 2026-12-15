@@ -418,57 +418,151 @@ def _go_scopes(text: str) -> list[tuple[int, int]]:
     return bounds
 
 
+GO_FUNC_DEF_RE = re.compile(
+    r"(?m)^func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*\((?P<params>[^)]*)\)")
+GO_GROUP_PARAM_RE = re.compile(r"\b(?P<name>\w+)\s+\*?\w*\.?RouterGroup\b|\b(?P<name2>\w+)\s+\*?\w*\.?Group\b")
+GO_CALL_RE = re.compile(r"(?<![\w.])(?P<fn>\w+)\s*\((?P<args>[^()]*)\)")
+
+
+def _go_group_params(params: str) -> list[str]:
+    """函数签名里类型像路由组的参数名（`g *gin.RouterGroup` / `r *echo.Group`）。"""
+    out: list[str] = []
+    for m in GO_GROUP_PARAM_RE.finditer(params):
+        name = m.group("name") or m.group("name2")
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _derive_scope(text: str, start: int, end: int, seed: dict[str, str],
+                  group_params: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
+    """在给定作用域内推「组变量 → 前缀」。
+
+    `seed` = 入口组参数已知的前缀；`group_params` = 本函数签名里的组类型参数名
+    （它们解析不出前缀时**不可知**，不能当成「无前缀」）。
+    """
+    group_params = group_params or set()
+    known: dict[str, str] = dict(seed)
+    unknown: set[str] = set()
+    local: dict[str, set[str]] = {}
+    for m in GO_GROUP_ASSIGN_RE.finditer(text, start, end):
+        lhs, base = m.group("lhs"), m.group("base")
+        open_idx = m.end() - 1
+        close_idx = _balanced_paren(text, open_idx)
+        if close_idx < 0:
+            unknown.add(lhs)
+            continue
+        literal = _first_arg_literal(text[open_idx + 1:close_idx])
+        if "." in lhs:
+            # `s.g = r.Group("/api")`：字段不是本地别名，任何 `s.g.GET` 都定不了
+            unknown.add(lhs.rsplit(".", 1)[-1])
+            unknown.add(lhs)
+            continue
+        base_values = local.get(base)
+        base_prefix = (next(iter(base_values)) if base_values and len(base_values) == 1
+                       else known.get(base))
+        # base 不可知（含「组类型参数但解析不出前缀」）⇒ 派生变量也不可知。
+        # 不传染的话 `addon := g.Group("/addon")` 会拿到裸 `/addon`，把半截路径当完整路径发出去。
+        # 注意：`r` 这类引擎根**不在** group_params 里，`base_prefix` 为 None 是合法的「无前缀」。
+        if base in unknown or (base in group_params and base_prefix is None):
+            literal = None
+        if literal is None:
+            local.setdefault(lhs, set())
+            unknown.add(lhs)
+            continue
+        value = _join_route(base_prefix or "", literal)
+        local.setdefault(lhs, set()).add(value)
+    for name, values in local.items():
+        if len(values) == 1 and name not in unknown:
+            known[name] = next(iter(values))
+        else:
+            known.pop(name, None)
+            unknown.add(name)
+    return known, unknown
+
+
 def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], set[str]]], set[str]]:
-    """按函数作用域扫出「组变量 → 前缀」。
+    """按函数作用域扫出「组变量 → 前缀」，并追一层跨函数传参。
 
     返回 `(scopes, unknowable_global)`，每个 scope = `(start, end, known, unknowable)`。
     **必须按作用域分开**（评审 A-2 实测）：同名组变量在两个函数里各指不同前缀时，
     一张文件级表会让后者覆盖前者，两处注册都被套成同一个前缀（实测 `/b/x` 出现两次）。
 
-    规则：
+    **跨函数传参**（2026-12-15 残留 ③）：`api := r.Group("/api/v1"); RegisterRoutes(api)`
+    之后，`RegisterRoutes` 的组参数 `g` 继承调用点的前缀。追一层：
+    - 全部调用点给出**同一个**已知前缀 ⇒ 参数取该前缀；
+    - 调用点前缀不一致 / 有任何一个调用点定不出来 ⇒ 参数不可知；
+    - 参数是组类型但没有任何调用点 ⇒ 不可知（不得当成无前缀产出半截路径）。
+
+    其余规则：
     - 接收者含 `.`（`s.g`）一律不记别名、一律不可知；
     - 同一作用域内同一名字对应过多个不同前缀 ⇒ 不可知；
     - 参数不是纯字面量（跨行 / 复合字面量 / 变量）⇒ 不可知，**不得回退成原样产出**。
     """
-    pkg_known: dict[str, str] = {}
-    pkg_unknowable: set[str] = set()
+    bounds = _go_scopes(text)
+    funcs: dict[str, tuple[int, int, list[str]]] = {}
+    for m in GO_FUNC_DEF_RE.finditer(text):
+        name = m.group("name")
+        params = _go_group_params(m.group("params"))
+        start = m.start()
+        end = next((e for s, e in bounds if s == start), len(text))
+        funcs.setdefault(name, (start, end, params))
+    # 第一轮：入口参数为空
+    first = {s: _derive_scope(text, s, e, {}, set(funcs[name][2])
+                              if (name := next((n for n, v in funcs.items() if v[0] == s), None))
+                              else set()) for s, e in bounds}
+    # 收集调用点 → 每个 (函数, 参数名) 的前缀候选
+    candidates: dict[tuple[str, str], set[str]] = {}
+    unresolved: set[tuple[str, str]] = set()
+    # 函数定义本身不是调用点：`func RegisterRoutes(g *gin.RouterGroup)` 会被 GO_CALL_RE
+    # 匹配成 `RegisterRoutes(g *gin.RouterGroup)`。不排除的话，那个形参名解析不出前缀，
+    # 会把真实调用点的已知前缀整条盖掉（残留 ③ 实测：api 前缀明明已知却全进 skipped）。
+    def_spans = [mm.span() for mm in GO_FUNC_DEF_RE.finditer(text)]
+    for start, end in bounds:
+        known, unknown = first[start]
+        for m in GO_CALL_RE.finditer(text, start, end):
+            if any(a <= m.start() < b for a, b in def_spans):
+                continue
+            callee = funcs.get(m.group("fn"))
+            if callee is None or not callee[2]:
+                continue
+            args = [a.strip() for a in m.group("args").split(",") if a.strip()]
+            for idx, pname in enumerate(callee[2]):
+                if idx >= len(args):
+                    continue
+                arg = args[idx]
+                key = (m.group("fn"), pname)
+                if not re.fullmatch(r"\w+", arg):
+                    unresolved.add(key)
+                    continue
+                pre = known.get(arg)
+                if pre is None or arg in unknown:
+                    unresolved.add(key)
+                else:
+                    candidates.setdefault(key, set()).add(pre)
+    # 第二轮：把可确定的前缀注入对应函数作用域
+    seeds: dict[int, dict[str, str]] = {}
+    for (fname, pname), values in candidates.items():
+        if len(values) != 1 or (fname, pname) in unresolved:
+            continue
+        start = funcs[fname][0]
+        seeds.setdefault(start, {})[pname] = next(iter(values))
     scopes: list[tuple[int, int, dict[str, str], set[str]]] = []
-    for start, end in _go_scopes(text):
-        local: dict[str, set[str]] = {}
-        unknown: set[str] = set()
-        for m in GO_GROUP_ASSIGN_RE.finditer(text, start, end):
-            lhs, base = m.group("lhs"), m.group("base")
-            open_idx = m.end() - 1
-            close_idx = _balanced_paren(text, open_idx)
-            if close_idx < 0:
-                unknown.add(lhs)
-                continue
-            literal = _first_arg_literal(text[open_idx + 1:close_idx])
-            if "." in lhs:
-                # `s.g = r.Group("/api")`：字段不是本地别名，任何 `s.g.GET` 都定不了
-                unknown.add(lhs.rsplit(".", 1)[-1])
-                unknown.add(lhs)
-                continue
-            base_values = local.get(base)
-            base_prefix = (next(iter(base_values)) if base_values and len(base_values) == 1
-                           else pkg_known.get(base))
-            if base in unknown or base in pkg_unknowable:
-                literal = None
-            if literal is None:
-                local.setdefault(lhs, set())
-                unknown.add(lhs)
-                continue
-            value = _join_route(base_prefix or "", literal)
-            local.setdefault(lhs, set()).add(value)
-        known: dict[str, str] = dict(pkg_known)
-        for name, values in local.items():
-            if len(values) == 1 and name not in unknown:
-                known[name] = next(iter(values))
-            else:
-                known.pop(name, None)
-                unknown.add(name)
-        scopes.append((start, end, known, unknown | pkg_unknowable))
-    return scopes, pkg_unknowable
+    for start, end in bounds:
+        seed = seeds.get(start, {})
+        gparams = set(funcs[name][2]) if (name := next((n for n, v in funcs.items()
+                                                       if v[0] == start), None)) else set()
+        known, unknown = (_derive_scope(text, start, end, seed, gparams) if seed
+                          else first[start])
+        # 组类型参数：没解析出来就必须算不可知（否则会被当成无前缀、产出半截路径）
+        for name, (fstart, _fend, params) in funcs.items():
+            if fstart == start:
+                for pname in params:
+                    if pname not in known:
+                        unknown.add(pname)
+        scopes.append((start, end, known, unknown))
+    pkg_unknown = set().union(*(u for _s, _e, _k, u in scopes)) if scopes else set()
+    return scopes, pkg_unknown
 
 
 def _scope_at(scopes, offset: int):
