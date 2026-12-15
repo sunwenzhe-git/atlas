@@ -1171,10 +1171,12 @@ func Setup(r *gin.Engine) {
     assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
 
 
-def _run_backend_proc(root: Path, app: str = "api") -> tuple[dict, subprocess.CompletedProcess]:
-    out = root / f"out-{app}.json"
-    p = subprocess.run([sys.executable, str(ADAPTER), "--root", str(root),
-                        "--app", app, "--out", str(out)],
+def _run_backend_proc(root: Path, app: str | None = "api") -> tuple[dict, subprocess.CompletedProcess]:
+    """`app=None` ⇒ 不带 `--app`，走 apps[] 默认扫描面。"""
+    out = root / f"out-{app or 'default'}.json"
+    cmd = [sys.executable, str(ADAPTER), "--root", str(root)]
+    cmd += ["--app", app] if app is not None else []
+    p = subprocess.run(cmd + ["--out", str(out)],
                        capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     return json.loads(out.read_text(encoding="utf-8")), p
@@ -1751,6 +1753,173 @@ func Setup(r *gin.Engine) {
     cov = out["api_coverage"]
     assert cov["skipped_items"] == 1, cov
     assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_other_repo_huge_file_does_not_revoke_excluded() -> None:
+    """issue #96 守卫：多仓工作区（solution 根下并置多个独立仓 / module）里，别的仓的
+    >1 MiB 生成文件与尾段同名的包导入不得撤销本仓零调用点方法的 `excluded`——B4 的跨包
+    保守只在该包的构建单元内成立；`--app` 显式限定与 apps[] 默认扫描面两种调法都如此。
+    """
+    mod = _load_api_adapter()
+    huge = "package sdk\n\nimport \"fmt\"\n\nfunc Noop() { _ = fmt.Sprint(1) }\n\n" + (
+        _go_generated_client(mod._GO_PACKAGE_FILE_MAX_BYTES + 65536))
+    for has_go_mod in (True, False):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "product").mkdir(parents=True)
+            (root / "product" / "stack-profile.yaml").write_text(
+                "product: 夹具\napps:\n"
+                "  - name: repo_a\n    path: repo_a\n    kind: backend\n    role: api\n    stack: go\n"
+                "  - name: repo_b\n    path: repo_b\n    kind: backend\n    role: api\n    stack: go\n",
+                encoding="utf-8",
+            )
+            # 独立仓标记：各带自己的 module 声明，或各带自己的 .git
+            if has_go_mod:
+                mk_plain(root, {"repo_a/go.mod": "module example.com/repo_a\n\ngo 1.22\n",
+                                "repo_b/go.mod": "module example.com/repo_b\n\ngo 1.22\n"})
+            else:
+                mk_plain(root, {"repo_a/.git/HEAD": "ref: refs/heads/main\n",
+                                "repo_b/.git/HEAD": "ref: refs/heads/main\n"})
+            mk_plain(root, {
+                "repo_a/internal/handler/health.go": '''package handler
+
+type HealthHandler struct{}
+
+func (h *HealthHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/health", h.check)
+}
+''',
+                "repo_a/internal/handler/task.go": '''package handler
+
+type TaskReportHandler struct{}
+
+func (h *TaskReportHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/tasks", h.list)
+}
+''',
+                # 仓 B：导入自己的同名 handler 包（尾段撞名）+ MB 级生成文件
+                "repo_b/internal/server/router.go": '''package server
+
+import "example.com/repo_b/internal/handler"
+
+func Wire(h *handler.Handler) {}
+''',
+                "repo_b/api/gen_client.go": huge,
+            })
+            for app in ("repo_a", None):
+                out, _proc = _run_backend_proc(root, app=app)
+                cov = out["api_coverage"]
+                assert cov["skipped"] == [] and cov["skipped_items"] == 0, (has_go_mod, app, cov)
+                assert cov["excluded_items"] == 2, (has_go_mod, app, cov)
+                assert sorted(row["file"] for row in cov["excluded"]) == [
+                    "repo_a/internal/handler/health.go", "repo_a/internal/handler/task.go"], cov
+                assert out["items"] == [], out["items"]
+
+
+def test_go_work_linked_sibling_module_call_stays_skipped() -> None:
+    """B4 构建单元守卫：同一 `go.work` 内的兄弟 module 互相可导入，其跨包调用仍须识别——
+    证据面按 `go.work` 的 `use` 成员并入构建单元，不因 module 边界收窄而把在线路由误判成 `excluded`。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/go.work": "go 1.22\n\nuse (\n\t./svc_a\n\t./svc_b\n)\n",
+            "backend/svc_a/go.mod": "module example.com/svc_a\n\ngo 1.22\n",
+            "backend/svc_b/go.mod": "module example.com/svc_b\n\ngo 1.22\n",
+            "backend/svc_a/handler/user.go": '''package handler
+
+type UserHandler struct{}
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+''',
+            "backend/svc_b/router/router.go": '''package router
+
+import "example.com/svc_a/handler"
+
+func Setup(r *gin.Engine) {
+	uh := &handler.UserHandler{}
+	uh.RegisterRoutes(r.Group("/api"))
+}
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_outer_module_replace_into_nested_module_call_stays_skipped() -> None:
+    """B4 构建单元守卫（linkage 方向）：外层 module 经本地 `replace` 指进嵌套 module 时，外层
+    调用方属于嵌套 module 的构建单元，其调用仍须识别。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/go.mod": (
+                "module example.com/app\n\ngo 1.22\n\n"
+                "replace example.com/app/examples => ./examples\n"
+            ),
+            "backend/examples/go.mod": "module example.com/app/examples\n\ngo 1.22\n",
+            "backend/examples/handler/h.go": '''package handler
+
+type H struct{}
+
+func (h *H) RegisterRoutes(r *gin.RouterGroup) { r.GET("/live", h.live) }
+''',
+            "backend/cmd/main.go": '''package main
+
+import "example.com/app/examples/handler"
+
+func main() {
+	h := &handler.H{}
+	h.RegisterRoutes(nil)
+}
+''',
+        })
+        out = run_backend(root)
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_build_unit_boundary() -> None:
+    """B4 证据面 = 构建单元（直测边界规则）：有 `go.mod` ⇒ 本 module 根 + 经本地 `replace` /
+    `go.work` 可到达它的 module 根（`require` 不算 linkage）；无 `go.mod` ⇒ 最近 git 仓根；
+    仓根也没有 ⇒ 整个 `--root`。
+    """
+    mod = _load_api_adapter()
+
+    def unit(root: Path, rel: str) -> list[str]:
+        return sorted(p.relative_to(root).as_posix() for p in mod._go_build_unit(root, root / rel))
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_plain(root, {
+            # tool 经本地 replace 指进 svc；other 只有 require；svc 内嵌 examples module
+            "svc/go.mod": "module example.com/svc\n\ngo 1.22\n",
+            "svc/examples/go.mod": "module example.com/svc/examples\n\ngo 1.22\n",
+            "tool/go.mod": "module example.com/tool\n\ngo 1.22\n\nreplace example.com/svc => ../svc\n",
+            "other/go.mod": "module example.com/other\n\ngo 1.22\n\nrequire example.com/svc v0.0.0\n",
+            "plain/web/a.go": "package web\n",
+            "plain/.git/HEAD": "ref: refs/heads/main\n",
+            "solo/pkg/a.go": "package pkg\n",
+        })
+        assert unit(root, "svc/internal/handler") == ["svc", "tool"]
+        assert unit(root, "tool/cmd") == ["tool"]
+        assert unit(root, "other/api") == ["other"]
+        # replace 目标是本 module 的祖先 ⇒ 调用方保守并入
+        assert unit(root, "svc/examples/demo") == ["svc/examples", "tool"]
+        assert unit(root, "plain/web") == ["plain"]
+        assert unit(root, "solo/pkg") == ["."]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_plain(root, {
+            "go.work": "go 1.22\n\nuse ./a\n\nuse (\n\t./b\n)\n",
+            "a/go.mod": "module example.com/a\n\ngo 1.22\n",
+            "b/go.mod": "module example.com/b\n\ngo 1.22\n",
+            "c/go.mod": "module example.com/c\n\ngo 1.22\n",
+        })
+        assert unit(root, "a/x") == ["a", "b"]
+        assert unit(root, "b/x") == ["a", "b"]
+        assert unit(root, "c/x") == ["c"]
 
 
 def test_go_marker_comment_filename_matching_fn_does_not_trigger_ref() -> None:

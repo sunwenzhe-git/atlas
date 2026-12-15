@@ -34,6 +34,7 @@ import bisect
 import os
 import re
 import sys
+from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1120,8 +1121,10 @@ class _GoPackageEvidence(NamedTuple):
 # 目录 → 证据面。一次导出里每个 (root, 目录) 只算一遍：此前每个 `.go` 文件都重读整包、
 # 重算一遍，124 个文件的目录 = 整包分析 ×124（issue #94）；带 `root` 键防同进程多根串用（评审 R3）。
 _GO_PACKAGE_CACHE: dict[tuple[str, str], _GoPackageEvidence] = {}
-# B4 跨包索引缓存（按 root 惰性建表，仅当存在同包零调用点导出候选时触发）。
-_GO_ROOT_INDEX_CACHE: dict[str, dict] = {}
+# B4 跨包索引缓存：键 = (--root, 构建单元目录元组)，按单元惰性建表，仅当存在同包零调用点导出候选时触发。
+_GO_ROOT_INDEX_CACHE: dict[tuple, dict] = {}
+# 构建单元发现缓存（按 root）：`go.mod` / `go.work` 的位置与内容，只读这两类文件。
+_GO_BUILD_DISCOVERY_CACHE: dict[str, dict] = {}
 _GO_IMPORT_SINGLE_RE = re.compile(r'(?m)^\s*import\s+(?:(?:\w+|\.)\s+)?"([^"]+)"')
 _GO_IMPORT_BLOCK_RE = re.compile(r'(?m)^\s*import\s*\((.*?)\)', re.S)
 _GO_IMPORT_STR_RE = re.compile(r'"([^"]+)"')
@@ -1196,10 +1199,166 @@ def _parse_go_mod(text: str) -> tuple[str, list[tuple[str, str]]]:
     return module, replaces
 
 
-def _build_go_root_index(root: Path) -> dict:
-    """按外部目录级聚合建仓内 Go 跨包引用索引（B4）：记录各目录的导入路径、
-    剔除定义头与接口体后的导出标识符引用，以及超限/不可读文件保守标记。"""
+def _prune_go_walk(dirnames: list[str]) -> None:
+    """原地剪掉不参与 Go 取证的子目录（依赖目录 / vendor / 虚拟环境）。"""
+    dirnames[:] = sorted(
+        d for d in dirnames
+        if d not in IGNORE_DIRS and d != "vendor"
+        and not d.startswith(".venv") and not d.endswith(".venv")
+    )
+
+
+def _read_go_mod(d: Path) -> tuple[str, list[tuple[str, str]]]:
+    """读目录下的 `go.mod` ⇒ (module 路径, replace 条目)；读不出按空处理。"""
+    try:
+        return _parse_go_mod((d / "go.mod").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return "", []
+
+
+def _local_replaces(d: Path, replaces: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """`replace old => <本地路径>` 条目，目标目录相对 `d` 解析成绝对路径；非本地 replace 不在内。"""
+    out: list[tuple[str, str]] = []
+    for old, new in replaces:
+        if _go_mod_replace_is_local(new):
+            try:
+                out.append((old, str((d / new).resolve())))
+            except OSError:
+                out.append((old, str(d / new)))
+    return out
+
+
+def _parse_go_work_uses(text: str) -> list[str]:
+    """从 `go.work` 文本提取 `use` 目录（单行与括号块两种写法）。"""
+    uses: list[str] = []
+    in_use_block = False
+    for raw in text.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if in_use_block:
+            if line == ")":
+                in_use_block = False
+            elif line:
+                uses.append(line.strip('"'))
+            continue
+        if line.startswith("use "):
+            rest = line[len("use "):].strip()
+            if rest.startswith("("):
+                in_use_block = True
+            elif rest:
+                uses.append(rest.strip('"'))
+    return uses
+
+
+def _discover_go_build_files(root: Path) -> dict:
+    """按 `--root` 发现 `go.mod` / `go.work`（只读这两类文件，不读源码）：
+    `modules` = 各 module 的目录与本地 replace 目标；`workspaces` = 各 `go.work` 的 `use` 成员
+    与本地 replace 目标。"""
     key = str(root)
+    hit = _GO_BUILD_DISCOVERY_CACHE.get(key)
+    if hit is not None:
+        return hit
+    modules: list[dict] = []
+    workspaces: list[dict] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        _prune_go_walk(dirnames)
+        d = Path(dirpath)
+        if "go.mod" in filenames:
+            local = _local_replaces(d, _read_go_mod(d)[1])
+            modules.append({"dir": d, "local_targets": [t for _old, t in local]})
+        if "go.work" in filenames:
+            try:
+                ws_text = (d / "go.work").read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                ws_text = ""
+            uses: list[str] = []
+            for u in _parse_go_work_uses(ws_text):
+                try:
+                    uses.append(str((d / u).resolve()))
+                except OSError:
+                    uses.append(str(d / u))
+            local = _local_replaces(d, _parse_go_mod(ws_text)[1])
+            workspaces.append({"uses": uses, "local_targets": [t for _old, t in local]})
+    disc = {"modules": modules, "workspaces": workspaces}
+    _GO_BUILD_DISCOVERY_CACHE[key] = disc
+    return disc
+
+
+def _nearest_ancestor_with(pkg_dir: Path, root: Path, names: tuple[str, ...]) -> Path | None:
+    """从 `pkg_dir` 逐级向上（到 `root` 为止）找第一个含 `names` 任一文件的目录；没有 ⇒ None。"""
+    try:
+        depth = len(pkg_dir.relative_to(root).parts)
+    except ValueError:
+        return None
+    cur = pkg_dir
+    for _ in range(depth + 1):
+        if any((cur / n).exists() for n in names):
+            return cur
+        cur = cur.parent
+    return None
+
+
+def _dir_key(d: Path | str) -> str:
+    """目录的归一键（realpath + normcase：容忍符号链接与大小写）。"""
+    return os.path.normcase(os.path.realpath(str(d)))
+
+
+def _dir_related(a: Path | str, b: Path | str) -> bool:
+    """两个目录是否相等或存在祖先关系。"""
+    pa, pb = _dir_key(a), _dir_key(b)
+    return pa == pb or pa.startswith(pb + os.sep) or pb.startswith(pa + os.sep)
+
+
+def _lexically_under_root(root: Path, d: Path | str) -> Path | None:
+    """把目录折算成 `--root` 词法前缀下的路径；不在 `--root` 内 ⇒ None（证据面不越出 `--root`）。"""
+    rr, rd = _dir_key(root), _dir_key(d)
+    if rd == rr:
+        return root
+    if not rd.startswith(rr + os.sep):
+        return None
+    return root / os.path.relpath(rd, rr)
+
+
+def _drop_nested_dirs(dirs: list[Path]) -> tuple[Path, ...]:
+    """去掉被其他目录包含的目录（祖先在前，保持确定性）。"""
+    seen: list[str] = []
+    out: list[Path] = []
+    for d in sorted(dirs, key=lambda p: len(str(p))):
+        rd = _dir_key(d)
+        if any(rd == s or rd.startswith(s + os.sep) for s in seen):
+            continue
+        seen.append(rd)
+        out.append(d)
+    return tuple(out)
+
+
+def _go_build_unit(root: Path, pkg_dir: Path) -> tuple[Path, ...]:
+    """B4 的证据面 = **构建单元**（能编译到本包的目录集合，issue #96）。
+
+    - 有 `go.mod`：本 module 根 + 经本地 `replace` / `go.work` 可到达本 module 的其他 module 根
+      （同仓多 app 的跨包导入也在此列）；
+    - 无 `go.mod`：最近的 git 仓根；仓根之下再无边界时退回整个 `--root`。
+
+    独立仓 / 独立 module 之间不是同一编译单元，互不构成证据：别的仓的大生成文件、尾段同名的
+    包导入不得撤销本包的零调用点判定。
+    """
+    mod_root = _nearest_ancestor_with(pkg_dir, root, ("go.mod",))
+    if mod_root is None:
+        return (_nearest_ancestor_with(pkg_dir, root, (".git",)) or root,)
+    disc = _discover_go_build_files(root)
+    dirs: list[Path | str] = [mod_root]
+    for m in disc["modules"]:
+        if _dir_key(m["dir"]) != _dir_key(mod_root) and any(_dir_related(t, mod_root) for t in m["local_targets"]):
+            dirs.append(m["dir"])
+    for ws in disc["workspaces"]:
+        if any(_dir_related(t, mod_root) for t in ws["uses"] + ws["local_targets"]):
+            dirs.extend(ws["uses"])
+    return _drop_nested_dirs([p for d in dirs if (p := _lexically_under_root(root, d)) is not None and p.is_dir()])
+
+
+def _build_go_root_index(root: Path, walk_roots: tuple[Path, ...]) -> dict:
+    """在构建单元的各目录内聚合 Go 跨包引用索引（B4）：记录各目录的导入路径、
+    剔除定义头与接口体后的导出标识符引用，以及超限/不可读文件保守标记。"""
+    key = (str(root), tuple(sorted(str(d) for d in walk_roots)))
     hit = _GO_ROOT_INDEX_CACHE.get(key)
     if hit is not None:
         return hit
@@ -1211,30 +1370,14 @@ def _build_go_root_index(root: Path) -> dict:
     modules: list[tuple[str, str]] = []
     replace_local: list[tuple[str, str]] = []
     replace_mod: list[tuple[str, str]] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in IGNORE_DIRS and d != "vendor"
-            and not d.startswith(".venv") and not d.endswith(".venv")
-        )
+    for dirpath, dirnames, filenames in chain.from_iterable(os.walk(base) for base in walk_roots):
+        _prune_go_walk(dirnames)
         if "go.mod" in filenames:
-            try:
-                mod_text = (Path(dirpath) / "go.mod").read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                mod_text = ""
-            mod_path, replaces = _parse_go_mod(mod_text)
+            mod_path, replaces = _read_go_mod(Path(dirpath))
             if mod_path:
                 modules.append((mod_path, dirpath))
-            for old, new in replaces:
-                if _go_mod_replace_is_local(new):
-                    local = Path(dirpath) / new
-                    try:
-                        local_str = str(local.resolve())
-                    except OSError:
-                        local_str = str(local)
-                    replace_local.append((old, local_str))
-                else:
-                    replace_mod.append((old, new))
+            replace_local.extend(_local_replaces(Path(dirpath), replaces))
+            replace_mod.extend((old, new) for old, new in replaces if not _go_mod_replace_is_local(new))
         for name in sorted(filenames):
             if not name.endswith(".go") or name.endswith("_test.go"):
                 continue
@@ -1341,7 +1484,7 @@ def _import_matches_pkg(imp: str, tokens: set[str],
 
 def _go_cross_pkg_suspect_fns(root: Path, pkg_dir: Path, pkg_text: str,
                                 candidate_fns: set[str]) -> set[str]:
-    """返回可能存在跨包调用/引用的导出符号集合（B4）。"""
+    """返回可能存在跨包调用/引用的导出符号集合（B4）。证据面 = 本包的构建单元（`_go_build_unit`）。"""
     exported = {fn for fn in candidate_fns if fn and fn[0].isupper()}
     if not exported:
         return set()
@@ -1352,7 +1495,7 @@ def _go_cross_pkg_suspect_fns(root: Path, pkg_dir: Path, pkg_text: str,
     tokens = {t for t in (pkg_dir.name, pkg_name) if t and t != "."}
     if not tokens:
         return exported
-    idx = _build_go_root_index(root)
+    idx = _build_go_root_index(root, _go_build_unit(root, pkg_dir))
     if idx["unreadable_any"]:
         return exported
     cur_dir = str(pkg_dir)

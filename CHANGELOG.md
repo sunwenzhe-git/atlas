@@ -4,6 +4,16 @@
 
 ---
 
+## [Unreleased]
+
+### api 适配器 B4 跨包证据面按构建单元收窄（issue #96，2026-12-15）
+
+- fix(api): Go 零调用点判定的跨包保守检查（B4）只在被分析包的**构建单元**内取证：有 `go.mod` 时 = 本 module 根 + 经本地 `replace` / `go.work` 可到达它的其他 module 根；无 `go.mod` 时 = 最近的 git 仓根，仓根之下再无边界时退回整个 `--root`。多仓工作区（solution 根下并置多个独立仓 / module）里，别的仓的 MB 级生成文件与尾段同名的包导入不再把本仓的零调用点 `RegisterRoutes` 方法整体打回 `skipped`（此前 B4 索引按整个 `--root` 建立，任一成员仓有超限文件即触发）。同 module 跨包调用、同仓多 app 的跨 `--app` 导入、`replace` / `go.work` 联动的调用方照旧留 `skipped`。
+
+> **升级须知（已装配的多仓 Go 采纳仓）**：此前被别的仓拖累而卡在 `api_coverage.skipped` 的零调用点方法，升级重跑后迁入 `excluded`，接线前置随之解除；只含一个 module 的仓行为不变。
+
+---
+
 ## [v0.5.0-beta.12] - 2026-12-15
 
 ### api 适配器零调用点组参数分档（issue #95，2026-12-15）
