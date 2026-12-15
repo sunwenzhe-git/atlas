@@ -793,3 +793,248 @@ def test_write_facts_atomic_replace_failure_keeps_old(tmp_path, monkeypatch) -> 
     assert target.read_text(encoding="utf-8") == "old"
     assert not list(tmp_path.glob(".*.tmp"))
     assert results and results[0]["changed"] is True
+
+
+# ---- issue #91：单应用仓 `apps[].path: .` 的归属 ----
+
+def _load_rs():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("rs_app_of", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_app_of_root_path_owns_every_source_file() -> None:
+    """`apps[].path` 写 `.`（或 `./` / 空）= 项目根本身 ⇒ 认领全部 source_file。
+
+    单应用仓常这么写；此前 `.` 既不等于 source_file（项目根相对路径）也不是它的路径前缀
+    ⇒ 归属 None ⇒ 路由表「应用」列退化成「—」，与既有手工事实的行键（`<app> `/x``）整表对不上。
+    多 app 时最长路径前缀仍然优先，根路径 app 只兜底。
+    """
+    rs = _load_rs()
+    for path in (".", "./", ""):
+        apps = [{"name": "web", "path": path, "role": "landing"}]
+        assert (rs.app_of("src/routes.tsx", apps) or {}).get("name") == "web", path
+        assert (rs.app_of("main.go", apps) or {}).get("name") == "web", path
+    # `path` 缺失不是「根」的声明（评审 M6）：当成根会让多 app 仓里它认领全部 source_file
+    assert rs.app_of("src/routes.tsx", [{"name": "web", "role": "landing"}]) is None
+    assert rs.app_of("src/routes.tsx", [{"name": "web", "path": None}]) is None
+    # `./app` 归一（评审 Minor）：leading `./` 不得让前缀恒不命中
+    assert (rs.app_of("app/x.py", [{"name": "web", "path": "./app"}]) or {}).get("name") == "web"
+    nested = [{"name": "root", "path": ".", "role": "landing"},
+              {"name": "admin", "path": "apps/admin", "role": "legacy"}]
+    assert rs.app_of("apps/admin/src/x.tsx", nested)["name"] == "admin"
+    assert rs.app_of("apps/admin", nested)["name"] == "admin"
+    assert rs.app_of("apps/admin-tool/x.ts", nested)["name"] == "root"     # 前缀按路径段，不按字符串
+    assert rs.app_of("README.md", nested)["name"] == "root"
+    two = [{"name": "a", "path": "apps/a", "role": "landing"},
+           {"name": "b", "path": "apps/b", "role": "legacy"}]
+    assert rs.app_of("apps/a/x.py", two)["name"] == "a"
+    assert rs.app_of("apps/ab/x.py", two) is None                         # 无根路径 app：不命中 = 无归属
+    assert rs.app_of("lib/x.py", two) is None
+
+
+def test_routes_table_keeps_app_name_for_root_path_app() -> None:
+    """端到端：`path: .` 的单应用仓，路由表「应用」列写 app 名而不是「—」。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        build(root)
+        meta = dict(META)
+        meta["apps"] = [{"name": "web", "path": ".", "kind": "fullstack", "role": "landing", "stack": "x"}]
+        meta["domains"] = [{"id": "home", "name": "首页", "apps": ["web"], "status": "候选",
+                            "globs": ["app/pages/home*"]}]
+        (root / ".atlas" / "spec" / "structure" / "_meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        routes = (root / ".atlas" / "spec" / "structure" / "global" / "routes.md").read_text(
+            encoding="utf-8")
+        assert "| web | /home | home |" in routes, routes
+        assert "| — | /home |" not in routes, routes
+
+
+# ---- issue #92③：半成品产物不得无声覆盖手工精编事实 ----
+
+def _routes_artifact(root: Path, *, skipped: int, adapter_version: str | None = "0.3.0") -> None:
+    payload = {
+        "category": "routes",
+        "items": [{"path": "/from-artifact", "source_file": "app/pages/home.py", "status": "已实现"}],
+        "route_coverage": {"declared": 1, "site_level": 1, "mounted": 0,
+                           "skipped_items": skipped,
+                           "skipped": ([{"file": "app/views/__tests__/x.test.tsx",
+                                         "reason": "基名不可求值且无挂载方", "items": skipped}]
+                                       if skipped else [])},
+    }
+    if adapter_version is not None:
+        payload["adapter_version"] = adapter_version
+    (root / ".adapter-out" / "routes.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def _facts_with_hand_rows(root: Path) -> Path:
+    """既有手工精编事实：一行语义列已填的路由表。"""
+    build(root)
+    assert run(root, "--apply").returncode == 0
+    path = root / ".atlas" / "spec" / "structure" / "global" / "routes.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "| app | /home | home |  |  |", "| app | /home | home | 首页入口 |  |"), encoding="utf-8")
+    return path
+
+
+def test_incomplete_artifact_does_not_overwrite_existing_facts() -> None:
+    """`route_coverage.skipped` 非空 ⇒ 产物不完整（接线前置未满足）⇒ 不写盘、保留既有事实。
+
+    此前只看 `.adapter-out/` 存在就重写，对账时临时放进来的半成品会把手工精编的语义列整表冲掉。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = _facts_with_hand_rows(root)
+        before = path.read_text(encoding="utf-8")
+        _routes_artifact(root, skipped=3)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "保留既有事实" in r.stderr and "skipped" in r.stderr.lower(), r.stderr
+        assert path.read_text(encoding="utf-8") == before          # 逐字节未动
+        assert "--accept-incomplete" in r.stderr                    # 给出出路
+
+
+def test_accept_incomplete_writes_anyway() -> None:
+    """显式 `--accept-incomplete` = 人工确认「就用这份不完整产物」⇒ 照写并响亮留痕。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = _facts_with_hand_rows(root)
+        _routes_artifact(root, skipped=3)
+        r = run(root, "--apply", "--accept-incomplete")
+        assert r.returncode == 0, r.stderr + r.stdout
+        text = path.read_text(encoding="utf-8")
+        assert "/from-artifact" in text, text
+        assert "--accept-incomplete" in r.stderr                    # 接受了什么必须出声
+
+
+def test_undeclared_wired_artifact_does_not_overwrite_existing_facts() -> None:
+    """产物带 `adapter_version`（真由适配器产出）但该类别未在 `stack-profile.adapters` 接线
+    ⇒ 同样保护既有事实：profile 说「这类别不接线」，事实区就不该被它改写。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = _facts_with_hand_rows(root)
+        before = path.read_text(encoding="utf-8")
+        write_profile(root, "product: demo\napps:\n  - name: app\n    path: app\n"
+                            "    kind: frontend\nadapters:\n  routes: null\n")
+        _routes_artifact(root, skipped=0)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert path.read_text(encoding="utf-8") == before, r.stdout
+        assert "未声明 routes 接线" in r.stderr, r.stderr
+
+
+def test_declared_wired_complete_artifact_writes() -> None:
+    """反面对照：已声明接线 + 覆盖完整 ⇒ 正常写盘（保护不得把正常路径一起挡掉）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = _facts_with_hand_rows(root)
+        write_profile(root, "product: demo\napps:\n  - name: app\n    path: app\n"
+                            "    kind: frontend\nadapters:\n  routes: stub_routes\n")
+        _routes_artifact(root, skipped=0)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "/from-artifact" in path.read_text(encoding="utf-8"), r.stdout
+
+
+def test_first_build_with_incomplete_artifact_still_writes() -> None:
+    """首建（事实表还不存在，无可保护）⇒ 照写 + WARN：宁可给不完整但可见的表，
+    也不让结构门因缺文件而红；缺口由 WARN 与 `adapter_gaps` 承载。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        build(root)
+        for p in (root / ".atlas" / "spec" / "structure").rglob("*.md"):
+            p.unlink()
+        _routes_artifact(root, skipped=2)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        path = root / ".atlas" / "spec" / "structure" / "global" / "routes.md"
+        assert "/from-artifact" in path.read_text(encoding="utf-8"), r.stdout
+
+
+def test_hand_injected_artifact_without_adapter_version_still_writes() -> None:
+    """人工注入、无 `adapter_version` 的产物（无 coverage 声明）保持既有行为：照写。
+
+    这条守住「agent 手工维护事实区」的既有路径不被保护逻辑误伤。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = _facts_with_hand_rows(root)
+        _routes_artifact(root, skipped=0, adapter_version=None)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "/from-artifact" in path.read_text(encoding="utf-8"), r.stdout
+
+
+# ---- 评审 C1/M1：被拦类别不得让 baseline 假推进 / 漂移标记假清 ----
+
+def _chain_ready(root: Path, *, routes_skipped: int) -> None:
+    """两条类别都接线：routes 产物可按 skipped 数造，models 走 stub 正常渲染。"""
+    build(root)
+    write_profile(root, ADAPTER_PROFILE)
+    write_stub_adapters(root)
+    git_ready(root)
+
+
+def _blocked_setup(root: Path) -> str:
+    """建一份已有事实 + 已接线 profile 的仓，返回 baseline（不经 chain：chain 会用 stub 覆盖产物）。"""
+    build(root)
+    write_profile(root, ADAPTER_PROFILE)
+    write_stub_adapters(root)
+    assert run(root, "--apply").returncode == 0
+    return json.loads((root / ".atlas/spec/structure/_meta.json")
+                      .read_text(encoding="utf-8"))["baseline"]["commit"]
+
+
+def test_blocked_category_does_not_advance_baseline() -> None:
+    """被拦类别未参与本轮对账 ⇒ 自动通道不得推进 baseline（评审 C1：否则新鲜度门假 PASS）。"""
+    rs = _load_rs()
+    assert rs.baseline_advance_decision([], override=False) is None
+    assert rs.baseline_advance_decision([], override=True) is None
+    refuse = rs.baseline_advance_decision(["routes"], override=False)
+    assert refuse and "routes" in refuse and "--advance-baseline" in refuse
+    assert rs.baseline_advance_decision(["routes", "models"], override=True) is None
+
+
+def test_blocked_category_keeps_drift_marker(tmp_path) -> None:
+    """被拦类别没有参与本轮对账 ⇒ 不能把「本轮没算出 drift」当成「没有 drift」而清标记。"""
+    root = tmp_path
+    _blocked_setup(root)
+    marker = root / ".adapter-out" / "_drift.json"
+    # 先造出真实漂移（改 routes 产物键）并让它落标记
+    (root / ".adapter-out" / "routes.json").write_text(json.dumps({
+        "category": "routes",
+        "items": [{"path": "/renamed", "source_file": "app/pages/home.py", "status": "已实现"}],
+    }, ensure_ascii=False), encoding="utf-8")
+    assert run(root, "--apply").returncode == 0
+    assert marker.is_file(), "前置：应已记录漂移"
+    # 再让 routes 被拦（skipped 非空），事实未动 ⇒ 标记必须保留
+    _routes_artifact(root, skipped=3)
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert marker.is_file(), "被拦时漂移标记被清 ⇒ 结构漂移门假绿"
+    assert "blocked" in json.loads(marker.read_text(encoding="utf-8")), "应记下被拦类别"
+
+
+def test_models_unreadable_file_is_recorded_as_coverage_gap(tmp_path) -> None:
+    """读不出的模型文件是**工具缺口**，必须记 `skipped[]`（否则 models 的半成品保护永远不触发）。"""
+    root = tmp_path
+    build(root)
+    write_profile(root, ADAPTER_PROFILE)
+    write_stub_adapters(root)
+    bad = root / "app" / "models" / "broken.py"
+    bad.parent.mkdir(parents=True, exist_ok=True)
+    bad.write_bytes(b"\xff\xfe\x00invalid utf-8 \xc3\x28\n")
+    out = root / "m.json"
+    r = subprocess.run([sys.executable, str(PKG_ROOT / "adapters" / "models.py"),
+                        "--root", str(root), "--app", "app", "--out", str(out)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    cov = json.loads(out.read_text(encoding="utf-8"))["models_coverage"]
+    assert cov["skipped"], f"读不出的文件必须进 skipped：{cov}"
+    assert any("broken.py" in s["file"] for s in cov["skipped"]), cov

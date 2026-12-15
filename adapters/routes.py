@@ -45,6 +45,15 @@ IGNORE_DIRS = {
     ".pyxle-build", ".next", ".turbo", ".mypy_cache", ".pytest_cache",
 }
 
+# 测试夹具不是路由声明（与 api.py / e2e 合同的夹具族对齐）：`__tests__/` `tests?/`
+# `__mocks__/` `__snapshots__/` 目录下的文件，以及 `*.test.*` / `*.spec.*` / `*.cy.*` /
+# `*.stories.*`。夹具里常内联一张路由表（渲染测试的 `<MemoryRouter><Route …/>`、
+# `routes.test.tsx` 的样例表），扫进去要么被当站点级表产出假路由，要么因「无挂载方」
+# 整文件进 `route_coverage.skipped`。
+TEST_PATH_RE = re.compile(
+    r"(?:^|/)(?:__tests__|tests?|__mocks__|__snapshots__)/"
+    r"|(?:^|/)[^/]*\.(?:test|spec|cy|stories)\.[^/]+$")
+
 
 def die(msg: str) -> None:
     print(f"ERROR[{ADAPTER}]: {msg}", file=sys.stderr)
@@ -98,13 +107,28 @@ def load_apps(root: Path) -> list[dict]:
     return apps
 
 
+def _app_prefix(a: dict) -> str | None:
+    """`apps[].path` → 项目根相对前缀；`None` = 该 app 不参与归属（缺 path 不是「根」）。"""
+    raw = a.get("path")
+    if not isinstance(raw, str):
+        return None
+    p = raw.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.strip("/")
+    return "" if p in ("", ".") else p
+
+
 def app_of(rel: str, apps: list[dict]) -> dict | None:
-    best = None
+    """source_file → 所属 app：最长路径前缀命中；`path: .`（项目根本身）认领全部。"""
+    best, best_len = None, -1
     for a in apps:
-        ap = (a.get("path") or "").strip("/")
-        if ap and (rel == ap or rel.startswith(ap + "/")):
-            if best is None or len(ap) > len(best.get("path") or ""):
-                best = a
+        p = _app_prefix(a)
+        if p is None:
+            continue
+        hit = (rel == p or rel.startswith(p + "/")) if p else True
+        if hit and len(p) > best_len:
+            best, best_len = a, len(p)
     return best
 
 
@@ -381,7 +405,10 @@ def collect_file_based_routes(root: Path, apps: list[dict], app_path: str | None
             "auth": None,
             "params": re.findall(r":([A-Za-z_]\w*)", path) or None,
             "source_file": f"{rel}:1",
-            "status": None,
+            # 与 pyxle / JS 声明表同口径（评审 M3）：landing 应用的页面带「已实现」，
+            # legacy 用 null（渲染成「—」）。文件式路由此前硬编码 None ⇒ 根路径 landing
+            # 应用的「实现状态」列恒为「—」。
+            "status": "已实现" if landing(rel, apps) else None,
         })
     return items
 
@@ -766,7 +793,7 @@ def _walk_relpaths(root: Path, scope) -> list[str]:
     for r in scope.roots:
         for f in iter_files(root, _ENUM_SUFFIXES, None if r == "." else r):
             add(f)
-    return sorted(out)
+    return sorted(r for r in out if not TEST_PATH_RE.search(r))
 
 
 def main() -> int:

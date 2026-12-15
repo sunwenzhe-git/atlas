@@ -715,10 +715,25 @@ def main() -> int:
     items: list[dict] = []
     enums: list[dict] = []
     source_files: list[str] = []
+    # 覆盖缺口（RFC-20261214-02 R8）：与 routes 的 route_coverage.skipped 同形。
+    # **两档分开记（issue #92②）**：`skipped` = 工具没覆盖到（读不出 / 解析失败），事实表
+    # 因此不完整，接线前置未满足；`excluded` = 按契约判定「它不是表」（载荷 DTO、无持久化
+    # 证据的结构体）——排除是结论而不是缺口，不能拿来挡接线。
+    # 三个语言段（Py / TS / Go）都往里记，故声明在它们之前。
+    models_coverage: dict = {"skipped_items": 0, "skipped": [],
+                             "excluded_items": 0, "excluded": []}
+
+    def gap(rel: str, reason: str) -> None:
+        """工具缺口（读不出 / 解析失败）：事实表因此不完整，接线前置未满足（评审 M2）。"""
+        models_coverage["skipped_items"] += 1
+        models_coverage["skipped"].append({"file": rel, "reason": reason, "items": 1,
+                                           "structs": []})
+
     for f in iter_py(root, scope):
         rel = f.relative_to(root).as_posix()
         text = read_source(f, rel, ADAPTER)
         if text is None:
+            gap(rel, "源文件读不出（非 UTF-8 或 I/O 错误），其中的模型未产出")
             continue
         # 两种声明风格都收：SQLAlchemy 式（`__tablename__` + `Column(`）与 **SQLModel 式**
         # （`class X(Base, table=True)` + 带注解的字段）。2026-09-28 实测（`3509 §B118`）：
@@ -731,6 +746,7 @@ def main() -> int:
             file_items, file_enums = parse_models(text)
         except SyntaxError as e:
             print(f"WARN[{ADAPTER}]: 跳过无法解析的文件 {rel}: {e}", file=sys.stderr)
+            gap(rel, f"源文件无法解析（{e}），其中的模型未产出")
             continue
         if not file_items:
             continue
@@ -742,15 +758,13 @@ def main() -> int:
 
     # TS 侧：契约层声明文件里 `export` 的 interface / type 声明体（前端 adopt 的 E 类事实）。
     n_enum_decls = n_alias_refs = 0
-    # 覆盖缺口（RFC-20261214-02 R8）：与 routes 的 route_coverage.skipped 同形。
-    # 声明放在 TS / Go 两段之前，两段都往里记。
-    models_coverage: dict = {"skipped_items": 0, "skipped": []}
     for f in iter_ts(root, scope):
         rel = f.relative_to(root).as_posix()
         if not _ts_decl_file(rel):
             continue
         text = read_source(f, rel, ADAPTER)
         if text is None:
+            gap(rel, "源文件读不出（非 UTF-8 或 I/O 错误），其中的模型未产出")
             continue
         if not (_TS_IFACE_RE.search(text) or _TS_TYPE_RE.search(text)
                 or _TS_ENUM_RE.search(text)):
@@ -768,8 +782,8 @@ def main() -> int:
                 else:
                     dropped[it["table"]] = dropped.get(it["table"], 0) + 1
             if dropped:
-                models_coverage["skipped_items"] += len(dropped)
-                models_coverage["skipped"].append({
+                models_coverage["excluded_items"] += len(dropped)
+                models_coverage["excluded"].append({
                     "file": rel,
                     "reason": "TS interface 无持久化证据（请求 / 响应 / 载荷命名）",
                     "items": len(dropped),
@@ -808,14 +822,15 @@ def main() -> int:
             continue  # protoc 生成件整体排除，不算缺口（生成件里没有数据模型）
         text = read_source(f, rel, ADAPTER)
         if text is None:
+            gap(rel, "源文件读不出（非 UTF-8 或 I/O 错误），其中的模型未产出")
             continue
         if "type " not in text or "struct" not in text:
             continue
         excluded: list[str] = []
         file_items = parse_go_models(text, rel, excluded=excluded)
         if excluded:
-            models_coverage["skipped_items"] += len(excluded)
-            models_coverage["skipped"].append({
+            models_coverage["excluded_items"] += len(excluded)
+            models_coverage["excluded"].append({
                 "file": rel,
                 "reason": "结构体无持久化证据（无 gorm/db/bson/xorm tag 且无 TableName()）",
                 "items": len(excluded),
@@ -840,6 +855,13 @@ def main() -> int:
               f"{models_coverage['skipped_items']} 个结构体未产出）——接线前置未满足时不得接线，"
               "登记 _meta.json.adapter_gaps", file=sys.stderr)
         for s in models_coverage["skipped"][:5]:
+            print(f"  ↳ {s['file']}：{s['reason']}（{s['items']} 个："
+                  f"{'、'.join(s['structs'])}）", file=sys.stderr)
+    if models_coverage["excluded"]:
+        # 按契约排除的载荷 DTO / 无持久化证据结构体：**不是缺口**，不挡接线；出声只为可审
+        print(f"[{ADAPTER}] 按契约排除（非表，不计缺口）{models_coverage['excluded_items']} 个结构体 / "
+              f"{len(models_coverage['excluded'])} 个文件", file=sys.stderr)
+        for s in models_coverage["excluded"][:5]:
             print(f"  ↳ {s['file']}：{s['reason']}（{s['items']} 个："
                   f"{'、'.join(s['structs'])}）", file=sys.stderr)
     print(f"[{ADAPTER}] 扫描面：{scope.describe()}")

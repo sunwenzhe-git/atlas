@@ -4,12 +4,16 @@
 retire 依赖闭包〔候选文档基面，NF2〕/ 漂移逐行匹配 / attempt 台账 / 状态行推进）；
 收口门集成测试以 monkeypatch 隔离差分校验（validate_prd 需要 full PRD 资产，
 属 test_validators 域）——NB1（新鲜度门 allowed_extra）在 test_atlas_workflow.py
-收口门族以 v4 夹具真锚覆盖。
+收口门族以 v4 夹具真锚覆盖。差分校验本体另有一组不打桩的用例（文件尾「差分校验真跑」），
+含装配后布局的端到端。
 """
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -634,3 +638,285 @@ def test_second_delta_table_failclosed_NFD() -> None:
     with pytest.raises(DeltaParseError) as ei:
         parse_domain_deltas(req, ["demo"], False)
     assert any("第二张" in f for f in ei.value.findings)
+
+
+# ── D6 收口门：差分校验真跑（issue #93）──────────────────────────────────────
+#
+# 上面的收口门用例把 `_differential_validate` 整体打桩成「无新 FAIL」，等于差分校验本体从未被
+# 跑过——它按项目根找 `validators/validate_prd.py`，而项目根下有该目录的只有 Atlas 源仓自身，
+# 装配后的业务仓（校验器在 `.atlas/validators/`）每个域都会被判 failed。下面这组不打桩。
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _commit_all(root: Path) -> None:
+    for argv in (["git", "add", "-A"], ["git", "commit", "-qm", "snapshot"]):
+        subprocess.run(argv, cwd=root, check=True, capture_output=True)
+
+
+def _run_installed_gate(proj: Path) -> dict:
+    """用**装配副本**（`<项目根>/.atlas/`）跑收口门：独立进程、`_support` 只从装配目录导入。"""
+    code = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "import _support.fact_writeback as fw\n"
+        "pkg = Path(sys.argv[2]).resolve()\n"
+        "assert Path(fw.__file__).resolve().is_relative_to(pkg), fw.__file__\n"
+        "gate = fw.run_closeout_gate(sys.argv[1], 'product/requirements/demo-req')\n"
+        "print(json.dumps(gate, ensure_ascii=False))\n"
+    )
+    env = dict(os.environ, PYTHONPATH=str(proj / ".atlas"))
+    r = subprocess.run([sys.executable, "-c", code, str(proj), str(proj / ".atlas")],
+                       cwd=str(proj / ".atlas"), env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0, (r.stdout[-800:], r.stderr[-800:])
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def test_differential_validate_locates_validator_from_package(tmp_path: Path) -> None:
+    """校验器按**运行中代码所在的包**定位：项目根下没有 `validators/` 也必须能跑。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    assert not (root / "validators").is_dir()      # 夹具 = 项目根无 validators/ 的装配后形态
+    _make_domain(root)
+    _commit_all(root)
+    new_fails, env_errs = fw._differential_validate(root, {})
+    assert env_errs == [], env_errs
+    assert new_fails == []
+
+
+def test_differential_validate_reports_only_new_fail(tmp_path: Path) -> None:
+    """差分归因：基线已有的 FAIL 不算，候选文件**新引入**的 FAIL 才记红。"""
+    import _support.fact_writeback as fw
+    from test_validators import mk_prd
+    root = _git_repo(tmp_path)
+    mk_prd(root)
+    _commit_all(root)
+    rel = "product/prd/demo-prd.md"
+    good = (root / rel).read_text(encoding="utf-8")
+    new_fails, env_errs = fw._differential_validate(root, {rel: good + "\n"})
+    assert env_errs == [] and new_fails == [], (env_errs, new_fails)
+    broken = good.replace("`DEMO-R-001` |", "`DEMO-R-999` |", 1)   # AC 回指不存在的规则
+    assert broken != good
+    new_fails, env_errs = fw._differential_validate(root, {rel: broken})
+    assert env_errs == [] and new_fails, (env_errs, new_fails)
+
+
+def test_differential_validate_validator_crash_is_env_error(tmp_path: Path, monkeypatch) -> None:
+    """校验器没跑起来（崩溃）≠ 没有新 FAIL：必须按环境错误上报，不得放行候选。
+
+    打的是 `_run_validator` 这一层（不是标准库 `subprocess.run`）：后者会连
+    `git checkout-index` 一起替换，靠包装器转发才不出事。
+    """
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    _make_domain(root)
+    _commit_all(root)
+    real_run = fw._run_validator
+
+    def crashing(validator, tree):
+        raise RuntimeError("差分校验校验器未能运行（exit 1）：SyntaxError: invalid syntax")
+
+    monkeypatch.setattr(fw, "_run_validator", crashing)
+    new_fails, env_errs = fw._differential_validate(
+        root, {"product/prd/demo-prd.md": "# 候选\n"})
+    assert new_fails == []
+    assert env_errs and "SyntaxError" in env_errs[0], env_errs
+    monkeypatch.setattr(fw, "_run_validator", real_run)
+
+
+def test_gate_env_error_is_skipped_not_failed(tmp_path: Path, monkeypatch) -> None:
+    """差分校验的环境前置不满足（如项目不是 git 仓）⇒ 域记 skipped + 人工义务，不冒充域内容失败。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    monkeypatch.setattr(fw, "_differential_validate",
+                        lambda root, written: ([], ["候选树物化失败：not a git repository"]))
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    demo = gate["domains"]["demo"]
+    assert demo["status"] == "skipped", demo
+    assert demo["skipped_reason"] == "differential_env_unavailable"
+    assert "候选树物化失败" in demo["reason"]
+    assert gate["status_advanced"] is False
+    assert "演示功能乙" not in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert read_requirement_fields(req)["状态"] == "已拆"
+    assert any("demo" in duty for duty in gate["manual_duties"]), gate.get("manual_duties")
+
+
+def test_gate_runs_real_differential_validation(tmp_path: Path) -> None:
+    """源仓布局且项目根 ≠ 包根：差分校验真跑，收口门应用写回并推进状态行。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert gate["status"] == "applied", gate
+    assert gate["domains"]["demo"]["status"] == "applied"
+    assert "演示功能乙" in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert read_requirement_fields(req)["状态"] == "已收口"
+
+
+@pytest.mark.parametrize("atlas_tracked", [False, True],
+                         ids=["atlas-untracked", "atlas-tracked"])
+def test_closeout_gate_applies_in_installed_layout(tmp_path: Path, atlas_tracked: bool) -> None:
+    """装配后布局端到端：项目根下只有 `.atlas/validators/`，用装配副本跑收口门，差分校验不打桩。
+
+    `atlas-untracked` = `.atlas/` 未入库（刚 init 完的形态）：候选树（`git checkout-index`）
+    里没有 `.atlas/`，校验器必须靠自身所在位置跑起来。
+    """
+    if not (PKG_ROOT / "install.py").is_file():
+        pytest.skip("副本态无 install.py —— 装配后布局只在源包验证")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    r = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "install.py"), "--target", str(stage),
+         "--no-wiring", "--no-skill"],
+        capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0, (r.stdout[-800:], r.stderr[-400:])
+    proj = tmp_path / "proj"
+    shutil.copytree(stage, proj)
+    assert (proj / ".atlas" / "validators" / "validate_prd.py").is_file()
+    assert not (proj / "validators").exists()
+    root = _git_repo(proj)
+    if not atlas_tracked:
+        (root / ".gitignore").write_text(".atlas/\n", encoding="utf-8")
+    req = _prepare_gate_fixture(root)
+    tracked = subprocess.run(["git", "ls-files", ".atlas"], cwd=root, capture_output=True, text=True)
+    assert bool(tracked.stdout.strip()) is atlas_tracked
+    gate = _run_installed_gate(root)
+    assert gate["status"] == "applied", gate
+    assert gate["domains"]["demo"]["status"] == "applied", gate["domains"]
+    assert "演示功能乙" in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert read_requirement_fields(req)["状态"] == "已收口"
+
+
+def test_differential_validate_rejects_silent_interpreter(tmp_path: Path) -> None:
+    """「解释器存在但空跑」不得被读成「校验通过」（评审 Major）。
+
+    `ATLAS_PYTHON` 指向一个能执行、退出码合法、但没有输出的东西（坏 shim / `/usr/bin/false`）时，
+    旧逻辑看到「无 FAIL 行」就放行候选 ⇒ 域 applied、需求被推进「已收口」。必须按环境错误拦下。
+    """
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    _make_domain(root)
+    _commit_all(root)
+    silent = tmp_path / "silent-python"
+    silent.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    silent.chmod(0o755)
+    old = os.environ.get("ATLAS_PYTHON")
+    os.environ["ATLAS_PYTHON"] = str(silent)
+    try:
+        new_fails, env_errs = fw._differential_validate(
+            root, {"product/prd/demo-prd.md": "# 候选\n"})
+    finally:
+        if old is None:
+            os.environ.pop("ATLAS_PYTHON", None)
+        else:
+            os.environ["ATLAS_PYTHON"] = old
+    assert new_fails == []
+    assert env_errs and "可识别的报告" in env_errs[0], env_errs
+
+
+def test_differential_validate_reports_unlaunchable_interpreter(tmp_path: Path) -> None:
+    """解释器起不来（路径不存在）⇒ env_errs，不得把 OSError 穿出收口门（评审 m1）。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    _make_domain(root)
+    _commit_all(root)
+    old = os.environ.get("ATLAS_PYTHON")
+    os.environ["ATLAS_PYTHON"] = str(tmp_path / "no-such-python")
+    try:
+        new_fails, env_errs = fw._differential_validate(root, {})
+    finally:
+        if old is None:
+            os.environ.pop("ATLAS_PYTHON", None)
+        else:
+            os.environ["ATLAS_PYTHON"] = old
+    assert new_fails == []
+    assert env_errs and "无法启动" in env_errs[0], env_errs
+
+
+def test_differential_validate_baseline_with_existing_fail(tmp_path: Path) -> None:
+    """差分归因必须真的做差：基线已有 FAIL 时，候选没新增 ⇒ new_fails 为空。
+
+    此前这条只验证了「基线零 FAIL」的路径，实现退化成「返回全部 FAIL」也照样绿。
+    """
+    import _support.fact_writeback as fw
+    from test_validators import mk_prd
+    root = _git_repo(tmp_path)
+    mk_prd(root)
+    rel = "product/prd/demo-prd.md"
+    broken = (root / rel).read_text(encoding="utf-8").replace(
+        "`DEMO-R-001` |", "`DEMO-R-999` |", 1)     # AC 回指不存在的规则 ⇒ 基线自带 FAIL
+    (root / rel).write_text(broken, encoding="utf-8")
+    _commit_all(root)
+    # ① 候选与基线一致 ⇒ 无新增
+    new_fails, env_errs = fw._differential_validate(root, {rel: broken})
+    assert env_errs == [], env_errs
+    assert new_fails == [], f"基线自带的 FAIL 不得算作新增：{new_fails}"
+    # ② 候选再引入一处**新的**错（第二条规则也没 AC 回指）⇒ 只报新的那条
+    worse = broken.replace(
+        "| `DEMO-R-002` | 演示规则二 | `FN-DEMO-001` | 保存 | P1 | 演示域 |",
+        "| `DEMO-R-777` | 演示规则三 | `FN-DEMO-001` | 保存 | P1 | 演示域 |", 1)
+    assert worse != broken
+    new_fails2, _ = fw._differential_validate(root, {rel: worse})
+    assert new_fails2, "候选新引入的 FAIL 必须报出来"
+    assert any("DEMO-R-777" in f for f in new_fails2), new_fails2
+
+
+def test_run_validator_rejects_other_exit_codes(tmp_path: Path) -> None:
+    """退出码 2 / 被信号杀（负值）都算「没跑成」，不得当成合法报告（评审 m6）。"""
+    import _support.fact_writeback as fw
+    root = tmp_path
+    (root / "validate_prd.py").write_text("print('x')\n", encoding="utf-8")
+    silent = root / "silent"
+    silent.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+    silent.chmod(0o755)
+    old = os.environ.get("ATLAS_PYTHON")
+    os.environ["ATLAS_PYTHON"] = str(silent)
+    try:
+        with pytest.raises(RuntimeError) as ei:
+            fw._run_validator(root / "validate_prd.py", root)
+    finally:
+        if old is None:
+            os.environ.pop("ATLAS_PYTHON", None)
+        else:
+            os.environ["ATLAS_PYTHON"] = old
+    assert "exit 2" in str(ei.value), ei.value
+
+
+def test_candidate_induced_crash_is_reported_as_candidate_issue(tmp_path: Path, monkeypatch) -> None:
+    """基线能跑、候选后崩 ⇒ 归因候选内容，不是环境（评审 m10）。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    _make_domain(root)
+    _commit_all(root)
+    calls = {"n": 0}
+
+    def flaky(validator, tree):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise RuntimeError("差分校验校验器未能运行（exit 1）：SyntaxError")
+        return []
+
+    monkeypatch.setattr(fw, "_run_validator", flaky)
+    new_fails, env_errs = fw._differential_validate(
+        root, {"product/prd/demo-prd.md": "# 候选\n"})
+    assert env_errs == [], env_errs
+    assert new_fails and "候选内容" in new_fails[0], new_fails
+
+
+def test_gate_status_blocked_env_distinct_from_conflict(tmp_path: Path) -> None:
+    """域全部是环境前置不满足的 skipped ⇒ 顶层 status = `blocked_env`，不是 `conflict`（评审 m2）。"""
+    import _support.fact_writeback as fw
+    assert fw._gate_status({"demo": {"status": "skipped"}}, False, False) == "blocked_env"
+    assert fw._gate_status({"demo": {"status": "skipped"},
+                            "x": {"status": "skipped"}}, False, False) == "blocked_env"
+    # 内容冲突仍是 conflict；部分成功仍是 partial；全部应用仍是 applied
+    assert fw._gate_status({"demo": {"status": "conflict"}}, False, False) == "conflict"
+    assert fw._gate_status({"demo": {"status": "failed"}}, False, False) == "conflict"
+    assert fw._gate_status({"demo": {"status": "applied"},
+                            "x": {"status": "skipped"}}, False, True) == "partial"
+    assert fw._gate_status({"demo": {"status": "applied"}}, True, True) == "applied"
+    # 空域集合不算 blocked_env（没东西可拦）
+    assert fw._gate_status({}, False, False) == "conflict"

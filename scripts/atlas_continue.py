@@ -737,6 +737,10 @@ def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
         "fact_writeback_status": gate.get("status"),
         "fact_writeback_skipped": gate.get("skipped_reason"),
     }
+    if gate.get("status") == "blocked_env":
+        # 机器什么都没见证（环境前置不满足）：WAL 里必须留下为什么，别让下游把
+        # `blocked_env` 当成内容冲突（2026-12-15 评审 m2）。
+        meta["fact_writeback_blocked_env"] = gate.get("manual_duties") or gate.get("findings") or []
     append_wal(run, {
         "phase": "COMMIT",
         "action_index": args.action_index,

@@ -678,3 +678,74 @@ export const AppRoutes = () => (
         cov = out["route_coverage"]
         assert len(cov["skipped"]) == 1 and cov["skipped"][0]["items"] == 1, cov
         assert "非常量" in cov["skipped"][0]["reason"], cov
+
+
+# ---- issue #91：单应用仓 `apps[].path: .` ----
+
+ROOT_PROFILE = """product: 夹具
+apps:
+  - name: web
+    path: .
+    kind: frontend
+    role: landing
+    stack: 夹具
+"""
+
+
+def test_root_path_app_owns_routes_and_marks_landing() -> None:
+    """`path: .` = 项目根本身 ⇒ 条目归属该 app；landing 角色的条目带 `status`。
+
+    此前 `.` 既不等于 source_file 也不是它的路径前缀 ⇒ 归属恒为 None ⇒ landing 判定恒假。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "product").mkdir(parents=True)
+        (root / "product" / "stack-profile.yaml").write_text(ROOT_PROFILE, encoding="utf-8")
+        (root / "src" / "router").mkdir(parents=True)
+        (root / "src" / "router" / "index.ts").write_text(
+            "const routes = [\n  { path: '/home', element: Home },\n]\n", encoding="utf-8")
+        out = run(root)
+        items = out["items"]
+        assert [i["path"] for i in items] == ["/home"], items
+        assert items[0]["status"] == "已实现", items
+
+
+# ---- issue #92①：测试夹具不是路由声明 ----
+
+_TEST_FIXTURES = {
+    "frontend/src/components/__tests__/Home.test.tsx": """\
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+export const renderHome = () => (
+  <MemoryRouter>
+    <Routes>
+      <Route path="/home" element={<Home />} />
+    </Routes>
+  </MemoryRouter>
+)
+""",
+    "frontend/src/router/__tests__/index.spec.ts": """\
+const routes = [{ path: '/spec-only', element: X }]
+""",
+    "frontend/src/entry/main/routes.test.tsx": """\
+export const routesList = [
+  { path: '/only-in-test', element: <T /> },
+]
+""",
+}
+
+
+def test_test_fixtures_are_not_route_declarations() -> None:
+    """`__tests__/` 下的文件与 `*.test.*` / `*.spec.*` 是测试夹具，不参与路由识别。
+
+    夹具里常内联一张路由表；此前被当声明表扫进去，又因「无挂载方 / 基名不可求值」整文件进
+    `route_coverage.skipped` ⇒ 生产路由覆盖完整也过不了接线前置。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, {**FILES, **_TEST_FIXTURES})
+        out = run(root)
+        items = out["items"]
+        assert sorted(i["path"] for i in items) == ["/", "/config", "/login", "/projects/:id"], items
+        assert not any("__tests__" in i["source_file"] or ".test." in i["source_file"]
+                       for i in items), items
+        assert out["route_coverage"]["skipped"] == [], out["route_coverage"]

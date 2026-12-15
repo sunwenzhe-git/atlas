@@ -1002,6 +1002,9 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                     print(line)
                 if gate.get("status_advanced"):
                     print("  ★ 全部域应用成功，落点状态行已推进为「已收口」")
+                elif gate.get("status") == "blocked_env":
+                    print("  收口门未跑成（环境前置不满足）：机器未见证任何域，"
+                          "保持已拆——按下面的人工义务清单处理后再重跑 finish")
                 elif any(r.get("status") == "applied"
                          for r in (gate.get("domains") or {}).values()):
                     print("  部分域未成功：保持已拆，重跑 finish 只补未完成域（attempt 复用）")

@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+### 采纳仓实测反馈（issues #91–#93，2026-12-15）
+
+- fix(structure): `refresh_structure.py --apply` 半成品保护——`*_coverage.skipped` 非空、或产物带 `adapter_version` 而 `stack-profile.adapters` 未声明该类别接线 ⇒ 整类不写盘、保留既有手工事实（此前只凭 `.adapter-out/` 里有文件就整表重写，手工精编的语义列被无声冲掉）；首建不拦；人工确认走新增 `--accept-incomplete`，接受行为响亮留痕。
+- fix(structure): `app_of` 认 `apps[].path` 为 `.` / `./` / 空（= 项目根本身，单应用仓常这么写）——此前既不等于 source_file 也不是其路径前缀 ⇒ 归属恒 None，路由表「应用」列退化成「—」，与既有手工事实行键整表对不上、阻断接线。多 app 时最长路径前缀仍优先。
+- fix(models): `models_coverage` 分两档——`excluded[]` = 按契约判定「它不是表」（请求 / 响应载荷 DTO、无持久化证据结构体），`skipped[]` = 工具没覆盖到（读不出 / 解析失败）。接线前置只对 `skipped` 判非空；混记会让含载荷 DTO 的仓永远过不了前置。
+- fix(routes): `__tests__/` 目录与 `*.test.*` / `*.spec.*` 不参与路由识别——夹具里内联的样例路由表此前被当站点级表产出假路由（实测多出 `/only-in-test`、`/spec-only`），或让覆盖完整的仓因整文件进 `skipped` 而永久过不了接线前置。
+- fix(writeback): 收口门差分校验按**运行中代码所在的包**定位 `validate_prd.py`（此前按项目根找 `validators/`，而项目根下有该目录的只有 Atlas 源仓自身）——装配后的业务仓此前每个域都被判 `failed`、PRD 事实不落盘、需求状态无法机器推进；校验器改用当前解释器启动（不再固定 PATH 上的 `python3`）；校验器崩溃不再被读成「无新 FAIL」放行；环境前置不满足记域 `skipped` + 人工义务清单，不冒充域内容失败。差分校验本体此前在测试里被整体打桩，两种目录布局都没跑过——本批补 7 条不打桩用例（含装配后布局端到端）。
+
+> **升级须知（已装配的采纳仓）**：`models` 产物新增 `excluded` / `excluded_items` 两键，旧 `skipped` 里被排除的结构体会迁到 `excluded`——接线判定只看 `skipped`（`excluded` 只作审计，不进接线前置）。收口门在非 git 索引态（候选树物化失败）现在记 `skipped`（`differential_env_unavailable`）而非 `failed`，人工义务清单会点名；域全部是这类 skip 时顶层 `status` 记 `blocked_env`（新档），不再与内容冲突同槽 `conflict`。被半成品保护拦下的类别**不推进结构 baseline、不清结构漂移标记**（否则 finish 的新鲜度门会假 PASS），只有 `--advance-baseline` 显式人工背书才越。
+
 ### api 适配器 Go 前缀解析（issue #94，2026-12-15）
 
 - fix(api): 函数定义表按**接收者类型 + 函数名**登记，方法调用点按接收者类型归因——同一包内每个 handler 类型各有一个同名 `RegisterRoutes` 时（Go 主流写法），此前只有文本里第一个定义进表，其余作用域不知道形参是路由组，组内相对路径被当完整路径发出（实测 121 条 / 0 条带前缀）；接收者类型只认能静态读出的写法（形参、`&T{}` / `T{}` / `new(T)` / `NewT()`、`var` 声明），读不出（接口分派、range 变量、被赋过读不出的值）⇒ **同名定义一律不可知**、进 `api_coverage.skipped`——一个读不出的调用点足以让另一个挂载点跟着不可知，不得让它无声消失。普通函数与方法不再互相串线；包级 `var` 在目录内任何文件都认。

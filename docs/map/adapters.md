@@ -13,14 +13,14 @@
 
 | 文件 | 行数 | 角色 |
 |---|---|---|
-| `adapters/routes.py` | 837 | 路由适配器:文件式路由 + `pyxle_route`(`adapters/routes.py:124`)的 JSX `<Route>` 两种形态,`load_apps`(`adapters/routes.py:75`)解析 apps 段并合成挂载前缀 |
+| `adapters/routes.py` | 864 | 路由适配器:文件式路由 + `pyxle_route`(`adapters/routes.py:142`)的 JSX `<Route>` 两种形态,`load_apps`(`adapters/routes.py:75`)解析 apps 段并合成挂载前缀 |
 | `adapters/api.py` | 1256 | API 适配器:OpenAPI/Swagger 描述文件(`DESCRIPTOR_FILES`,`adapters/api.py:46`)+ 运行时 schema 构造调用判定(AST)+ Python/JS/Java Spring/NestJS-Midway/Go 路由双通道 |
-| `adapters/models.py` | 854 | 模型适配器:AST 解析(`_index_columns`,`adapters/models.py:155`),SQLModel 继承/TS/JPA/MyBatis-Plus(走 `_jpa.py`)/Go struct |
+| `adapters/models.py` | 876 | 模型适配器:AST 解析(`_index_columns`,`adapters/models.py:155`),SQLModel 继承/TS/JPA/MyBatis-Plus(走 `_jpa.py`)/Go struct |
 | `adapters/tests.py` | 219 | 测试盘点适配器:`PY_TEST_RE` / `JS_TEST_RE` / `JAVA_TEST_RE` / `GO_TEST_RE`(`adapters/tests.py:38`)识别 pytest / Playwright / Vitest / JUnit / Go 与 Maven/Gradle/Go 运行命令 |
 | `adapters/_jpa.py` | 313 | JPA 跨文件类图:`@MappedSuperclass` 继承合并 + `@Embeddable` 内嵌字段展开(不猜命名策略) |
 | `adapters/_lib.py` | 278 | 适配器共享件:文件遍历 / apps 解析 / `write_json`(`adapters/_lib.py:230`)落盘约定 |
 | `adapters/_scaffold.py` | 80 | 新适配器脚手架:`CATEGORY`(`adapters/_scaffold.py:25`)占位待改 |
-| `scripts/refresh_structure.py` | 982 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
+| `scripts/refresh_structure.py` | 1131 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
 
 ### Adopt 专用静态解析器（不属 structure adapter category）
 
@@ -40,7 +40,7 @@
 
 ### 2. 事实渲染:标记区内键级重写(`scripts/refresh_structure.py`)
 
-`BEGIN` / `END`(`scripts/refresh_structure.py:50`)框出 `atlas:facts` 标记区:区内键级单元格按适配器产物重写,区外语义内容原样保留;旧行按行键对齐(`old_rows_by_key`,`scripts/refresh_structure.py:362`),三张表头(`ROUTES_HEADER`,`scripts/refresh_structure.py:293`)对 routes / api / models 各定义列序。默认 dry-run,`--apply` 写盘;预算按每域 L1+L2 ≤ `DEFAULT_MAX_TOTAL`(`scripts/refresh_structure.py:52`,9500 字符)校验。单遍化(F27):事实区先行落盘、指针层后拼装,首遍 `--apply` 即完整。
+`BEGIN` / `END`(`scripts/refresh_structure.py:50`)框出 `atlas:facts` 标记区:区内键级单元格按适配器产物重写,区外语义内容原样保留;旧行按行键对齐(`old_rows_by_key`,`scripts/refresh_structure.py:293`),三张表头(`ROUTES_HEADER`,`scripts/refresh_structure.py:293`)对 routes / api / models 各定义列序。默认 dry-run,`--apply` 写盘;预算按每域 L1+L2 ≤ `DEFAULT_MAX_TOTAL`(`scripts/refresh_structure.py:52`,9500 字符)校验。单遍化(F27):事实区先行落盘、指针层后拼装,首遍 `--apply` 即完整。
 
 ### 3. 键级漂移检测
 

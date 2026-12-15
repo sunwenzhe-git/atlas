@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -645,11 +646,59 @@ def _expiry_conflicts(candidate_text: str, new_version: str) -> list[str]:
     return conflicts
 
 
+def _locate_prd_validator() -> Path | None:
+    """校验器路径：按**本模块所在包**（源仓根 / `<项目根>/.atlas`）定位。
+
+    向上找第一个含 `validators/validate_prd.py` 的祖先——正常布局一步命中；软链的
+    `_support` 由 `resolve()` 处理；zipapp / 仅 `.pyc` 形态找不到 ⇒ None（调用方报环境错误）。
+    """
+    for base in Path(__file__).resolve().parents:
+        cand = base / "validators" / "validate_prd.py"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _run_validator(validator: Path, root: Path) -> list[str]:
+    """跑一次 validate_prd 并返回 FAIL 行；跑不成 / 没真跑 ⇒ 抛 RuntimeError（转 env_errs）。
+
+    单列成函数是给测试留的缝：打桩这一层就不必替换标准库的 `subprocess.run`。
+    """
+    try:
+        r = subprocess.run([os.environ.get("ATLAS_PYTHON") or sys.executable,
+                            str(validator), "--root", str(root)], cwd=str(root),
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # 解释器起不来 / 超时：与环境前置不满足同类，转 env_errs 而不是穿出去
+        raise RuntimeError(f"差分校验校验器无法启动：{exc}") from exc
+    if r.returncode not in (0, 1) or "Traceback (most recent call last)" in r.stderr:
+        # validate_prd 只以 0 / 1 退出；崩溃时输出里没有 FAIL 行，不拦就等于放行未校验的候选
+        raise RuntimeError(
+            f"差分校验校验器未能运行（exit {r.returncode}）："
+            f"{(r.stderr.strip().splitlines() or ['(无输出)'])[-1]}")
+    # 「解释器存在但空跑」（`ATLAS_PYTHON` 指向能执行、退出 0/1、无输出的东西）：
+    # 退出码合法不代表校验真跑过。要求输出带契约标记（首行 `validate_prd @ ` 且有总判定行），
+    # 否则同样按环境错误拦下——不拦就是静默放行未校验的候选。
+    if "validate_prd @ " not in r.stdout or not any(
+            ln.strip() in ("PASS", "FAIL", "WARN", "NA") for ln in r.stdout.splitlines()):
+        raise RuntimeError(
+            "差分校验校验器没有产出可识别的报告（解释器可能不是 Python 或空跑）："
+            f"stdout 前 80 字符={r.stdout[:80]!r}")
+    return [ln for ln in (r.stdout + r.stderr).splitlines() if "FAIL" in ln]
+
+
 def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[str], list[str]]:
-    """差分归因校验：基线树物化 → 覆盖候选文件 → 两次 validate_prd，仅新增 FAIL 记红。"""
-    validator = root / "validators" / "validate_prd.py"
-    if not validator.is_file():
-        return [], ["validate_prd 不存在，跳过差分校验（非装配仓）"]
+    """差分归因校验：基线树物化 → 覆盖候选文件 → 两次 validate_prd，仅新增 FAIL 记红。
+
+    返回 `(new_fails, env_errs)`：`new_fails` = 候选**新引入**的 FAIL 行（域内容问题）；
+    `env_errs` = 校验器没跑成的原因（环境前置不满足，与域内容无关）。
+    校验器按**本模块所在包**定位、用**当前解释器**启动：源仓包根 = 仓库根，装配后包根 =
+    `<项目根>/.atlas`；项目根下有 `validators/` 的只有 Atlas 源仓自身，不能按项目根找。
+    """
+    validator = _locate_prd_validator()
+    if validator is None:
+        return [], ["差分校验校验器定位失败（本模块所在包内没有 validators/validate_prd.py）："
+                    "若以单文件包 / 仅字节码形态安装，请改用目录安装后重试"]
     with tempfile.TemporaryDirectory(prefix="atlas-fw-diff-") as td:
         tmp = Path(td) / "tree"
         tmp.mkdir()
@@ -657,21 +706,25 @@ def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[st
             ["git", "checkout-index", "--all", f"--prefix={tmp}/"],
             cwd=str(root), capture_output=True, text=True, timeout=120)
         if checkout.returncode != 0:
-            return [], [f"候选树物化失败：{checkout.stderr.strip()}"]
+            return [], [f"候选树物化失败（差分校验需要 git 索引）：{checkout.stderr.strip()}"]
 
         def run() -> list[str]:
-            r = subprocess.run([os.environ.get("ATLAS_PYTHON", "python3"), str(validator),
-                                "--root", str(tmp)], cwd=str(tmp),
-                               capture_output=True, text=True, timeout=120)
-            return [ln for ln in (r.stdout + r.stderr).splitlines()
-                    if "FAIL" in ln]
+            return _run_validator(validator, tmp)
 
-        baseline = run()
+        # 基线崩溃 = 环境问题（候选还没进来）；候选覆盖后崩溃 = 大概率候选内容有问题。
+        # 两者分开报（2026-12-15 评审 m10）：同槽会把人工排查指向环境。
+        try:
+            baseline = run()
+        except RuntimeError as exc:
+            return [], [str(exc)]
         for rel, content in written.items():
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
-        after = run()
+        try:
+            after = run()
+        except RuntimeError as exc:
+            return [f"应用候选后校验器崩溃（更可能是候选内容问题）：{exc}"], []
         base_set = set(baseline)
         return [ln for ln in after if ln not in base_set], []
 
@@ -885,12 +938,20 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         # 差分校验（先内存成文 → 校验 → 过才落盘）
         new_fails, env_errs = _differential_validate(root, written)
         if env_errs or new_fails:
-            domain_results[slug] = {
-                "status": "failed",
-                "reason": "；".join(env_errs + new_fails[:4]) or "differential_red",
-                "written_files": []}
             for k in [k for k in written if k in (readme_rel, rel_prd)]:
                 written.pop(k, None)
+            if new_fails:
+                # 校验器跑过了、候选新引入 FAIL ⇒ 域内容失败
+                domain_results[slug] = {
+                    "status": "failed",
+                    "reason": "；".join(env_errs + new_fails[:4]) or "differential_red",
+                    "written_files": []}
+            else:
+                # 校验器没跑成 ⇒ 环境前置不满足（skip 一等态）：不是域内容失败，
+                # 但机器同样没见证 ⇒ 不写盘、不推进，列入人工义务清单
+                domain_results[slug] = {
+                    "status": "skipped", "skipped_reason": "differential_env_unavailable",
+                    "reason": "；".join(env_errs), "written_files": []}
             continue
         domain_results[slug] = {"status": "applied", "written_files": [rel_prd] +
                                 ([readme_rel] if readme_rel else [])}
@@ -919,6 +980,10 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                "written_files": r.get("written_files") or []}
         if r["status"] == "skipped":
             rec["skipped_reason"] = r.get("skipped_reason") or r.get("reason") or "skipped"
+            # 具体错误（如「校验器缺失：…」）也要进台账（评审 m3）：否则事后翻
+            # apply-attempts.jsonl 只看得到一个 reason 码，无从归因。
+            if r.get("reason"):
+                rec["reason"] = r["reason"]
         elif r["status"] == "applied":
             rec["written_sha256"] = _sha256(
                 (root / (r.get("written_files") or [""])[0]).read_bytes()
@@ -968,10 +1033,25 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     gate["attempt_id"] = attempt_id
     gate["written_files"] = applied_files
     gate["status_advanced"] = status_advanced
-    gate["status"] = ("applied" if status_advanced else
-                      "partial" if any(r["status"] in ("applied",) for r in domain_results.values())
-                      or any_applied else "conflict")
+    gate["status"] = _gate_status(domain_results, status_advanced, any_applied)
     return gate
+
+
+def _gate_status(domain_results: dict[str, dict], status_advanced: bool,
+                 any_applied: bool) -> str:
+    """收口门顶层状态：applied / partial / blocked_env / conflict。
+
+    `blocked_env` 单列（2026-12-15 评审）：域全部是环境前置不满足的 skipped 时，机器**什么
+    都没见证**，既不是内容冲突（`conflict`），也不是部分成功（`partial`）。此前它落到
+    `conflict` 槽，写进 WAL 的 `fact_writeback_status` 会把「机器没跑成」误报成「内容冲突」。
+    """
+    if status_advanced:
+        return "applied"
+    if any_applied or any(r["status"] == "applied" for r in domain_results.values()):
+        return "partial"
+    if domain_results and all(r["status"] == "skipped" for r in domain_results.values()):
+        return "blocked_env"
+    return "conflict"
 
 
 def _apply_retire_netting(lines: list[str], deltas: list[dict], *,

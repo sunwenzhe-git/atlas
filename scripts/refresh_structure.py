@@ -315,13 +315,35 @@ def _lit(glob: str) -> int:
     return len(glob.replace("*", "").replace("?", ""))
 
 
+def _app_prefix(a: dict) -> str | None:
+    """`apps[].path` → 项目根相对的路径前缀；`None` = 该 app 不参与归属。
+
+    只有**显式** `"."` / `"./"` 才算「项目根本身」（空前缀认领全部）；`path` 缺失 / `None`
+    返回 `None` —— 缺键不是「根」的声明，当成根会让多 app 仓里它认领全部 source_file，
+    事实整体错归属（评审 M6）。
+    """
+    raw = a.get("path")
+    if not isinstance(raw, str):
+        return None
+    p = raw.replace("\\", "/").strip()
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.strip("/")
+    if p in ("", "."):
+        return ""
+    return p
+
+
 def app_of(source_file: str, apps: list[dict]) -> dict | None:
-    best = None
+    """source_file（项目根相对路径）→ 所属 app：最长路径前缀命中；根路径 app 认领全部。"""
+    best, best_len = None, -1
     for a in apps:
-        p = (a.get("path") or "").strip("/")
-        if p and (source_file == p or source_file.startswith(p + "/")):
-            if best is None or len(p) > len((best.get("path") or "").strip("/")):
-                best = a
+        p = _app_prefix(a)
+        if p is None:
+            continue
+        hit = (source_file == p or source_file.startswith(p + "/")) if p else True
+        if hit and len(p) > best_len:
+            best, best_len = a, len(p)
     return best
 
 
@@ -481,7 +503,52 @@ def dedup_by_row_key(cell_rows: list[dict], key_cols: list[str]) -> tuple[list[d
     return out, keys
 
 
-def render_routes(base: Path, data: dict, apps: list[dict], domains: list[dict], apply: bool, results: list[dict]) -> None:
+def _category_facts_exist(base: Path, domains: list[dict], filename: str) -> bool:
+    """该类别是否已有事实文件（半成品保护的「首建不拦」判据）：任一 role/域 或 shared 文件存在。"""
+    if (base / "global" / ("apis-shared.md" if filename == "apis.md"
+                           else "data-models-shared.md")).is_file():
+        return True
+    for d in domains:
+        did = d.get("id")
+        if did and any((base / role / did / filename).is_file()
+                       for role in ("current", "legacy")):
+            return True
+    return False
+
+
+def artifact_blocked(data: dict, *, coverage_key: str, profile_key: str, existed: bool,
+                     accept_incomplete: bool, declared: bool) -> str | None:
+    """半成品保护（issue #92③）：产物不完整 / 类别未声明接线 ⇒ 返回拦截原因，调用方保留既有事实。
+
+    为何要它：`--apply` 只看 `.adapter-out/` 里有没有文件就重写事实区，把对账用的临时产物
+    （或 profile 已声明「这类别不接线」时残留的旧产物）放进去，手工精编的语义列会被整表冲掉，
+    stderr 只有一句 WARN。判据（任一命中即拦）：
+    - `<coverage_key>.skipped` 非空 = 工具覆盖不完整（接线前置未满足）；
+    - 产物带 `adapter_version`（真由适配器产出）而 profile 未声明该类别接线 = 接线态与产物矛盾。
+    首建（事实文件还不存在）不拦——无可保护，宁可给不完整但可见的表（缺口由 WARN 承载）。
+    `--accept-incomplete` = 人工确认「就用这份」，越过拦截并响亮留痕。
+    """
+    if not existed:
+        return None
+    cov = data.get(coverage_key) or {}
+    skipped = cov.get("skipped") or []
+    reason = None
+    if skipped:
+        reason = (f"{coverage_key}.skipped 非空（{len(skipped)} 个文件 / "
+                  f"{cov.get('skipped_items', 0)} 条未产出）")
+    elif data.get("adapter_version") and not declared:
+        reason = f"stack-profile.adapters 未声明 {profile_key} 接线，但产物由适配器产出"
+    if reason is None:
+        return None
+    if accept_incomplete:
+        print(f"WARN: {profile_key} 产物不完整（{reason}）——已按 --accept-incomplete 显式接受，"
+              "照写事实区", file=sys.stderr)
+        return None
+    return reason
+
+
+def render_routes(base: Path, data: dict, apps: list[dict], domains: list[dict], apply: bool,
+                  results: list[dict], *, accept_incomplete: bool = False) -> None:
     path = base / "global" / "routes.md"
     enum = {"应用", "页面/路由", "实现状态", "来源文件"}
     existed = path.is_file()
@@ -497,7 +564,7 @@ def render_routes(base: Path, data: dict, apps: list[dict], domains: list[dict],
         for s in skipped[:5]:
             print(f"  ↳ {s.get('file')}：{s.get('reason')}（{s.get('items', 0)} 条）",
                   file=sys.stderr)
-    if not items and existed:
+    if not items and existed and not accept_incomplete:
         raw_rows = parse_rows(path.read_text(encoding="utf-8", errors="replace"))
         if bool(old) or len(raw_rows) >= 2:
             print("WARN: 适配器产物为空，保留既有手工事实")
@@ -732,6 +799,18 @@ def sha_matches_prefix(cur: str, old: str) -> bool:
     return bool(old) and (cur == old or cur.startswith(old) or old.startswith(cur))
 
 
+def baseline_advance_decision(blocked: list[str], *, override: bool) -> str | None:
+    """被拦类别（评审 C1）下的 baseline 推进裁决：返回拒绝原因，None = 可推进。
+
+    被拦类别没参与本轮对账 ⇒ 事实区不是「全部对齐当前代码」，自动通道一律不推进
+    （否则 finish 的结构事实新鲜度门假 PASS）；只有 `--advance-baseline` 显式人工背书才越。
+    """
+    if blocked and not override:
+        return (f"类别被拦（{'、'.join(blocked)}）未参与本轮对账 ⇒ 不推进"
+                "（确要推进需 --advance-baseline 显式人工背书）")
+    return None
+
+
 def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
                            drifts: list[dict], override: bool) -> None:
     """F26 基线自进（只由 --chain / 显式 --advance-baseline 通道调用）。
@@ -823,6 +902,8 @@ def main() -> int:
                     help="链式收口（F25，隐含 --apply）：先执行非空适配器后刷新；任一失败 ⇒ 中止 exit 2")
     ap.add_argument("--advance-baseline", action="store_true",
                     help="显式越过漂移冻结推进 baseline（F26 人工通道；默认仅 --chain 自动推进）")
+    ap.add_argument("--accept-incomplete", action="store_true",
+                    help="产物覆盖不完整 / 类别未声明接线时仍写事实区（人工确认，留痕）")
     args = ap.parse_args()
     root = Path(args.root).resolve()
     try:
@@ -851,7 +932,13 @@ def main() -> int:
 
     # F27 单遍化：事实区先渲染落盘（apply 时），指针层（L2 链接表）后拼装
     # ⇒ 首建一遍即得完整 L2 链接表。已知语义：预算 die 时事实区已落盘（部分写盘态）。
-    fact_results = refresh_facts(root, meta, apply)
+    fact_results, blocked_categories = refresh_facts(root, meta, apply,
+                                                    accept_incomplete=args.accept_incomplete)
+    if blocked_categories:
+        # 评审 C1：被拦类别没参与本轮对账 ⇒ 事实区不是「全部对齐当前代码」，
+        # 不得推进 baseline（否则 finish 的结构事实新鲜度门会假 PASS）。
+        log(f"  facts: {len(blocked_categories)} 类被半成品保护拦下（{'、'.join(blocked_categories)}）"
+            "——旧事实保留，本轮不对账")
     if fact_results:
         drifts = [r["drift"] for r in fact_results if r.get("drift")]
         for r in fact_results:
@@ -904,29 +991,56 @@ def main() -> int:
 
     # F26：基线自进只在 --chain（或显式 --advance-baseline）通道且本轮 apply 时发生；
     # 显式 `--apply` 默认永不推进（零变化承诺）。dry-run 不推进。
-    if apply and (args.chain or args.advance_baseline):
+    # 被拦类别（评审 C1）：自动通道一律不推进；只有 `--advance-baseline` 显式人工背书才越，
+    # 且必须点名被拦类别（facts = 人工背书的 worktree 态）。
+    _refuse = baseline_advance_decision(blocked_categories, override=args.advance_baseline)
+    if _refuse:
+        log(f"baseline: {_refuse}")
+    elif apply and (args.chain or args.advance_baseline):
+        if blocked_categories:
+            log(f"baseline: --advance-baseline 显式人工背书 ⇒ 越过被拦类别 "
+                f"{'、'.join(blocked_categories)} 推进（facts = 人工背书的 worktree 态）")
         maybe_advance_baseline(root, meta, fact_results, drifts, args.advance_baseline)
     elif not apply and args.advance_baseline:
         log("baseline: dry-run 不推进（--apply 后重跑生效）")
     return 0
 
 
-def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
+def refresh_facts(root: Path, meta: dict, apply: bool, *,
+                  accept_incomplete: bool = False) -> tuple[list[dict], list[str]]:
     """事实区自动渲染（适配器产物 → atlas:facts 区；产物路径见 render_* 家族）。
 
-    返回 results；调用方由结果派生 drifts（本轮最新判定，绝不读上轮遗留标记——F26 前置①）。
+    返回 `(results, blocked)`；调用方由 results 派生 drifts（本轮最新判定，绝不读上轮遗留
+    标记——F26 前置①）。`blocked` = 被半成品保护拦下、本轮**未参与对账**的类别名
+    （评审 C1/M1）：这些类别的旧事实仍在盘上，不能拿「本轮没算出漂移」当成「没有漂移」。
+    半成品保护（issue #92③）在**类别入口**统一判：任一产物不完整 / 该类别未声明接线 ⇒
+    整类不写盘、保留既有事实（同一类别的域文件来自同一批产物，逐域判会写出半张表）。
     """
     base = root / ".atlas" / "spec" / "structure"
     out_dir = adapter_out_dir(root)
     if not out_dir.is_dir():
-        return []
+        return [], []
     apps = meta.get("apps") or []
     domains = meta.get("domains") or []
     results: list[dict] = []
+    adapters_declared = load_adapters_profile(root)
+
+    def declared(cat: str) -> bool:
+        return bool(adapters_declared.get(cat))
 
     routes = load_adapter(out_dir / "routes.json")
+    blocked: list[str] = []
     if routes is not None:
-        render_routes(base, routes, apps, domains, apply, results)
+        why = artifact_blocked(routes, coverage_key="route_coverage", profile_key="routes",
+                               existed=(base / "global" / "routes.md").is_file(),
+                               accept_incomplete=accept_incomplete, declared=declared("routes"))
+        if why:
+            blocked.append("routes")
+            print(f"WARN: routes 产物不可用（{why}）⇒ 保留既有事实不写盘；"
+                  "确认要用这份产物加 --accept-incomplete", file=sys.stderr)
+        else:
+            render_routes(base, routes, apps, domains, apply, results,
+                          accept_incomplete=accept_incomplete)
 
     api_items: list[dict] = []
     api_pointers: list[dict] = []
@@ -934,6 +1048,8 @@ def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
     # 覆盖缺口（RFC-20261214-02 R7/R8）：链条模式用 capture_output 收走适配器 stderr，
     # 缺口在这里再响一次（与 render_routes 同款；只 WARN，不改行为）。
     coverage_gaps: list[tuple[str, dict]] = []
+    api_blocked: list[str] = []
+    model_blocked: list[str] = []
     for a in apps:
         name = a.get("name")
         if not name:
@@ -946,12 +1062,22 @@ def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
                 api_pointers.append({"app": name, "spec_entry": d["spec_entry"]})
             if (d.get("api_coverage") or {}).get("skipped"):
                 coverage_gaps.append((f"api/{name}", d["api_coverage"]))
+            why = artifact_blocked(d, coverage_key="api_coverage", profile_key="api",
+                                  existed=_category_facts_exist(base, domains, "apis.md"),
+                                  accept_incomplete=accept_incomplete, declared=declared("api"))
+            if why:
+                api_blocked.append(f"api/{name}：{why}")
         m = load_adapter(out_dir / "models" / f"{name}.json")
         if m is not None:
             if m.get("items"):
                 model_items.extend(m["items"])
             if (m.get("models_coverage") or {}).get("skipped"):
                 coverage_gaps.append((f"models/{name}", m["models_coverage"]))
+            why = artifact_blocked(m, coverage_key="models_coverage", profile_key="models",
+                                  existed=_category_facts_exist(base, domains, "data-models.md"),
+                                  accept_incomplete=accept_incomplete, declared=declared("models"))
+            if why:
+                model_blocked.append(f"models/{name}：{why}")
     for label, cov in coverage_gaps:
         print(f"WARN: {label} 适配器覆盖不完整（{len(cov['skipped'])} 个文件 / "
               f"{cov.get('skipped_items', 0)} 条未产出）——接线前置未满足时不得接线，"
@@ -959,23 +1085,46 @@ def refresh_facts(root: Path, meta: dict, apply: bool) -> list[dict]:
         for s in cov["skipped"][:5]:
             print(f"  ↳ {s.get('file')}：{s.get('reason')}（{s.get('items', 0)} 条）",
                   file=sys.stderr)
-    render_apis(base, api_items, api_pointers, apps, domains, apply, results)
-    render_models(base, model_items, apps, domains, apply, results)
+    if api_blocked:
+        blocked.append("api")
+        print("WARN: api 产物不可用（" + "；".join(api_blocked) + "）⇒ 保留既有接口事实不写盘；"
+              "确认要用这份产物加 --accept-incomplete", file=sys.stderr)
+    else:
+        render_apis(base, api_items, api_pointers, apps, domains, apply, results)
+    if model_blocked:
+        blocked.append("models")
+        print("WARN: models 产物不可用（" + "；".join(model_blocked) + "）⇒ 保留既有数据模型事实"
+              "不写盘；确认要用这份产物加 --accept-incomplete", file=sys.stderr)
+    else:
+        render_models(base, model_items, apps, domains, apply, results)
 
     # 漂移标记（gates.md §2.2「结构漂移」门）：只反映**最近一次 --apply 刷新**——
     # 有键级增删 ⇒ 写标记（并追加 history 供收口对账）；无 ⇒ 清除。dry-run 只打印不写盘。
+    # **有类别被拦时不得清标记**（评审 M1）：被拦类别没参与本轮对账，「本轮没算出漂移」
+    # 不等于「没有漂移」，清了就是结构漂移门假绿。
     drifts = [r["drift"] for r in results if r.get("drift")]
     marker = out_dir / "_drift.json"
     if apply:
         out_dir.mkdir(parents=True, exist_ok=True)
         if drifts:
-            payload = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "drifts": drifts}
+            payload = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "drifts": drifts,
+                       "blocked": blocked}
             marker.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             with open(out_dir / "_drift-history.jsonl", "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        elif blocked:
+            # 无新漂移但类别被拦：保留旧标记并记下本轮被拦类别（旧标记不存在则不必造）
+            if marker.exists():
+                try:
+                    old = json.loads(marker.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    old = {"drifts": []}
+                old["blocked"] = blocked
+                old["blocked_note"] = "本轮这些类别被拦、未参与对账 ⇒ 既有漂移不予清除"
+                marker.write_text(json.dumps(old, ensure_ascii=False, indent=2), encoding="utf-8")
         elif marker.exists():
             marker.unlink()
-    return results
+    return results, blocked
 
 
 if __name__ == "__main__":

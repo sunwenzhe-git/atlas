@@ -372,6 +372,10 @@ def requirement_root_findings(root: Path) -> list[str]:
                     _rows = attempts_load(node)
                     _machine_seen = any(
                         (r.get("domains") or {})
+                        # 必须**至少一个域真 applied**：全部 skipped 时下面那个 all() 对空
+                        # 生成器恒真 ⇒ 会把「机器什么都没见证」误算成有见证（评审 m4）。
+                        and any((d or {}).get("status") == "applied"
+                                for d in (r.get("domains") or {}).values())
                         and all((d or {}).get("status") == "applied"
                                 for d in (r.get("domains") or {}).values()
                                 if (d or {}).get("status") != "skipped")

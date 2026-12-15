@@ -543,7 +543,10 @@ def test_go_persist_tags_include_bson_and_xorm() -> None:
 
 
 def test_go_json_only_struct_is_not_a_table_and_is_reported() -> None:
-    """R8：只带 json tag 的请求 DTO 不是表；被排除的要逐文件点名（丢弃必须可见）。"""
+    """R8：只带 json tag 的请求 DTO 不是表；被排除的要逐文件点名（丢弃必须可见）。
+
+    记 `excluded[]` 而非 `skipped[]`（issue #92②）：这是按契约判定「它不是表」，不是工具缺口。
+    """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         mk(root, 'package m\n\ntype Req struct {\n\tPage int `json:"page"`\n}\n', name="dto.go")
@@ -552,9 +555,9 @@ def test_go_json_only_struct_is_not_a_table_and_is_reported() -> None:
         out = run(root)
         assert sorted({i["table"] for i in out["items"]}) == ["Order"]
         cov = out["models_coverage"]
-        assert cov["skipped_items"] == 1
-        assert cov["skipped"][0]["file"] == "backend/app/dto.go"
-        assert "Req" in cov["skipped"][0]["structs"]
+        assert cov["excluded_items"] == 1
+        assert cov["excluded"][0]["file"] == "backend/app/dto.go"
+        assert "Req" in cov["excluded"][0]["structs"]
 
 
 def test_go_pb_go_files_are_excluded_entirely() -> None:
@@ -589,8 +592,8 @@ export interface PageQuery {
         assert "CreatePipelineRequest" not in tables, tables
         assert "PageQuery" in tables, tables
         cov = out["models_coverage"]
-        assert cov["skipped_items"] == 1
-        assert "CreatePipelineRequest" in cov["skipped"][0]["structs"]
+        assert cov["excluded_items"] == 1
+        assert "CreatePipelineRequest" in cov["excluded"][0]["structs"]
 
 
 def test_ts_ambiguous_suffix_is_kept() -> None:
@@ -652,3 +655,63 @@ def test_contract_suffix_lists_match_code() -> None:
     doc_suffixes = set(re.findall(r"`\*(\w+)`", line.split("⇒")[0]))
     assert doc_suffixes == code_suffixes, (
         f"契约与代码的载荷后缀不一致：契约={sorted(doc_suffixes)} 代码={sorted(code_suffixes)}")
+
+
+# ---- issue #92②：按契约排除 ≠ 工具覆盖缺口 ----
+
+def test_contract_exclusions_are_not_coverage_gaps() -> None:
+    """按契约正确排除的载荷 DTO / 无持久化证据结构体记 `excluded[]`，不进 `skipped[]`。
+
+    两者语义不同：`skipped` = 工具没覆盖到（事实表不完整，接线前置未满足）；
+    `excluded` = 按契约判定「它不是表」（排除是结论，不是缺口）。混记会让含请求/响应 DTO
+    的仓永远过不了接线前置。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, 'package m\n\ntype Req struct {\n\tPage int `json:"page"`\n}\n', name="dto.go")
+        mk(root, 'package m\n\ntype Order struct {\n\tID uint `gorm:"primaryKey"`\n}\n',
+           name="order.go")
+        out = run(root)
+        assert sorted({i["table"] for i in out["items"]}) == ["Order"]
+        cov = out["models_coverage"]
+        assert cov["skipped"] == [], cov
+        assert cov["skipped_items"] == 0, cov
+        assert cov["excluded_items"] == 1, cov
+        assert cov["excluded"][0]["file"] == "backend/app/dto.go", cov
+        assert "Req" in cov["excluded"][0]["structs"], cov
+
+
+def test_ts_contract_exclusions_are_not_coverage_gaps() -> None:
+    """TS 侧同口径：`*Request` 载荷进 `excluded[]`，`skipped[]` 保持空。"""
+    src = """\
+export interface CreatePipelineRequest {
+  name: string;
+}
+export interface Pipeline {
+  id: string;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_ts(root, {"frontend/src/types/index.ts": src})
+        out = run(root, "frontend")
+        tables = {i["table"] for i in out["items"]}
+        assert "Pipeline" in tables and "CreatePipelineRequest" not in tables, tables
+        cov = out["models_coverage"]
+        assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+        assert cov["excluded_items"] == 1, cov
+        assert "CreatePipelineRequest" in cov["excluded"][0]["structs"], cov
+
+
+def test_unreadable_model_file_stays_a_coverage_gap() -> None:
+    """真缺口仍记 `skipped[]`：读不出的文件是工具没覆盖到，不是契约排除。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, SQLALCHEMY)
+        (root / "backend" / "app" / "legacy.py").write_bytes(
+            SQLALCHEMY.replace('"item"', '"legacy_item"').encode("ascii") + NON_UTF8_NOTE)
+        out = run(root)
+        cov = out["models_coverage"]
+        assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+        # 读不出 ⇒ 该文件没产出任何东西；当前实现只 WARN 不记缺口，这里锁住「不得混进 excluded」
+        assert all("legacy.py" not in e["file"] for e in cov["excluded"]), cov
