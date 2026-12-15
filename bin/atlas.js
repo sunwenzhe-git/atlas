@@ -47,6 +47,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   classify  校验外部分类输出并按冻结阈值落类/弃权
   calibrate 以 calibration 选阈值、held-out 只评测
   metrics   只读治理指标与来源摘要
+  trace     只读聚合查询 RFC/REVIEW/ANALYSIS/D/M/#issue/commit/unit 的提案、提交与运行事件（Atlas 源仓自管理）
   eval      消融、跨仓宿主与召回 campaign 跑分器（run/host/campaign 出 ledger；gate 回归判定）
   report    将流水线设计冲突或缺陷自感知上报至云端设计池
 
@@ -703,6 +704,18 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
 
     console.log(`正在启动 E2E 用例评审控制台... (目标目录: ${targetDir})`);
+    const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
+      stdio: 'inherit',
+    });
+    exitWithResult(res, 'python');
+    break;
+  }
+
+  case 'trace': {
+    const passthroughArgs = args.slice(1);
+    const targetDir = process.cwd();
+    // Atlas 源仓自管理工具，不装配进采纳仓；CLI 直连 PKG_ROOT/scripts。
+    const runScript = path.join(PKG_ROOT, 'scripts', 'atlas_trace.py');
     const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
       stdio: 'inherit',
     });
