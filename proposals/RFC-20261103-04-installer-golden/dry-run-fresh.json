@@ -172,6 +172,7 @@
         "  [dry-run] check Calibration CLI",
         "  [dry-run] check Governance metrics CLI",
         "  [dry-run] check E2E 脚本生成器",
+        "  [dry-run] check 版面骨架生成器",
         "  [dry-run] check 结构事实刷新器",
         "  [dry-run] check testid 薄桩生成器",
         "  [dry-run] check 审查输入清单生成器",
