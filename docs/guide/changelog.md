@@ -14,6 +14,10 @@
 
 > **升级须知（已装配的多仓 Go 采纳仓）**：此前被别的仓拖累而卡在 `api_coverage.skipped` 的零调用点方法，升级重跑后迁入 `excluded`，接线前置随之解除；只含一个 module 的仓行为不变。
 
+### 源仓自管理 trace 只读聚合查询（2026-12-15）
+
+- feat(trace): 新增 `atlas trace <引用>`（`scripts/atlas_trace.py`，Atlas 源仓自管理工具，不装配进采纳仓）：按一个 trace 引用（RFC / REVIEW / ANALYSIS / D 决策行 / M 变异钉 / #issue / commit sha / 任务 unit）聚合 `proposals/`、`git log` 与 `.atlas/runs/check-events.jsonl` 三个来源。引用按类别做边界锚定防误匹配（`#9` 不命中 `#95`、`D12` 不命中 `D123`）；短 sha 有歧义时明确报 ambiguous，不静默取第一个；源缺失或未命中如实报告。纯只读：不写盘、不改状态、不参与任何门禁。`shared/gates.md` §2.5 登记该查询与变异钉 M325；采纳仓行为不变。
+
 ---
 
 ## [v0.5.0-beta.12] - 2026-12-15
