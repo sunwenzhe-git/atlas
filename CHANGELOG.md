@@ -4,6 +4,15 @@
 
 ---
 
+## [Unreleased]
+
+### 多仓接入残留修复（2026-12-15，采纳方实测反馈）
+
+- fix(pkg): `docs/guide` 纳入 npm 分发白名单——README 场景 E 与 adopt 交尾都指向 `docs/guide/solution.md`，此前安装包里找不到该文件。
+- fix(solution): 全局 PRD 骨架豁免跨越 `lock --update`——填完定义源并重锁后不再转 FAIL「缺必填章节」（此前文档写的下一步正好把门打红）。
+- fix(api): 组类型参数跨函数传参继承调用点前缀（`RegisterRoutes(api)` 形态）；函数定义本身不再被当成调用点，避免形参名盖掉真实前缀。
+- fix(models): TS 侧按持久化证据过滤请求 / 响应载荷（`*Request` / `*Response` / `*Dto` 等），被排除的进 `models_coverage.skipped`；`*Query` 等歧义后缀不误伤。
+
 ## [v0.5.0-beta.8] - 2026-12-14
 
 ### 多仓接入（issue #86 / RFC-20261214-02）
