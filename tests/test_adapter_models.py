@@ -591,3 +591,41 @@ export interface PageQuery {
         cov = out["models_coverage"]
         assert cov["skipped_items"] == 1
         assert "CreatePipelineRequest" in cov["skipped"][0]["structs"]
+
+
+def test_ts_ambiguous_suffix_is_kept() -> None:
+    """评审 A-4：`*Params` 这类歧义后缀不得误伤（`SysParams` 是真配置表）。"""
+    src = """\
+export interface SysParams {
+  id: string;
+  key: string;
+  value: string;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, src, name="types.ts")
+        out = run(root)
+        assert "SysParams" in {i["table"] for i in out["items"]}
+        assert out["models_coverage"]["skipped"] == []
+
+
+def test_ts_dropped_table_leaves_no_dangling_relation_or_enum() -> None:
+    """评审 A-8：被排除的表不得再被其它表的 `relation` 指向，也不得残留在 `enums[]`。"""
+    src = """\
+export interface CreateOrderRequest {
+  kind: string;
+}
+export interface Order {
+  id: string;
+  req: CreateOrderRequest;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk(root, src, name="types.ts")
+        out = run(root)
+        tables = {i["table"] for i in out["items"]}
+        assert "CreateOrderRequest" not in tables
+        assert all(i["relation"] != "CreateOrderRequest" for i in out["items"]), out["items"]
+        assert all(e["table"] != "CreateOrderRequest" for e in out["enums"]), out["enums"]

@@ -468,3 +468,28 @@ def test_global_skeleton_exemption_survives_lock_update(tmp_path: Path, monkeypa
         root, prd_path(root), global_text)
     assert domain_pending is False, "定义源已不是骨架"
     assert global_pending is True, "全局仍是骨架 ⇒ 豁免必须继续成立（否则门在 lock 后转红）"
+
+
+@pytest.mark.parametrize("definition_date", ["same", "next-day"])
+def test_global_skeleton_exemption_uses_global_own_front_matter(
+        tmp_path: Path, monkeypatch, definition_date: str) -> None:
+    """评审 A-3 / B-1：`name` / `date` 必须取自**全局 prd.md 自身** front matter。
+
+    取锁里 `definition.prd_date`（定义源日期）时，隔日填写就对不上骨架渲染日，
+    豁免静默失效——实测 `global_pending` 由 True 变 False，而全局文件一个字节没动。
+    """
+    root = init_v2(tmp_path, monkeypatch)
+    global_text = _global_skeleton(root).read_text(encoding="utf-8")
+    skeleton_date = core._prd_front_matter(prd_path(root)).get("date")
+    date = skeleton_date if definition_date == "same" else "2027-01-05"
+    prd_path(root).write_text(
+        f"---\ndoc: prd-domain\ndomain: \"solution\"\ndomain_code: \"SOLUTION\"\n"
+        f"prd_version: 1\nprd_schema: 2\ndate: \"{date}\"\n---\n\n# 已填定义源\n",
+        encoding="utf-8")
+    commit_all(root, f"fill ({definition_date})")
+    core.write_lock(root, core.load_manifest(root))
+    domain_pending, global_pending = core.pending_prd_skeleton(
+        root, prd_path(root), global_text)
+    assert domain_pending is False
+    assert global_pending is True, (
+        f"定义源日期={date} 时全局骨架豁免失效——date 取自定义源而非全局自身")

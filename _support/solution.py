@@ -1648,12 +1648,17 @@ def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool
         # 全局骨架的豁免必须继续成立，否则文档写的下一步（lock --update）正好把门打红
         # ——#86 残留 ② 三态复现：骨架 WARN → 填定义源未重锁仍 WARN → lock --update 后 FAIL。
         if lock and not domain_skeleton:
-            old = lock.get("definition") if isinstance(lock.get("definition"), dict) else {}
-            name = str(lock.get("solution") or data.get("solution") or "")
-            date = str(old.get("prd_date") or "")
+            # name / date **优先取全局 prd.md 自身 front matter**（评审 A-3 / B-1）：
+            # 骨架是按开户当天渲染的，锁里的 `prd_date` 是**定义源**的日期，隔日填写就对不上，
+            # 豁免会静默失效（实测：定义源 date 顺延一天 ⇒ global_pending 由 True 变 False，
+            # 而全局 prd.md 一个字节没动）。锁值只作兜底。
+            fm = _front_matter_of(global_text)
+            name = str(fm.get("product") or lock.get("solution")
+                       or data.get("solution") or "")
+            date = str(fm.get("date") or "")
             if not date:
-                fm = _front_matter_of(global_text)
-                date = str(fm.get("date") or "")
+                old = lock.get("definition") if isinstance(lock.get("definition"), dict) else {}
+                date = str(old.get("prd_date") or "")
             return False, _global_prd_is_skeleton(global_text, name, date)
         # ---- 无锁分支（R3）：五条同时成立才算骨架
         if (domain_skeleton
@@ -2618,7 +2623,10 @@ def render_adopt_epilogue(name: str, members: list[dict]) -> list[str]:
         "  2) 父仓：填写 <资产根>/prd/solution-prd.md（定义源）后运行 atlas solution lock --update",
         "  3) 父仓：atlas solution check 复查；成员 " + "、".join(
             str(m.get("name") or "") for m in members) + " 的提醒应逐条收敛",
-        "完整玩法见 docs/guide/solution.md（README 场景 E 与 quick-start 场景 F 均有入口）。",
+        # 路径要给**可解析**的形态（评审 B-2 / A-7）：`docs/` 不进装配面，
+        # 采纳仓 cwd 下没有这个文件；指到包内实际位置才读得到。
+        f"完整玩法见 {_TOOL_PACKAGE_ROOT / 'docs' / 'guide' / 'solution.md'}"
+        "（README 场景 E 与 quick-start 场景 F 均有入口）。",
     ]
     return lines
 

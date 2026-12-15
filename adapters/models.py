@@ -328,11 +328,11 @@ _TS_DECL_FILE_RE = re.compile(r"^(?:api|apis|types?|models?|dtos?|schemas?)\.(?:
 
 # TS 侧的「持久化证据」（RFC-20261214-02 R8 同纪律，2026-12-15 残留 ④）：
 # interface 名以这些词结尾的多为请求 / 响应 / 事件载荷，不是数据表。
-# 只收**明确的**请求 / 响应载荷后缀。刻意不含 `Query` / `View` / `State` / `Config` ——
-# 它们既可能是请求载荷也可能是查询模型（`PageQuery` 就是真表），误伤比漏收更糟。
+# 只收**最明确的**请求 / 响应载荷后缀（评审 A-4：`Params` / `Body` / `Input` / `Output` /
+# `Resp` / `Cmd` 太宽——`SysParams` 这种配置表会被误排，而误伤比漏收更糟）。
+# 刻意不含 `Query` / `View` / `State` / `Config` / `Params` —— 它们既可能是载荷名也是真表。
 _TS_DTO_NAME_RE = re.compile(
-    r"(?:Request|Response|Resp|Payload|Params|Dto|DTO|Command|Cmd|"
-    r"Input|Output|Body)$")
+    r"(?:Request|Response|Payload|Dto|DTO|Command)$")
 # 明确的数据模型后缀（有它就不按 DTO 排除）
 _TS_MODEL_NAME_RE = re.compile(r"(?:Entity|Model|Record|Row|Table|Document|Doc|Schema)$")
 
@@ -776,6 +776,14 @@ def main() -> int:
                     "structs": sorted(dropped)[:10],
                 })
             file_items = kept
+            # 被排除的表不得再出现在 enums[] 里，也不得被其它表的 `relation` 指向
+            # （评审 A-8：实测 `Order.req` 仍指向已删的 `CreateOrderRequest`，悬空静默）。
+            if dropped:
+                dropped_tables = set(dropped)
+                file_enums = [e for e in file_enums if e.get("table") not in dropped_tables]
+                for it in file_items:
+                    if it.get("relation") in dropped_tables:
+                        it["relation"] = None
         if not file_items:
             continue
         source_files.append(rel)

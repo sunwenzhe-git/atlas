@@ -641,11 +641,86 @@ func RegisterRoutes(g *gin.RouterGroup) {
 
 
 def test_go_group_param_without_any_call_site_is_skipped_not_half_path() -> None:
-    """反面对照：组参数没有任何调用点 ⇒ 不可知，进 skipped，**不得**产出半截路径。"""
+    """反面对照：组参数没有任何调用点 ⇒ 不可知，进 skipped，**不得**产出半截路径。
+
+    同时钉住「不可知传染」守卫（评审 B-6 消融点）：派生组 `addon := g.Group("/addon")`
+    也必须一并不可知——摘掉该守卫后本条会产出 `/addon/query`。
+    """
     src = '''package router
 
 func RegisterRoutes(g *gin.RouterGroup) {
 	g.GET("/tasks", h)
+	addon := g.Group("/addon")
+	addon.GET("/query", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        assert out["items"] == [], out["items"]
+        assert out["api_coverage"]["skipped_items"] == 2
+        reasons = out["api_coverage"]["skipped"][0]["reason"]
+        assert "g" in reasons and "addon" in reasons, reasons
+
+
+def test_go_shared_type_group_params_are_not_inherited() -> None:
+    """评审 A-1：`func mount(parent, api *gin.RouterGroup)` 两名字共享一个类型，
+    位置不可靠 ⇒ 一律不可知，**不得**用错位的实参前缀（实测曾产出 `/api/tasks`）。"""
+    src = '''package router
+
+func Setup(r *gin.Engine) {
+	root := r.Group("/api")
+	v2 := r.Group("/api/v2")
+	mount(root, v2)
+}
+
+func mount(parent, api *gin.RouterGroup) {
+	api.GET("/tasks", h)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+        assert out["items"] == [], out["items"]
+        assert out["api_coverage"]["skipped_items"] >= 1
+
+
+def test_go_func_type_param_before_group_param_is_parsed() -> None:
+    """评审 A-2：形参表含函数类型（`mw func(int) error`）时，组参数仍要认出来。
+
+    用 `[^)]*` 取形参表会在首个 `)` 截断 ⇒ 组参数没认出 ⇒ 半截路径 `/things` 直发。
+    """
+    src = '''package router
+
+func Register(mw func(int) error, g *gin.RouterGroup) {
+	g.GET("/things", h)
+}
+
+func Caller(r *gin.Engine) {
+	g := r.Group("/api")
+	Register(nil, g)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        paths = [i["path"] for i in run_backend(root)["items"]]
+        assert paths == ["/api/things"], paths
+
+
+def test_go_string_literal_is_not_a_call_site() -> None:
+    """评审 A-6：字符串里的 `f(api)` 不是调用点，不得凭空继承出前缀。"""
+    src = '''package router
+
+func X(r *gin.Engine) {
+	msg := "remember: f(api) later"
+	_ = msg
+}
+
+func f(g *gin.RouterGroup) {
+	g.GET("/x", h)
 }
 '''
     with tempfile.TemporaryDirectory() as td:
@@ -654,4 +729,3 @@ func RegisterRoutes(g *gin.RouterGroup) {
         out = run_backend(root)
         assert out["items"] == [], out["items"]
         assert out["api_coverage"]["skipped_items"] == 1
-        assert "g" in out["api_coverage"]["skipped"][0]["reason"]

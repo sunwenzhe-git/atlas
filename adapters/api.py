@@ -418,32 +418,103 @@ def _go_scopes(text: str) -> list[tuple[int, int]]:
     return bounds
 
 
+# 只锚定「函数名 + 参数表起点」，参数表内容由 `_balanced_paren` 配对扫描取——
+# 用 `[^)]*` 会在形参含函数类型（`mw func(int) error`）时于首个 `)` 处截断，
+# 后面的组参数认不出来，半截路径就被当完整路径发出去（评审 A-2 实测）。
 GO_FUNC_DEF_RE = re.compile(
-    r"(?m)^func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*\((?P<params>[^)]*)\)")
+    r"(?m)^func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*\(")
 GO_GROUP_PARAM_RE = re.compile(r"\b(?P<name>\w+)\s+\*?\w*\.?RouterGroup\b|\b(?P<name2>\w+)\s+\*?\w*\.?Group\b")
 GO_CALL_RE = re.compile(r"(?<![\w.])(?P<fn>\w+)\s*\((?P<args>[^()]*)\)")
 
 
-def _go_group_params(params: str) -> list[str]:
-    """函数签名里类型像路由组的参数名（`g *gin.RouterGroup` / `r *echo.Group`）。"""
-    out: list[str] = []
-    for m in GO_GROUP_PARAM_RE.finditer(params):
-        name = m.group("name") or m.group("name2")
-        if name and name not in out:
-            out.append(name)
+def _blank_go_strings(text: str) -> str:
+    """把 Go 字符串 / 反引号字面量的内容替换成空格（长度不变，偏移不变）。"""
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\":
+                    out[i] = " "
+                    i += 1
+                    if i < n:
+                        out[i] = " "
+                        i += 1
+                    continue
+                out[i] = " "
+                i += 1
+            i += 1
+        elif ch == "`":
+            i += 1
+            while i < n and text[i] != "`":
+                out[i] = " "
+                i += 1
+            i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _go_group_params(params: str) -> list[tuple[int, str]]:
+    """函数签名里类型像路由组的参数 → `[(段位置, 名字)]`。
+
+    **位置必须保留**（评审 A-1）：`func mount(parent, api *gin.RouterGroup)` 里两个名字
+    共享一个类型，只按出现顺序枚举会让实参错位（实测把 `v2` 的前缀当成 `parent` 的）。
+    这类「多名字共享一个类型」由 `_shared_group_params` 标出，一律不参与继承。
+    """
+    out: list[tuple[int, str]] = []
+    for idx, seg in enumerate(s for s in params.split(",") if s.strip()):
+        seg = seg.strip()
+        if not (_GO_GROUP_TYPE_RE.search(seg)):
+            continue
+        head = seg.split("*")[0].strip()
+        if re.fullmatch(r"\w+", head):
+            out.append((idx, head))
+    return out
+
+
+_GO_GROUP_TYPE_RE = re.compile(r"\*?\w*\.?(?:RouterGroup|IRouter|Group)\b")
+
+
+def _shared_group_params(params: str) -> set[str]:
+    """同一类型声明里出现多个名字（`a, b *gin.RouterGroup`）⇒ 这些名字不参与继承。
+
+    判定：某段带组类型，且它前面紧邻若干「裸名字」段（`a, b *T` 被逗号切开后
+    `a` 与 `b *T` 分属两段）。
+    """
+    parts = [s.strip() for s in params.split(",") if s.strip()]
+    out: set[str] = set()
+    for i, seg in enumerate(parts):
+        if not _GO_GROUP_TYPE_RE.search(seg):
+            continue
+        names: list[str] = []
+        j = i - 1
+        while j >= 0 and re.fullmatch(r"\w+", parts[j]):
+            names.insert(0, parts[j])
+            j -= 1
+        head = seg.split("*")[0].strip()
+        if re.fullmatch(r"\w+", head):
+            names.append(head)
+        if len(names) > 1:
+            out.update(names)
     return out
 
 
 def _derive_scope(text: str, start: int, end: int, seed: dict[str, str],
-                  group_params: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
+                  group_params: set[str] | None = None,
+                  shared_params: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
     """在给定作用域内推「组变量 → 前缀」。
 
     `seed` = 入口组参数已知的前缀；`group_params` = 本函数签名里的组类型参数名
-    （它们解析不出前缀时**不可知**，不能当成「无前缀」）。
+    （它们解析不出前缀时**不可知**，不能当成「无前缀」）；`shared_params` =
+    多名字共享一个类型的参数（位置不可靠，一律不可知）。
     """
     group_params = group_params or set()
+    shared_params = shared_params or set()
     known: dict[str, str] = dict(seed)
-    unknown: set[str] = set()
+    unknown: set[str] = set(shared_params)
     local: dict[str, set[str]] = {}
     for m in GO_GROUP_ASSIGN_RE.finditer(text, start, end):
         lhs, base = m.group("lhs"), m.group("base")
@@ -500,38 +571,66 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
     - 参数不是纯字面量（跨行 / 复合字面量 / 变量）⇒ 不可知，**不得回退成原样产出**。
     """
     bounds = _go_scopes(text)
-    funcs: dict[str, tuple[int, int, list[str]]] = {}
+    # 调用点扫描用「字符串抹空副本」（评审 A-6）：`msg := "remember: f(api)"` 里的
+    # `f(api)` 不是调用点，不抹空会凭空继承出一个前缀。
+    call_text = _blank_go_strings(text)
+    # 函数定义：形参表用配对扫描取（A-2），组参数带**段位置**（A-1）。
+    funcs: dict[str, tuple[int, int, list[tuple[int, str]], set[str]]] = {}
+    def_spans: list[tuple[int, int]] = []
     for m in GO_FUNC_DEF_RE.finditer(text):
         name = m.group("name")
-        params = _go_group_params(m.group("params"))
+        open_idx = m.end() - 1
+        close_idx = _balanced_paren(text, open_idx)
+        if close_idx < 0:
+            # 形参表都取不出来 ⇒ 这个函数整段不可信，不参与继承
+            params_raw = ""
+        else:
+            params_raw = text[open_idx + 1:close_idx]
+        params = _go_group_params(params_raw)
+        shared = _shared_group_params(params_raw)
         start = m.start()
         end = next((e for s, e in bounds if s == start), len(text))
-        funcs.setdefault(name, (start, end, params))
+        funcs.setdefault(name, (start, end, params, shared))
+        def_spans.append((m.start(), close_idx + 1 if close_idx >= 0 else m.end()))
+
+    def _gparams_at(offset: int) -> tuple[set[str], set[str]]:
+        """该作用域里的组参数名（含共享类型那些）。"""
+        names: set[str] = set()
+        shared: set[str] = set()
+        for fstart, _fe, params, sh in funcs.values():
+            if fstart == offset:
+                names.update(n for _i, n in params)
+                shared.update(sh)
+        return names, shared
+
     # 第一轮：入口参数为空
-    first = {s: _derive_scope(text, s, e, {}, set(funcs[name][2])
-                              if (name := next((n for n, v in funcs.items() if v[0] == s), None))
-                              else set()) for s, e in bounds}
-    # 收集调用点 → 每个 (函数, 参数名) 的前缀候选
-    candidates: dict[tuple[str, str], set[str]] = {}
-    unresolved: set[tuple[str, str]] = set()
-    # 函数定义本身不是调用点：`func RegisterRoutes(g *gin.RouterGroup)` 会被 GO_CALL_RE
-    # 匹配成 `RegisterRoutes(g *gin.RouterGroup)`。不排除的话，那个形参名解析不出前缀，
-    # 会把真实调用点的已知前缀整条盖掉（残留 ③ 实测：api 前缀明明已知却全进 skipped）。
-    def_spans = [mm.span() for mm in GO_FUNC_DEF_RE.finditer(text)]
+    first: dict[int, tuple[dict[str, str], set[str]]] = {}
+    for s, e in bounds:
+        gnames, gshared = _gparams_at(s)
+        first[s] = _derive_scope(text, s, e, {}, gnames, gshared)
+
+    # 收集调用点 → 每个 (函数, 段位置) 的前缀候选
+    candidates: dict[tuple[str, int], set[str]] = {}
+    unresolved: set[tuple[str, int]] = set()
+    # 函数定义本身不是调用点（否则形参名会盖掉真实调用点的已知前缀）
     for start, end in bounds:
         known, unknown = first[start]
-        for m in GO_CALL_RE.finditer(text, start, end):
+        for m in GO_CALL_RE.finditer(call_text, start, end):
             if any(a <= m.start() < b for a, b in def_spans):
                 continue
             callee = funcs.get(m.group("fn"))
             if callee is None or not callee[2]:
                 continue
             args = [a.strip() for a in m.group("args").split(",") if a.strip()]
-            for idx, pname in enumerate(callee[2]):
-                if idx >= len(args):
+            for seg_idx, pname in callee[2]:
+                if pname in callee[3]:
+                    # 共享类型（`a, b *gin.RouterGroup`）：位置不可靠，一律不可知
+                    unresolved.add((m.group("fn"), seg_idx))
                     continue
-                arg = args[idx]
-                key = (m.group("fn"), pname)
+                if seg_idx >= len(args):
+                    continue
+                arg = args[seg_idx]
+                key = (m.group("fn"), seg_idx)
                 if not re.fullmatch(r"\w+", arg):
                     unresolved.add(key)
                     continue
@@ -542,24 +641,25 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
                     candidates.setdefault(key, set()).add(pre)
     # 第二轮：把可确定的前缀注入对应函数作用域
     seeds: dict[int, dict[str, str]] = {}
-    for (fname, pname), values in candidates.items():
-        if len(values) != 1 or (fname, pname) in unresolved:
+    for (fname, seg_idx), values in candidates.items():
+        if len(values) != 1 or (fname, seg_idx) in unresolved:
             continue
-        start = funcs[fname][0]
-        seeds.setdefault(start, {})[pname] = next(iter(values))
+        fstart = funcs[fname][0]
+        pname = next((n for i, n in funcs[fname][2] if i == seg_idx), None)
+        if pname is None:
+            continue
+        seeds.setdefault(fstart, {})[pname] = next(iter(values))
     scopes: list[tuple[int, int, dict[str, str], set[str]]] = []
     for start, end in bounds:
         seed = seeds.get(start, {})
-        gparams = set(funcs[name][2]) if (name := next((n for n, v in funcs.items()
-                                                       if v[0] == start), None)) else set()
-        known, unknown = (_derive_scope(text, start, end, seed, gparams) if seed
+        gnames, gshared = _gparams_at(start)
+        known, unknown = (_derive_scope(text, start, end, seed, gnames, gshared) if seed
                           else first[start])
         # 组类型参数：没解析出来就必须算不可知（否则会被当成无前缀、产出半截路径）
-        for name, (fstart, _fend, params) in funcs.items():
-            if fstart == start:
-                for pname in params:
-                    if pname not in known:
-                        unknown.add(pname)
+        for pname in gnames:
+            if pname not in known:
+                unknown.add(pname)
+        unknown |= gshared
         scopes.append((start, end, known, unknown))
     pkg_unknown = set().union(*(u for _s, _e, _k, u in scopes)) if scopes else set()
     return scopes, pkg_unknown
