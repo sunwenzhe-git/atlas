@@ -2,11 +2,12 @@
 """Atlas Workflow —— 自建全流程执行层调度总入口 (RFC-20261119-02 / D204)。
 
 整合完整生命周期：
-  Plan（大任务自动拆解）→ Dispatch（最小上下文分发）→ Verify（暂存区自动审查与测试并轨）→ Finish（收口归档）
+  Plan（写卡：单卡默认 / --tasks 勾选清单多卡）→ Dispatch（最小上下文分发）→ Verify（暂存区自动审查与测试并轨）→ Finish（收口归档）
 
 用法：
-  atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点>]
-  （多小项拆解默认各卡独立、可并行派发；先后关系由小项正文「依赖：」行显式声明）
+  atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点|slug>] [--tasks <清单文件>]
+  （`--requirement` 恒单卡；多卡 = 清单内每条 `- [ ]` 一张卡，默认各卡独立、可并行派发；
+   先后关系由条目正文「依赖：」行显式声明；孤儿卡默认只报告，`--prune-orphans` 才删）
   atlas workflow dispatch [--unit <ID>]
   atlas workflow verify --unit <ID> [--staged] [--check-cmd <CMD>]
                         [--round N] [--resolves <FILE>]
@@ -52,7 +53,8 @@ from _support.workflow_plan import (  # noqa: E402
     decompose_requirement, write_task_card, load_tasks, PlanError,
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_DOC_FILE, detect_requirement_root,
     requirement_pointer_text, requirement_relation_findings,
-    logical_requirement_root_ref, resolve_requirement_root,
+    logical_requirement_root_ref, resolve_requirement_root, resolve_requirement_argument,
+    scan_task_items, count_layout_markers,
     lineage_status, requirement_lineage_base,
     requirement_change_package_findings, requirement_change_package_summary,
     format_requirement_change_package_summary, write_requirements_index
@@ -94,40 +96,106 @@ def _read_tasks_root(root: Path) -> Path:
     return _tasks_root(root)
 
 
-def _prune_orphan_cards(tasks_dir: Path, unit: str, keep: set[str]) -> None:
-    """重跑 plan 后清理本轮不再生成的 todo 孤儿子卡（已派发/已完成不动）。"""
+_ORPHAN_GUARD_NAMES = ("dispatch.md", "deferred.md", "attempts.jsonl")
+
+
+def _orphan_guards(card_dir: Path) -> list[str]:
+    """孤儿卡删除守卫：出现任一保全物就不是纯机器生成卡（#87 评审 B1）。"""
+    guards = [name for name in _ORPHAN_GUARD_NAMES if (card_dir / name).exists()]
+    if (card_dir / "work").is_dir():
+        guards.append("work/")
+    return guards
+
+
+def _prune_orphan_cards(tasks_dir: Path, unit: str, keep: set[str], *,
+                        enabled: bool = False) -> list[str]:
+    """重跑 plan 后处理本轮不再生成的子卡；默认只报告，显式 `--prune-orphans` 才删。
+
+    删除守卫（任一命中即跳过并 WARN）：`dispatch.md` / `deferred.md` /
+    `attempts.jsonl` / `work/` 或 `task.json` 不可解析——这些卡可能承载人工产物
+    （#87 评审 B1：升级后重跑不得批量删卡）。
+    返回未删除的孤儿卡 ID（供 `--json` 披露）。
+    """
     pat = re.compile(rf"^{re.escape(unit)}-\d+$")
     if not tasks_dir.is_dir():
-        return
+        return []
+    orphans: list[Path] = []
     for d in sorted(tasks_dir.iterdir()):
         if not (d.is_dir() and pat.match(d.name) and d.name not in keep):
             continue
+        orphans.append(d)
+    kept: list[str] = []
+    deletable: list[Path] = []
+    protected: list[str] = []
+    for d in orphans:
         status = "todo"
         task_json = d / "task.json"
-        if task_json.is_file():
+        guards = _orphan_guards(d)
+        if not task_json.is_file():
+            guards.append("task.json")
+        else:
             try:
                 status = str(json.loads(task_json.read_text(encoding="utf-8"))
                              .get("status") or "todo")
             except (OSError, json.JSONDecodeError):
-                continue
-        if status != "todo" or (d / "dispatch.md").exists():
+                guards.append("task.json")
+        if status != "todo" or guards:
+            kept.append(d.name)
+            protected.append(f"{d.name}（{'/'.join(guards) or status}）")
+            continue
+        deletable.append(d)
+    for d in deletable:
+        if not enabled:
+            kept.append(d.name)
             continue
         shutil.rmtree(d)
         print(f"  清理孤儿任务卡：{d.name}（本轮拆解已不再生成）")
+    if protected:
+        print("WARN: 以下孤儿卡在途或含人工产物，保留未删：" + "、".join(protected),
+              file=sys.stderr)
+    pending = [d.name for d in deletable] if not enabled else []
+    if pending:
+        print("WARN: 以下子卡本轮不再生成，未删除：" + "、".join(pending)
+              + "；确认后可加 --prune-orphans 清理", file=sys.stderr)
+    return kept
+
+
+def _load_tasks_file(root: Path, ref: str) -> tuple[Path, str]:
+    """读取 `--tasks` 清单：拒绝目录/symlink，读失败一律用法错误（exit 2）。"""
+    p = Path(ref)
+    if not p.is_absolute():
+        p = root / p
+    if p.is_symlink():
+        raise PlanError(f"任务清单不得是 symlink：{ref}")
+    if p.is_dir():
+        raise PlanError(f"任务清单是目录：{ref}")
+    try:
+        return p.resolve(), p.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise PlanError(f"任务清单不可读：{ref}（{exc}）") from exc
 
 
 def cmd_plan(args: argparse.Namespace, root: Path) -> int:
     req_text = ""
     req_root: Path | None = None
     req_rel: str | None = None
-    if args.requirement:
-        p = Path(args.requirement)
-        if not p.is_absolute():
-            p = root / p
-        # 需求落点模式判定（RFC-20261122-03）：指向含 requirement.md 的目录或该文件本身；
-        # 否则直填模式（旧行为逐字节不变）。
-        req_root = detect_requirement_root(p, root)
+    raw_req = args.requirement
+    if raw_req:
+        # 需求引用解析（D211）：实体路径 / 裸 slug / 裸 CHG-id / BUG-id；
+        # 多命中 ⇒ fail-closed（不静默退成直填文本）。
+        req_root, ref_state, ref_candidates = resolve_requirement_argument(root, raw_req)
+        if ref_state == "ambiguous":
+            return die("需求落点引用有歧义（多个候选）："
+                       + "、".join(str(c) for c in ref_candidates)
+                       + "（请改传完整路径）")
         if req_root is not None:
+            if "/" not in str(raw_req) and "\\" not in str(raw_req):
+                try:
+                    print(f"需求引用：{raw_req} → "
+                          f"{logical_requirement_root_ref(root, req_root)}"
+                          "（逻辑 slug 解析，D211）", file=sys.stderr)
+                except (LayoutError, OSError):
+                    pass
             try:
                 if resolve_requirement_root(root, req_root) is None:
                     return die(f"需求落点路径非法：{req_root}（须位于配置资产根的 requirements/<slug>/）")
@@ -150,29 +218,60 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
             # 缺陷豁免仅键缺两条，值面照常；WARN 不入记账、不改退出码）
             for finding in requirement_change_package_findings(root, req_root, "plan"):
                 print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-        elif p.is_file():
-            req_text = p.read_text(encoding="utf-8")
         else:
-            ref_text = str(args.requirement).strip()
-            try:
-                assets_rel = load_layout(root).assets_root.resolve().relative_to(
-                    root.resolve()).as_posix()
-                requirement_prefix = f"{assets_rel}/requirements/"
-            except (LayoutError, ValueError):
-                requirement_prefix = "product/requirements/"
-            path_like = (Path(ref_text).is_absolute()
-                         or ref_text.startswith("requirements/")
-                         or ref_text.startswith(requirement_prefix))
-            if path_like:
-                return die(f"需求落点引用无法解析：{args.requirement}")
-            req_text = args.requirement
+            p = Path(raw_req)
+            if not p.is_absolute():
+                p = root / p
+            if p.is_file():
+                try:
+                    req_text = p.read_text(encoding="utf-8")
+                except (OSError, UnicodeError) as exc:
+                    return die(f"需求文件不可读：{raw_req}（{exc}）")
+            else:
+                ref_text = str(raw_req).strip()
+                try:
+                    assets_rel = load_layout(root).assets_root.resolve().relative_to(
+                        root.resolve()).as_posix()
+                    requirement_prefix = f"{assets_rel}/requirements/"
+                except (LayoutError, ValueError):
+                    requirement_prefix = "product/requirements/"
+                path_like = (Path(ref_text).is_absolute()
+                             or ref_text.startswith("requirements/")
+                             or ref_text.startswith(requirement_prefix))
+                if path_like:
+                    return die(f"需求落点引用无法解析：{raw_req}")
+                req_text = raw_req
     else:
         req_text = f"需求工作单元 {args.unit}"
 
+    tasks_text: str | None = None
+    if getattr(args, "tasks", None):
+        try:
+            tasks_path, tasks_text = _load_tasks_file(root, args.tasks)
+        except PlanError as exc:
+            return die(str(exc))
+        if req_root is not None:
+            try:
+                doc_path = (req_root / REQUIREMENT_DOC_FILE).resolve()
+            except OSError:
+                doc_path = req_root / REQUIREMENT_DOC_FILE
+            if tasks_path == doc_path:
+                return die("任务清单不能是需求确认稿本身（requirement.md）："
+                           "请另写只含 `- [ ]` 条目的清单文件")
+
     try:
-        tasks = decompose_requirement(root, req_text, args.unit)
+        tasks = decompose_requirement(root, req_text, args.unit,
+                                     tasks_text=tasks_text,
+                                     root_mode=req_root is not None)
     except PlanError as exc:
         return die(str(exc))
+
+    if tasks_text is None:
+        markers = count_layout_markers(req_text)
+        if markers:
+            print(f"提示: 需求文本含 {markers} 处排版标记（### / 编号 / 勾选框）；"
+                  "--requirement 恒为单卡。如需拆卡，请把任务写成 `- [ ]` 清单并传 "
+                  "`--tasks <文件>`。", file=sys.stderr)
 
     tasks_dir = _tasks_root(root)
     try:
@@ -204,18 +303,25 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
             t["paths"] = paths
         if req_root is not None:
             assert req_rel is not None
-            # 落点模式：卡 §1 正文指针化——需求正文唯一住址在落点，卡不复制正文
-            t["details"] = requirement_pointer_text(req_rel)
+            # 落点模式：卡 §1 正文指针化——需求正文唯一住址在落点，卡不复制正文；
+            # `--tasks` 多卡时追加清单条目行（机器结构，供卡间区分与追溯）。
+            details = requirement_pointer_text(req_rel)
+            if tasks_text is not None:
+                details += f"\n> 任务清单条目：{t['title']}"
+            t["details"] = details
         t_dir = tasks_dir / t["id"]
         if not args.dry_run:
-            # plan 显式给过 --requirement ⇒ 需求驱动卡：同步写条目表 + 覆盖矩阵骨架
+            # plan 显式给过 --requirement / --tasks ⇒ 需求驱动卡：同步写条目表 + 覆盖矩阵骨架
             # （#72/#73 开工前置产物；重跑不覆盖已填内容；落点模式写领取引用表）。
-            write_task_card(t_dir, t, with_requirement_items=bool(args.requirement),
+            write_task_card(t_dir, t, with_requirement_items=bool(raw_req or tasks_text),
                             requirement_root_rel=req_rel)
         created.append({"id": t["id"], "title": t["title"], "dir": str(t_dir.relative_to(root))})
 
+    orphans: list[str] = []
     if not args.dry_run:
-        _prune_orphan_cards(tasks_dir, args.unit, {t["id"] for t in created})
+        orphans = _prune_orphan_cards(
+            tasks_dir, args.unit, {t["id"] for t in created},
+            enabled=bool(getattr(args, "prune_orphans", False)))
         if req_root is not None:
             # 按域派生索引刷新（RFC-20261128-01-B2；失败 ⇒ WARN 不阻断；dry-run 不写）
             index_warn = write_requirements_index(root)
@@ -223,7 +329,10 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
                 print(f"WARN（需求落点）: {index_warn}", file=sys.stderr)
 
     if args.json:
-        payload: dict = {"status": "ok", "unit": args.unit, "tasks": created}
+        payload: dict = {"status": "ok", "unit": args.unit, "tasks": created,
+                         "split_source": ("tasks_file" if tasks_text is not None
+                                          else ("requirement" if raw_req else "unit")),
+                         "orphans": orphans}
         if req_root is not None:
             # 直填模式该键恒缺（不是 null 值）——落点模式才透传变更包摘要
             payload["requirement"] = requirement_change_package_summary(root, req_root)
@@ -908,11 +1017,11 @@ def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
     """B3 D1：登记/刷新 fact_snapshot（状态门 + 脏树前置校验 + 块替换幂等）。"""
     from _support.fact_writeback import register_fact_snapshot
     from _support.workflow_plan import (
-        detect_requirement_root, resolve_requirement_root, logical_requirement_root_ref)
-    p = Path(args.requirement)
-    if not p.is_absolute():
-        p = root / p
-    req_root = detect_requirement_root(p, root)
+        resolve_requirement_argument, resolve_requirement_root)
+    req_root, ref_state, candidates = resolve_requirement_argument(root, args.requirement)
+    if ref_state == "ambiguous":
+        return die("需求落点引用有歧义（多个候选）："
+                   + "、".join(str(c) for c in candidates) + "（请改传完整路径）")
     if req_root is None or resolve_requirement_root(root, req_root) is None:
         return die(f"需求落点引用无法解析：{args.requirement}")
     result = register_fact_snapshot(root, req_root, force=bool(args.force),
@@ -935,12 +1044,11 @@ def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
 def cmd_preview(args: argparse.Namespace, root: Path) -> int:
     """B3 D7：目标态预览（只读；先对账漂移警示；--out 落落点来源材料区）。"""
     from _support.fact_writeback import render_preview
-    from _support.workflow_plan import (
-        detect_requirement_root, resolve_requirement_root, REQUIREMENT_DOC_FILE)
-    p = Path(args.requirement)
-    if not p.is_absolute():
-        p = root / p
-    req_root = detect_requirement_root(p, root)
+    from _support.workflow_plan import resolve_requirement_argument
+    req_root, ref_state, candidates = resolve_requirement_argument(root, args.requirement)
+    if ref_state == "ambiguous":
+        return die("需求落点引用有歧义（多个候选）："
+                   + "、".join(str(c) for c in candidates) + "（请改传完整路径）")
     if req_root is None or resolve_requirement_root(root, req_root) is None:
         return die(f"需求落点引用无法解析：{args.requirement}")
     text, findings = render_preview(root, req_root)
@@ -1166,9 +1274,14 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
     run_unit = active["id"] if active else args.unit
 
     if not _has_staged_changes(root):
+        rerun = f"--unit {args.unit}"
+        if getattr(args, "requirement", None):
+            rerun += f' --requirement "{args.requirement}"'
+        if getattr(args, "tasks", None):
+            rerun += f' --tasks "{args.tasks}"'
         print(f"\n=== [3/4] Verify 暂不执行：暂存区为空 ===")
         print(f"  派工单：.atlas/tasks/{run_unit}/dispatch.md")
-        print(f"  请实现并 `git add` 后重跑 `atlas workflow run --unit {args.unit}`"
+        print(f"  请实现并 `git add` 后重跑 `atlas workflow run {rerun}`"
               f"（或 `atlas workflow verify --unit {run_unit}`）")
         return 2
 
@@ -1198,7 +1311,10 @@ def main() -> int:
     # plan
     p_plan = sub.add_parser("plan", help="根据需求分解任务并生成任务卡 (Task Cards)", parents=[common])
     p_plan.add_argument("--unit", required=True, help="大任务标识")
-    p_plan.add_argument("--requirement", help="需求说明文本或文件路径")
+    p_plan.add_argument("--requirement", help="需求说明文本或文件路径（恒单卡）")
+    p_plan.add_argument("--tasks", help="任务清单文件：只认行首「- [ ]」条目，用于多卡拆解")
+    p_plan.add_argument("--prune-orphans", action="store_true",
+                        help="删除本轮不再生成的 todo 子卡（默认只报告；在途/含人工产物的卡始终保留）")
     p_plan.add_argument("--paths", nargs="+", default=None,
                         help="本次需求涉及的改动路径 glob（写入任务卡，派发时用于最小上下文注入）")
 
@@ -1249,7 +1365,10 @@ def main() -> int:
     # run (一键全流程)
     p_run = sub.add_parser("run", help="串联闭环（Plan -> Dispatch -> Verify -> Finish；需先按派工单实现并暂存）", parents=[common])
     p_run.add_argument("--unit", required=True, help="大任务标识")
-    p_run.add_argument("--requirement", help="需求说明文本或文件路径")
+    p_run.add_argument("--requirement", help="需求说明文本或文件路径（恒单卡）")
+    p_run.add_argument("--tasks", help="任务清单文件：只认行首「- [ ]」条目，用于多卡拆解")
+    p_run.add_argument("--prune-orphans", action="store_true",
+                       help="删除本轮不再生成的 todo 子卡（默认只报告；在途/含人工产物的卡始终保留）")
     p_run.add_argument("--paths", nargs="+", default=None,
                        help="改动路径/目录（plan 写入任务卡，dispatch 时用于最小注入）")
     p_run.add_argument("--check-cmd", help="确定性检查命令")

@@ -50,7 +50,7 @@ python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 
 ## 3. 接需求（需求式增量）
 
-走 Atlas 执行层：`atlas workflow plan --unit <需求ID> [--requirement <需求落点或文本>]` 建卡（落点模式可按需拆为 `<需求ID>-NN` 子卡），`atlas workflow dispatch` 出派工单；派工单包含 `atlas-apply` 的 `apply <需求ID>` 指令：
+走 Atlas 执行层：`atlas workflow plan --unit <需求ID> [--requirement <需求落点或文本>] [--tasks <清单文件>]` 建卡（`--requirement` 恒单卡；多卡 = 清单内每条 `- [ ]` 一张 `<需求ID>-NN` 子卡），`atlas workflow dispatch` 出派工单；派工单包含 `atlas-apply` 的 `apply <需求ID>` 指令：
 
 读需求卡 → 推导影响面 → 按 `prd → e2e` 增量更新 → 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
 

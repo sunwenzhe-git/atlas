@@ -32,6 +32,11 @@ from _support.workflow_causes import TIER_VALUES  # noqa: E402
 
 AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}")
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# 任务清单条目 = 行首勾选框（`--tasks` 通道唯一标记，#87：plan 不再按排版猜任务）。
+TASK_ITEM_RE = re.compile(r"^\s*-\s*\[[ xX]\]\s+(.+?)\s*$")
+# 诊断用：旧拆卡语法（`### 标题` / `1.` / `- [ ]`）的行首标记计数。
+LAYOUT_MARKER_RE = re.compile(r"^(?:###\s+|\d+\.\s+|-\s*\[[ xX]\]\s*)(.+)$")
+BARE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ARCHIVE_DIR = "archive"  # `.atlas/tasks/archive/<YYYY-MM>/<ID>/`：已收口任务归档区（issue #70）
 ARCHIVE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -167,11 +172,68 @@ def _check_group_acyclic(tasks: list[dict]) -> None:
                 stack.pop()
 
 
-def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[dict]:
+def _plain_title(text: str) -> str:
+    """任务标题归一：去 Markdown 装饰（`#` / `**` / `__` / 反引号 / 尾井号）。"""
+    value = str(text).strip()
+    value = re.sub(r"^#{1,6}\s*", "", value)
+    value = value.replace("**", "").replace("__", "").replace("`", "")
+    value = re.sub(r"\s*#{1,6}\s*$", "", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def scan_task_items(text: str) -> list[tuple[int, str, str]]:
+    """解析任务清单：行首 `- [ ]` / `- [x]` 是唯一任务标记（#87）。
+
+    返回 [(行号, 原始标题, 正文)]；正文 = 该条目到下一个勾选框之间的行。
+    围栏示例不参与（`strip_fences` 保持行数不变，行号可对回原文）。
+    """
+    lines = strip_fences(text).splitlines()
+    items: list[tuple[int, str, str]] = []
+    current: tuple[int, str] | None = None
+    body: list[str] = []
+    for idx, line in enumerate(lines):
+        match = TASK_ITEM_RE.match(line)
+        if match:
+            if current is not None:
+                items.append((current[0], current[1], "\n".join(body).strip()))
+            current = (idx + 1, match.group(1).strip())
+            body = []
+        elif current is not None:
+            body.append(line)
+    if current is not None:
+        items.append((current[0], current[1], "\n".join(body).strip()))
+    return items
+
+
+def count_layout_markers(text: str) -> int:
+    """旧排布语法（`###` / `N.` / 勾选框）的行首标记数——只用于单卡提示，不参与拆卡。"""
+    return sum(1 for line in strip_fences(text).splitlines()
+               if LAYOUT_MARKER_RE.match(line.strip()))
+
+
+def _heading_title(text: str) -> str | None:
+    """落点确认稿的标题：首个 `#`/`##` 标题的纯文本（围栏示例不参与）。"""
+    for line in strip_fences(text).splitlines():
+        match = re.match(r"^#{1,2}\s+(.+?)\s*$", line)
+        if match:
+            title = _plain_title(match.group(1))
+            if title:
+                return title
+    return None
+
+
+def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
+                          tasks_text: str | None = None,
+                          root_mode: bool = False) -> list[dict]:
     """将需求文本解析为结构化的任务单元列表 (Task DAG)。
 
+    #87 起 **plan 不按排版猜任务**：
+    - `tasks_text is None`（`--requirement`）⇒ 恒单卡，排版只打提示；
+    - `tasks_text` 非空（`--tasks`）⇒ 只认行首 `- [ ]` / `- [x]` 勾选框条目，
+      条目正文的「依赖：」「档位：」保留行照旧解析。
+
     多小项需求默认拆成**互相独立**的平级卡（可并行派发）；先后关系只由
-    需求作者在小项正文用「依赖：」行显式声明，机器不代拟顺序。
+    小项正文用「依赖：」行显式声明，机器不代拟顺序。
 
     返回列表中的每一项包含：
     - id: 任务唯一标识（如 unit 或 unit-01）
@@ -185,75 +247,97 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str) -> list[
         raise PlanError(f"unit「{unit}」含有不合法字符")
 
     text = requirement_text.strip()
-    if not text:
+    if not text and not (tasks_text or "").strip():
         raise PlanError("需求文本为空，无法进行任务分解")
 
     known_acs = scan_known_acs(root)
-    mentioned_acs = [ac for ac in known_acs if ac in text]
+    context = text if tasks_text is None else f"{text}\n{tasks_text}"
+    mentioned_acs = [ac for ac in known_acs if ac in context]
 
-    # 尝试解析多条任务小项（支持 - [ ] 或 ### 标题标记）
-    sub_items = []
-    lines = text.splitlines()
-    curr_title = ""
-    curr_body: list[str] = []
-
-    for line in lines:
-        m_task = re.match(r"^(?:###\s+|\d+\.\s+|-\s*\[[ x]\]\s*)(.+)$", line.strip())
-        if m_task:
-            if curr_title:
-                sub_items.append((curr_title, "\n".join(curr_body)))
-                curr_body = []
-            curr_title = m_task.group(1).strip()
-        else:
-            curr_body.append(line)
-    if curr_title:
-        sub_items.append((curr_title, "\n".join(curr_body)))
+    items = scan_task_items(tasks_text) if tasks_text is not None else []
+    if tasks_text is not None and not items:
+        raise PlanError(
+            "任务清单未识别到条目：清单只认行首 `- [ ]` / `- [x]` 勾选框；"
+            "`###` 标题与编号列表只是正文")
 
     tasks: list[dict] = []
-    if len(sub_items) > 1:
+    if len(items) > 1:
         # 分解为多任务平级 DAG：默认各卡独立（可并行派发）；先后关系只由
         # 需求小项正文「依赖：」行显式声明，机器不代拟顺序。
-        group_ids = {f"{unit}-{idx:02d}" for idx in range(1, len(sub_items) + 1)}
-        for idx, (title, body) in enumerate(sub_items, start=1):
-            t_id = f"{unit}-{idx:02d}"
-            # 提取本任务包含的 AC
-            item_acs = [ac for ac in mentioned_acs if ac in title or ac in body]
+        group_ids = {f"{unit}-{idx:02d}" for idx in range(1, len(items) + 1)}
+        for idx, (_line_no, raw_title, body) in enumerate(items, start=1):
+            item_acs = [ac for ac in mentioned_acs if ac in raw_title or ac in body]
             tasks.append({
-                "id": t_id,
-                "title": title,
+                "id": f"{unit}-{idx:02d}",
+                "title": _plain_title(raw_title),
                 "acs": item_acs,
                 "depends_on": [],
                 "affected_domains": _infer_domains(item_acs),
-                "details": body.strip(),
+                "details": body,
             })
-        for t, (_title, body) in zip(tasks, sub_items):
-            t["depends_on"] = _resolve_depends_on(
-                unit, t["id"], _parse_dep_tokens(body), group_ids)
+        for task, (_line_no, _raw_title, body) in zip(tasks, items):
+            task["depends_on"] = _resolve_depends_on(
+                unit, task["id"], _parse_dep_tokens(body), group_ids)
             tier = _parse_tier_token(body)
             if tier:
-                t["verify_attempts_tier"] = tier
+                task["verify_attempts_tier"] = tier
         _check_group_acyclic(tasks)
+        _warn_unclaimed_acs(known_acs, text, [ac for task in tasks for ac in task["acs"]])
+        return tasks
+
+    if items:
+        # 清单只声明一张卡：卡身份仍是 <unit>（不造单元素组）
+        _line_no, raw_title, body = items[0]
+        if _parse_dep_tokens(body):
+            raise PlanError(
+                "单卡模式不支持「依赖：」声明（清单只有 1 项，无组内序号可指）："
+                "如需先后关系请把清单拆成多个勾选框条目")
+        title = _plain_title(raw_title)
+        details = body
+        item_acs = [ac for ac in mentioned_acs if ac in raw_title or ac in body]
+        _warn_unclaimed_acs(known_acs, text, item_acs)
     else:
         # 单一工作单元：无组内序号可指，「依赖：」声明在此为非法形态
         if _parse_dep_tokens(text):
             raise PlanError(
                 "单卡模式不支持「依赖：」声明（无组内序号可指）："
-                "如需先后关系请把需求拆成多个小项，或改写措辞避开行首保留字「依赖：」")
-        first_line = lines[0].strip().lstrip("#").strip() if lines else unit
-        single_task = {
-            "id": unit,
-            "title": first_line or unit,
-            "acs": mentioned_acs,
-            "depends_on": [],
-            "affected_domains": _infer_domains(mentioned_acs),
-            "details": text,
-        }
-        tier = _parse_tier_token(text)
-        if tier:
-            single_task["verify_attempts_tier"] = tier
-        tasks.append(single_task)
+                "如需先后关系请把任务写成 `- [ ]` 清单并传 `--tasks`，"
+                "或改写措辞避开行首保留字「依赖：」")
+        lines = text.splitlines()
+        if root_mode:
+            title = _heading_title(text) or unit
+        else:
+            first_line = lines[0].strip().lstrip("#").strip() if lines else unit
+            title = first_line or unit
+        details = text
+        item_acs = mentioned_acs
 
+    single_task = {
+        "id": unit,
+        "title": title,
+        "acs": item_acs,
+        "depends_on": [],
+        "affected_domains": _infer_domains(item_acs),
+        "details": details,
+    }
+    tier = _parse_tier_token(details)
+    if tier:
+        single_task["verify_attempts_tier"] = tier
+    tasks.append(single_task)
     return tasks
+
+
+def _warn_unclaimed_acs(known_acs: list[str], requirement_text: str,
+                        claimed: list[str]) -> None:
+    """清单模式下需求正文提到、但没有任何条目认领的 AC ⇒ stderr WARN（不置红）。"""
+    if not requirement_text.strip():
+        return
+    unclaimed = [ac for ac in known_acs
+                 if ac in requirement_text and ac not in claimed]
+    if unclaimed:
+        print("WARN（任务清单）: 需求正文提到的 AC 未被任何条目声明："
+              + "、".join(unclaimed) + "（在对应条目正文补上 AC，或确认不需要）",
+              file=sys.stderr)
 
 
 def _infer_domains(acs: list[str]) -> list[str]:
@@ -883,6 +967,63 @@ def resolve_requirement_ref(root: Path, ref: str | Path) -> Path | None:
         return resolve_requirement_root_by_slug(root, text)
     except (LayoutError, OSError):
         return None
+
+
+def resolve_requirement_argument(root: Path, ref: str | Path) -> tuple[Path | None, str, list[Path]]:
+    """解析 `--requirement` 入参：实体路径 / 裸 slug / 裸 CHG-id / BUG-id（D211）。
+
+    返回 `(落点, 状态, 候选)`；状态闭集 `ok | absent | ambiguous`：
+    - 实体目录或 `requirement.md` 文件路径 ⇒ `ok`；
+    - 裸 slug / CHG-id / BUG-id：唯一合法实体 ⇒ `ok`；无命中 ⇒ `absent`
+      （调用方按直填文本处理）；多命中（活跃 + 归档碰撞、多归档月、同名节点）
+      ⇒ `ambiguous`（调用方 fail-closed，不静默退成直填）。
+    """
+    text = str(ref).strip()
+    if not text:
+        return None, "absent", []
+    root = Path(root).resolve()
+    candidate = Path(text)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    direct = detect_requirement_root(candidate)
+    if direct is not None:
+        return direct, "ok", [direct]
+    # 逻辑路径 / 归档回落（旧 detect 的 root 分支语义，D211）：路径型引用解析失败
+    # 仍由调用方按 path_like 报错，不退成直填。
+    try:
+        resolved = resolve_requirement_root(root, candidate)
+    except (LayoutError, OSError):
+        resolved = None
+    if resolved is not None:
+        return resolved, "ok", [resolved]
+    if "/" in text or "\\" in text or BARE_REF_RE.fullmatch(text) is None:
+        return None, "absent", []
+    hits: list[Path] = []
+    try:
+        if any(pattern.fullmatch(text) for pattern in NODE_ID_PATTERNS.values()):
+            hits.extend(iter_increment_nodes(root, node_id=text))
+        base = _requirements_base(root)
+        active = base / text
+        if _valid_requirement_dir(active, base, text):
+            hits.append(active.resolve())
+        archive = base / "archive"
+        if archive.is_dir() and not archive.is_symlink():
+            for month in sorted(archive.iterdir()):
+                if month.is_symlink() or not month.is_dir():
+                    continue
+                if ARCHIVE_MONTH_RE.fullmatch(month.name) is None:
+                    continue
+                archived = month / text
+                if _valid_requirement_dir(archived, base, text, month.name):
+                    hits.append(archived.resolve())
+    except (LayoutError, OSError):
+        return None, "absent", []
+    unique = list(dict.fromkeys(hits))
+    if not unique:
+        return None, "absent", []
+    if len(unique) > 1:
+        return None, "ambiguous", unique
+    return unique[0], "ok", unique
 
 
 def lineage_status(path: Path) -> dict:
