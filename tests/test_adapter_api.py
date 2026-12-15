@@ -202,11 +202,11 @@ def mk_backend(root: Path, files: dict) -> None:
         p.write_text(body, encoding="utf-8")
 
 
-def run_backend(root: Path) -> dict:
+def run_backend(root: Path, timeout: int = 120) -> dict:
     out = root / "out.json"
     p = subprocess.run([sys.executable, str(ADAPTER), "--root", str(root),
                         "--app", "api", "--out", str(out)],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=timeout)
     assert p.returncode == 0, p.stdout + p.stderr
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -759,3 +759,380 @@ func RegisterRoutes(g *gin.RouterGroup) {
         paths = sorted(i["path"] for i in out["items"])
         assert paths == ["/api/v1/addon/query", "/api/v1/tasks"], paths
         assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def _load_api_adapter():
+    """进程内加载 `adapters/api.py`：给「量内部函数被调了几次」「直调内部函数」的用例用；
+    端到端断言仍走 `run_backend` 子进程。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("atlas_api_adapter_probe", ADAPTER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _go_same_name_method_pack(n: int = 17) -> dict:
+    """同包 n 个接收者类型各有一个**同名** `RegisterRoutes`，装配函数逐个调用（issue #94 缺陷 A）。
+
+    接收者变量的来源轮换五种写法：取地址字面量 / 值字面量 / 本包构造函数 /
+    带误差返回的本包构造函数 / 形参。
+    """
+    params: list[str] = []
+    body: list[str] = []
+    files: dict = {}
+    for i in range(1, n + 1):
+        var, typ = f"h{i:02d}", f"Handler{i:02d}"
+        kind = i % 5
+        ctor = {3: f"\nfunc New{typ}() *{typ} {{ return &{typ}{{}} }}\n",
+                4: f"\nfunc New{typ}() (*{typ}, error) {{ return &{typ}{{}}, nil }}\n"}.get(kind, "")
+        if kind == 0:
+            params.append(f"{var} *{typ}")
+        elif kind == 1:
+            body.append(f"\t{var} := &{typ}{{}}")
+        elif kind == 2:
+            body.append(f"\t{var} := {typ}{{}}")
+        elif kind == 3:
+            body.append(f"\t{var} := New{typ}()")
+        else:
+            body.append(f"\t{var}, _ := New{typ}()")
+        body.append(f"\t{var}.RegisterRoutes(api)")
+        files[f"backend/handler_{i:02d}.go"] = (
+            f"package router\n\ntype {typ} struct{{}}\n{ctor}\n"
+            f"func (h *{typ}) RegisterRoutes(r *gin.RouterGroup) {{\n"
+            f"\tr.GET(\"/items\", h.list)\n"
+            f"\tsub := r.Group(\"/sub\")\n"
+            f"\tsub.POST(\"/add\", h.add)\n"
+            f"}}\n")
+    files["backend/router.go"] = (
+        "package router\n\n"
+        f"func Setup({', '.join(['r *gin.Engine'] + params)}) *gin.Engine {{\n"
+        "\tapi := r.Group(\"/api/v1\")\n" + "\n".join(body) + "\n\treturn r\n}\n")
+    return files
+
+
+def test_go_same_name_methods_on_many_receivers_all_inherit_prefix() -> None:
+    """issue #94 缺陷 A：同包多个接收者类型各有一个同名 `RegisterRoutes` 时，每个方法体都要把
+    自己的组参数认成组参数，并各自继承调用点的前缀。
+
+    采纳方实测形态：17 个 handler 的同名方法，产出 121 条 / 0 条带 `/api/v1`——只有文本里
+    第一个定义进了函数表，其余 16 个作用域不知道 `r` 是组参数，按空前缀合成了半截路径。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, _go_same_name_method_pack())
+        out = run_backend(root)
+    triples = sorted((i["method"], i["path"]) for i in out["items"])
+    assert triples == sorted([("GET", "/api/v1/items"), ("POST", "/api/v1/sub/add")] * 17), triples
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_same_name_methods_inherit_their_own_call_site_prefix() -> None:
+    """同名方法的调用点前缀各归各：归因必须落到「接收者类型 + 方法名」那一个定义上，
+    不能按方法名一把撒给所有同名方法。"""
+    files = {
+        "backend/handler_user.go": '''package router
+
+type UserHandler struct{}
+
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/users", h.list)
+}
+''',
+        "backend/handler_admin.go": '''package router
+
+type AdminHandler struct{}
+
+func (h *AdminHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/admins", h.list)
+}
+''',
+        "backend/router.go": '''package router
+
+func Setup(r *gin.Engine) {
+	v1 := r.Group("/api/v1")
+	v2 := r.Group("/api/v2")
+	userHandler := &UserHandler{}
+	userHandler.RegisterRoutes(v1)
+	adminHandler := &AdminHandler{}
+	adminHandler.RegisterRoutes(v2)
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root)
+    triples = sorted((i["method"], i["path"]) for i in out["items"])
+    assert triples == [("GET", "/api/v1/users"), ("GET", "/api/v2/admins")], triples
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_plain_function_and_same_name_method_do_not_cross_attribute() -> None:
+    """普通函数与方法在 Go 里不是一个名字空间：`RegisterRoutes(v1)` 只归普通函数，
+    `x.RegisterRoutes(v2)` 只归 `x` 的类型上的方法，两者各继承各的调用点。"""
+    src = '''package router
+
+func RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/plain", h)
+}
+
+type XHandler struct{}
+
+func (h *XHandler) RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("/method", h)
+}
+
+func Setup(r *gin.Engine) {
+	v1 := r.Group("/v1")
+	v2 := r.Group("/v2")
+	RegisterRoutes(v1)
+	x := &XHandler{}
+	x.RegisterRoutes(v2)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    paths = sorted(i["path"] for i in out["items"])
+    assert paths == ["/v1/plain", "/v2/method"], paths
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def test_go_method_call_with_unreadable_receiver_type_is_not_guessed() -> None:
+    """issue #94 缺陷 A 的另一半：接收者类型读不出（接口分派的 range 变量）⇒ 不猜。
+
+    一个读不出类型的调用点可能落在**任何**同名方法上，所以同名定义一律不可知——
+    既不得套别的调用点的前缀，也不得发半截路径，更不能让另一个挂载点无声消失。"""
+    files = {
+        "backend/handler_order.go": '''package router
+
+type OrderHandler struct{}
+
+func (h *OrderHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/orders", h.list)
+}
+''',
+        "backend/handler_pay.go": '''package router
+
+type PayHandler struct{}
+
+func (h *PayHandler) RegisterRoutes(r *gin.RouterGroup) {
+	r.GET("/pays", h.list)
+}
+''',
+        "backend/router.go": '''package router
+
+type Registrar interface {
+	RegisterRoutes(r *gin.RouterGroup)
+}
+
+func Setup(r *gin.Engine, registrars []Registrar) {
+	api := r.Group("/api/v1")
+	orderHandler := &OrderHandler{}
+	orderHandler.RegisterRoutes(api)
+	for _, h := range registrars {
+		h.RegisterRoutes(api)
+	}
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    files_skipped = sorted(row["file"] for row in out["api_coverage"]["skipped"])
+    assert files_skipped == ["backend/handler_order.go", "backend/handler_pay.go"], out["api_coverage"]
+
+
+def test_go_func_type_param_with_comma_keeps_group_param_position() -> None:
+    """形参里的函数类型自带逗号（`mw func(int, int) error`）时，组参数的段位置不能被括号内
+    的逗号顶偏——形参位与实参位必须用同一把尺子量，否则组参数永远对不上实参、整条被 skipped。"""
+    src = '''package router
+
+func Register(mw func(int, int) error, g *gin.RouterGroup) {
+	g.GET("/things", h)
+}
+
+func Caller(r *gin.Engine) {
+	g := r.Group("/api")
+	Register(nil, g)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    paths = [i["path"] for i in out["items"]]
+    assert paths == ["/api/things"], paths
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]
+
+
+def _go_generated_client(body_bytes: int) -> str:
+    """生成代码风格的 client：大量「接收者方法 + 调用点」（生成的 SDK client 的形态），
+    正文体积不小于 `body_bytes`。"""
+    block = (
+        "func (c *Client) Op{i:06d}(ctx context.Context, req *Req{i:06d}) (*Resp{i:06d}, error) {{\n"
+        "\tresp := &Resp{{{i:06d}}}{{}}\n"
+        "\tif err := c.call(ctx, req, resp); err != nil {{\n\t\treturn nil, err\n\t}}\n"
+        "\treturn resp, nil\n}}\n")
+    rows = -(-body_bytes // len(block.format(i=0)))
+    return "".join(block.format(i=i) for i in range(rows))
+
+
+def test_go_huge_file_is_excluded_from_package_evidence() -> None:
+    """issue #94 缺陷 B：单个 MB 级文件（生成的 SDK client 是典型）不并入整包证据面，
+    整包分析的成本不再由最大的那个文件决定；它里面的调用点不算数，它自己的注册点进 skipped。
+
+    采纳方实测形态：同目录有一个 4MB 级生成文件，整包分析 15 秒跑不完、整次导出 7 分钟被人工终止。
+    """
+    mod = _load_api_adapter()
+    files = _go_same_name_method_pack()
+    files["backend/sdk_client.go"] = (
+        "// Code generated by sdk-gen. DO NOT EDIT.\npackage router\n\ntype Client struct{}\n\n"
+        + _go_generated_client(2 * mod._GO_PACKAGE_FILE_MAX_BYTES)
+        + "\nfunc Decoy(r *gin.Engine) {\n\tother := r.Group(\"/decoy\")\n"
+        "\th := &Handler01{}\n\th.RegisterRoutes(other)\n}\n\n"
+        "func Boot(r *gin.Engine) {\n\tg := r.Group(\"/big\")\n\tg.GET(\"/x\", h)\n}\n")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root, timeout=30)
+    triples = sorted((i["method"], i["path"]) for i in out["items"])
+    assert triples == sorted([("GET", "/api/v1/items"), ("POST", "/api/v1/sub/add")] * 17), triples
+    cov = out["api_coverage"]
+    assert cov["skipped_items"] == 1, cov
+    assert cov["skipped"][0]["file"] == "backend/sdk_client.go", cov
+    assert "路由组 g" in cov["skipped"][0]["reason"], cov
+
+
+def test_go_package_analysis_runs_once_per_directory_and_only_where_routes_are() -> None:
+    """issue #94 缺陷 B：整包前缀分析按目录只做一次——此前每个 `.go` 文件都重读整包、重算
+    一遍（124 个文件的目录 = 整包分析 ×124）；目录里没有任何注册点时一次都不做。"""
+    mod = _load_api_adapter()
+    analysed: list[int] = []
+    real = mod._go_group_prefixes
+    mod._go_group_prefixes = lambda text: (analysed.append(len(text)), real(text))[1]
+    files = _go_same_name_method_pack()
+    files.update({
+        "backend/sdk/client.go": "package router\n\nfunc (c *Client) Call() error { return nil }\n",
+        "backend/sdk/dto.go": "package router\n\ntype DTO struct{}\n",
+    })
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        got = [mod.extract_go_routes(root, f)[0]
+               for f in sorted((root / "backend").rglob("*.go"))]
+    paths = sorted(i["path"] for items in got for i in items)
+    assert paths == sorted(["/api/v1/items", "/api/v1/sub/add"] * 17), paths
+    assert len(analysed) == 1, analysed
+
+
+def test_go_package_evidence_size_threshold_is_exclusive() -> None:
+    """体积阈值的边界：恰好等于阈值的文件照常参与前缀分析，多一个字节就不参与。"""
+    mod = _load_api_adapter()
+    limit = mod._GO_PACKAGE_FILE_MAX_BYTES
+
+    def sized(n: int) -> str:
+        head = "package router\n\nvar pad = \""
+        return head + "x" * (n - len(head) - 2) + "\"\n"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/at_limit.go": sized(limit),
+            "backend/over_limit.go": sized(limit + 1),
+            "backend/router.go": "package router\n",
+        })
+        _parts, excluded = mod._go_package_sources(root, root / "backend" / "router.go")
+    assert sorted(excluded) == ["backend/over_limit.go"], excluded
+
+
+def test_go_receiver_reassigned_to_unreadable_is_not_guessed() -> None:
+    """接收者变量先读得出类型、之后被赋了一个读不出的值 ⇒ 一律不猜。
+
+    `u := &UserHandler{}` 再 `u = x.Pick()`，`u` 可能已经是别的 handler；沿用先前那个类型
+    就会给调用点套上错的前缀，产出运行期根本不存在的完整路径——比漏报更糟。
+    """
+    src = '''package router
+
+type UserHandler struct{}
+type PayHandler struct{}
+type Factory struct{}
+
+func (h *UserHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/users", h.list) }
+func (h *PayHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/pays", h.list) }
+
+func Setup(r *gin.Engine, x *Factory) {
+	api := r.Group("/api/v1")
+	u := &UserHandler{}
+	u = x.Pick()
+	u.RegisterRoutes(api)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    assert out["api_coverage"]["skipped_items"] == 2, out["api_coverage"]
+
+
+def test_go_unreadable_receiver_blocks_all_same_name_definitions() -> None:
+    """一个读不出类型的调用点，足以让**所有**同名定义的组参数不可知。
+
+    否则另一个读得出的调用点会把前缀单独定死，这个挂载点既不产出也不进 skipped——
+    真实端点无声消失，且覆盖报告显示「无缺口」。
+    """
+    src = '''package router
+
+type PayHandler struct{}
+
+func (h *PayHandler) RegisterRoutes(r *gin.RouterGroup) { r.GET("/pays", h.list) }
+
+type Registrar interface{ RegisterRoutes(r *gin.RouterGroup) }
+
+func Setup(r *gin.Engine, regs []Registrar) {
+	api := r.Group("/api/v1")
+	for _, reg := range regs { reg.RegisterRoutes(api) }
+	admin := r.Group("/admin")
+	pay := &PayHandler{}
+	pay.RegisterRoutes(admin)
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    assert out["items"] == [], out["items"]
+    assert out["api_coverage"]["skipped_items"] == 1, out["api_coverage"]
+
+
+def test_go_package_level_var_in_any_file_is_resolved() -> None:
+    """包级 `var app = &App{}` 写在哪个文件都要认出来——证据面是整目录拼起来的，
+    只扫拼包后第一个 `func` 之前，等于只有字母序第一个文件的包级变量可见。"""
+    files = {
+        "backend/a_handler.go": '''package router
+
+type App struct{}
+
+func (a *App) RegisterRoutes(r *gin.RouterGroup) { r.GET("/p", a.list) }
+''',
+        "backend/z_main.go": '''package router
+
+var app = &App{}
+
+func Setup(r *gin.Engine) {
+	api := r.Group("/api/v1")
+	app.RegisterRoutes(api)
+}
+''',
+    }
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, files)
+        out = run_backend(root)
+    paths = sorted(i["path"] for i in out["items"])
+    assert paths == ["/api/v1/p"], paths
+    assert out["api_coverage"]["skipped"] == [], out["api_coverage"]

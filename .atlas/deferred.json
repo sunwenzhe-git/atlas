@@ -318,6 +318,52 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261215-01",
+      "title": "Go 路由组前缀：包级组变量 / 辅助函数造组 / 函数外注册仍以空 base 合成半截路径",
+      "why_not_now": "issue #94 评审 M3 实测确认（非本批引入，HEAD 同样如此）：var api = engine.Group(\"/api/v1\") 后函数内 api.GET(\"/users\") 产出 /users 且 skipped 为空；api := mustGroup(r, \"/api/v1\") 同病。本次已堵同名方法覆盖与性能两条主缺陷；此处需要「全包被 .Group 建出的变量名」与「函数作用域外的注册点」两套判据，与已有 known/unknown 传播模型不同层，草率兜底会误伤引擎根（r.GET(\"/health\") 被误判不可知，已实测复现后回退）。",
+      "created_at": "2026-12-15",
+      "trigger": {
+        "type": "event",
+        "file": "adapters/api.py",
+        "contains": "GO_GROUP_ANY_RE"
+      },
+      "expires": null,
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "触发器登记错误：--trigger event --event-contains GO_GROUP_ANY_RE 的条件当前已满足（该常量就在 adapters/api.py 内），登记即到期；以 DEF-20261215-02 重新登记为日期触发器"
+    },
+    {
+      "id": "DEF-20261215-02",
+      "title": "Go 路由组前缀：包级组变量 / 辅助函数造组 / 函数体外注册仍以空 base 合成半截路径",
+      "why_not_now": "issue #94 评审 M3 实测确认（非本批引入，HEAD 同样如此）：var api = engine.Group(\"/api/v1\") 后函数内 api.GET(\"/users\") 产出 /users 且 skipped 为空；api := mustGroup(r, \"/api/v1\") 同病；泛型约束含 ] 时定义进不了表同病。本次已堵同名方法覆盖与性能两条主缺陷；此处需要「全包被 .Group 建出的变量名」与「函数作用域外的注册点」两套判据，与已有 known/unknown 传播模型不同层，草率兜底会误伤引擎根（r.GET(\"/health\") 被误判不可知，已实测复现后回退）。",
+      "created_at": "2026-12-15",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-03-31",
+      "owner": "@维护者",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }

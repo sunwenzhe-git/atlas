@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import os
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _lib import (  # noqa: E402
@@ -418,13 +420,13 @@ def _go_scopes(text: str) -> list[tuple[int, int]]:
     return bounds
 
 
-# 只锚定「函数名 + 参数表起点」，参数表内容由 `_balanced_paren` 配对扫描取——
+# 只锚定「接收者 + 函数名 + 参数表起点」，参数表内容由 `_balanced_paren` 配对扫描取——
 # 用 `[^)]*` 会在形参含函数类型（`mw func(int) error`）时于首个 `)` 处截断，
 # 后面的组参数认不出来，半截路径就被当完整路径发出去（评审 A-2 实测）。
+# 接收者与泛型参数一并吃下：漏掉任何一个，这个函数就进不了定义表，它作用域里的组参数
+# 就不被认识，组内相对路径同样会被当完整路径发出。
 GO_FUNC_DEF_RE = re.compile(
-    r"(?m)^func\s+(?:\([^)]*\)\s*)?(?P<name>\w+)\s*\(")
-GO_GROUP_PARAM_RE = re.compile(r"\b(?P<name>\w+)\s+\*?\w*\.?RouterGroup\b|\b(?P<name2>\w+)\s+\*?\w*\.?Group\b")
-GO_CALL_RE = re.compile(r"(?<![\w.])(?P<fn>\w+)\s*\((?P<args>[^()]*)\)")
+    r"(?m)^func\s+(?:\((?P<recv>[^)]*)\)\s*)?(?P<name>\w+)\s*(?:\[[^\]\n]*\])?\s*\(")
 
 
 def _blank_go_strings(text: str) -> str:
@@ -457,6 +459,31 @@ def _blank_go_strings(text: str) -> str:
     return "".join(out)
 
 
+def _split_go_args(src: str) -> list[str]:
+    """按顶层逗号切实参 / 形参，括号里的逗号不切。
+
+    形参位与实参位必须用同一把尺子量：`f(mw func(int, int) error, g *gin.RouterGroup)` 的
+    `g` 在第 1 段，朴素按逗号切会把它顶到第 2 段，调用点的实参就对不上位。
+    """
+    out: list[str] = []
+    depth = 0
+    cur: list[str] = []
+    for ch in src:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        out.append(tail)
+    return [seg for seg in out if seg]
+
+
 def _go_group_params(params: str) -> list[tuple[int, str]]:
     """函数签名里类型像路由组的参数 → `[(段位置, 名字)]`。
 
@@ -465,8 +492,7 @@ def _go_group_params(params: str) -> list[tuple[int, str]]:
     这类「多名字共享一个类型」由 `_shared_group_params` 标出，一律不参与继承。
     """
     out: list[tuple[int, str]] = []
-    for idx, seg in enumerate(s for s in params.split(",") if s.strip()):
-        seg = seg.strip()
+    for idx, seg in enumerate(_split_go_args(params)):
         if not (_GO_GROUP_TYPE_RE.search(seg)):
             continue
         head = seg.split("*")[0].strip()
@@ -484,7 +510,7 @@ def _shared_group_params(params: str) -> set[str]:
     判定：某段带组类型，且它前面紧邻若干「裸名字」段（`a, b *T` 被逗号切开后
     `a` 与 `b *T` 分属两段）。
     """
-    parts = [s.strip() for s in params.split(",") if s.strip()]
+    parts = _split_go_args(params)
     out: set[str] = set()
     for i, seg in enumerate(parts):
         if not _GO_GROUP_TYPE_RE.search(seg):
@@ -552,6 +578,154 @@ def _derive_scope(text: str, start: int, end: int, seed: dict[str, str],
     return known, unknown
 
 
+class _GoDef(NamedTuple):
+    """一个顶层函数定义。`recv` = 接收者基类型（普通函数为空串）。"""
+    start: int
+    name: str
+    recv: str
+    params: list[tuple[int, str]]    # 组类型参数 (段位置, 名字)
+    shared: set[str]                 # 多名字共享一个类型的参数名（位置不可靠）
+    param_types: dict[str, str]      # 本地简单类型的形参名 → 基类型
+
+
+def _go_base_type(token: str) -> str:
+    """`*pkg.T[P]` → `T`：接收者只比对基类型（值 / 指针接收者的方法可互调，泛型实参不改变它）。"""
+    return token.strip().lstrip("*").rsplit(".", 1)[-1].split("[", 1)[0]
+
+
+def _go_param_types(params: str) -> dict[str, str]:
+    """形参里「单个名字 + 本地简单类型」的参数 → `{名字: 基类型}`（`h *Handler`、`h Handler`）。
+
+    限定名（`ext.Handler`）、复合类型、多名字共享一个类型的段不收——读不出就不参与推断。
+    """
+    out: dict[str, str] = {}
+    for seg in _split_go_args(params):
+        m = re.fullmatch(r"(\w+)\s+\*?(\w+)", seg)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def _go_return_types(text: str, close_idx: int) -> list[str | None]:
+    """返回类型里各返回值的本地基类型；读不出（限定名 / 复合类型 / 没有同行函数体）记 `None`。"""
+    if close_idx < 0:
+        return []
+    brace = text.find("{", close_idx + 1)
+    newline = text.find("\n", close_idx + 1)
+    if brace < 0 or 0 <= newline < brace:
+        return []
+    raw = text[close_idx + 1:brace].strip()
+    toks = raw[1:raw.rfind(")")].split(",") if raw.startswith("(") else [raw]
+    out: list = []
+    for tok in toks:
+        m = re.fullmatch(r"\*?(\w+)", tok.split()[-1] if tok.split() else "")
+        out.append(m.group(1) if m else None)
+    return out
+
+
+# 变量声明里能静态读出基类型的写法（接收者类型推断只认这些）：
+#   `h := &Handler{…}` / `h := Handler{…}` / `h := new(Handler)` / `h := NewHandler(…)`
+# 其余一切赋值（`h := x.Method(…)` / range 变量 / 类型断言 …）只登记「此名字在本作用域被赋过值」。
+_GO_VAR_DECL_RE = re.compile(
+    r"(?<![\w.])(?P<names>\w+(?:\s*,\s*\w+)*)\s*(?::=|=(?!=))"
+    r"(?:\s*&\s*(?P<addr>\w+)\s*(?:\[[^\]\n]*\])?\s*\{"
+    r"|\s*(?P<value>\w+)\s*(?:\[[^\]\n]*\])?\s*\{"
+    r"|\s*new\s*\(\s*(?P<new>\w+)\s*\)"
+    r"|\s*(?P<call>\w+)\s*(?:\[[^\]\n]*\])?\s*\()?")
+# `var h *Handler` / `var h Handler = …`：类型写在名字后面
+_GO_VAR_TYPED_RE = re.compile(r"(?m)^[ \t]*var[ \t]+(?P<name>\w+)[ \t]+\*?(?P<type>\w+)")
+# 包级 `var ( … )` 块里不带 `var` 关键字的条目：`h *Handler`
+_GO_VAR_BLOCK_OPEN_RE = re.compile(r"(?m)^var[ \t]*\(")
+_GO_VAR_BLOCK_CLOSE_RE = re.compile(r"(?m)^\)")
+_GO_VAR_BLOCK_ENTRY_RE = re.compile(r"(?m)^[ \t]+(?P<name>\w+)[ \t]+\*?(?P<type>\w+)[ \t]*$")
+
+
+def _go_receiver_types(call_text: str, bounds: list[tuple[int, int]], scope_def: dict[int, _GoDef],
+                       ctor_ret: dict[str, list[str | None]]):
+    """返回 `resolve(变量名, 作用域起点) → 接收者基类型 | None`（None = 读不出，不猜）。
+
+    查找顺序：本函数的形参类型 → 本作用域内的声明 → 包级 `var`。本作用域内被赋过值但
+    读不出类型的名字**不落回包级**（它遮蔽了同名的包级变量）；同一名字读出多个类型 ⇒ None。
+    """
+    scope_end = dict(bounds)
+    scope_cache: dict = {}
+    package: list = []
+
+    def _decls(start: int, end: int):
+        types: dict = {}
+        unreadable: set = set()
+
+        def add(name: str, typ) -> None:
+            if typ:
+                types.setdefault(name, set()).add(typ)
+            else:
+                unreadable.add(name)
+
+        for m in _GO_VAR_TYPED_RE.finditer(call_text, start, end):
+            add(m.group("name"), m.group("type"))
+        for m in _GO_VAR_DECL_RE.finditer(call_text, start, end):
+            names = [n.strip() for n in m.group("names").split(",")]
+            literal = m.group("addr") or m.group("value") or m.group("new")
+            if literal:
+                if len(names) == 1:
+                    add(names[0], literal)
+                else:
+                    unreadable.update(names)
+            elif m.group("call"):
+                rets = ctor_ret.get(m.group("call"))
+                if rets and len(rets) == len(names):
+                    for name, typ in zip(names, rets):
+                        add(name, typ)
+                else:
+                    unreadable.update(names)
+            else:
+                unreadable.update(names)
+        return types, unreadable
+
+    def _package():
+        """包级声明。证据面是多文件拼起来的，所以**每个文件**都只扫「它自己第一个顶层
+        `func` 之前」——只扫拼包后的第一个 `func` 之前，等于只有字母序第一个文件的包级
+        变量可见，其余文件里声明的接收者变量全被读成不可知。"""
+        if not package:
+            types: dict = {}
+            unreadable: set = set()
+            file_starts = [m.start() for m in _GO_FILE_HEAD_RE.finditer(call_text)]
+            file_starts = sorted({0, *file_starts})
+            for idx, fstart in enumerate(file_starts):
+                head_end = next(
+                    (s for s, _e in bounds if s > fstart), len(call_text))
+                f_types, f_unreadable = _decls(fstart, head_end)
+                for name, vals in f_types.items():
+                    types.setdefault(name, set()).update(vals)
+                unreadable |= f_unreadable
+                for opener in _GO_VAR_BLOCK_OPEN_RE.finditer(call_text, fstart, head_end):
+                    closer = _GO_VAR_BLOCK_CLOSE_RE.search(call_text, opener.end(), head_end)
+                    block_end = closer.start() if closer else head_end
+                    for m in _GO_VAR_BLOCK_ENTRY_RE.finditer(call_text, opener.end(), block_end):
+                        types.setdefault(m.group("name"), set()).add(m.group("type"))
+            package.append((types, unreadable))
+        return package[0]
+
+    def resolve(name: str, scope_start: int):
+        d = scope_def.get(scope_start)
+        if d and name in d.param_types:
+            return d.param_types[name]
+        if scope_start not in scope_cache:
+            scope_cache[scope_start] = _decls(scope_start, scope_end[scope_start])
+        types, unreadable = scope_cache[scope_start]
+        # 读不出优先于读得出：`u := &A{}` 之后再 `u = x.Pick()`，`u` 可能已经是别的类型，
+        # 沿用先前那个类型就会给 `u` 的调用点套上错的前缀，产出运行期根本不存在的完整路径。
+        if name in unreadable:
+            return None
+        hit = types.get(name)
+        if hit:
+            return next(iter(hit)) if len(hit) == 1 else None
+        hit = _package()[0].get(name)
+        return (next(iter(hit)) if len(hit) == 1 else None) if hit else None
+
+    return resolve
+
+
 def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], set[str]]], set[str]]:
     """按函数作用域扫出「组变量 → 前缀」，并追一层跨函数传参。
 
@@ -565,6 +739,12 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
     - 调用点前缀不一致 / 有任何一个调用点定不出来 ⇒ 参数不可知；
     - 参数是组类型但没有任何调用点 ⇒ 不可知（不得当成无前缀产出半截路径）。
 
+    **定义按 `(接收者类型, 函数名)` 登记，调用点按接收者类型归因**（issue #94）：Go 里每个
+    handler 类型都可以有一个同名的 `RegisterRoutes`，它们是不同的函数，各自把组参数认进
+    自己的作用域。方法调用 `h.RegisterRoutes(api)` 只归给「`h` 的类型 + 同名」那一个定义；
+    `h` 的类型只认能静态读出的写法（见 `_go_receiver_types`），读不出 ⇒ 不归给任何定义 ⇒
+    那些定义的组参数不可知。普通调用 `f(api)` 只归普通函数，方法调用只归方法。
+
     其余规则：
     - 接收者含 `.`（`s.g`）一律不记别名、一律不可知；
     - 同一作用域内同一名字对应过多个不同前缀 ⇒ 不可知；
@@ -574,34 +754,35 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
     # 调用点扫描用「字符串抹空副本」（评审 A-6）：`msg := "remember: f(api)"` 里的
     # `f(api)` 不是调用点，不抹空会凭空继承出一个前缀。
     call_text = _blank_go_strings(text)
-    # 函数定义：形参表用配对扫描取（A-2），组参数带**段位置**（A-1）。
-    funcs: dict[str, tuple[int, int, list[tuple[int, str]], set[str]]] = {}
-    def_spans: list[tuple[int, int]] = []
+    # 函数定义按 (接收者类型, 函数名) 登记：同名方法是不同函数，谁也不覆盖谁。
+    # 形参表用配对扫描取（A-2），组参数带**段位置**（A-1）。
+    scope_def: dict[int, _GoDef] = {}
+    group_defs: dict[tuple[str, str], _GoDef] = {}
+    ctor_ret: dict[str, list] = {}
+    def_headers: list[tuple[int, int]] = []
     for m in GO_FUNC_DEF_RE.finditer(text):
-        name = m.group("name")
+        recv_raw = (m.group("recv") or "").strip()
+        recv = _go_base_type(recv_raw.split()[-1]) if recv_raw else ""
         open_idx = m.end() - 1
         close_idx = _balanced_paren(text, open_idx)
-        if close_idx < 0:
-            # 形参表都取不出来 ⇒ 这个函数整段不可信，不参与继承
-            params_raw = ""
-        else:
-            params_raw = text[open_idx + 1:close_idx]
-        params = _go_group_params(params_raw)
-        shared = _shared_group_params(params_raw)
-        start = m.start()
-        end = next((e for s, e in bounds if s == start), len(text))
-        funcs.setdefault(name, (start, end, params, shared))
-        def_spans.append((m.start(), close_idx + 1 if close_idx >= 0 else m.end()))
+        # 形参表都取不出来 ⇒ 这个函数整段不可信，不参与继承
+        params_raw = text[open_idx + 1:close_idx] if close_idx >= 0 else ""
+        d = _GoDef(start=m.start(), name=m.group("name"), recv=recv,
+                   params=_go_group_params(params_raw),
+                   shared=_shared_group_params(params_raw),
+                   param_types=_go_param_types(params_raw))
+        scope_def[d.start] = d
+        group_defs.setdefault((recv, d.name), d)
+        if not recv:
+            rets = _go_return_types(text, close_idx)
+            if rets:
+                ctor_ret[d.name] = rets
+        def_headers.append((m.start(), close_idx + 1 if close_idx >= 0 else m.end()))
 
     def _gparams_at(offset: int) -> tuple[set[str], set[str]]:
         """该作用域里的组参数名（含共享类型那些）。"""
-        names: set[str] = set()
-        shared: set[str] = set()
-        for fstart, _fe, params, sh in funcs.values():
-            if fstart == offset:
-                names.update(n for _i, n in params)
-                shared.update(sh)
-        return names, shared
+        d = scope_def.get(offset)
+        return ({n for _i, n in d.params}, set(d.shared)) if d else (set(), set())
 
     # 第一轮：入口参数为空
     first: dict[int, tuple[dict[str, str], set[str]]] = {}
@@ -609,46 +790,81 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
         gnames, gshared = _gparams_at(s)
         first[s] = _derive_scope(text, s, e, {}, gnames, gshared)
 
-    # 收集调用点 → 每个 (函数, 段位置) 的前缀候选
-    candidates: dict[tuple[str, int], set[str]] = {}
-    unresolved: set[tuple[str, int]] = set()
-    # 函数定义本身不是调用点（否则形参名会盖掉真实调用点的已知前缀）
-    for start, end in bounds:
-        known, unknown = first[start]
-        for m in GO_CALL_RE.finditer(call_text, start, end):
-            if any(a <= m.start() < b for a, b in def_spans):
-                continue
-            callee = funcs.get(m.group("fn"))
-            if callee is None or not callee[2]:
-                continue
-            args = [a.strip() for a in m.group("args").split(",") if a.strip()]
-            for seg_idx, pname in callee[2]:
-                if pname in callee[3]:
-                    # 共享类型（`a, b *gin.RouterGroup`）：位置不可靠，一律不可知
-                    unresolved.add((m.group("fn"), seg_idx))
+    # 收集调用点 → 每个定义、每个 (段位置) 的前缀候选。
+    # 只找「带组类型参数的函数」的调用点：其余调用对前缀没有贡献，逐个匹配只是白烧时间
+    # （生成的 SDK client 一个文件就有上万个调用点，issue #94）。
+    wanted = sorted({d.name for d in group_defs.values() if d.params}, key=len, reverse=True)
+    candidates: dict[tuple, set[str]] = {}
+    unresolved: set = set()
+    if wanted:
+        call_re = re.compile(
+            r"(?<![\w.])(?:(?P<recv>\w+)\s*\.\s*)?(?P<fn>%s)\s*(?:\[[^\]\n]*\])?\s*\("
+            % "|".join(re.escape(n) for n in wanted))
+        recv_type = _go_receiver_types(call_text, bounds, scope_def, ctor_ret)
+        # 定义区间按起点排序 + 二分：逐个 `any(...)` 是 O(定义数 × 调用点数)，生成的 SDK
+        # 一个包就有上万定义与调用点，二次方会把整次导出拖到分钟级。
+        header_starts = sorted(a for a, _b in def_headers)
+        header_spans = sorted(def_headers)
+
+        def _in_header(pos: int) -> bool:
+            idx = bisect.bisect_right(header_starts, pos) - 1
+            return idx >= 0 and header_spans[idx][0] <= pos < header_spans[idx][1]
+
+        for start, end in bounds:
+            known, unknown = first[start]
+            for m in call_re.finditer(call_text, start, end):
+                # 函数定义本身不是调用点（否则形参名会盖掉真实调用点的已知前缀）
+                if _in_header(m.start()):
                     continue
-                if seg_idx >= len(args):
-                    continue
-                arg = args[seg_idx]
-                key = (m.group("fn"), seg_idx)
-                if not re.fullmatch(r"\w+", arg):
-                    unresolved.add(key)
-                    continue
-                pre = known.get(arg)
-                if pre is None or arg in unknown:
-                    unresolved.add(key)
+                fn, recv = m.group("fn"), m.group("recv")
+                if recv is None:
+                    d = group_defs.get(("", fn))
                 else:
-                    candidates.setdefault(key, set()).add(pre)
+                    # 方法调用只归给「接收者的类型 + 同名」那一个定义。类型读不出（接口分派 /
+                    # range 变量 / 赋值来源不可读）⇒ 这个调用点**可能**落在任何同名方法上，
+                    # 那些定义的组参数一律不可知：不得让另一个读得出的调用点单独把前缀定死，
+                    # 否则这个挂载点会无声消失（既不产出也不进 skipped）。
+                    typ = recv_type(recv, start)
+                    d = group_defs.get((typ, fn)) if typ else None
+                    if d is None and typ is None:
+                        for (d_recv, d_name), other in group_defs.items():
+                            if d_name == fn and d_recv:
+                                for seg_idx, _pname in other.params:
+                                    unresolved.add(((d_recv, d_name), seg_idx))
+                        continue
+                if d is None or not d.params:
+                    continue
+                open_idx = m.end() - 1
+                close_idx = _balanced_paren(call_text, open_idx)
+                if close_idx < 0:
+                    continue
+                args = _split_go_args(call_text[open_idx + 1:close_idx])
+                for seg_idx, pname in d.params:
+                    key = ((d.recv, d.name), seg_idx)
+                    if pname in d.shared:
+                        # 共享类型（`a, b *gin.RouterGroup`）：位置不可靠，一律不可知
+                        unresolved.add(key)
+                        continue
+                    if seg_idx >= len(args):
+                        continue
+                    arg = args[seg_idx]
+                    if not re.fullmatch(r"\w+", arg):
+                        unresolved.add(key)
+                        continue
+                    pre = known.get(arg)
+                    if pre is None or arg in unknown:
+                        unresolved.add(key)
+                    else:
+                        candidates.setdefault(key, set()).add(pre)
     # 第二轮：把可确定的前缀注入对应函数作用域
     seeds: dict[int, dict[str, str]] = {}
-    for (fname, seg_idx), values in candidates.items():
-        if len(values) != 1 or (fname, seg_idx) in unresolved:
+    for ((recv, fname), seg_idx), values in candidates.items():
+        if len(values) != 1 or ((recv, fname), seg_idx) in unresolved:
             continue
-        fstart = funcs[fname][0]
-        pname = next((n for i, n in funcs[fname][2] if i == seg_idx), None)
-        if pname is None:
-            continue
-        seeds.setdefault(fstart, {})[pname] = next(iter(values))
+        d = group_defs[(recv, fname)]
+        pname = next((n for i, n in d.params if i == seg_idx), None)
+        if pname is not None:
+            seeds.setdefault(d.start, {})[pname] = next(iter(values))
     scopes: list[tuple[int, int, dict[str, str], set[str]]] = []
     for start, end in bounds:
         seed = seeds.get(start, {})
@@ -672,8 +888,31 @@ def _scope_at(scopes, offset: int):
     return {}, set()
 
 
-def _go_package_text(root: Path, f: Path) -> str:
-    """同目录（= 同一个 Go package）全部 `.go` 文件的合并文本。
+# 证据面是多文件拼起来的；每条分隔行标出一个文件的起点，包级声明要按文件各扫一遍
+# （只认拼包后第一个 `func` 之前，等于只有字母序第一个文件的包级变量可见）。
+_GO_FILE_HEAD_RE = re.compile(r"(?m)^// atlas:go-package-file ")
+
+# 整包前缀证据面的单文件体积上限：超过它的文件不并入整包文本。
+# 生成代码（SDK client 之类）常是 MB 级，并进来就让整包分析的成本由最大的那个文件决定
+# （实测 4MB 级文件单次分析 15 秒不返回、整次导出 7 分钟被人工终止）；这类文件里的注册点
+# 照常报，只是前缀无从解析 ⇒ 进 skipped。
+_GO_PACKAGE_FILE_MAX_BYTES = 1024 * 1024
+
+
+class _GoPackageEvidence(NamedTuple):
+    """一个 Go package（= 一个目录）的前缀证据面。"""
+    text: str
+    scopes: list
+    excluded: frozenset[str]    # 体积超限、未并入 `text` 的文件（项目相对路径）
+
+
+# 目录 → 证据面。一次导出里每个目录只算一遍：此前每个 `.go` 文件都重读整包、重算一遍，
+# 124 个文件的目录 = 整包分析 ×124（issue #94）。
+_GO_PACKAGE_CACHE: dict[str, _GoPackageEvidence] = {}
+
+
+def _go_package_sources(root: Path, f: Path) -> tuple[list[str], list[str]]:
+    """同目录（= 同一个 Go package）参与前缀分析的文件文本，与被排除的文件（项目相对路径）。
 
     Go 的 package 是**目录级**的：`router.go` 里 `api := r.Group("/api/v1")` 后调
     `RegisterRoutes(api)`、函数体在 `handler.go`——这是最主流的分文件布局。
@@ -681,14 +920,35 @@ def _go_package_text(root: Path, f: Path) -> str:
     整批进 skipped（采纳方实测：beta.8 的 129 条半截路径变成 1 条 + 128 条 skipped）。
     """
     parts: list[str] = []
+    excluded: list[str] = []
     for sib in sorted(f.parent.glob("*.go")):
         if sib.name.endswith("_test.go"):
             continue
         sib_rel = sib.relative_to(root).as_posix()
+        try:
+            size = sib.stat().st_size
+        except OSError:
+            size = 0
+        if size > _GO_PACKAGE_FILE_MAX_BYTES:
+            excluded.append(sib_rel)
+            continue
         raw = read_source(sib, sib_rel, ADAPTER)
         if raw is not None:
-            parts.append(strip_js_comments(raw))
-    return "\n".join(parts)
+            parts.append(f"// atlas:go-package-file {sib_rel}\n" + strip_js_comments(raw))
+    return parts, excluded
+
+
+def _go_package_evidence(root: Path, f: Path) -> _GoPackageEvidence:
+    """取该目录的证据面（首次调用时构建并缓存，同一导出里后续文件直接复用）。"""
+    key = str(f.parent)
+    hit = _GO_PACKAGE_CACHE.get(key)
+    if hit is None:
+        parts, excluded = _go_package_sources(root, f)
+        pkg_text = "\n".join(parts)
+        scopes, _pkg_unknown = _go_group_prefixes(pkg_text)
+        hit = _GoPackageEvidence(pkg_text, scopes, frozenset(excluded))
+        _GO_PACKAGE_CACHE[key] = hit
+    return hit
 
 
 def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
@@ -701,8 +961,10 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
     产出 `/api/v1/users`；**定不了前缀的一律不产出**，逐文件记进 `coverage.skipped`
     ——把组内相对路径当完整路径发出去比少报更糟。
 
-    前缀解析的**证据面 = 同目录全部 `.go` 文件**（`_go_package_text`），与 Go 的
-    package 语义一致；本文件只负责从自己的文本里挑注册点。
+    前缀解析的**证据面 = 同目录全部 `.go` 文件**（`_go_package_evidence`），与 Go 的
+    package 语义一致；本文件只负责从自己的文本里挑注册点。证据面按目录只算一次，且
+    **本文件没有注册点就不算**——生成的 SDK client 这类文件一个就有上万个调用点，
+    为它跑整包前缀分析是纯白烧（issue #94）。
     """
     rel = f.relative_to(root).as_posix()
     if f.name.endswith("_test.go"):
@@ -711,25 +973,28 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
     if raw is None:
         return [], {"skipped_items": 0, "skipped": []}
     text = strip_js_comments(raw)
-    # 前缀解析用整包文本；注册点仍只取本文件（避免同一条端点被每个文件各报一次）。
-    pkg_text = _go_package_text(root, f)
-    scopes, _pkg_unknown = _go_group_prefixes(pkg_text)
-    # 把本文件在包文本里的偏移换算出来，注册点按该偏移取作用域。
-    base = pkg_text.find(text)
-    if base < 0:
-        base = 0
+    method_hits = [m for m in GO_METHOD_RE.finditer(text) if m.group("path").startswith("/")]
+    handle_hits = list(GO_HANDLE_RE.finditer(text))
+    if not method_hits and not handle_hits:
+        return [], {"skipped_items": 0, "skipped": []}
+    evidence = _go_package_evidence(root, f)
+    # 本文件在包文本里的偏移：注册点按该偏移取作用域。取不到（体积超限被排除）⇒ 前缀无从
+    # 解析，一律不猜——不得退回 0 偏移去套别的文件的作用域。
+    base = -1 if rel in evidence.excluded else evidence.text.find(text)
     items: list[dict] = []
     skipped_rows: list[tuple[int, str, str]] = []  # (行号, 方法, 原因)
 
-    for m in GO_METHOD_RE.finditer(text):
+    for m in method_hits:
         line_no = text.count("\n", 0, m.start()) + 1
         path = m.group("path")
-        # 路由路径必须以 / 开头；q.Get("delay_ms") 这类 query 读取不是路由
-        if not path.startswith("/"):
-            continue
         recv = m.group("recv")
         method = m.group("verb").upper()
-        known, unknown = _scope_at(scopes, base + m.start())
+        if base < 0:
+            skipped_rows.append((line_no, method,
+                                 f"文件超过 {_GO_PACKAGE_FILE_MAX_BYTES // 1024}KB，"
+                                 f"不参与整包前缀分析，路由组 {recv} 的前缀无法静态确定（{path}）"))
+            continue
+        known, unknown = _scope_at(evidence.scopes, base + m.start())
         key = recv.rsplit(".", 1)[-1] if "." in recv else recv
         if "." in recv or key in unknown:
             skipped_rows.append((line_no, method, f"路由组 {recv} 的前缀无法静态确定（{path}）"))
@@ -741,7 +1006,7 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
             "source_module": rel,
             "source_file": f"{rel}:{line_no}",
         })
-    for m in GO_HANDLE_RE.finditer(text):
+    for m in handle_hits:
         line_no = text.count("\n", 0, m.start()) + 1
         raw_path = m.group(1).strip()
         parts = raw_path.split(None, 1)
