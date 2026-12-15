@@ -16,7 +16,7 @@ SCRIPT = PKG_ROOT / "scripts" / "refresh_structure.py"
 
 META = {
     "atlas_version": "0.1.0", "product": "demo",
-    "baseline": {"branch": "main", "commit": "abc"},
+    "baseline": {"branch": "main", "commit": "fixture-baseline"},
     "apps": [{"name": "app", "path": "app", "kind": "frontend", "role": "landing", "stack": "x"}],
     "categories": {}, "domains": [
         {"id": "home", "name": "首页", "apps": ["app"], "status": "候选", "globs": ["app/pages/home*"]}
@@ -552,7 +552,7 @@ def test_apply_default_never_advances_baseline() -> None:
         assert r.returncode == 0, r.stderr
         assert "advanced baseline" not in r.stdout, r.stdout
         meta_now = json.loads((root / ".atlas" / "spec" / "structure" / "_meta.json").read_text(encoding="utf-8"))
-        assert meta_now["baseline"]["commit"] == "abc"
+        assert meta_now["baseline"]["commit"] == "fixture-baseline"
 
 
 def test_chain_advances_baseline_when_clean() -> None:
