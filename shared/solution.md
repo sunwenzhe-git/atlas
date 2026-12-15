@@ -111,6 +111,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - `prd.md` 是产品级需求源；`solution-prd.md` 是跨仓域级 PRD，必须按 `templates/prd/domain.md` 完整形态落盘：`domain: solution`、`domain_code: SOLUTION`、`AC-SOLUTION-NNN`（三位）、FN/R/AC、§五三列 AC 表、结构类 AC 清单；`prd.md` §五列出 `solution`，README 追溯行 7 列且计数一致。
 - `validate_prd` 对能证明是原样骨架的 `solution-prd.md` 报 WARN，不将它计作已填写的域。**域级与全局两个判定相互独立**（2026-12-14，`RFC-20261214-02` R1）：域级填掉之后，全局骨架的豁免不随之消失，否则首次填写那一刻 PRD 门会转红、报「缺必填章节」。全局判定不依赖锁（`product` / `date` 取自文件自身 front matter）。
 - **骨架判据 = 「无实质内容」，不是「逐字节相等」**（同 R1 / 评审 A-6）：不含任何 FN / R / AC 编号，且归一化（CRLF、行尾空白、纯 HTML 注释）后等于任一已知骨架形态。改 `status`、去尾空格、加注释仍算骨架；正文任何增删改都转红。
+- **全局骨架豁免跨越 `lock --update`**（2026-12-15 补，残留 ②）：定义源填成真实 PRD 并重锁后，锁里的骨架指纹消失，但全局 `prd.md` 若仍是骨架，豁免**必须继续成立**——否则文档写的下一步（`lock --update`）正好把门打红。判据不依赖锁里是否还有骨架指纹。
 - **无首锁时的骨架识别**（同 R3）：成员仓没提交、`init`/`adopt` 不写首锁时，只要「工作树无锁 ∧ 该仓任何分支历史都无锁 ∧ 清单 v2 且 `definition` 指默认落点 ∧ 文件等于按自身 front matter 重算的骨架 ∧ 非 shallow clone」五条同时成立，仍认作骨架；否则按普通 PRD 校验。
 - **全局骨架的 §五 域列带反引号**（同 R2）：`| \`solution\` |` 是 `DOMAIN_SLUG` 认得出的形态。旧形态（不带反引号）继续识别，兼容期到 2027-06-30（`.atlas/deferred.json` 登记）。**改渲染器必须与 `validate_prd` 的 `extra` 判据同批落刀**——反引号会让 `solution` 被识别成「已列」，而域级骨架已从磁盘域列表移除，不豁免就报「清单多=['solution']」。
 - **首次填写**：保留 `domain: solution`、`domain_code: SOLUTION` 和 `prd_version: 1`，填写真实内容、同步全局 §五 与追溯总表，提交 PRD 后执行 `atlas solution lock --update`，再提交锁。即使空骨架已提交并刷新过锁，首次填写也不需要评审号。路径变更、版本变化、日期倒退或结构降档不享受此例外。

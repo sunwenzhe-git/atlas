@@ -1644,6 +1644,17 @@ def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool
             global_skeleton = _global_prd_is_skeleton(
                 global_text, str(lock.get("solution") or ""), str(old.get("prd_date") or ""))
             return domain_skeleton, global_skeleton
+        # ---- 锁已存在但**定义源已变成真实 PRD**（首填后 lock --update 的正常结果）。
+        # 全局骨架的豁免必须继续成立，否则文档写的下一步（lock --update）正好把门打红
+        # ——#86 残留 ② 三态复现：骨架 WARN → 填定义源未重锁仍 WARN → lock --update 后 FAIL。
+        if lock and not domain_skeleton:
+            old = lock.get("definition") if isinstance(lock.get("definition"), dict) else {}
+            name = str(lock.get("solution") or data.get("solution") or "")
+            date = str(old.get("prd_date") or "")
+            if not date:
+                fm = _front_matter_of(global_text)
+                date = str(fm.get("date") or "")
+            return False, _global_prd_is_skeleton(global_text, name, date)
         # ---- 无锁分支（R3）：五条同时成立才算骨架
         if (domain_skeleton
                 and not lock_path(root).is_file()

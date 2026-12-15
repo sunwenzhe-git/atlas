@@ -442,3 +442,29 @@ def test_domain_skeleton_without_lock_rejects_hand_written_draft(tmp_path: Path)
     global_text = _global_skeleton(root).read_text(encoding="utf-8")
     domain_pending, _ = core.pending_prd_skeleton(root, prd_path(root), global_text)
     assert domain_pending is False, "含占位符但不是原样骨架 ⇒ 必须按普通 PRD 校验"
+
+
+def test_global_skeleton_exemption_survives_lock_update(tmp_path: Path, monkeypatch) -> None:
+    """残留②（2026-12-15）：三态复现——骨架 WARN → 填定义源未重锁仍 WARN →
+    `lock --update` 后**仍须 WARN**（此前会转 FAIL「缺必填章节」，而文档写的下一步正是 lock --update）。"""
+    root = init_v2(tmp_path, monkeypatch)
+    global_text = _global_skeleton(root).read_text(encoding="utf-8")
+    date = core._prd_front_matter(prd_path(root)).get("date")
+
+    # 态 1：定义源骨架
+    assert core.pending_prd_skeleton(root, prd_path(root), global_text)[1] is True
+
+    # 态 2：填成真实 PRD（日期与骨架一致，避免触发日期倒退守卫），未重锁
+    prd_path(root).write_text(
+        f"---\ndoc: prd-domain\ndomain: \"solution\"\ndomain_code: \"SOLUTION\"\n"
+        f"prd_version: 1\nprd_schema: 2\ndate: \"{date}\"\n---\n\n# 已填定义源\n",
+        encoding="utf-8")
+    assert core.pending_prd_skeleton(root, prd_path(root), global_text)[1] is True
+
+    # 态 3：执行 lock --update（定义源变真实 PRD，锁里 skeleton 指纹消失）
+    commit_all(root, "fill definition source")
+    core.write_lock(root, core.load_manifest(root))
+    domain_pending, global_pending = core.pending_prd_skeleton(
+        root, prd_path(root), global_text)
+    assert domain_pending is False, "定义源已不是骨架"
+    assert global_pending is True, "全局仍是骨架 ⇒ 豁免必须继续成立（否则门在 lock 后转红）"
