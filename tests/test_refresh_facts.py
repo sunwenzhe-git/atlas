@@ -1480,3 +1480,70 @@ def test_render_apis_tie_falls_back_to_shared_with_warning(tmp_path) -> None:
     assert "| GET | /api/conflict/1 |" in (sd / "global" / "apis-shared.md").read_text(encoding="utf-8")
 
 
+# ---- issue #99：render_apis 重写 global/apis-shared.md 保留旧行语义列 ----
+
+def test_render_apis_shared_preserves_semantics_and_is_idempotent(tmp_path) -> None:
+    """issue #99：`global/apis-shared.md` 同键保留 `用途/请求要点/响应要点`，更新 enum 列，重跑幂等。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["apps"] = [
+        {"name": "app", "path": ".", "kind": "backend", "role": "landing", "stack": "js"},
+        {"name": "docs-app", "path": "docs-app", "kind": "backend", "role": "landing", "stack": "js"},
+    ]
+    meta["domains"] = [
+        {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+         "globs": ["src/orders/**"]},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    shared_api = sd / "global" / "apis-shared.md"
+    shared_api.parent.mkdir(parents=True, exist_ok=True)
+    shared_api.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口 / 真相源入口\n\n"
+        "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| — | /openapi.json | 真相源入口 | Bearer token | OpenAPI 3.1 | docs-app |\n"
+        "| GET | /health | 健康检查 | 无参数 | 200 ok | old-mod |\n"
+        "| DELETE | /legacy-gone | 将被移除 | old req | old resp | old-mod |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+
+    api_dir = root / ".adapter-out" / "api"
+    api_dir.mkdir(parents=True, exist_ok=True)
+    (api_dir / "docs-app.json").write_text(json.dumps({
+        "category": "api", "spec_entry": "/openapi.json", "source_files": ["docs-app/app.py"],
+    }, ensure_ascii=False), encoding="utf-8")
+    (api_dir / "app.json").write_text(json.dumps({
+        "category": "api",
+        "items": [
+            {"method": "GET", "path": "/health", "summary": "",
+             "source_module": "new-mod", "source_file": "server/index.js:5"},
+            {"method": "POST", "path": "/metrics", "summary": "",
+             "source_module": "metrics", "source_file": "server/index.js:9"},
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    r1 = run(root, "--apply")
+    assert r1.returncode == 0, r1.stdout + r1.stderr
+    txt1 = shared_api.read_text(encoding="utf-8")
+    assert "| — | /openapi.json | 真相源入口 | Bearer token | OpenAPI 3.1 | docs-app |" in txt1, txt1
+    assert "| GET | /health | 健康检查 | 无参数 | 200 ok | new-mod |" in txt1, txt1
+    assert "| POST | /metrics |  |  |  | metrics |" in txt1, txt1
+    assert "/legacy-gone" not in txt1, txt1
+
+    # 第二遍 dry-run 与 --apply 必须幂等（facts =，不再出现 facts ~）
+    r_dry = run(root)
+    assert r_dry.returncode == 0, r_dry.stdout + r_dry.stderr
+    assert "facts = " in r_dry.stdout and "apis-shared.md" in r_dry.stdout, r_dry.stdout
+    assert "facts ~ " not in r_dry.stdout, r_dry.stdout
+
+    r2 = run(root, "--apply")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert shared_api.read_text(encoding="utf-8") == txt1
+
+
+

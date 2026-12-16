@@ -704,15 +704,15 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
                            "> 事实区自动渲染；语义列（用途/请求要点/响应要点）保留既有。", ""]
                     + render_table(API_HEADER, rows, where=f"{role}/{dom}/apis.md"), apply, results)
         record_drift(path, old, new_keys, "apis", results, existed)
+    spath = base / "global" / "apis-shared.md"
+    sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
     scell_rows = [{"方法": "—", "路径": p.get("spec_entry", ""), "来源模块": p.get("app", ""),
                    "用途": "真相源入口", "请求要点": "", "响应要点": ""} for p in pointers]
     scell_rows += [cells(it) for it in shared]
     scds, skeys = dedup_by_row_key(scell_rows, ["方法", "路径"])
-    srows = [merge_cells({}, API_HEADER, ["方法", "路径"], enum, c) for c in scds]
-    spath = base / "global" / "apis-shared.md"
+    srows = [merge_cells(sold, API_HEADER, ["方法", "路径"], enum, c) for c in scds]
     if srows:
         sexisted = spath.is_file()
-        sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
         record_drift(spath, sold, skeys, "apis", results, sexisted)
         write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
                             "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。", ""]
@@ -720,7 +720,6 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
     elif (items or pointers) and spath.is_file():
         old_text = spath.read_text(encoding="utf-8")
         if BEGIN in old_text and END in old_text:
-            sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
             record_drift(spath, sold, [], "apis", results, True)
             tail = old_text.split(END, 1)[1].strip()
             if tail:
