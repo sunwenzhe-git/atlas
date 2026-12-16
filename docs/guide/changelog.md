@@ -6,6 +6,17 @@
 
 ---
 
+## [v0.5.0-beta.16] - 2026-12-16
+
+### api 类别域归属支持 `domains[].api_paths` 二级分域（issue #98，2026-12-16）
+
+- feat(structure): `_meta.json.domains[]` 新增可选字段 `api_paths`（非空字符串列表，支持 `"/api/orders/*"` 或 `"GET /api/orders/*"` 形态）。`scripts/refresh_structure.py::domain_of` 对 `api` 类别按两级顺序归属：先按 `globs` 匹配 `source_file`（命中即用，拆分仓行为不变）；未命中时再按 `(method, path)` 匹配各域 `api_paths`（沿用 `_lit` 最长字面量优先，同路径含动词前缀优先于无动词；多域最高分打平 ⇒ stderr `WARN` 并退回 `global/apis-shared.md`，不静默取第一个）；`api_paths` 不影响 `routes` / `models` 与路径召回调用方。
+- fix(structure): `validators/validate_structure.py` 与 `refresh_structure.load_meta` 校验 `domains[].api_paths` 形态，拒绝标量字符串或含空/非字符串元素，防止按字符拆串误匹配；同步更新 `rings/structure/reference.md`、`shared/stack-profile.md`、`templates/structure/_meta.json` 与 `shared/gates.md`。
+
+> **升级须知（单入口路由文件采纳仓）**：在 `_meta.json.domains[]` 为各域补充 `api_paths` 后重新接入 `adapters.api` 并运行 `refresh_structure.py --apply`（或 `--chain`），接口事实会自动按路径规则分回各域 `current/<domain>/apis.md` 并保留既有语义列；未命中域的接口保留在 `global/apis-shared.md`。
+
+---
+
 ## [v0.5.0-beta.15] - 2026-12-16
 
 ### api 适配器支持 Go 组根空路径 `""` 注册（2026-12-16）

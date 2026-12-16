@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.16] - 2026-12-16
 
 ### api 类别域归属支持 `domains[].api_paths` 二级分域（issue #98，2026-12-16）
 
