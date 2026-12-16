@@ -350,7 +350,7 @@ def extract_java_routes(root: Path, f: Path) -> list[dict]:
 
 GO_METHOD_RE = re.compile(
     r"\b(?P<recv>[\w.]+)\.(?P<verb>GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|Any|Get|Post|Put|Delete|Patch|Options|Head)"
-    r"\s*\(\s*\"(?P<path>[^\"]+)\""
+    r"\s*\(\s*\"(?P<path>[^\"]*)\""
 )
 GO_HANDLE_RE = re.compile(
     r"\b(?:http|mux|router|r)\.(?:HandleFunc|Handle)\s*\(\s*\""
@@ -1099,6 +1099,41 @@ def _scope_at(scopes, offset: int):
     return {}, set(), {}
 
 
+def _scope_span_at(scopes, offset: int):
+    for start, end, known, unknown, excluded_map in scopes:
+        if start <= offset < end:
+            return start, end, known, unknown, excluded_map
+    return 0, 0, {}, set(), {}
+
+
+def _scope_has_group_call(text: str, start: int, end: int, recv: str, scopes) -> bool:
+    """检查当前作用域内是否存在 `<recv>.Group(...)` 调用，用于区分组根 `""` 与非路由 `.Get("")`。"""
+    if end <= start:
+        span_end = scopes[0][0] if scopes else len(text)
+        snippet = _blank_go_strings(text[:span_end])
+    else:
+        snippet = _blank_go_strings(text[start:end])
+    return bool(re.search(rf"(?<![\w.]){re.escape(recv)}\.Group\s*\(", snippet))
+
+
+def _local_group_recv_in_text(text: str, offset: int, recv: str, key: str) -> bool:
+    """超限文件未并入包级证据面时，只在当前函数局部判断 `recv` 是否为路由组接收者。"""
+    bounds = _go_scopes(text)
+    ls, le = next(((s, e) for s, e in bounds if s <= offset < e), (0, len(text)))
+    snippet = _blank_go_strings(text[ls:le])
+    if re.search(rf"(?<![\w.]){re.escape(recv)}\.Group\s*\(", snippet):
+        return True
+    if re.search(rf"\b{re.escape(key)}\s*:?=\s*[\w.]+\.Group\s*\(", snippet):
+        return True
+    m_def = GO_FUNC_DEF_RE.match(text, ls)
+    if m_def:
+        close_idx = _balanced_paren(text, m_def.end() - 1)
+        params_raw = text[m_def.end():close_idx] if close_idx >= 0 else ""
+        if any(pname == key for _i, pname in _go_group_params(params_raw)) or key in _shared_group_params(params_raw):
+            return True
+    return False
+
+
 # 证据面是多文件拼起来的；每条分隔行标出一个文件的起点，包级声明要按文件各扫一遍
 # （只认拼包后第一个 `func` 之前，等于只有字母序第一个文件的包级变量可见）。
 _GO_FILE_HEAD_RE = re.compile(r"(?m)^// atlas:go-package-file ")
@@ -1614,9 +1649,21 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
             "excluded": [],
         }
     text = strip_js_comments(raw)
-    method_hits = [m for m in GO_METHOD_RE.finditer(text) if m.group("path").startswith("/")]
+    method_hits = [
+        m for m in GO_METHOD_RE.finditer(text)
+        if m.group("path").startswith("/") or m.group("path") == ""
+    ]
     handle_hits = list(GO_HANDLE_RE.finditer(text))
     if not method_hits and not handle_hits:
+        return [], empty_cov
+    has_possible_route = (
+        any(m.group("path").startswith("/") for m in method_hits)
+        or bool(handle_hits)
+        or bool(GO_GROUP_ANY_RE.search(text))
+        or bool(_GO_GROUP_TYPE_RE.search(text))
+        or any(m.group("verb").isupper() for m in method_hits)
+    )
+    if not has_possible_route:
         return [], empty_cov
     evidence = _go_package_evidence(root, f)
     # 本文件在包文本里的偏移：注册点按该偏移取作用域。取不到（体积超限被排除）⇒ 前缀无从
@@ -1631,15 +1678,25 @@ def extract_go_routes(root: Path, f: Path) -> tuple[list[dict], dict]:
         path = m.group("path")
         recv = m.group("recv")
         method = m.group("verb").upper()
+        key = recv.rsplit(".", 1)[-1] if "." in recv else recv
+        path_label = path or '""'
         if base < 0:
+            if path == "" and not _local_group_recv_in_text(text, m.start(), recv, key):
+                continue
             skipped_rows.append((line_no, method,
                                  f"文件超过 {_GO_PACKAGE_FILE_MAX_BYTES // 1024}KB，"
-                                 f"不参与整包前缀分析，路由组 {recv} 的前缀无法静态确定（{path}）"))
+                                 f"不参与整包前缀分析，路由组 {recv} 的前缀无法静态确定（{path_label}）"))
             continue
-        known, unknown, excluded_map = _scope_at(evidence.scopes, base + m.start())
-        key = recv.rsplit(".", 1)[-1] if "." in recv else recv
+        start, end, known, unknown, excluded_map = _scope_span_at(evidence.scopes, base + m.start())
+        if path == "" and not (
+            key in known
+            or key in unknown
+            or key in excluded_map
+            or _scope_has_group_call(evidence.text, start, end, recv, evidence.scopes)
+        ):
+            continue
         if "." in recv or key in unknown:
-            skipped_rows.append((line_no, method, f"路由组 {recv} 的前缀无法静态确定（{path}）"))
+            skipped_rows.append((line_no, method, f"路由组 {recv} 的前缀无法静态确定（{path_label}）"))
             continue
         if key in excluded_map:
             d_recv, d_name = excluded_map[key]

@@ -2098,3 +2098,121 @@ def test_go_mod_replace_local_path_classification_cross_platform() -> None:
         assert mod._go_mod_replace_is_local(local), local
     for remote in ("example.com/corelib", "example.com/corelib/v2"):
         assert not mod._go_mod_replace_is_local(remote), remote
+
+
+def test_go_group_root_empty_path_routes_and_non_group_exclusion() -> None:
+    """组根空路径 `""` 注册必须产出组前缀本身，同时继续排除非路由组接收者的 `""` 调用。"""
+    src = '''package router
+
+type Handler struct{}
+
+func RegisterItems(g *gin.RouterGroup, h *Handler) {
+	g.GET("", h.List)
+	g.POST("", h.Create)
+}
+
+func Setup(r *gin.Engine, h *Handler) {
+	r.GET("", h.Index)
+	x := r.Group("/x")
+	x.GET("", h.XList)
+	x.POST("", h.XCreate)
+
+	api := r.Group("/api/v1")
+	orders := api.Group("/orders")
+	orders.GET("", h.ListOrders)
+	orders.GET("/:id", h.GetOrder)
+
+	rootGrp := r.Group("")
+	rootGrp.GET("", h.Root)
+
+	alias := api
+	alias.DELETE("", h.Purge)
+
+	items := api.Group("/items")
+	RegisterItems(items, h)
+
+	_ = q.Get("delay_ms")
+	_ = q.Get("")
+	_ = headers.Get("")
+	_ = req.Header.Get("")
+	_ = cache.GET("")
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {"backend/router.go": src})
+        out = run_backend(root)
+    triples = sorted((i["method"], i["path"]) for i in out["items"])
+    assert triples == [
+        ("DELETE", "/api/v1"),
+        ("GET", "/"),
+        ("GET", "/"),
+        ("GET", "/api/v1/items"),
+        ("GET", "/api/v1/orders"),
+        ("GET", "/api/v1/orders/:id"),
+        ("GET", "/x"),
+        ("POST", "/api/v1/items"),
+        ("POST", "/x"),
+    ], triples
+    cov = out["api_coverage"]
+    assert cov["skipped"] == [] and cov["skipped_items"] == 0, cov
+    assert cov["excluded"] == [] and cov["excluded_items"] == 0, cov
+
+
+def test_go_group_root_empty_path_dead_unknowable_and_huge_file() -> None:
+    """组根空路径 `""` 沿用既有死方法排除与不可知/超限 skipped 规则，且超限文件中的 `q.Get(\"\")` 不误入 skipped。"""
+    mod = _load_api_adapter()
+    # 1) 零调用点死方法归 excluded，不产半截路由、不进 skipped
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/dead.go": '''package router
+
+type DeadHandler struct{}
+func (h *DeadHandler) RegisterRoutes(g *gin.RouterGroup) {
+	g.GET("", h.list)
+	g.POST("", h.create)
+}
+''',
+        })
+        out_dead = run_backend(root)
+    assert out_dead["items"] == [], out_dead["items"]
+    assert out_dead["api_coverage"]["excluded_items"] == 2, out_dead["api_coverage"]
+    assert out_dead["api_coverage"]["skipped_items"] == 0, out_dead["api_coverage"]
+
+    # 2) 不可知调用点（接口分派 / 字段接收者）进 skipped
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        mk_backend(root, {
+            "backend/unk.go": '''package router
+
+type Reg interface { RegisterRoutes(g *gin.RouterGroup) }
+type S struct { g *gin.RouterGroup }
+
+func Mount(r *gin.Engine, reg Reg, s *S) {
+	reg.RegisterRoutes(r.Group("/dyn"))
+	s.g = r.Group("/field")
+	s.g.GET("", h.fieldRoot)
+}
+
+type H struct{}
+func (h *H) RegisterRoutes(g *gin.RouterGroup) { g.GET("", h.list) }
+''',
+        })
+        out_unk = run_backend(root)
+    assert out_unk["items"] == [], out_unk["items"]
+    assert out_unk["api_coverage"]["skipped_items"] == 2, out_unk["api_coverage"]
+
+    # 3) 超限文件内的组根进 skipped，但非组接收者 `q.Get("")` 不误入 skipped
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        big = (
+            "package router\n\n"
+            + _go_generated_client(mod._GO_PACKAGE_FILE_MAX_BYTES + 1024)
+            + '\nfunc Boot(r *gin.Engine) {\n\tg := r.Group("/big")\n\tg.GET("", h)\n\t_ = q.Get("")\n}\n'
+        )
+        mk_backend(root, {"backend/big.go": big})
+        out_big = run_backend(root, timeout=30)
+    assert out_big["items"] == [], out_big["items"]
+    assert out_big["api_coverage"]["skipped_items"] == 1, out_big["api_coverage"]
+    assert '路由组 g' in out_big["api_coverage"]["skipped"][0]["reason"], out_big["api_coverage"]
