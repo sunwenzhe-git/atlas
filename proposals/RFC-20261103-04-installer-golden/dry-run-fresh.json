@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3.12",
+    "python3",
     "<PKG>/install.py"
   ],
   "runs": [
@@ -135,6 +135,7 @@
         "  [dry-run] check Runtime topology schema",
         "  [dry-run] check Workflow receipt schema",
         "  [dry-run] check 后置项账本 schema",
+        "  [dry-run] check E2E 外部执行报告 schema",
         "  [dry-run] check 单一真相源契约",
         "  [dry-run] check 布局契约",
         "  [dry-run] check 门登记表",
@@ -237,6 +238,7 @@
         "  [dry-run] check 共享内核（backend ABI v2）",
         "  [dry-run] check 共享内核（execution 生产者 v2）",
         "  [dry-run] check 共享内核（后置项账本）",
+        "  [dry-run] check 共享内核（E2E 外部执行接入）",
         "  [dry-run] check pi 宿主扩展",
         "  [dry-run] check 结构模板",
         "  [dry-run] check PRD 模板",
