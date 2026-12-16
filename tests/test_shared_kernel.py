@@ -196,6 +196,40 @@ def test_block_scalar_strips_inline_comment_list_item_keeps_note() -> None:
     assert d["step"] == ["goto /x   # note"]    # 列表项：逐字节不变
 
 
+def test_pure_api_block_predicate_and_line_verb() -> None:
+    """纯接口用例判据（契约 §5.5，issue #100 / `DESIGN.md` D226）：**单源在内核**，两消费者共用。
+
+    `line_verb` 取列表项的动词词位：先剥行内 `#` 说明（同一函数对象），再剥行首
+    `after:<N>` / `initial:` / `unchanged:` —— 与生成器 `split_prefix` → `parse_line` 链同结论
+    （平价断言防两处前缀文法漂移）。`is_pure_api_block`：`expected` 至少一条且全为 `api`、
+    `step` 非空且全为无元素参数的动作动词；任一条越界即 False。
+    """
+    assert cb.line_verb('api GET /healthz -> json status "ok"   # 说明') == "api"
+    assert cb.line_verb("after:1 api GET /healthz -> status 200") == "api"
+    assert cb.line_verb("unchanged: visible a-btn") == "visible"
+    assert cb.line_verb("initial:") == ""
+    assert cb.line_verb("") == ""
+    gen = _load("gen_e2e_scripts", "scripts/gen_e2e_scripts.py")
+    for raw in ("visible a-b   # 说明", "after:2 text a-b 值", "initial: count a-b 0",
+                "unchanged: enabled a-b", "goto /x", "", "   # 纯说明"):
+        _kind, rest = gen.split_prefix(raw)
+        assert cb.line_verb(raw) == gen.parse_line(rest)[0], raw
+
+    assert cb.is_pure_api_block(
+        {"step": ["goto /"], "expected": ['api GET /healthz -> json status "ok"']}) is True
+    assert cb.is_pure_api_block(
+        {"step": ["refresh", "send POST /a -> capture id data.id"],
+         "expected": ["after:2 api GET /a/$id -> status 200"]}) is True
+    for not_pure in (
+        {"step": ["goto /"], "expected": ["api GET /a -> status 200", "visible a-btn"]},  # 混入元素断言
+        {"step": ["goto /", "click a-btn"], "expected": ["api GET /a -> status 200"]},    # 混入元素步骤
+        {"step": ["goto /"], "expected": ["request app.a data.ok true"]},                 # 只有被动断言
+        {"step": ["goto /"], "expected": []},                                             # 无断言
+        {"step": [], "expected": ["api GET /a -> status 200"]},                           # 无步骤
+    ):
+        assert cb.is_pure_api_block(not_pure) is False, not_pure
+
+
 def test_hash_guard_value_preserved_across_lf_crlf_bom_and_backslash() -> None:
     """2026-12-01：`守卫: #/...` 的值首 `#` 是 hash 路由值，不是注释起点。
 

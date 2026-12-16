@@ -29,6 +29,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -52,6 +53,15 @@ strip_inline_comment = load_module("stack_profile").strip_inline_comment
 # **必填（允许空列表）**。空列表规范写法是 `成员依赖:`（冒号后留空）；手写的字面量 `[]`
 # 也在解析侧归一为空列表——`parse_block` 对块键是 `append`，不归一会得到 `["[]"]`。
 _BLOCK_KEYS = ("pages", "precondition", "seed", "mock", "step", "expected", "testid", "落点", "会话", "参数", "hash参数", "覆盖维度", "成员依赖")
+
+# 纯接口用例（契约 `rings/e2e/reference.md` §5.5，2026-12-16 issue #100 / `DESIGN.md` D226）：整条用例
+# 不触达页面元素 —— step 侧只允许无元素参数的动作动词，expected 侧只允许主动接口断言。该形态的
+# `testid:` 应然清单允许显式为空；索引校验器「分片块字段齐」与生成器的页面就绪锚点共用本判据。
+NO_ELEMENT_STEP_VERBS = ("goto", "refresh", "send")
+NO_ELEMENT_ASSERT_VERBS = ("api",)
+# 行首前缀文法与 `gen_e2e_scripts.split_prefix` / `split_after` 同口径：步骤锚 `after:<N>`（后须留
+# 空白）、豁免前缀 `initial:` / `unchanged:`。
+_LINE_HEAD_RE = re.compile(r"^(?:after:\d+\s+|(?:initial|unchanged):\s*)")
 
 
 def parse_block(body: str, extra_keys: tuple[str, ...] = ()) -> dict:
@@ -102,3 +112,17 @@ def block_keys(body: str) -> set[str]:
             continue
         keys.add(s.split(":", 1)[0].strip())
     return keys
+
+
+def line_verb(line: str) -> str:
+    """列表项的动词词位：先剥行内 `#` 说明（同一函数对象），再剥行首前缀，取首个 token（无 ⇒ 空串）。"""
+    code = _LINE_HEAD_RE.sub("", strip_inline_comment(line).strip(), count=1)
+    return code.split(None, 1)[0] if code else ""
+
+
+def is_pure_api_block(d: dict) -> bool:
+    """该用例块是否为纯接口用例：`expected` 至少一条且全为 `api`；`step` 非空且全为无元素参数的动作。"""
+    steps = [line_verb(s) for s in (d.get("step") or [])]
+    asserts = [v for v in (line_verb(e) for e in (d.get("expected") or [])) if v]
+    return (bool(steps) and all(v in NO_ELEMENT_STEP_VERBS for v in steps)
+            and bool(asserts) and all(v in NO_ELEMENT_ASSERT_VERBS for v in asserts))

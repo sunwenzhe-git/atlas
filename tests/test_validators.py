@@ -563,6 +563,69 @@ def test_empty_testid_list_fails_block_field_gate() -> None:
     assert rows["分片块字段齐"]["level"] == "FAIL", rows["分片块字段齐"]
 
 
+# ── issue #100（2026-12-16）：纯接口用例的 `testid:` 显式空清单 ─────────────────
+# 纯接口用例夹具：step 不触达页面元素（`goto`），expected 全为 `api` 主动接口断言。
+_PURE_API_STEP = "  - goto /                              # 取得会话上下文\n"
+_PURE_API_EXPECTED = '  - api GET /healthz -> json status "ok"   # 健康检查返回 ok\n'
+CASE_PURE_API = """
+## E2E-HOME-001 首页加载并可进入空态
+
+```atlas-case
+id: E2E-HOME-001
+intent: 打开首页后健康检查接口返回 ok
+pages:
+  - home
+precondition:
+  - 已打开首页
+step:
+""" + _PURE_API_STEP + "expected:\n" + _PURE_API_EXPECTED + "testid:\n```\n"
+
+
+def _pure_api_rows(step: str = _PURE_API_STEP, expected: str = _PURE_API_EXPECTED,
+                   tail: str = "testid:\n") -> dict:
+    """按给定的 step 项 / expected 项 / 块尾（`testid:` 行，空串 = 省略该键）组装用例并跑索引校验。"""
+    body = (CASE_PURE_API.replace(_PURE_API_STEP, step)
+            .replace(_PURE_API_EXPECTED, expected).replace("testid:\n", tail))
+    return _ve_rows(body)
+
+
+def test_pure_api_case_accepts_explicit_empty_testid() -> None:
+    """契约 §5.5（issue #100，`DESIGN.md` D226）：**纯接口用例**显式写空 `testid:` ⇒ `分片块字段齐` PASS。
+
+    纯接口用例 = 每条 `expected` 都是 `api` 主动接口断言（至少一条）、每条 `step` 都不触达页面
+    元素（`goto` / `refresh` / `send`）。它没有元素面，空清单是「评估过为无」，不是缺字段。
+    边界同钉（口子只开给这一形态）：省略 `testid` 键 / 混入元素断言 / 混入元素步骤 /
+    只带 `request` 被动断言 ⇒ 仍 FAIL 且点名 `缺:testid`。
+    变异 **M334a**（摘「纯接口」判据 = 任何空清单都放行）⇒ 混合边界断言红
+    （上一条 #R2 钉 `test_empty_testid_list_fails_block_field_gate` 同红）；
+    变异 **M334b**（摘「显式声明」判据 = 省略键也放行）⇒ 省略键边界断言红。
+    """
+    rows = _pure_api_rows()
+    assert rows["分片块字段齐"]["level"] == "PASS", rows["分片块字段齐"]
+
+    # 无元素参数的动作动词与带步骤锚的 api 断言同属纯接口形态
+    for step, expected in (
+        ("  - refresh                            # 刷新\n", _PURE_API_EXPECTED),
+        ('  - send POST /records -> capture id data.id   # 新建记录\n', _PURE_API_EXPECTED),
+        (_PURE_API_STEP, '  - after:1 api GET /healthz -> json status "ok"   # 健康检查\n'),
+    ):
+        ok = _pure_api_rows(step, expected)
+        assert ok["分片块字段齐"]["level"] == "PASS", ok["分片块字段齐"]
+
+    for step, expected, tail in (
+        (_PURE_API_STEP, _PURE_API_EXPECTED, ""),                                     # 省略 testid 键
+        (_PURE_API_STEP, _PURE_API_EXPECTED + "  - visible home-title\n",
+         "testid:\n"),                                                                # 混入元素断言
+        ("  - click home-cta-btn\n", _PURE_API_EXPECTED, "testid:\n"),                # 混入元素步骤
+        (_PURE_API_STEP, _PURE_API_EXPECTED + "  - request app.ping data.ok true\n",
+         "testid:\n"),                                                                # 混入 request 被动断言
+        (_PURE_API_STEP, "  - request app.ping data.ok true\n", "testid:\n"),         # 只有 request
+    ):
+        bad = _pure_api_rows(step, expected, tail)
+        assert bad["分片块字段齐"]["level"] == "FAIL", bad["分片块字段齐"]
+        assert "缺:testid" in bad["分片块字段齐"]["detail"], bad["分片块字段齐"]
+
+
 def test_click_switch_value_domain_in_index_gate() -> None:
     """F4（契约 §5.5，2026-10-16，issue #R4）：`click` / `hover` 第三位非 `native` 且非空 ⇒
     「step 开关取值合法」FAIL；`native` / 缺省 ⇒ PASS。

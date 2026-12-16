@@ -188,6 +188,16 @@ SESSION_CASE = CASE.replace("step:", "会话:\n  - env=staging\nstep:", 1)
 # ── issue #23（2026-10-16）：`守卫:` —— 元素齐全守卫导航的具体路径 ───────────────
 GUARD_CASE = CASE.replace("step:", "守卫: /home/42\nstep:", 1)
 
+# ── issue #100（2026-12-16）：纯接口用例 —— step 不触达页面元素、expected 全为 `api`、`testid:` 显式空清单
+PURE_API_CASE = CASE.replace(
+    "  - click home-cta-btn          # 点击主操作按钮",
+    "  - goto /home                  # 取得会话上下文",
+).replace(
+    "  - text home-title 首页        # 页面标题文案为「首页」\n"
+    "  - visible home-cta-btn        # 主操作按钮可见\n",
+    '  - api GET /healthz -> json status "ok"   # 健康检查返回 ok\n',
+).replace("testid:\n  - home-cta-btn\n  - home-title\n", "testid:\n")
+
 
 def test_guard_route_used_for_element_guard_navigation() -> None:
     """带 `守卫:` 时，用例体开头的**元素齐全守卫导航**用该具体路径（而非页面表业务段）。"""
@@ -3343,6 +3353,46 @@ def test_guard_is_anchor_only_and_never_backfills_presence() -> None:
     # 任何 presence 循环都不得出现（全量、子集、空表皆不例外）
     assert "getByTestId(id)).toHaveCount(1)" not in spec, spec
     assert "for (const id of [" not in spec, spec
+
+
+def test_pure_api_case_emits_no_page_ready_anchor() -> None:
+    """契约 §5.5（issue #100，`DESIGN.md` D226）：**纯接口用例**（`testid:` 空清单）不发射页面就绪锚点。
+
+    纯接口用例没有元素面 —— step 不触达页面元素、expected 全为 `api` 主动接口断言。空清单若仍
+    发射 `atlasAwaitAnyDeclared(page, [], …)`，其 `hit()` 恒 false ⇒ 每条用例必在等待上限处超时红。
+    守卫导航（`page.goto`）照旧发射：接口断言依赖该 context 的 cookie / storage。
+    变异 **M335**（撤掉「纯接口 ⇒ 不发射锚点」分支）⇒ 本钉子红。
+    """
+    gn = _load_gen()
+    case = {
+        "id": "E2E-PURE-API-001",
+        "_title": "健康检查接口",
+        "step": ["goto /"],
+        "expected": ['api GET /healthz -> json status "ok"'],
+        "testid": [],
+    }
+    spec = gn.ts_case(case, "/")
+    assert "atlasAwaitAnyDeclared(page," not in spec, spec
+    assert "await page.goto('/');" in spec, spec
+    assert 'atlasApi(page, "GET", "/healthz"' in spec, spec
+    # 带步骤锚 / 无元素参数的动作动词同属纯接口形态
+    for step, expected in (
+        (["refresh"], ['api GET /healthz -> json status "ok"']),
+        (["send POST /records -> capture id data.id", "goto /"],
+         ['after:1 api GET /records/$id -> json status "ok"']),
+    ):
+        pure = gn.ts_case(dict(case, step=step, expected=expected), "/")
+        assert "atlasAwaitAnyDeclared(page," not in pure, pure
+    # 端到端：整页只有纯接口用例 ⇒ 生成物无锚点调用、无零步基线探针，接口 helper 照常发射
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root, case=PURE_API_CASE)
+        proc = run(root, "--apply")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        spec = spec_of(root)
+    assert "atlasAwaitAnyDeclared(page," not in spec, spec
+    assert "__zero_step_baseline" not in spec, spec
+    assert "async function atlasApi(" in spec, spec
 
 
 def test_config_declares_serial_execution() -> None:

@@ -819,6 +819,13 @@ def validate(root: Path) -> Result:
     block_bad = []
     for cid, d in blocks.items():
         missing_keys = [k for k in needed if not d.get(k)]
+        # 契约 §5.5（issue #100，`DESIGN.md` D226）：`testid` 必填、**纯接口用例允许空列表** —— 键显式
+        # 写在块里（`testid:` 冒号后留空）且整条用例不触达页面元素时，空清单是「评估过为无」，不按
+        # 缺字段报。省略键、或含元素操作的用例写空清单 ⇒ 仍 FAIL（与生成器不发射锚点同一判据）。
+        if (missing_keys == ["testid"]
+                and "testid" in case_block.block_keys(d.get("_body", ""))
+                and case_block.is_pure_api_block(d)):
+            missing_keys = []
         if missing_keys:
             block_bad.append(f"{cid}在{d.get('_file', '')}(缺:{','.join(missing_keys)})")
     res.add("分片块字段齐", "PASS" if not block_bad else "FAIL",

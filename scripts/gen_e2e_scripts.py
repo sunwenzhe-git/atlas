@@ -567,7 +567,8 @@ def _json_js(node, known, cid: str, ctx: str) -> str:
 # `_support/stack_profile.py`（2026-10-12 单源批）；别名 `parse_profile` 见文件头部。
 # 其余消费者（validators/*）经 `_support.siblings.load_module(...)` 取用。
 # `parse_block` 同批并入 `_support/case_block.py`（原与 validate_e2e_index 逐字节双拷贝）。
-parse_block = load_module("case_block").parse_block
+case_block = load_module("case_block")
+parse_block = case_block.parse_block
 
 
 def gather_cases(cases: Path, shard_prefix: str) -> dict[str, list[dict]]:
@@ -1064,7 +1065,8 @@ def ts_case(case: dict, url: str, base: str = "", esm: bool = False,
     ids = json.dumps(declared, ensure_ascii=False)
     # 契约 §5.5 / §7.1（DESIGN D114，2026-10-19，issue #26；同日**修正**）：元素齐全守卫 = **单段页面就绪锚点** ——
     #   ① 声明的 id 里「任意一个」在场 ⇒ 页面已渲染（`expect.poll` 原生轮询；一个都没出现 ⇒ 超时并点名
-    #      整份清单，不静默）；守卫面**不会退化成空表**（锚点始终发射且带全量清单，回应 #R2 对空表的裁决）。
+    #      整份清单，不静默）；守卫面**不会退化成空表**（声明非空时锚点恒发射且带全量清单，回应 #R2 对
+    #      空表的裁决；纯接口用例的显式空清单无元素面可锚，不发射，见下）。
     #   ② 声明的其余 id **不在 goto 时刻要求运行时在场**：被 step 触达的由该 step 的原生自动等待承接，
     #      被 expected 触达的由断言的自动轮询承接（§5.5 §B99 语义不变）；**声明了却未被触达**的 id 只参与
     #      **静态双向集合校验**（它们往往正是为了满足该静态门而被声明的，见下修正理由）。
@@ -1074,7 +1076,11 @@ def ts_case(case: dict, url: str, base: str = "", esm: bool = False,
     # 必须被某条用例的 `testid:` 声明」，于是「声明但不操作/不断言」是**唯一合法形态**；若又在 goto 时刻
     # 要求它运行时在场，就把「静态门的补全需求」误当成了「初始态断言」——现场两条合法用例因此死锁
     # （面板未打开时该元素必然为 0，Expected 1 / Received 0）。
-    guard_block = f"  await atlasAwaitAnyDeclared(page, {ids}, ATLAS_WAIT_TIMEOUT_MS);\n"
+    # 契约 §5.5（issue #100，`DESIGN.md` D226）：纯接口用例（step 不触达页面元素、expected 全为 `api`）
+    # 的 `testid:` 应然清单允许为空 —— 没有元素面可锚，不发射页面就绪锚点（空清单发射出去恒不命中，
+    # 只会在等待上限处超时红）。守卫导航照旧：接口断言依赖该 context 的 cookie / storage。
+    guard_block = ("" if not declared and case_block.is_pure_api_block(case)
+                   else f"  await atlasAwaitAnyDeclared(page, {ids}, ATLAS_WAIT_TIMEOUT_MS);\n")
     step_note = "\\n".join("//   - " + s for s in case.get("step", []))
     assert_note = "\\n".join("//   - " + s for s in case.get("expected", []))    # 契约 §5.7（2026-09-30）：blocked/skipped ⇒ test.skip（状态真相源 = 索引）。
     state = case.get("_state", "")

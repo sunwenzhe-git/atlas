@@ -118,7 +118,7 @@ cp .atlas/templates/prd/ac-crosswalk.md product/prd/ac-crosswalk.md
 atlas solution e2e init      # 生成父仓 E2E 索引骨架
 ```
 
-索引行**「状态」列必填**；分片 `atlas-case` 块要带 `precondition` 与 `testid`。
+索引行**「状态」列必填**；分片 `atlas-case` 块要带 `precondition` 与 `testid`（纯接口用例的 `testid:` 行可留空：每条 `expected` 为 `api` 主动接口断言、每条 `step` 不触达页面元素即可，见 E2E 环契约 §5.5）。
 
 ### ⑤ `requirements[]`（写在 `atlas.solution.yaml`）
 

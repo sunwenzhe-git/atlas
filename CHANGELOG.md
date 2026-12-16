@@ -4,6 +4,14 @@
 
 ---
 
+## [Unreleased]
+
+### 纯接口用例的 `testid:` 允许显式空清单（issue #100，2026-12-16）
+
+- fix(e2e): `validators/validate_e2e_index.py` 的「分片块字段齐」不再把纯接口用例的显式空 `testid:` 报成 `缺:testid`——每条 `expected` 都是 `api` 主动接口断言、每条 `step` 都不触达页面元素（`goto` / `refresh` / `send`）且 `testid:` 键写在块里时放行；省略键、混入元素步骤 / 元素断言 / `request` 被动断言仍 FAIL 并点名 `缺:testid`。配套 `scripts/gen_e2e_scripts.py`：该形态不再发射页面就绪锚点 `atlasAwaitAnyDeclared(page, [], …)`（空清单恒不命中，修复前每条用例在等待上限处超时红），守卫导航照旧。判据单源 `_support/case_block.py::is_pure_api_block`，索引校验器与生成器共用；含元素面用例的行为逐字不变（`DESIGN.md` D226）。
+
+---
+
 ## [v0.5.0-beta.17] - 2026-12-16
 
 ### `render_apis` 重写 `global/apis-shared.md` 保留既有行语义列（issue #99，2026-12-16）
