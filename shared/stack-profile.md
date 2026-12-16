@@ -177,7 +177,7 @@
   `needRight: isSuperAdmin`）**不是** `auth`，交 agent 在「关键交互」语义列补。注意渲染表当前
   **没有 `auth` 列**——该字段只对读 `.adapter-out/routes.json` 的 agent 可见。
 - 目录地图（B）**无适配器键**，恒由 agent 撰写。
-- **域级类别**（`api` / `models` / `tests`）的 `items` 按**代码键**（模块 / 表 / 页面）给出；**按域分组由 structure 环依 `_meta.json.domains` 的域→globs 映射完成**——适配器不认产品域。
+- **域级类别**（`api` / `models` / `tests`）的 `items` 按**代码键**（模块 / 表 / 页面）给出；**按域分组由 structure 环依 `_meta.json.domains` 的域→`globs` 映射完成**（`api` 类别在 `globs` 未命中时可按 `method + path` 回退匹配域的 `api_paths`）——适配器不认产品域。
 
 ### 3.3 名字 → 脚本解析
 

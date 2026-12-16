@@ -46,6 +46,7 @@
 | `apps` | 涉及 app |
 | `status` | `候选`（structure 产）/ `已定稿`（PRD 回写）/ `信号冲突`（跨域或信号打架，待裁定） |
 | `globs` | 该域的**代码 globs**（L2 的 `paths:` 来源，非空） |
+| `api_paths` | （可选）该域的**接口路径 glob** 列表（如 `["/api/orders", "/api/orders/*"]` 或 `["GET /api/orders/*"]`）；单入口路由文件按 `globs` 未命中时作为 `api` 类别的二级归属判据，不进 L2 `paths:`、不影响 `routes` / `models` |
 
 > PRD 在诊断阶段读 `_meta.json.domains`，可合并 / 拆分 / 改名 → **定稿后回写 `status`**。PRD 若改了域结构，本环按最终域 **re-key**（重排目录，不重读代码）。
 
@@ -182,8 +183,8 @@
 
 **自动渲染（D69）**：`refresh_structure.py --apply` 读 `.adapter-out/*.json` **自动重写事实区表**：
 - **行键级单元格合并**——适配器只填「可枚举列」，既有行的**语义列保留**，语义列留空的行由校验器记 **WARN** 指名（提示补，非 FAIL；`§B121`），消失的行从事实表移除；
-- **归属算法**：条目 `source_file` → 所属 app（最长 `apps[].path` 前缀）→ role（`landing`→`current/`、`legacy`→`legacy/`）→ 域（最长 `glob` 命中）；
-- **无域命中** → 落 `global/apis-shared.md` / `global/data-models-shared.md`，并在域内引用或补 globs；
+- **归属算法**：条目 `source_file` → 所属 app（最长 `apps[].path` 前缀）→ role（`landing`→`current/`、`legacy`→`legacy/`）→ 域（先按 `domains[].globs` 最长字面量匹配 `source_file`；**仅 `api` 类别**在 `globs` 未命中时再按 `method + path` 匹配 `domains[].api_paths`，最长字面量优先、含动词前缀优先于同路径无动词、多域最高分打平则 `WARN` 并退回无域）；
+- **无域命中** → 落 `global/apis-shared.md` / `global/data-models-shared.md`，并在域内引用或补 `globs` / `api_paths`；
 - 无 `.adapter-out/` 时**跳过**事实表，由 agent / 适配器维持（不覆盖）。
 
 适配器契约（调用方式、输出 JSON、每类 `items` 字段）**正文唯一落在 `.atlas/shared/stack-profile.md` §3**，本文件不重复。
@@ -221,7 +222,7 @@
    - 命令：`python3 <脚本> --root <项目根> [--app <name>] --out <上述路径>`。
    - **文件枚举通道**：routes 适配器统一走 regex 枚举（cgc 图谱通道与 `--backend` 旗标已于 2026-11-19 退役、2026-12-08 移除，RFC-20261119-01 / D202；存量 profile 的 `graph:` 段由校验器 FAIL 拒收）。§9 报告标注：`adapter:routes(backend:regex)`。
 3. **读 JSON 渲染事实表**：`items` 逐行填「可枚举列」；遇到 `api` 的指针形态（有 `spec_entry`、无 `items`）→ 按 §4 D 的「有描述」写法只记真相源入口，**不得**补清单。
-4. **补语义列**：`域` / `用途` / `关键交互`（C）、`请求要点` / `响应要点`（D）等非机械列由 agent 阅读代码后填写；候选域归属按 `_meta.json.domains` 的域→globs 映射。
+4. **补语义列**：`域` / `用途` / `关键交互`（C）、`请求要点` / `响应要点`（D）等非机械列由 agent 阅读代码后填写；候选域归属按 `_meta.json.domains` 的域→`globs` 映射（`api` 在 `globs` 未命中时可回退 `api_paths`）。
 5. **标注**：事实类表格包进 `<!-- atlas:facts:begin/end -->`（`global/*.md`、`{current,legacy}/<domain>/*.md`）；标记外的语义说明保留。
 6. **报告**：按 §9 第 2 条标明每个 `(role, app, domain, category)` 是 `adapter:<名>` 还是 `agent`。
 
@@ -275,7 +276,7 @@
 
 | 项 | 判定 |
 |---|---|
-| 域模型 | `_meta.json.domains` 存在；域 id 全产品唯一；域目录与 `domains[]` 一致；`global/routes.md` 的「域」列均在 `domains[]` 内；每个域 `globs` 非空 |
+| 域模型 | `_meta.json.domains` 存在；域 id 全产品唯一；域目录与 `domains[]` 一致；`global/routes.md` 的「域」列均在 `domains[]` 内；每个域 `globs` 非空；若声明 `api_paths` 须为非空字符串列表 |
 | 类别覆盖 | `global/`：directory-map / routes 齐；**每个存在的 role 目录下**每个域子目录含 apis + data-models 各 1 份（域可只在部分 role 有内容）。**A / H 不入 spec**：须在 `_meta.json.categories` 注明 —— `A: covered\|skipped`；`H: covered\|added`（**`greenfield` 下亦可用 `skipped`，`adopt` 下不可** —— 既有项目必须把「怎么跑」记下来，所以只能是 `covered`（README 本就有）或 `added`（本轮补写）。2026-09-27 补，`3509 §B82`）。**写法（2026-10-15 补）**：处置是**枚举声明**，须写在字段**首位**——可选一个 `<标签>:` 前缀（`A: covered` / `H：covered`），token 之后接 `：` / `（` 再写取证文本，或就此结束；如 `covered：根 README「技术栈」「快速开始」两节齐备`。**只是「提到了」该词不算声明**（`待核准：…核准后补写为 added`、`covered 与否未定` 一律 FAIL）——判据读的是状态，不是措辞 |
 | 适配器缺口 | `_meta.json.adapter_gaps` 缺失或为**空对象** ⇒ 无缺口（不产行）；**非空对象** ⇒ `WARN` 逐条指名（不是 FAIL——「未接」本身不是缺陷，但**必须可见**，否则「设计结论不接」与「工具覆盖不足」在产物里同形）；形态非法（非对象）⇒ `FAIL`。2026-10-15 补，issue #3 ④ |
 | D 类接线态 | `adapters.api` **已接线**但 `categories.D` 锚定声明为**指针 / 未取证**形态、或 `adapter_gaps` 登记了 `api` ⇒ `WARN` 指名（接线态与形态声明跨产物混写——`shared/stack-profile.md` §3.5：该形态**不得接**源码枚举适配器，`adapters.api` 应置 null）。锚定声明口径（F38 同族）：token 在首位 + 显式分隔符，散文提及不算声明；profile 不存在 / `adapters.api` 未声明 ⇒ 不产行（profile 合法性归 `validate_stack_profile`）。2026-10-15 补 |

@@ -378,9 +378,18 @@ def validate(root: Path) -> Result:
     dup = sorted({i for i in ids if i and ids.count(i) > 1})
     no_globs = [d.get("id") for d in domains
                 if not (isinstance(d, dict) and isinstance(d.get("globs"), list) and d.get("globs"))]
+    bad_api_paths = [
+        d.get("id") or repr(d) for d in domains
+        if isinstance(d, dict) and d.get("api_paths") is not None and (
+            not isinstance(d.get("api_paths"), list)
+            or any(not isinstance(x, str) or not x.strip() for x in d["api_paths"])
+        )
+    ]
     disk = sorted(p.stem for p in (spec / "domains").glob("*.md")) if (spec / "domains").is_dir() else []
-    res.add("域模型 · domains[]", (bool(domains) or greenfield) and not bad_ids and not dup,
-            f"greenfield={greenfield} 非法 id={bad_ids} 重复={dup} 空 globs={no_globs}")
+    res.add("域模型 · domains[]",
+            (bool(domains) or greenfield) and not bad_ids and not dup and not bad_api_paths,
+            f"greenfield={greenfield} 非法 id={bad_ids} 重复={dup} 空 globs={no_globs}"
+            + (f" 非法 api_paths={bad_api_paths}" if bad_api_paths else ""))
     res.add("域模型 · 域目录与 domains[] 一致",
             disk == sorted(ids) or (greenfield and not ids),
             f"greenfield={greenfield} 磁盘={disk} meta={sorted(ids)}")

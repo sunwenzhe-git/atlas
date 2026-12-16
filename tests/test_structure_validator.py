@@ -169,6 +169,30 @@ def test_structure_bad_domain_ids_fail() -> None:
         assert res["域模型 · domains[]"]["ok"] is False, res["域模型 · domains[]"]
 
 
+def test_structure_api_paths_validation() -> None:
+    """issue #98：domains[].api_paths 合法列表 PASS，标量或含空/非串元素 FAIL。"""
+    with _tmp() as td:
+        root = Path(td)
+        meta_ok = dict(META, domains=[{
+            "id": "demo", "globs": ["web/**"],
+            "api_paths": ["/api/demo", "/api/demo/*", "GET /api/v2/demo/*"],
+        }])
+        mk(root, meta=meta_ok)
+        res = _res(root)
+        assert res["域模型 · domains[]"]["ok"] is True, res["域模型 · domains[]"]
+
+    for bad_val in ("/api/demo/*", [""], [123]):
+        with _tmp() as td:
+            root = Path(td)
+            meta_bad = dict(META, domains=[{
+                "id": "demo", "globs": ["web/**"], "api_paths": bad_val,
+            }])
+            mk(root, meta=meta_bad)
+            res = _res(root)
+            row = res["域模型 · domains[]"]
+            assert row["ok"] is False and "api_paths" in row["detail"], (bad_val, row)
+
+
 def test_structure_missing_role_file_fails() -> None:
     """类别覆盖：`current/<域>/` 缺 `apis.md` ⇒ FAIL。
 

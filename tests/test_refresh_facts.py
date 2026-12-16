@@ -1297,3 +1297,186 @@ def test_render_apis_empty_shared_preserves_tail_handwritten_and_dry_run(tmp_pat
     r_hand = run(root, "--apply")
     assert r_hand.returncode == 0, r_hand.stdout + r_hand.stderr
     assert shared_api.read_text(encoding="utf-8") == hand
+
+
+# ---- issue #98：api 类别按路径前缀（api_paths）二级分域 ----
+
+def test_render_apis_single_entry_routes_by_api_paths_and_preserves_semantics(tmp_path) -> None:
+    """issue #98 端到端：单入口路由文件经真实 `adapters/api.py` 产出后，按 `api_paths` 分回各域并保留语义列。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = {
+        "atlas_version": "0.1.0", "product": "demo",
+        "baseline": {"branch": "main", "commit": "fixture-baseline"},
+        "apps": [{"name": "app", "path": ".", "kind": "fullstack", "role": "landing", "stack": "js"}],
+        "categories": {},
+        "domains": [
+            {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+             "globs": ["client/orders/**"], "api_paths": ["/api/orders", "/api/orders/*"]},
+            {"id": "users", "name": "用户", "apps": ["app"], "status": "候选",
+             "globs": ["client/users/**"], "api_paths": ["/api/users/*"]},
+        ],
+    }
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    write_profile(root, "product: demo\napps:\n  - name: app\n    path: .\n"
+                        "    kind: fullstack\n    role: landing\n    stack: js\n"
+                        "adapters:\n  api: api\n")
+    (root / "server").mkdir(parents=True, exist_ok=True)
+    (root / "server" / "index.js").write_text(
+        "app.get('/api/orders', listOrders);\n"
+        "app.post('/api/orders', createOrder);\n"
+        "app.get('/api/orders/:id', getOrder);\n"
+        "app.get('/api/users/:id', getUser);\n"
+        "app.get('/api/health', health);\n",
+        encoding="utf-8",
+    )
+
+    api_json = root / ".adapter-out" / "api" / "app.json"
+    p_api = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "adapters" / "api.py"),
+         "--root", str(root), "--app", "app", "--out", str(api_json)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p_api.returncode == 0, p_api.stdout + p_api.stderr
+    assert len(json.loads(api_json.read_text(encoding="utf-8"))["items"]) == 5
+
+    # 预置域级手写语义列（同名行升级后必须继承）
+    orders_apis = sd / "current" / "orders" / "apis.md"
+    orders_apis.parent.mkdir(parents=True, exist_ok=True)
+    orders_apis.write_text(
+        "<!-- atlas:facts:begin -->\n# orders · 接口清单（current）\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| GET | /api/orders | 查询订单列表 | page | list | index |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stdout + r.stderr
+    orders_txt = orders_apis.read_text(encoding="utf-8")
+    assert "| GET | /api/orders | 查询订单列表 | page | list |" in orders_txt, orders_txt
+    assert "| POST | /api/orders |" in orders_txt, orders_txt
+    assert "| GET | /api/orders/:id |" in orders_txt, orders_txt
+
+    users_apis = sd / "current" / "users" / "apis.md"
+    assert users_apis.is_file(), f"users 域应产出 apis.md；stdout={r.stdout}"
+    assert "| GET | /api/users/:id |" in users_apis.read_text(encoding="utf-8")
+
+    shared_txt = (sd / "global" / "apis-shared.md").read_text(encoding="utf-8")
+    assert "| GET | /api/health |" in shared_txt
+    assert "/api/orders" not in shared_txt and "/api/users" not in shared_txt
+
+
+def test_api_paths_does_not_affect_routes_or_models(tmp_path) -> None:
+    """`api_paths` 只作用于 api 类别，不得影响 routes 或 models 的归属。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["apps"] = [{"name": "app", "path": ".", "kind": "fullstack", "role": "landing", "stack": "js"}]
+    meta["domains"] = [
+        {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+         "globs": ["client/orders/**"], "api_paths": ["/orders/*", "/api/orders/*"]},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (root / ".adapter-out" / "routes.json").write_text(json.dumps({
+        "category": "routes",
+        "items": [{"path": "/orders/1", "source_file": "server/index.js:10", "status": "已实现"}],
+    }, ensure_ascii=False), encoding="utf-8")
+    (root / ".adapter-out" / "models").mkdir(parents=True, exist_ok=True)
+    (root / ".adapter-out" / "models" / "app.json").write_text(json.dumps({
+        "category": "models",
+        "items": [{"table": "Order", "field": "id", "type": "int", "source_file": "server/index.js:20"}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stdout + r.stderr
+    routes_txt = (sd / "global" / "routes.md").read_text(encoding="utf-8")
+    assert "| app | /orders/1 | — |" in routes_txt, routes_txt
+    assert not (sd / "current" / "orders" / "data-models.md").exists()
+    assert (sd / "global" / "data-models-shared.md").is_file()
+
+
+def test_load_meta_rejects_non_list_api_paths(tmp_path) -> None:
+    """`api_paths` 写成标量字符串或含空项时 `refresh_structure` 必须拒绝，防止按字符拆串。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["domains"] = [
+        {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+         "globs": ["client/orders/**"], "api_paths": "/api/orders/*"},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    r = run(root)
+    assert r.returncode != 0
+    assert "api_paths" in r.stderr
+
+
+def test_domain_of_api_paths_priority_and_tie_warning(capsys) -> None:
+    """`domain_of` 二级 api_paths：globs 优先、最长字面量优先、含动词优先、单域多命中不告警、跨城打平 WARN+None。"""
+    rs = _load_rs()
+    domains = [
+        {"id": "orders", "globs": ["server/orders.js"],
+         "api_paths": ["/api/orders", "/api/orders/*", "/api/shared/*"]},
+        {"id": "order-items", "globs": ["server/order-items.js"],
+         "api_paths": ["/api/orders/items/*"]},
+        {"id": "catalog-read", "globs": ["server/catalog.js"],
+         "api_paths": ["GET /api/items/*", "GET /api/*", "/api/shared/*"]},
+        {"id": "catalog-write", "globs": ["server/catalog-w.js"],
+         "api_paths": ["/api/items/*"]},
+        {"id": "rpc-dom", "globs": ["client/rpc/**"],
+         "api_paths": ["RPC zeldaEasy.orders.*"]},
+    ]
+    # 1) source_file 命中 globs 时优先于 api_paths
+    assert rs.domain_of("server/orders.js:12", domains, method="GET", path="/api/items/1") == "orders"
+    # 2) 不传 path 时不走 api_paths
+    assert rs.domain_of("server/index.js:12", domains) is None
+    # 3) 最长字面量优先：/api/orders/items/* 胜过 /api/orders/*；/api/orders/* 胜过 GET /api/*
+    assert rs.domain_of("server/index.js:1", domains, method="GET", path="/api/orders/items/9") == "order-items"
+    assert rs.domain_of("server/index.js:2", domains, method="GET", path="/api/orders/9") == "orders"
+    # 4) 同路径长度时含动词优先于无动词（大小写不敏感）；其他动词仍命中无动词域
+    assert rs.domain_of("server/index.js:3", domains, method="get", path="/api/items/1") == "catalog-read"
+    assert rs.domain_of("server/index.js:4", domains, method="POST", path="/api/items/1") == "catalog-write"
+    # 5) RPC 点分路径
+    assert rs.domain_of("client/entry.ts:8", domains, method="RPC", path="zeldaEasy.orders.create") == "rpc-dom"
+    # 6) 单域自身多模式同时命中不告警
+    assert rs.domain_of("server/index.js:5", domains, method="GET", path="/api/orders") == "orders"
+    assert capsys.readouterr().err == ""
+    # 7) 多域最高分打平：显式 WARN 并退回 None（不静默取第一个）
+    assert rs.domain_of("server/index.js:6", domains, method="DELETE", path="/api/shared/x") is None
+    err = capsys.readouterr().err
+    assert "WARN:" in err and "/api/shared/x" in err and "orders" in err and "catalog-read" in err, err
+
+
+def test_render_apis_tie_falls_back_to_shared_with_warning(tmp_path) -> None:
+    """`refresh_structure --apply`：多域 api_paths 打平 ⇒ stderr 显式告警且该端点落入 `global/apis-shared.md`。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["apps"] = [{"name": "app", "path": ".", "kind": "backend", "role": "landing", "stack": "js"}]
+    meta["domains"] = [
+        {"id": "alpha", "name": "甲", "apps": ["app"], "status": "候选",
+         "globs": ["src/alpha/**"], "api_paths": ["/api/conflict/*"]},
+        {"id": "beta", "name": "乙", "apps": ["app"], "status": "候选",
+         "globs": ["src/beta/**"], "api_paths": ["/api/conflict/*"]},
+    ]
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    (root / ".adapter-out" / "api").mkdir(parents=True, exist_ok=True)
+    (root / ".adapter-out" / "api" / "app.json").write_text(json.dumps({
+        "category": "api",
+        "items": [{"method": "GET", "path": "/api/conflict/1", "summary": "",
+                   "source_module": "index", "source_file": "server/index.js:9"}],
+    }, ensure_ascii=False), encoding="utf-8")
+
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "WARN:" in r.stderr and "alpha" in r.stderr and "beta" in r.stderr, r.stderr
+    assert not (sd / "current" / "alpha" / "apis.md").exists()
+    assert not (sd / "current" / "beta" / "apis.md").exists()
+    assert "| GET | /api/conflict/1 |" in (sd / "global" / "apis-shared.md").read_text(encoding="utf-8")
+
+

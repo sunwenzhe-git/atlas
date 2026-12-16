@@ -109,6 +109,11 @@ def load_meta(root: Path) -> dict | None:
     for d in meta["domains"]:
         if not (isinstance(d, dict) and d.get("id") and d.get("globs")):
             die(f"域条目非法（需 id + 非空 globs）: {d!r}")
+        ap = d.get("api_paths")
+        if ap is not None and (
+            not isinstance(ap, list) or any(not isinstance(x, str) or not x.strip() for x in ap)
+        ):
+            die(f"域条目 api_paths 非法（须为非空字符串列表）: {d!r}")
     return meta
 
 
@@ -356,16 +361,78 @@ def _strip_line_suffix(source_file: str) -> str:
     return _LINE_SUFFIX_RE.sub("", (source_file or "").strip())
 
 
-def domain_of(source_file: str, domains: list[dict]) -> str | None:
-    sf = _strip_line_suffix(source_file)
-    if not sf:
+def _parse_api_path_pattern(raw: str) -> tuple[str | None, str] | None:
+    """解析 `domains[].api_paths` 单条模式：`'<METHOD> <glob>'` 或 `'<glob>'`。"""
+    if not isinstance(raw, str):
         return None
-    best, score = None, -1
+    s = raw.strip()
+    if not s:
+        return None
+    parts = s.split(None, 1)
+    if len(parts) == 2 and re.fullmatch(r"[A-Za-z]+|\*", parts[0]):
+        pat_method = None if parts[0] == "*" else parts[0].upper()
+        pat_path = parts[1].strip()
+        return (pat_method, pat_path) if pat_path else None
+    return None, s
+
+
+def _domain_of_api_paths(domains: list[dict], *, method: str | None, path: str | None) -> str | None:
+    """二级 api 归属（issue #98）：`globs` 未命中时按 `(method, path)` 匹配 `domains[].api_paths`。
+
+    最长字面量优先（同 `_lit`）；含动词前缀优先于同路径无动词；多域最高分打平 ⇒ stderr WARN 并退回 None。
+    """
+    item_path = (path or "").strip()
+    if not item_path:
+        return None
+    item_method = (method or "").strip().upper()
+    matched: list[tuple[str, tuple[int, int]]] = []
     for d in domains:
-        for g in d.get("globs") or []:
-            if fnmatch.fnmatch(sf, g) and _lit(g) > score:
-                score, best = _lit(g), d["id"]
-    return best
+        did = d.get("id")
+        ap = d.get("api_paths")
+        if not did or not isinstance(ap, list):
+            continue
+        dom_best = (-1, -1)
+        for raw_pat in ap:
+            parsed = _parse_api_path_pattern(raw_pat)
+            if parsed is None:
+                continue
+            pat_method, pat_path = parsed
+            if pat_method is not None and item_method != pat_method:
+                continue
+            if fnmatch.fnmatchcase(item_path, pat_path):
+                score = (_lit(pat_path), 1 if pat_method is not None else 0)
+                if score > dom_best:
+                    dom_best = score
+        if dom_best != (-1, -1):
+            matched.append((did, dom_best))
+    if not matched:
+        return None
+    top = max(sc for _, sc in matched)
+    winners = [did for did, sc in matched if sc == top]
+    if len(winners) == 1:
+        return winners[0]
+    print(
+        f"WARN: api {item_method or 'ANY'} {item_path} 命中多个域且 api_paths 优先级打平"
+        f"（{', '.join(winners)}）⇒ 落入 shared",
+        file=sys.stderr,
+    )
+    return None
+
+
+def domain_of(source_file: str, domains: list[dict], *,
+              method: str | None = None, path: str | None = None) -> str | None:
+    sf = _strip_line_suffix(source_file)
+    if sf:
+        best, score = None, -1
+        for d in domains:
+            for g in d.get("globs") or []:
+                if fnmatch.fnmatch(sf, g) and _lit(g) > score:
+                    score, best = _lit(g), d["id"]
+        if best is not None:
+            return best
+    if path is not None:
+        return _domain_of_api_paths(domains, method=method, path=path)
+    return None
 
 
 def load_adapter(p: Path) -> dict | None:
@@ -601,13 +668,15 @@ def role_dir(role: str) -> str:
     return "legacy" if role == "legacy" else "current"
 
 
-def group_by_domain_role(items: list[dict], apps: list[dict], domains: list[dict]):
+def group_by_domain_role(items: list[dict], apps: list[dict], domains: list[dict],
+                         *, use_api_paths: bool = False):
     groups: dict[tuple, list[dict]] = {}
     shared: list[dict] = []
     for it in items:
         sf = it.get("source_file") or ""
         app = app_of(sf, apps)
-        dom = domain_of(sf, domains)
+        dom = (domain_of(sf, domains, method=it.get("method"), path=it.get("path"))
+               if use_api_paths else domain_of(sf, domains))
         if dom and app and app.get("role"):
             groups.setdefault((dom, role_dir(app["role"])), []).append(it)
         else:
@@ -624,7 +693,7 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
                 "来源模块": it.get("source_module", ""), "用途": it.get("summary") or "",
                 "请求要点": "", "响应要点": ""}
 
-    groups, shared = group_by_domain_role(items, apps, domains)
+    groups, shared = group_by_domain_role(items, apps, domains, use_api_paths=True)
     for (dom, role), its in sorted(groups.items()):
         path = base / role / dom / "apis.md"
         existed = path.is_file()
@@ -646,7 +715,7 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
         sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
         record_drift(spath, sold, skeys, "apis", results, sexisted)
         write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
-                            "> 无 domain globs 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs。", ""]
+                            "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。", ""]
                     + render_table(API_HEADER, srows, where="global/apis-shared.md"), apply, results)
     elif (items or pointers) and spath.is_file():
         old_text = spath.read_text(encoding="utf-8")
@@ -656,7 +725,7 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
             tail = old_text.split(END, 1)[1].strip()
             if tail:
                 write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
-                                    "> 无 domain globs 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs。", ""]
+                                    "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。", ""]
                             + render_table(API_HEADER, [], where="global/apis-shared.md"), apply, results)
             else:
                 results.append({"file": str(spath), "changed": True})
