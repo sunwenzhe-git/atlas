@@ -6,6 +6,14 @@
 
 ---
 
+## [v0.5.0-beta.17] - 2026-12-16
+
+### `render_apis` 重写 `global/apis-shared.md` 保留既有行语义列（issue #99，2026-12-16）
+
+- fix(structure): `scripts/refresh_structure.py::render_apis` 的 shared 分支改传已读取的 `sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])` 给 `merge_cells`（与域级分支一致），不再传空字典 `{}`。修复前落在 `global/apis-shared.md` 的端点与 D 类指针入口行在补写 `用途 / 请求要点 / 响应要点` 后，每次 `--apply` / `--chain` 都会被静默清空、dry-run 持续报 `facts ~`；修复后同键行保留既有语义列、`enum` 列（`方法` / `路径` / `来源模块`）仍以适配器为准、重跑字节幂等（`facts =`）。
+
+---
+
 ## [v0.5.0-beta.16] - 2026-12-16
 
 ### api 类别域归属支持 `domains[].api_paths` 二级分域（issue #98，2026-12-16）

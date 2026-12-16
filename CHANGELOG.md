@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.5.0-beta.17] - 2026-12-16
 
 ### `render_apis` 重写 `global/apis-shared.md` 保留既有行语义列（issue #99，2026-12-16）
 
