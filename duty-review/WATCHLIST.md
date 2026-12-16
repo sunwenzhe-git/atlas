@@ -10,14 +10,14 @@
 
 | 项目 | 网址 | 已核查版本 | 日期 | 关注点（为何盯） | 触发器 | 触发次数 |
 |---|---|---|---|---|---|---|
-| nop-chaos-flux | https://github.com/entropy-cloud/nop-chaos-flux | `677ed36`（主干；无 release） | 2026-12-12 | flux 测试后端/视觉基线演进（版面骨架探针） | 无 release ⇒ commit Atom | 0 |
-| nop-entropy（Nop 平台） | https://github.com/entropy-cloud/nop-entropy | release `20251210` / 主干 `5556bd8` | 2026-12-12 | 差量理论本体已读（reversible-computation-for-programmers.md）：**ANALYSIS-20261129-03 已判机制无新增**（差量=Atlas 装配正副本/手写区/行级锚定已承载）；后续盯=有无新形态（如 autotest 转 UI 层） | 稀疏 release（最新 2025-12-10） | 1 |
-| superpowers | https://github.com/obra/superpowers | `v7.1.0`（`522986d`） | 2026-12-12 | 三大件（多 Agent/长周期/回归守护）是否转机器门禁 | release（17 个，中频） | 1 |
-| superpowers-evals | https://github.com/prime-radiant-inc/superpowers-evals | `e64684c`（主干；无 release） | 2026-12-12 | 行为验收方法论（Quorum 场景四件套/轨迹断言演进） | 无 release ⇒ commit Atom | 0 |
-| harness² | https://github.com/google-research/harness2 | `6868817`（无变化） | 2026-12-12 | 三小件可抄落地后是否仍有新形态（12-Factor 镜片已评） | 无 release ⇒ commit Atom | 0 |
-| BMad / bmad-loop | https://github.com/bmad-code-org/bmad-loop | release `v0.13.2` / 主干 `85a98b2` | 2026-12-12 | 执行层回收面/派工面先例演进（RFC-20261122-07 已吸收） | release（≥8 个，中频） | 0 |
-| OpenSpec | https://github.com/Fission-AI/OpenSpec | `v2.4.0`（`0512477`） | 2026-12-12 | spec 框架竞争/协作演进（并存 vs 全用 Atlas 生态判断） | release（高频 90 天 15 版——按周聚合看） | 1 |
-| spec-kit | https://github.com/github/spec-kit | `v1.5.0`（主干 `425e9b1`） | 2026-12-12 | 目录化扩展/逐版本条目演进（QUEUE.md:34 评过） | release（高频） | 1 |
+| nop-chaos-flux | https://github.com/entropy-cloud/nop-chaos-flux | `677ed36`（主干；无 release） | 2026-12-16 | flux 测试后端/视觉基线演进（版面骨架探针） | 无 release ⇒ commit Atom | 0 |
+| nop-entropy（Nop 平台） | https://github.com/entropy-cloud/nop-entropy | release `20251210` / 主干 `5556bd8` | 2026-12-16 | 差量理论本体已读（reversible-computation-for-programmers.md）：**ANALYSIS-20261129-03 已判机制无新增**（差量=Atlas 装配正副本/手写区/行级锚定已承载）；后续盯=有无新形态（如 autotest 转 UI 层） | 稀疏 release（最新 2025-12-10） | 1 |
+| superpowers | https://github.com/obra/superpowers | `v7.1.0`（`522986d`） | 2026-12-16 | 三大件（多 Agent/长周期/回归守护）是否转机器门禁 | release（17 个，中频） | 1 |
+| superpowers-evals | https://github.com/prime-radiant-inc/superpowers-evals | `e64684c`（主干；无 release） | 2026-12-16 | 行为验收方法论（Quorum 场景四件套/轨迹断言演进） | 无 release ⇒ commit Atom | 0 |
+| harness² | https://github.com/google-research/harness2 | `6868817`（无变化） | 2026-12-16 | 三小件可抄落地后是否仍有新形态（12-Factor 镜片已评） | 无 release ⇒ commit Atom | 0 |
+| BMad / bmad-loop | https://github.com/bmad-code-org/bmad-loop | release `v0.13.2` / 主干 `1bb0c43` | 2026-12-16 | 执行层回收面/派工面先例演进（RFC-20261122-07 已吸收）；12-14/15 主干七笔均为 Codex trust layout / worktree trust 修复（宿主特有不涉 Atlas 机制面） | release（≥8 个，中频；演进在 commit 侧） | 1 |
+| OpenSpec | https://github.com/Fission-AI/OpenSpec | `v2.4.1`（Safer skill updates，2026-12-12；`0512477` 之后新 tag） | 2026-12-16 | spec 框架竞争/协作演进（并存 vs 全用 Atlas 生态判断）；v2.4.1 改手编辑保护 + dry-run 预览 = 与 Atlas install 侧前置漂移门（RFC-20261205-03）等价，无可吸收点 | release（高频 90 天 15 版——按周聚合看） | 2 |
+| spec-kit | https://github.com/github/spec-kit | `v1.5.1`（release，2026-12-15） | 2026-12-16 | 目录化扩展/逐版本条目演进（QUEUE.md:34 评过）；1.5.1 为社区目录/preset 更新与小修，规模错位判断不变 | release（高频） | 2 |
 
 > 取数：Atom 订阅源优先（`releases.atom` / `commits.atom` / `tags.atom`，不占 API 额度），GitHub API 兜底
 > （匿名 60 次/时，实测 403）。无 release 仓「已核查版本」填 commit 短哈希。
