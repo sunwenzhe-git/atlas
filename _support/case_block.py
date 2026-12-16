@@ -59,9 +59,10 @@ _BLOCK_KEYS = ("pages", "precondition", "seed", "mock", "step", "expected", "tes
 # `testid:` 应然清单允许显式为空；索引校验器「分片块字段齐」与生成器的页面就绪锚点共用本判据。
 NO_ELEMENT_STEP_VERBS = ("goto", "refresh", "send")
 NO_ELEMENT_ASSERT_VERBS = ("api",)
-# 行首前缀文法与 `gen_e2e_scripts.split_prefix` / `split_after` 同口径：步骤锚 `after:<N>`（后须留
-# 空白）、豁免前缀 `initial:` / `unchanged:`。
-_LINE_HEAD_RE = re.compile(r"^(?:after:\d+\s+|(?:initial|unchanged):\s*)")
+# 行首前缀文法与 `gen_e2e_scripts.split_prefix` 同口径（两刀同序：先步骤锚 `after:<N>`（后须留
+# 空白）、再豁免前缀 `initial:` / `unchanged:`）—— 顺序与单刀都对齐，叠写形态的动词词位不漂。
+_AFTER_HEAD_RE = re.compile(r"^after:\d+\s+(?=\S)")
+_KIND_HEAD_RE = re.compile(r"^(?:initial|unchanged):\s*")
 
 
 def parse_block(body: str, extra_keys: tuple[str, ...] = ()) -> dict:
@@ -96,6 +97,13 @@ def parse_block(body: str, extra_keys: tuple[str, ...] = ()) -> dict:
                 key = None
     # `成员依赖` 空列表归一：`成员依赖:`（无值）与手写 `成员依赖: []` 都表示空列表。
     d["成员依赖"] = [v for v in d.get("成员依赖") or [] if v != "[]"]
+    # `testid` 空值写法归一（2026-12-16，issue #100 / `DESIGN.md` D226）：`testid:`（无值）、手写
+    # `testid: []` / `testid: ""`、行内只有注释的 `testid: # 说明` 都是「评估过为无」的空清单 ——
+    # 不归一会得到 `["[]"]` / `['""']` / `["# 说明"]` 这类**真值假项**：既骗过「分片块字段齐」的
+    # 非空判据，又让生成器去等一个不存在的 id（恒不命中 ⇒ 等待上限处超时）。只丢「剥注释后为空 /
+    # 空值字面量」的占位项，列表项的**行内说明**照旧保留（`- home-cta-btn   # 说明` 不动）。
+    d["testid"] = [v for v in d.get("testid") or []
+                   if strip_inline_comment(v).strip() not in ("", "[]", '""')]
     return d
 
 
@@ -115,8 +123,10 @@ def block_keys(body: str) -> set[str]:
 
 
 def line_verb(line: str) -> str:
-    """列表项的动词词位：先剥行内 `#` 说明（同一函数对象），再剥行首前缀，取首个 token（无 ⇒ 空串）。"""
-    code = _LINE_HEAD_RE.sub("", strip_inline_comment(line).strip(), count=1)
+    """列表项的动词词位：先剥行内 `#` 说明（同一函数对象），再按生成器同序剥行首前缀，取首个 token。"""
+    code = strip_inline_comment(line).strip()
+    code = _AFTER_HEAD_RE.sub("", code, count=1)
+    code = _KIND_HEAD_RE.sub("", code, count=1)
     return code.split(None, 1)[0] if code else ""
 
 

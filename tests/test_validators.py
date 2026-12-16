@@ -598,7 +598,8 @@ def test_pure_api_case_accepts_explicit_empty_testid() -> None:
     只带 `request` 被动断言 ⇒ 仍 FAIL 且点名 `缺:testid`。
     变异 **M334a**（摘「纯接口」判据 = 任何空清单都放行）⇒ 混合边界断言红
     （上一条 #R2 钉 `test_empty_testid_list_fails_block_field_gate` 同红）；
-    变异 **M334b**（摘「显式声明」判据 = 省略键也放行）⇒ 省略键边界断言红。
+    变异 **M334b**（摘「显式声明」判据 = 省略键也放行）⇒ 省略键边界断言红；
+    变异 **M336**（撤掉解析侧 `testid` 空值写法归一）⇒ `click + testid: []` 等边界放行、内核归一钉红。
     """
     rows = _pure_api_rows()
     assert rows["分片块字段齐"]["level"] == "PASS", rows["分片块字段齐"]
@@ -624,6 +625,17 @@ def test_pure_api_case_accepts_explicit_empty_testid() -> None:
         bad = _pure_api_rows(step, expected, tail)
         assert bad["分片块字段齐"]["level"] == "FAIL", bad["分片块字段齐"]
         assert "缺:testid" in bad["分片块字段齐"]["detail"], bad["分片块字段齐"]
+
+    # 空值写法同义（复核 M1）：`testid: []` / `testid: ""` / 仅注释 与裸 `testid:` 等价 ——
+    # 解析侧归一为空清单（`成员依赖` 同款先例），纯接口 PASS / 含元素操作里 FAIL 两面同判。
+    for tail in ("testid: []\n", 'testid: ""\n', "testid:   # 只有注释\n"):
+        ok = _pure_api_rows(tail=tail)
+        assert ok["分片块字段齐"]["level"] == "PASS", (tail, ok["分片块字段齐"])
+        for step, expected in (("  - click home-cta-btn\n", _PURE_API_EXPECTED),
+                               (_PURE_API_STEP, _PURE_API_EXPECTED + "  - visible home-title\n")):
+            bad = _pure_api_rows(step, expected, tail)
+            assert bad["分片块字段齐"]["level"] == "FAIL", (tail, bad["分片块字段齐"])
+            assert "缺:testid" in bad["分片块字段齐"]["detail"], bad["分片块字段齐"]
 
 
 def test_click_switch_value_domain_in_index_gate() -> None:

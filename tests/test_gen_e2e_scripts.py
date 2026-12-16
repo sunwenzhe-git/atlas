@@ -3393,6 +3393,15 @@ def test_pure_api_case_emits_no_page_ready_anchor() -> None:
     assert "atlasAwaitAnyDeclared(page," not in spec, spec
     assert "__zero_step_baseline" not in spec, spec
     assert "async function atlasApi(" in spec, spec
+    # 空值写法同义（复核 M1）：`testid: []` / 仅注释经解析侧归一为空清单后与裸 `testid:` 同判
+    for tail in ("testid: []\n", "testid:   # 只有注释\n"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make(root, case=PURE_API_CASE.replace("testid:\n", tail))
+            proc = run(root, "--apply")
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            variant_spec = spec_of(root)
+        assert "atlasAwaitAnyDeclared(page," not in variant_spec, (tail, variant_spec)
 
 
 def test_config_declares_serial_execution() -> None:

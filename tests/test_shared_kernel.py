@@ -181,6 +181,12 @@ testid:
     # 带值追加形态（`pages: login`）后当前键仍为 pages ⇒ 后续 `- ` 行继续归入（边缘语义，如实钉住）
     d2 = cb.parse_block("pages: login\n- extra\n")
     assert d2["pages"] == ["login", "extra"]
+    # `testid` 空值写法归一（2026-12-16，issue #100 / D226，变异 M336）：`testid:` / `testid: []` /
+    # `testid: ""` / 仅注释同义为空清单——不归一会得到 `["[]"]` 这类真值假项（骗过非空判据、
+    # 生成器去等不存在的 id）。只丢占位项，列表项的行内说明照旧保留。
+    for body in ("testid:\n", "testid: []\n", 'testid: ""\n', "testid:   # 只有注释\n"):
+        assert cb.parse_block("id: E2E-X-001\n" + body)["testid"] == [], body
+    assert cb.parse_block("testid:\n- home-cta-btn   # 说明\n")["testid"] == ["home-cta-btn   # 说明"]
 
 
 def test_block_scalar_strips_inline_comment_list_item_keeps_note() -> None:
@@ -211,7 +217,9 @@ def test_pure_api_block_predicate_and_line_verb() -> None:
     assert cb.line_verb("") == ""
     gen = _load("gen_e2e_scripts", "scripts/gen_e2e_scripts.py")
     for raw in ("visible a-b   # 说明", "after:2 text a-b 值", "initial: count a-b 0",
-                "unchanged: enabled a-b", "goto /x", "", "   # 纯说明"):
+                "unchanged: enabled a-b", "goto /x", "", "   # 纯说明",
+                "after:1 initial: api GET /x -> status 200", "initial: after:1 api GET /x",
+                "after:1 "):
         _kind, rest = gen.split_prefix(raw)
         assert cb.line_verb(raw) == gen.parse_line(rest)[0], raw
 
