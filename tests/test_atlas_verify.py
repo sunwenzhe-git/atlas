@@ -537,3 +537,85 @@ def test_archive_cli_never_exits_nonzero() -> None:
                               capture_output=True, text=True, timeout=60)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "WARN" in proc.stderr, proc.stderr
+
+
+def test_verify_aborts_on_e2e_skip_and_backfills_external_results() -> None:
+    """RFC-20261216-02：`atlas_verify` 结构化读 `--json`、遇 `E2E 真跑 SKIP` 阻断回填与留档、
+    并消费 `.atlas/runs/e2e-external-results.json` 回填索引。
+
+    变异证明 M340：把 step_run 退回纯文本无 SKIP 拦截，或从 `_draft_from_results` 移除外部结果合并
+    ⇒ `E2E 真跑 SKIP env_not_ready` 将返回 0、回填残留结果并写出伪 PASS 留档而红。
+    """
+    ext_index = """# E2E 总索引
+
+| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |
+|---|---|---|---|---|---|---|---|---|
+| E2E-EXT-001 | svc | 外部通过用例 | acceptance | AC-A-001 | | red | | [cases/svc.md](cases/svc.md) |
+| E2E-EXT-002 | svc | 外部保持阻塞 | acceptance | AC-A-001 | | blocked | ENV_ISSUE：待起服务 | [cases/svc.md](cases/svc.md) |
+"""
+    skip_check = """import json, sys
+from pathlib import Path
+root = Path(sys.argv[sys.argv.index("--root") + 1])
+# 即使偷埋上一批 Playwright results.json，SKIP 也必须阻断回填与留档
+rd = root / "product/e2e/scripts/.atlas-run"
+rd.mkdir(parents=True, exist_ok=True)
+(rd / "results.json").write_text(json.dumps({
+    "suites": [{"specs": [{"title": "E2E-EXT-001 外部通过用例", "tests": [{"status": "expected"}]}]}]
+}), encoding="utf-8")
+if "--json" in sys.argv:
+    print(json.dumps({
+        "ok": True,
+        "rows": [{"name": "E2E 真跑", "status": "SKIP", "detail": "ENV_ISSUE：断网", "skip_reason": "env_not_ready"}],
+        "failures": [],
+    }, ensure_ascii=False))
+else:
+    print("  SKIP E2E 真跑 ENV_ISSUE：断网")
+"""
+    ok_ext_check = """import json, sys
+from pathlib import Path
+root = Path(sys.argv[sys.argv.index("--root") + 1])
+ext_out = root / ".atlas/runs/e2e-external-results.json"
+ext_out.parent.mkdir(parents=True, exist_ok=True)
+ext_out.write_text(json.dumps({
+    "schema_version": 2,
+    "targets": {"svc-a": {"status": "ok", "summary": "1 passed", "draft": {"E2E-EXT-001": {"ok": True}}, "failed_details": []}},
+    "draft": {"E2E-EXT-001": {"ok": True}},
+}, ensure_ascii=False), encoding="utf-8")
+print(json.dumps({
+    "ok": True,
+    "rows": [{"name": "E2E 真跑（external）", "status": "ok", "detail": "svc-a: 1 passed"}],
+    "failures": [],
+}, ensure_ascii=False))
+"""
+    # 1. SKIP ⇒ 必须 exit 1、不回填 E2E-EXT-001、不产出 verify 留档
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root, prep=False, check=False)
+        (root / ".atlas/scripts/atlas_check.py").write_text(skip_check, encoding="utf-8")
+        (root / "product/e2e/e2e-index.md").write_text(ext_index, encoding="utf-8")
+        proc = run(root, "--json")
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        data = json.loads(proc.stdout)
+        assert data["ok"] is False and data["failed_step"] == "run", data
+        assert "| E2E-EXT-001 | svc | 外部通过用例 | acceptance | AC-A-001 | | red |" in (
+            root / "product/e2e/e2e-index.md").read_text(encoding="utf-8")
+        assert not load_verify().archive_dir(root).exists()
+
+    # 2. ok + e2e-external-results.json ⇒ E2E-EXT-001 翻 green，E2E-EXT-002 保留 blocked，落档
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root, prep=False, check=False)
+        (root / ".atlas/scripts/atlas_check.py").write_text(ok_ext_check, encoding="utf-8")
+        (root / "product/e2e/e2e-index.md").write_text(ext_index, encoding="utf-8")
+        proc = run(root, "--json")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        data = json.loads(proc.stdout)
+        assert data["ok"] is True and data["archive"], data
+        idx_after = (root / "product/e2e/e2e-index.md").read_text(encoding="utf-8")
+        assert "| E2E-EXT-001 |" in idx_after and "| green |" in [
+            ln for ln in idx_after.splitlines() if "E2E-EXT-001" in ln
+        ][0] + "|", idx_after
+        assert "| blocked |" in [
+            ln for ln in idx_after.splitlines() if "E2E-EXT-002" in ln
+        ][0] + "|", idx_after
+        assert not (root / "product/e2e/reviews/console/events.jsonl").exists()

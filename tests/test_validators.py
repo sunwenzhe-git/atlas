@@ -2987,10 +2987,10 @@ e2e:
 
 
 def test_stack_profile_runner_single_track_gate() -> None:
-    """B201-4 单轨化（3507 BO，2026-10-09）：`e2e.runner` 唯一合法值 = node-playwright——
+    """e2e.runner 闭集枚举（RFC-20261216-02 扩三态，B201-4 退役 python-playwright）：
 
-    显式 `python-playwright`（已退役）⇒ FAIL 点名；其它未知值 ⇒ FAIL；缺省（未声明）
-    = node-playwright 合法。词表守恒：RUNNERS（生成器）与校验器同判。
+    合法值 = node-playwright（缺省）| external | hybrid；
+    显式 `python-playwright`（已退役）⇒ FAIL 点名；其它未知值 ⇒ FAIL。
     变异证明 M44：把枚举判据卸成恒真 ⇒ python-playwright 钉子红。
     """
     import importlib.util
@@ -2998,14 +2998,16 @@ def test_stack_profile_runner_single_track_gate() -> None:
         "gen_under_test", PKG_ROOT / "scripts" / "gen_e2e_scripts.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
-    assert set(gen.RUNNERS) == {"node-playwright"}, gen.RUNNERS  # 生成器与校验器同词表
+    assert set(vsp.E2E_RUNNERS) == {"node-playwright", "external", "hybrid"}, vsp.E2E_RUNNERS
+    assert set(gen.RUNNERS) == set(vsp.E2E_RUNNERS), gen.RUNNERS
 
-    # 词表与模板守恒：出厂模板 runner 必须为 node-playwright，契约正本必须保持单轨
+    # 词表与模板守恒：出厂模板默认 runner 必须为 node-playwright，契约正本必须包含三态
     tpl_text = (PKG_ROOT / "templates" / "stack-profile.yaml").read_text(encoding="utf-8")
     contract_text = (PKG_ROOT / "shared" / "stack-profile.md").read_text(encoding="utf-8")
     parsed_tpl = vsp.parse_profile(tpl_text)
     assert (parsed_tpl.get("e2e") or {}).get("runner") == "node-playwright", "出厂模板默认 runner 必须为 node-playwright"
-    assert "node-playwright" in contract_text, "契约正本缺 node-playwright"
+    for r in ("node-playwright", "external", "hybrid"):
+        assert r in contract_text, f"契约正本缺 {r}"
 
     def _gate(profile_text: str):
         with tempfile.TemporaryDirectory() as td:
@@ -3026,14 +3028,18 @@ e2e:
 {}
 """
     rows = _gate(base.format("  runner: node-playwright\n"))
-    assert rows["e2e.runner 枚举（单轨）"]["level"] == "PASS", rows
+    assert rows["e2e.runner 枚举"]["level"] == "PASS", rows
     rows = _gate(base.format(""))  # 缺省 = node-playwright（未声明 = 合法）
-    assert rows["e2e.runner 枚举（单轨）"]["level"] == "PASS", rows
+    assert rows["e2e.runner 枚举"]["level"] == "PASS", rows
+    rows = _gate(base.format("  runner: external\n"))
+    assert rows["e2e.runner 枚举"]["level"] == "PASS", rows
+    rows = _gate(base.format("  runner: hybrid\n"))
+    assert rows["e2e.runner 枚举"]["level"] == "PASS", rows
     rows = _gate(base.format("  runner: python-playwright\n"))
-    row = rows["e2e.runner 枚举（单轨）"]
+    row = rows["e2e.runner 枚举"]
     assert row["level"] == "FAIL" and "python-playwright" in row["detail"], row
     rows = _gate(base.format("  runner: selenium\n"))
-    assert rows["e2e.runner 枚举（单轨）"]["level"] == "FAIL", rows
+    assert rows["e2e.runner 枚举"]["level"] == "FAIL", rows
 
 
 def test_stack_profile_origin_vocabulary_in_sync() -> None:
@@ -5819,3 +5825,246 @@ def test_prd_change_package_trace_source_ids() -> None:
             re.sub(r"\n\*\*source_requirement_ids\*\*：r-1#R-01", "",
                    demo.read_text(encoding="utf-8")), encoding="utf-8")
         assert _trace_row(root)["status"] == "PASS"  # 行缺省 ⇒ 零输出
+
+
+def test_stack_profile_external_runner_and_targets_contract() -> None:
+    """RFC-20261216-02：`e2e.external` 契约校验正反例全集。"""
+    def _gate(e2e_block: str) -> dict[str, dict]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "product").mkdir(parents=True)
+            (root / "product" / "stack-profile.yaml").write_text(
+                "product: demo\napps:\n  - name: api\n    path: api\n"
+                "    kind: backend\n    role: landing\n    stack: svc\n" + e2e_block,
+                encoding="utf-8",
+            )
+            res = vsp.validate(root)
+            return {c["check"]: c for c in res.checks}
+
+    # 1. node-playwright 下禁止声明 e2e.external
+    rows = _gate("""e2e:
+  runner: node-playwright
+  external:
+    targets:
+      - name: svc
+        result: .adapter-out/svc.json
+""")
+    assert rows["e2e.external 契约"]["level"] == "FAIL", rows
+
+    # 2. external 缺少 e2e.external / 同时写 result 与 result_command / 未知键 / 越界路径 ⇒ FAIL
+    rows = _gate("e2e:\n  runner: external\n")
+    assert rows["e2e.external 契约"]["level"] == "FAIL", rows
+
+    rows = _gate("""e2e:
+  runner: external
+  external:
+    targets:
+      - name: svc
+        result: .adapter-out/a.json
+        result_command: python3 x.py
+""")
+    assert rows["e2e.external 契约"]["level"] == "FAIL", rows
+
+    rows = _gate("""e2e:
+  runner: external
+  external:
+    targets:
+      - name: svc
+        result: ../escape.json
+        zombie: 1
+        probe_tcp: not-a-port
+""")
+    det = rows["e2e.external 契约"]["detail"]
+    assert rows["e2e.external 契约"]["level"] == "FAIL"
+    assert "zombie" in det and "escape" in det and "probe_tcp" in det, det
+
+    # 3. 合法 pure external（即使未声明 app_login 也不触发 UI 登录 WARN）
+    rows = _gate("""e2e:
+  runner: external
+  app_base_url: http://127.0.0.1:9000
+  external:
+    targets:
+      - name: svc-a
+        target_env: local
+        probe_tcp: 127.0.0.1:9000
+        command: python3 scripts/run_e2e.py
+        result: .adapter-out/svc-a.json
+        adapter_paths: [scripts/run_e2e.py]
+        timeout_s: 60
+""")
+    assert rows["e2e.external 契约"]["level"] == "PASS", rows
+    assert "e2e 登录形态未声明" not in rows, rows
+
+
+def test_e2e_index_and_testids_external_hybrid_contract() -> None:
+    """RFC-20261216-02：页面表 `external:<target>` 路由、分片 `exec_ref` 校验分流与 hybrid 剔除。
+
+    变异证明 M337：撤掉 validate_e2e_index 的 external 分流（页面表路由校验 / 混写禁用 / exec_ref 必填与唯一性）
+    ⇒ 本用例的混合路由、node-playwright 禁区、重复/缺失 exec_ref 边界均放行而红。
+    """
+    import shutil
+
+    def _setup(runner: str, index_pages: str, main_rows: str, cases: dict[str, str],
+               with_frontend: bool = False) -> Path:
+        td = tempfile.mkdtemp()
+        root = Path(td)
+        (root / "product" / "e2e" / "cases").mkdir(parents=True)
+        if with_frontend:
+            (root / "app" / "src").mkdir(parents=True)
+            (root / "app" / "src" / "Home.tsx").write_text(
+                '<button data-testid="home-btn">Go</button><div data-testid="home-banner">Hi</div>', encoding="utf-8")
+        ext_cfg = """  external:
+    targets:
+      - name: svc-a
+        result: .adapter-out/a.json
+      - name: svc-b
+        result: .adapter-out/b.json
+""" if runner != "node-playwright" else ""
+        app_block = (
+            "  - name: web\n    path: app\n    kind: frontend\n    role: landing\n    stack: ui\n"
+            if with_frontend else
+            "  - name: api\n    path: api\n    kind: backend\n    role: landing\n    stack: svc\n"
+        )
+        (root / "product" / "stack-profile.yaml").write_text(
+            f"product: demo\napps:\n{app_block}e2e:\n  runner: {runner}\n{ext_cfg}",
+            encoding="utf-8",
+        )
+        idx = f"""# E2E 索引
+
+## 主表
+| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |
+|---|---|---|---|---|---|---|---|---|
+{main_rows}
+
+## 页面表
+| 页面 | 路由 | 域 | 实现状态 |
+|---|---|---|---|
+{index_pages}
+
+## 页面 ↔ 用例
+| 页面 | 断言落点用例 | 链路经过用例 |
+|---|---|---|
+| svc | E2E-SVC-001 | |
+"""
+        (root / "product" / "e2e" / "e2e-index.md").write_text(idx, encoding="utf-8")
+        for fname, body in cases.items():
+            (root / "product" / "e2e" / "cases" / fname).write_text(body, encoding="utf-8")
+        return root
+
+    ext_case = """## E2E-SVC-001 创建订单后查询返回最新状态
+
+```atlas-case
+id: E2E-SVC-001
+intent: 调用创建接口后查询接口能返回刚刚落库的订单状态
+pages:
+  - svc
+precondition:
+  - 后端服务已启动且数据库为空
+exec_ref: pkg/orders#TestCreateAndGet
+step:
+  - 发送 CreateOrder RPC 请求创建订单
+expected:
+  - QueryOrder 返回状态 CREATED
+```
+"""
+    # 1. 纯 external 合法：validate_testids 记 N/A，validate_e2e_index PASS（豁免 testid/UI 动词）
+    root = _setup(
+        "external",
+        "| svc | external:svc-a | core | 已实现 |",
+        "| E2E-SVC-001 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-001 | req-1 | red | | [cases/svc.md#e2e-svc-001](cases/svc.md#e2e-svc-001) |",
+        {"svc.md": ext_case},
+    )
+    vt_res = vt.validate(root)
+    assert vt_res.status == "N/A", vt_res.checks
+    ve_res = ve.validate(root)
+    ve_rows = {c["check"]: c for c in ve_res.checks}
+    assert ve_res.status in ("PASS", "WARN"), [c for c in ve_res.checks if c["level"] == "FAIL"]
+    assert ve_rows["分片块字段齐"]["level"] == "PASS"
+    assert ve_rows["external 路由与 exec_ref"]["level"] == "PASS"
+    shutil.rmtree(root)
+
+    # 2. 缺 exec_ref / 空白 exec_ref / 同靶场 active 重复 exec_ref ⇒ FAIL
+    bad_missing = ext_case.replace("exec_ref: pkg/orders#TestCreateAndGet\n", "")
+    root = _setup(
+        "external",
+        "| svc | external:svc-a | core | 已实现 |",
+        "| E2E-SVC-001 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-001 | req-1 | red | | [cases/svc.md#e2e-svc-001](cases/svc.md#e2e-svc-001) |",
+        {"svc.md": bad_missing},
+    )
+    ve_rows = {c["check"]: c for c in ve.validate(root).checks}
+    assert ve_rows["分片块字段齐"]["level"] == "FAIL" and "exec_ref" in ve_rows["分片块字段齐"]["detail"]
+    shutil.rmtree(root)
+
+    dup_cases = ext_case + "\n" + ext_case.replace("E2E-SVC-001", "E2E-SVC-002").replace("e2e-svc-001", "e2e-svc-002")
+    root = _setup(
+        "external",
+        "| svc | external:svc-a | core | 已实现 |",
+        "| E2E-SVC-001 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-001 | req-1 | red | | [cases/svc.md#e2e-svc-001](cases/svc.md#e2e-svc-001) |\n"
+        "| E2E-SVC-002 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-001 | req-1 | red | | [cases/svc.md#e2e-svc-002](cases/svc.md#e2e-svc-002) |",
+        {"svc.md": dup_cases},
+    )
+    ve_rows = {c["check"]: c for c in ve.validate(root).checks}
+    assert ve_rows["external 路由与 exec_ref"]["level"] == "FAIL", ve_rows
+    shutil.rmtree(root)
+
+    # 3. node-playwright 下禁止 external: 路由与 exec_ref；未登记 target 禁止
+    root = _setup(
+        "node-playwright",
+        "| svc | external:svc-a | core | 已实现 |",
+        "| E2E-SVC-001 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-001 | req-1 | red | | [cases/svc.md#e2e-svc-001](cases/svc.md#e2e-svc-001) |",
+        {"svc.md": ext_case},
+    )
+    ve_rows = {c["check"]: c for c in ve.validate(root).checks}
+    assert ve_rows["页面表合法"]["level"] == "FAIL"
+    assert ve_rows["external 路由与 exec_ref"]["level"] == "FAIL"
+    shutil.rmtree(root)
+
+    # 4. hybrid 模式下：混用 `/` 与 `external:` ⇒ FAIL；合法 hybrid 时 validate_testids 严格剔除 external 页不误报
+    home_case = """## E2E-HOME-001 点击首页按钮跳转
+
+```atlas-case
+id: E2E-HOME-001
+intent: 点击首页入口按钮后应正确展示提示文案
+pages:
+  - home
+precondition:
+  - 已打开首页
+step:
+  - click home-btn
+expected:
+  - visible home-banner
+testid:
+  - home-btn
+  - home-banner
+```
+"""
+    root = _setup(
+        "hybrid",
+        "| home | / | core | 已实现 |\n| svc | external:svc-a | core | 已实现 |",
+        "| E2E-HOME-001 | home | 点击首页按钮跳转 | smoke | AC-CORE-001 | req-1 | red | | [cases/home.md#e2e-home-001](cases/home.md#e2e-home-001) |\n"
+        "| E2E-SVC-001 | svc | 创建订单后查询返回最新状态 | acceptance | AC-CORE-002 | req-1 | red | | [cases/svc.md#e2e-svc-001](cases/svc.md#e2e-svc-001) |",
+        {"home.md": home_case, "svc.md": ext_case},
+        with_frontend=True,
+    )
+    # Fix rev table for hybrid
+    idx_p = root / "product" / "e2e" / "e2e-index.md"
+    idx_p.write_text(
+        idx_p.read_text(encoding="utf-8").replace("| svc | E2E-SVC-001 | |", "| home | E2E-HOME-001 | |\n| svc | E2E-SVC-001 | |"),
+        encoding="utf-8",
+    )
+    vt_res = vt.validate(root)
+    vt_rows = {c["check"]: c for c in vt_res.checks}
+    assert vt_rows["分页双向集合相等"]["level"] == "PASS", vt_rows
+    assert "svc" not in vt_rows["未实现页（SKIP）"]["detail"], vt_rows
+    assert vt_rows["实现状态与实然一致"]["level"] == "PASS", vt_rows
+    ve_res = ve.validate(root)
+    assert ve_res.status in ("PASS", "WARN"), [c for c in ve_res.checks if c["level"] == "FAIL"]
+
+    # 混用 [svc, home] ⇒ FAIL
+    (root / "product" / "e2e" / "cases" / "svc.md").write_text(
+        ext_case.replace("pages:\n  - svc\n", "pages:\n  - svc\n  - home\n"),
+        encoding="utf-8",
+    )
+    ve_rows = {c["check"]: c for c in ve.validate(root).checks}
+    assert ve_rows["external 路由与 exec_ref"]["level"] == "FAIL", ve_rows
+    shutil.rmtree(root)

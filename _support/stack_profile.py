@@ -31,7 +31,41 @@ _DICT_SECTIONS = ("backend_test", "impl_review")
 # 与 `session_preset`（会话载体）对称：同为「前提面」而非「数据态面」。
 # `targets`（2026-10-27，多靶场）：具名靶场登记表（`名: 路由` 映射，闭集）；值非空的映射子块，
 # 走同一「缩进 2 开子块」通道（`cur = "targets"`），更深缩进的 `名: 路由` 逐条入子 dict。
-_E2E_SUBBLOCK_KEYS = ("app_login", "seed", "mock", "review", "session_preset", "query_preset", "targets")
+# `external`（RFC-20261216-02）：非浏览器外部执行靶场配置（`targets[]` 对象列表）。
+_E2E_SUBBLOCK_KEYS = ("app_login", "seed", "mock", "review", "session_preset", "query_preset", "targets", "external")
+E2E_RUNNERS = ("node-playwright", "external", "hybrid")
+
+
+def _parse_inline_list(raw: str) -> list | None:
+    """解析单行 YAML 流式列表 `[a, b]`；非方括号包裹返回 None。"""
+    s = raw.strip()
+    if not (s.startswith("[") and s.endswith("]")):
+        return None
+    inner = s[1:-1].strip()
+    if not inner:
+        return []
+    items: list = []
+    cur: list[str] = []
+    quote: str | None = None
+    for ch in inner:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+            cur.append(ch)
+        elif ch == ",":
+            token = "".join(cur).strip()
+            if token:
+                items.append(yaml_scalar(token))
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        items.append(yaml_scalar(tail))
+    return items
 
 
 def strip_inline_comment(line: str) -> str:
@@ -97,6 +131,8 @@ def parse_profile(text: str) -> dict:
     sub_stack: list[tuple[int, dict]] = []   # e2e 子块嵌套栈：(缩进, 该层 dict)
     cur = None                               # 当前 e2e 子段名（列表项归属）
     pending: tuple[int, str, dict] | None = None   # 空值键候选：(缩进, 键, 父 dict)
+    ext_target: tuple[int, dict] | None = None     # e2e.external.targets[] 当前项：(缩进, dict)
+    ext_list_pending: tuple[int, str, dict] | None = None  # target 内列表键候选
     for raw in text.splitlines():
         line = strip_inline_comment(raw.rstrip())
         s = line.strip()
@@ -105,7 +141,7 @@ def parse_profile(text: str) -> dict:
         if not line[:1].isspace():
             # 非缩进行 = 顶层：`key:` 开段；`key: value` 是标量并**结束**当前段
             # （不结束的话，段头之后的顶层标量会被当上一段的子键吞掉——旧 bug 实证）。
-            sub_stack, cur, pending = [], None, None
+            sub_stack, cur, pending, ext_target, ext_list_pending = [], None, None, None, None
             if s.endswith(":"):
                 section = s[:-1].strip()
                 if section in _DICT_SECTIONS:
@@ -148,6 +184,51 @@ def parse_profile(text: str) -> dict:
                         and isinstance(cur, dict) and "name" in cur:
                     cur[m_target_field.group(1)] = yaml_scalar(m_target_field.group(2))
                     continue
+            # `e2e.external.targets[]`（RFC-20261216-02）：保留 target 内全部键值对，
+            # 并兼容 `adapter_paths` 等键的单行 `[...]` 与多行 `- ...` 列表写法。
+            if section == "e2e" and cur == "external":
+                if ext_target is not None and indent <= ext_target[0]:
+                    ext_target = None
+                    ext_list_pending = None
+                m_ext_item = re.match(r"^\s*-\s*name:\s*(.+?)\s*$", line)
+                if m_ext_item and (
+                    (pending is not None and pending[1] == "targets" and indent > pending[0])
+                    or (isinstance(data["e2e"].get("external"), dict)
+                        and isinstance(data["e2e"]["external"].get("targets"), list))
+                ):
+                    ext_dict = data["e2e"].get("external")
+                    if isinstance(ext_dict, dict):
+                        bucket = ext_dict.get("targets")
+                        if not isinstance(bucket, list):
+                            bucket = []
+                            ext_dict["targets"] = bucket
+                        item = {"name": yaml_scalar(m_ext_item.group(1))}
+                        bucket.append(item)
+                        ext_target = (indent, item)
+                        ext_list_pending = None
+                        pending = None
+                        continue
+                if ext_target is not None and indent > ext_target[0]:
+                    m_sub_item = re.match(r"^\s*-\s*(.+?)\s*$", line)
+                    if m_sub_item and ext_list_pending is not None and indent > ext_list_pending[0]:
+                        lb = ext_list_pending[2].get(ext_list_pending[1])
+                        if lb is None:
+                            lb = []
+                            ext_list_pending[2][ext_list_pending[1]] = lb
+                        if isinstance(lb, list):
+                            lb.append(yaml_scalar(m_sub_item.group(1)))
+                        continue
+                    m_kv = re.match(r"^(\s+)(\S[^:]*?):\s*(.*?)\s*$", line)
+                    if m_kv:
+                        t_key, t_raw = m_kv.group(2), m_kv.group(3)
+                        ext_list_pending = None
+                        if t_raw.strip() == "":
+                            ext_target[1].setdefault(t_key, None)
+                            ext_list_pending = (indent, t_key, ext_target[1])
+                        else:
+                            inline_lst = _parse_inline_list(t_raw)
+                            ext_target[1][t_key] = inline_lst if inline_lst is not None else yaml_scalar(t_raw)
+                        continue
             # 块列表项（`shared/stack-profile.md` §2 的 `e2e.session_preset.keys` 族，2026-10-16）：
             # 形态 = `<键>:` 后跟若干更深缩进的 `- 项`。惰性物化，对「空值 = None」零行为变化。
             m_item = re.match(r"^\s*-\s*(.+?)\s*$", line)
@@ -170,7 +251,7 @@ def parse_profile(text: str) -> dict:
                 continue
             if indent == 2:
                 # e2e 顶层：空值且属于已知子段 ⇒ 开子块；否则是普通标量 / 列表头。
-                sub_stack, pending = [], None
+                sub_stack, pending, ext_target, ext_list_pending = [], None, None, None
                 if key in _E2E_SUBBLOCK_KEYS and is_empty:
                     data["e2e"].setdefault(key, {})
                     sub_stack = [(2, data["e2e"][key])]

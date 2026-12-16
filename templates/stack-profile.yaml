@@ -36,10 +36,23 @@ adapters:
 
 # E2E（atlas e2e / apply 使用）。E1 起**单段执行**：唯一靶场 = 真实应用。
 e2e:
-  runner: node-playwright     # 单轨（B201-4/3507 BO）：唯一合法值，缺省同值
+  runner: node-playwright     # node-playwright（缺省）| external | hybrid（python-playwright 已退役；RFC-20261216-02 增 external/hybrid）
   cases_dir: {{ASSETS_ROOT}}/e2e/cases
   index: {{ASSETS_ROOT}}/e2e/e2e-index.md
   scripts_dir: {{ASSETS_ROOT}}/e2e/scripts
+  # 外部执行器接入配置（仅 runner=external | hybrid 时必填；node-playwright 下禁止声明）：
+  # external:
+  #   targets:
+  #     - name: svc-e2e          # 对应页面表 external:svc-e2e，[a-z0-9-]+
+  #       target_env: local
+  #       probe_tcp: 127.0.0.1:9000
+  #       probe_command: null
+  #       command: null          # 可选：本地实时执行命令
+  #       run_case_command: null # 可选：控制台单条调测命令（注入 ATLAS_EXTERNAL_EXEC_REF）
+  #       result: null           # 项目相对路径 JSON（与 result_command 二选一必填）
+  #       result_command: null   # 只读取证命令（与 result 二选一；无 command 时须验 HEAD revision + clean worktree）
+  #       adapter_paths: []      # 可选：适配器文件路径列表（变更触达 stale）
+  #       timeout_s: 120
   app_base_url: null          # 真实应用地址（单段唯一靶场）；为 null ⇒ 生成器报错向用户索取，不猜默认
   # route_style: hash          # 可选：HashRouter + 子路径壳前缀靶场——壳前缀与 hash 形态由
   #                            # app_base_url 一处承载，用例只写业务段路由（缺失 = 未声明；RFC-20261122-01）

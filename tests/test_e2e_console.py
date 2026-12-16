@@ -1627,3 +1627,200 @@ def test_manual_open_url_unifies_shell_prefix_under_hash_style() -> None:
             "  route_style: path\n", encoding="utf-8")
         url = cons.manual_open_url(root, "/users")
         assert url == "http://127.0.0.1:3000/users?tenant=9", url
+
+
+def test_console_external_run_and_per_target_adapter_stale() -> None:
+    """RFC-20261216-02：控制台单条外部用例触发（ATLAS_EXTERNAL_EXEC_REF）与按靶场隔离的 adapter stale 判定。
+
+    变异证明 M341：撤掉 e2e_console 的 `ext_target`/`ext_digest` 校验或 `Handler._run` external 分支
+    ⇒ 改动 target-a 的 adapter_paths 不使 svc-a 用例 stale（或误把 svc-b 也变 stale），且 `/api/run` 误报缺 node id。
+    """
+    cons = load("e2e_console_ext", "scripts/e2e_console.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "product" / "e2e" / "cases").mkdir(parents=True)
+        (root / "product" / "e2e" / "scripts").mkdir(parents=True)
+        (root / "scripts").mkdir(parents=True)
+        (root / ".adapter-out").mkdir(parents=True)
+
+        (root / "scripts" / "ext_a.py").write_text("# a v1\n", encoding="utf-8")
+        (root / "scripts" / "ext_b.py").write_text("# b v1\n", encoding="utf-8")
+        (root / "scripts" / "run_one.py").write_text(
+            "import os, sys\nfrom pathlib import Path\n"
+            "Path('ran-env.txt').write_text(f\"{os.environ.get('ATLAS_EXTERNAL_TARGET')}|{os.environ.get('ATLAS_EXTERNAL_EXEC_REF')}\", encoding='utf-8')\n"
+            "print('SINGLE_EXT_OK')\n",
+            encoding="utf-8",
+        )
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        run_case_command: {sys.executable} scripts/run_one.py
+        result: .adapter-out/a.json
+        adapter_paths: [scripts/ext_a.py]
+      - name: svc-b
+        result: .adapter-out/b.json
+        adapter_paths: [scripts/ext_b.py]
+""", encoding="utf-8")
+        (root / "product" / "e2e" / "e2e-index.md").write_text("""# E2E 索引
+
+## 主表
+| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |
+|---|---|---|---|---|---|---|---|---|
+| E2E-SVCA-001 | svca | 服务A创建测试 | acceptance | AC-CORE-001 | | red | | [cases/svca.md#e2e-svca-001](cases/svca.md#e2e-svca-001) |
+| E2E-SVCB-001 | svcb | 服务B只读测试 | acceptance | AC-CORE-002 | | red | | [cases/svcb.md#e2e-svcb-001](cases/svcb.md#e2e-svcb-001) |
+
+## 页面表
+| 页面 | 路由 | 域 | 实现状态 |
+|---|---|---|---|
+| svca | external:svc-a | core | 已实现 |
+| svcb | external:svc-b | core | 已实现 |
+
+## 页面 ↔ 用例
+| 页面 | 断言落点用例 | 链路经过用例 |
+|---|---|---|
+| svca | E2E-SVCA-001 | |
+| svcb | E2E-SVCB-001 | |
+""", encoding="utf-8")
+        (root / "product" / "e2e" / "cases" / "svca.md").write_text("""# svca
+
+## E2E-SVCA-001 服务A创建测试
+
+```atlas-case
+id: E2E-SVCA-001
+intent: 验证外部服务A单条调测可执行并返回成功
+pages:
+  - svca
+precondition:
+  - 无
+exec_ref: pkg/a#TestCreate
+```
+""", encoding="utf-8")
+        (root / "product" / "e2e" / "cases" / "svcb.md").write_text("""# svcb
+
+## E2E-SVCB-001 服务B只读测试
+
+```atlas-case
+id: E2E-SVCB-001
+intent: 验证未配置单条命令的外部靶场B在控制台禁用执行按钮
+pages:
+  - svcb
+precondition:
+  - 无
+exec_ref: pkg/b#TestReadonly
+```
+""", encoding="utf-8")
+
+        port = free_port()
+        proc = subprocess.Popen(
+            [sys.executable, str(CONSOLE), "--root", str(root), "--port", str(port)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            base = f"http://127.0.0.1:{port}"
+            op = opener()
+            data = None
+            for _ in range(60):
+                try:
+                    data = json.loads(op.open(base + "/api/cases?source=app", timeout=2).read())
+                    break
+                except (urllib.error.URLError, ConnectionError):
+                    time.sleep(0.1)
+            assert data is not None, "控制台未能在 6s 内启动"
+            assert data["sources"]["app"]["configured"] is True
+            by_id = {c["id"]: c for c in data["cases"]}
+            assert by_id["E2E-SVCA-001"]["case_runner"] == "external"
+            assert by_id["E2E-SVCA-001"]["external_can_run"] is True
+            assert by_id["E2E-SVCB-001"]["external_can_run"] is False
+
+            # app.js 包含 external 按钮禁用与免 `⚠ 无 node id` 分支
+            app_js = op.open(base + "/app.js", timeout=5).read().decode("utf-8")
+            assert "case_runner === 'external'" in app_js
+            assert "external_can_run" in app_js
+
+            # 1. svc-b 未配置 run_case_command ⇒ 409 拒绝
+            req_b = urllib.request.Request(
+                base + "/api/run",
+                data=json.dumps({"id": "E2E-SVCB-001"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                op.open(req_b, timeout=5)
+                raise AssertionError("未声明 run_case_command 应返回 409")
+            except urllib.error.HTTPError as err:
+                assert err.code == 409
+
+            # 2. svc-a 触发单条执行 + SSE 等待 done + 提交写入账本
+            req_a = urllib.request.Request(
+                base + "/api/run",
+                data=json.dumps({"id": "E2E-SVCA-001"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            res_a = json.loads(op.open(req_a, timeout=5).read())
+            assert res_a["ok"] is True and res_a["nodeid"] == "pkg/a#TestCreate", res_a
+            done_ev = None
+            with op.open(base + "/api/stream", timeout=15) as resp:
+                for raw_ln in resp:
+                    s_ln = raw_ln.decode("utf-8", "replace").strip()
+                    if s_ln.startswith("data: "):
+                        ev = json.loads(s_ln[6:])
+                        if ev.get("kind") == "done":
+                            done_ev = ev
+                            break
+            assert done_ev and done_ev["ok"] is True, done_ev
+            assert (root / "ran-env.txt").read_text(encoding="utf-8") == "svc-a|pkg/a#TestCreate"
+
+            # 提交 E2E-SVCA-001 与 E2E-SVCB-001 均通过评审
+            run_prov_b = cons.run_provenance(root)
+            submit_req = urllib.request.Request(
+                base + "/api/submit",
+                data=json.dumps({
+                    "apply": True,
+                    "draft": {
+                        "E2E-SVCA-001": {
+                            "ok": True, "exit": 0, "duration_ms": 10,
+                            "reviewed": {"pass": True, "checked_at": "2026-12-16T10:00:00"},
+                            "prov": done_ev["prov"],
+                        },
+                        "E2E-SVCB-001": {
+                            "ok": True, "exit": 0, "duration_ms": 10,
+                            "reviewed": {"pass": True, "checked_at": "2026-12-16T10:00:00"},
+                            "prov": run_prov_b,
+                        },
+                    },
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            sub_res = json.loads(op.open(submit_req, timeout=5).read())
+            assert sub_res["changed"] == 2, sub_res
+
+            # 初态均 fresh
+            snap1 = json.loads(op.open(base + "/api/cases?source=app", timeout=5).read())["committed"]["cases"]
+            assert snap1["E2E-SVCA-001"]["review_state"]["state"] == "fresh", snap1
+            assert snap1["E2E-SVCB-001"]["review_state"]["state"] == "fresh", snap1
+
+            # 修改 svc-a 的 adapter_paths ⇒ 仅 E2E-SVCA-001 变 stale，svc-b 保持 fresh
+            (root / "scripts" / "ext_a.py").write_text("# a v2 changed\n", encoding="utf-8")
+            snap2 = json.loads(op.open(base + "/api/cases?source=app", timeout=5).read())["committed"]["cases"]
+            assert snap2["E2E-SVCA-001"]["review_state"]["state"] == "stale", snap2
+            assert snap2["E2E-SVCB-001"]["review_state"]["state"] == "fresh", snap2
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:  # pragma: no cover
+                proc.kill()

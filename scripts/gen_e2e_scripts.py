@@ -81,9 +81,10 @@ strip_inline_comment = _sp.strip_inline_comment
 url_merge = load_module("url_merge")
 # 登录态单源（RFC-20261112-01 v1）：probe 形态校验与 state 工具复用同一内核。
 auth_state = load_module("auth_state")
+e2e_external = load_module("e2e_external")
 
 CASE_BLOCK = re.compile(r"```atlas-case\s*\n(.*?)```", re.S)
-RUNNERS = {"node-playwright": ".spec.ts"}  # 单轨（3507 BO）：python-playwright 已退役
+RUNNERS = {"node-playwright": ".spec.ts", "external": "", "hybrid": ".spec.ts"}
 # 前置未声明（例：`e2e.app_base_url` 为空）的**独立退出码**（`3509 §B110`）：
 # 与真错（2）分开 ⇒ 调用方（`atlas_check`）判 **SKIP（未就绪）** 而不是 FAIL。
 # 同一根因若在不同门被判成两种结论（`SKIP` vs `FAIL`）⇒ 永久红门 = 静音门（`§106`）。
@@ -604,10 +605,13 @@ def index_case_states(index_text: str) -> dict[str, tuple[str, str]]:
 
 
 def page_urls(index_text: str) -> dict[str, str]:
-    """页面 URL = 索引**页面表**（契约 §3.2）的 `路由` 列——唯一来源，不从文件系统派生（E1）。"""
+    """页面 URL = 索引**页面表**（契约 §3.2）的 `路由` 列——唯一来源，不从文件系统派生（E1）。
+
+    支持浏览器路由（`/` 开头）与外部执行器路由（`external:<target>`）。
+    """
     urls: dict[str, str] = {}
     for ln in index_text.splitlines():
-        m = re.match(r"^\|\s*([a-z0-9][a-z0-9-]*)\s*\|\s*(/\S*)\s*\|", ln)
+        m = re.match(r"^\|\s*([a-z0-9][a-z0-9-]*)\s*\|\s*((?:/|external:)\S*)\s*\|", ln)
         if m and m.group(1) != "页面":
             urls[m.group(1)] = m.group(2)
     return urls
@@ -2189,193 +2193,286 @@ def main() -> int:
         return 2
     ext = RUNNERS[runner]
     scripts_dir = root / (e2e.get("scripts_dir") or lay.print_value("e2e_scripts"))
+
+    ext_targets_cfg: list[dict] = []
+    if runner == "node-playwright":
+        if isinstance(e2e, dict) and e2e.get("external") is not None:
+            print("ERROR: e2e.runner=node-playwright 时禁止声明 e2e.external（RFC-20261216-02）",
+                  file=sys.stderr)
+            return 2
+    else:
+        ext_targets_cfg, ext_cfg_errs = e2e_external.validate_external_config(e2e, root=root)
+        if ext_cfg_errs:
+            print("ERROR: e2e.external 配置不合法（RFC-20261216-02）：", file=sys.stderr)
+            for err in ext_cfg_errs[:20]:
+                print(f"  - {err}", file=sys.stderr)
+            return 2
+    ext_target_names = {t["name"] for t in ext_targets_cfg}
+
     # 契约 §5.7：`auth: none` = describe 内 test.use 覆盖 storageState 为干净 context（node 单轨）。
-
     base = e2e.get("app_base_url")
-    if not base:
-        msg = ("e2e.app_base_url 为空（E1 单段：唯一靶场地址，契约要求向用户索取，不猜默认）")
-        if args.json:
-            print(json.dumps({"ok": False, "not_ready": "app_base_url", "message": msg},
-                             ensure_ascii=False, indent=2))
-        print(f"NOT_READY: {msg}", file=sys.stderr)
-        return NOT_READY
-
-    # 契约 shared/stack-profile.md §2 / rings/e2e/reference.md §5.4（2026-11-11）：
-    # 视口与配色是项目级声明，生成期烘进运行器原生配置；两者都未声明 ⇒ 输出逐字节不变。
     viewport_line = ""
-    viewport = e2e.get("viewport")
-    if viewport is not None:
-        m_vp = re.fullmatch(r"(\d+)\s*[xX]\s*(\d+)", str(viewport).strip())
-        if not m_vp or int(m_vp.group(1)) <= 0 or int(m_vp.group(2)) <= 0:
-            print(f"ERROR: e2e.viewport 非法: {viewport!r}（应形如 1440x900，宽高为正整数；"
-                  "契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.4）", file=sys.stderr)
-            return 2
-        viewport_line = (f"    viewport: {{ width: {int(m_vp.group(1))}, "
-                         f"height: {int(m_vp.group(2))} }},\n")
     color_line = ""
-    color_scheme = e2e.get("color_scheme")
-    if color_scheme is not None:
-        cs = str(color_scheme).strip()
-        if cs not in COLOR_SCHEMES:
-            print(f"ERROR: e2e.color_scheme 非法: {color_scheme!r}（允许 {list(COLOR_SCHEMES)}；"
-                  "契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.4）", file=sys.stderr)
-            return 2
-        color_line = f"    colorScheme: '{cs}',\n"
-    extra_use = viewport_line + color_line
-    # 壳前缀统一（RFC-20261122-01）：`e2e.route_style` 闭集词表（{hash}），坏值 fail-loud
-    # 中止（与 viewport / color_scheme 同款执法点）。未声明 = None ⇒ 导航发射面逐字节旧口径。
+    extra_use = ""
     route_style = None
-    if e2e.get("route_style") is not None:
-        try:
-            route_style = _sp.normalize_route_style(e2e.get("route_style"))
-        except ValueError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 2
-    # 导航层 URL query 保真（RFC-20261112-01 §5 / 契约 §5.5）：`e2e.app_base_url` 的 query 是
-    # 宿主注入型租户前提，用例里写死的同源导航一旦丢键 ⇒ 落错租户。生成物在**导航层**校验
-    # （不是控制台配置自检——那恒真且看不到用例正文）。跨域（SSO / 外部登录）不校验。
-    base_query_keys = url_merge.base_query_keys(base or "")
-    if base_query_keys:
-        _base_lit = json.dumps(base or "")
-        nav_guard = (
-            f"const ATLAS_BASE_QUERY_KEYS: string[] = {json.dumps(base_query_keys, ensure_ascii=False)};\n"
-            f"const ATLAS_BASE_ORIGIN = new URL(process.env.ATLAS_BASE_URL ?? {_base_lit}).origin;\n"
-            "// 契约 §5.5 / RFC-20261112-01 §5：同源导航必须带齐 app_base_url 声明的 query 键；\n"
-            "// 缺失即**导航前**失败（用例红在入口，不进入错误租户的页面）。\n"
-            "function atlasAssertBaseQuery(url: string) {\n"
-            "  let target: URL;\n"
-            "  try { target = new URL(url, ATLAS_BASE_ORIGIN); } catch { return; }\n"
-            "  if (target.origin !== ATLAS_BASE_ORIGIN) return;  // 跨域（SSO / 外部登录）不校验\n"
-            "  const missing = ATLAS_BASE_QUERY_KEYS.filter((k) => !target.searchParams.has(k));\n"
-            "  if (missing.length) throw new Error(`导航 URL 缺少 e2e.app_base_url 声明的 query 键 "
-            "${JSON.stringify(missing)}；期望 ${JSON.stringify(ATLAS_BASE_QUERY_KEYS)}；实际 ${url}`);\n"
-            "}\n"
-            "async function atlasGoto(page: any, url: string) {\n"
-            "  atlasAssertBaseQuery(url);\n"
-            "  return page.goto(url);\n"
-            "}\n"
-        )
-    else:
-        nav_guard = ""
-
-    # 契约 §5.4/§5.5（多靶场，beta.16）：具名靶场登记表 `e2e.targets`（可选；闭集）。
-    # 名字进生成测试名（`__<名>` 后缀）⇒ 只允 `[a-z0-9-]+`；路由形态同页面表 `路由` 列（`/` 开头）。
-    targets_raw = e2e.get("targets") if isinstance(e2e.get("targets"), dict) else {}
+    nav_guard = ""
     targets: dict[str, str] = {}
-    bad_targets: list[str] = []
-    for _t_name, _t_route in targets_raw.items():
-        _t_name = str(_t_name).strip()
-        _t_route = str(_t_route or "").strip()
-        if not re.fullmatch(r"[a-z0-9-]+", _t_name) or not _t_route.startswith("/"):
-            bad_targets.append(f"{_t_name}:{_t_route}")
-        else:
-            targets[_t_name] = _t_route
-    if bad_targets:
-        print("ERROR: e2e.targets 形状非法（名字应为 [a-z0-9-]+，路由应以 / 开头，契约 rings/e2e/reference.md §5.5）：",
-              file=sys.stderr)
-        for b in bad_targets[:20]:
-            print(f"  - {b}", file=sys.stderr)
-        return 2
+    app_login = None
+    login_mode = "none"
+    seed_cfg: dict = {}
+    seed_hook = None
+    seed_mode = "enforce"
+    mock_cfg: dict = {}
+    mock_mode = "off"
+    mock_prefix: list[str] | str | None = None
 
-    app_login = e2e.get("app_login") or None
-    if app_login is None:
-        # RFC-20261015-02（issue #11）/ D80② 升档落地（2026-10-24，D149，真跑日批）：
-        # 段缺失不再是「合法降级」——直接推 NOT_READY（退出码 3 + 机读键 "app_login"，
-        # 与 app_base_url 同一通道）。硬前提的输入不得靠「缺失即静默放行」吸收。
-        # 文案按 D103 相抵点指路：「有门但三态都装不下」（图形验证码 / 服务端 cookie 会话 /
-        # 登录响应体无令牌）⇒ 人工会话取出路径，不是「补声明」能解决的形态，不属本判据。
-        msg = ("e2e.app_login 未声明（E2E 硬前提：登录形态。三选一：real 取证四值 / "
-               "mode: none（靶场无门，显式声明）/ mode: fabricated（桩令牌，必填收窄 "
-               "storage_key）；「有门但三态都装不下」（图形验证码 / 服务端 cookie 会话 / "
-               "登录响应体无令牌）⇒ 人工会话取出（rings/e2e/reference.md §7.1 / "
-               "DESIGN.md D103），是描述路径、不是本判据的对象）")
-        if args.json:
-            print(json.dumps({"ok": False, "not_ready": "app_login", "message": msg},
-                             ensure_ascii=False, indent=2))
-        print(f"NOT_READY: {msg}", file=sys.stderr)
-        return NOT_READY
-    else:
-        login_mode = app_login.get("mode") or "real"
-        if login_mode not in APP_LOGIN_MODES:
-            print(f"ERROR: e2e.app_login.mode 非法: {login_mode!r}（允许 {list(APP_LOGIN_MODES)}；缺省 real）"
+    if runner != "external":
+        if not base:
+            msg = ("e2e.app_base_url 为空（E1 单段：唯一靶场地址，契约要求向用户索取，不猜默认）")
+            if args.json:
+                print(json.dumps({"ok": False, "not_ready": "app_base_url", "message": msg},
+                                 ensure_ascii=False, indent=2))
+            print(f"NOT_READY: {msg}", file=sys.stderr)
+            return NOT_READY
+
+        # 契约 shared/stack-profile.md §2 / rings/e2e/reference.md §5.4（2026-11-11）：
+        # 视口与配色是项目级声明，生成期烘进运行器原生配置；两者都未声明 ⇒ 输出逐字节不变。
+        viewport = e2e.get("viewport")
+        if viewport is not None:
+            m_vp = re.fullmatch(r"(\d+)\s*[xX]\s*(\d+)", str(viewport).strip())
+            if not m_vp or int(m_vp.group(1)) <= 0 or int(m_vp.group(2)) <= 0:
+                print(f"ERROR: e2e.viewport 非法: {viewport!r}（应形如 1440x900，宽高为正整数；"
+                      "契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.4）", file=sys.stderr)
+                return 2
+            viewport_line = (f"    viewport: {{ width: {int(m_vp.group(1))}, "
+                             f"height: {int(m_vp.group(2))} }},\n")
+        color_scheme = e2e.get("color_scheme")
+        if color_scheme is not None:
+            cs = str(color_scheme).strip()
+            if cs not in COLOR_SCHEMES:
+                print(f"ERROR: e2e.color_scheme 非法: {color_scheme!r}（允许 {list(COLOR_SCHEMES)}；"
+                      "契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.4）", file=sys.stderr)
+                return 2
+            color_line = f"    colorScheme: '{cs}',\n"
+        extra_use = viewport_line + color_line
+        # 壳前缀统一（RFC-20261122-01）：`e2e.route_style` 闭集词表（{hash}），坏值 fail-loud
+        # 中止（与 viewport / color_scheme 同款执法点）。未声明 = None ⇒ 导航发射面逐字节旧口径。
+        if e2e.get("route_style") is not None:
+            try:
+                route_style = _sp.normalize_route_style(e2e.get("route_style"))
+            except ValueError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 2
+        # 导航层 URL query 保真（RFC-20261112-01 §5 / 契约 §5.5）：`e2e.app_base_url` 的 query 是
+        # 宿主注入型租户前提，用例里写死的同源导航一旦丢键 ⇒ 落错租户。生成物在**导航层**校验
+        # （不是控制台配置自检——那恒真且看不到用例正文）。跨域（SSO / 外部登录）不校验。
+        base_query_keys = url_merge.base_query_keys(base or "")
+        if base_query_keys:
+            _base_lit = json.dumps(base or "")
+            nav_guard = (
+                f"const ATLAS_BASE_QUERY_KEYS: string[] = {json.dumps(base_query_keys, ensure_ascii=False)};\n"
+                f"const ATLAS_BASE_ORIGIN = new URL(process.env.ATLAS_BASE_URL ?? {_base_lit}).origin;\n"
+                "// 契约 §5.5 / RFC-20261112-01 §5：同源导航必须带齐 app_base_url 声明的 query 键；\n"
+                "// 缺失即**导航前**失败（用例红在入口，不进入错误租户的页面）。\n"
+                "function atlasAssertBaseQuery(url: string) {\n"
+                "  let target: URL;\n"
+                "  try { target = new URL(url, ATLAS_BASE_ORIGIN); } catch { return; }\n"
+                "  if (target.origin !== ATLAS_BASE_ORIGIN) return;  // 跨域（SSO / 外部登录）不校验\n"
+                "  const missing = ATLAS_BASE_QUERY_KEYS.filter((k) => !target.searchParams.has(k));\n"
+                "  if (missing.length) throw new Error(`导航 URL 缺少 e2e.app_base_url 声明的 query 键 "
+                "${JSON.stringify(missing)}；期望 ${JSON.stringify(ATLAS_BASE_QUERY_KEYS)}；实际 ${url}`);\n"
+                "}\n"
+                "async function atlasGoto(page: any, url: string) {\n"
+                "  atlasAssertBaseQuery(url);\n"
+                "  return page.goto(url);\n"
+                "}\n"
+            )
+
+        # 契约 §5.4/§5.5（多靶场，beta.16）：具名靶场登记表 `e2e.targets`（可选；闭集）。
+        # 名字进生成测试名（`__<名>` 后缀）⇒ 只允 `[a-z0-9-]+`；路由形态同页面表 `路由` 列（`/` 开头）。
+        targets_raw = e2e.get("targets") if isinstance(e2e.get("targets"), dict) else {}
+        bad_targets: list[str] = []
+        for _t_name, _t_route in targets_raw.items():
+            _t_name = str(_t_name).strip()
+            _t_route = str(_t_route or "").strip()
+            if not re.fullmatch(r"[a-z0-9-]+", _t_name) or not _t_route.startswith("/"):
+                bad_targets.append(f"{_t_name}:{_t_route}")
+            else:
+                targets[_t_name] = _t_route
+        if bad_targets:
+            print("ERROR: e2e.targets 形状非法（名字应为 [a-z0-9-]+，路由应以 / 开头，契约 rings/e2e/reference.md §5.5）：",
+                  file=sys.stderr)
+            for b in bad_targets[:20]:
+                print(f"  - {b}", file=sys.stderr)
+            return 2
+
+        app_login = e2e.get("app_login") or None
+        if app_login is None:
+            # RFC-20261015-02（issue #11）/ D80② 升档落地（2026-10-24，D149，真跑日批）：
+            # 段缺失不再是「合法降级」——直接推 NOT_READY（退出码 3 + 机读键 "app_login"，
+            # 与 app_base_url 同一通道）。硬前提的输入不得靠「缺失即静默放行」吸收。
+            # 文案按 D103 相抵点指路：「有门但三态都装不下」（图形验证码 / 服务端 cookie 会话 /
+            # 登录响应体无令牌）⇒ 人工会话取出路径，不是「补声明」能解决的形态，不属本判据。
+            msg = ("e2e.app_login 未声明（E2E 硬前提：登录形态。三选一：real 取证四值 / "
+                   "mode: none（靶场无门，显式声明）/ mode: fabricated（桩令牌，必填收窄 "
+                   "storage_key）；「有门但三态都装不下」（图形验证码 / 服务端 cookie 会话 / "
+                   "登录响应体无令牌）⇒ 人工会话取出（rings/e2e/reference.md §7.1 / "
+                   "DESIGN.md D103），是描述路径、不是本判据的对象）")
+            if args.json:
+                print(json.dumps({"ok": False, "not_ready": "app_login", "message": msg},
+                                 ensure_ascii=False, indent=2))
+            print(f"NOT_READY: {msg}", file=sys.stderr)
+            return NOT_READY
+        else:
+            login_mode = app_login.get("mode") or "real"
+            if login_mode not in APP_LOGIN_MODES:
+                print(f"ERROR: e2e.app_login.mode 非法: {login_mode!r}（允许 {list(APP_LOGIN_MODES)}；缺省 real）"
+                      "——契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.8", file=sys.stderr)
+                return 2
+            if login_mode == "none":
+                # none（2026-10-16，RFC-20261015-02）：显式声明「靶场无访问门」⇒ 取证与形态字段一律
+                # 不得残留（含 storage_key 与 body_format）。与 fabricated 的
+                # 「收窄」相反：全弃（fabricated = 收窄，none = 全弃，两条判据同构成镜像）。
+                leftover = [k for k in ("endpoint", "username_field", "password_field", "token_key", "storage_key", "body_format", "probe") if app_login.get(k) is not None and str(app_login.get(k)).strip()]
+                if leftover:
+                    print(f"ERROR: e2e.app_login.mode=none 与残留取证字段互斥（{leftover}）"
+                          "——无门项目请写 app_login: {mode: none}，整段不留取证值", file=sys.stderr)
+                    return 2
+            else:
+                # 字段矩阵（RFC-20261112-01 §8.3）：矩阵外字段（含 storage_state）一律拒绝。
+                unknown = [k for k in app_login if k not in APP_LOGIN_KEYS]
+                if unknown:
+                    print(f"ERROR: e2e.app_login 含矩阵外字段 {unknown}（允许 {list(APP_LOGIN_KEYS)}）"
+                          "——state 路径固定为 .atlas-auth/state.json，不接受 profile 覆盖", file=sys.stderr)
+                    return 2
+                if login_mode == "fabricated":
+                    # fabricated（契约 §5.8，2026-10-12）：纯前端桩项目——不发真实登录请求，
+                    # setup 直写假令牌 ⇒ 必填收窄为 storage_key（其余取证字段无消费方）。
+                    # probe 禁写：假令牌不可能通过认证探针（RFC-20261112-01 §8.3）。
+                    forbidden = [k for k in ("endpoint", "username_field", "password_field",
+                                             "token_key", "body_format", "probe")
+                                 if app_login.get(k) is not None]
+                    if forbidden:
+                        print(f"ERROR: e2e.app_login.mode=fabricated 禁写字段 {forbidden}"
+                              "——桩项目只允许 mode + storage_key", file=sys.stderr)
+                        return 2
+                    required = ("storage_key",)
+                else:
+                    required = APP_LOGIN_FIELDS
+                missing = [k for k in required if not str(app_login.get(k) or "").strip()]
+                if missing:
+                    print(f"ERROR: e2e.app_login 段不完整（mode={login_mode}，缺 {missing}）——要么补齐，"
+                          "要么按形态声明（真实登录=real；无门=mode: none）", file=sys.stderr)
+                    return 2
+                if login_mode == "real":
+                    probe_errors = auth_state.probe_config_errors(app_login.get("probe"))
+                    if probe_errors:
+                        print("ERROR: e2e.app_login.probe 缺失或非法：" + "；".join(probe_errors)
+                              + "（real 形态必须能判定会话可用性，RFC-20261112-01 §4.2）", file=sys.stderr)
+                        return 2
+
+        # 数据播种通道（契约 §5.7，2026-09-28）：`e2e.seed.hook`（项目自定实现，路径相对项目根）。
+        # `e2e.seed.mode`（B197-1，2026-10-07）：声明 / 发射解耦开关——enforce（缺省 = 现行为，
+        # 每用例运行期播种）/ declare（`seed:` 行只参与静态对账，不发射运行期播种）。
+        seed_cfg = e2e.get("seed") or {}
+        seed_hook = seed_cfg.get("hook")
+        seed_mode = seed_cfg.get("mode") or "enforce"
+        if seed_mode not in ("declare", "enforce"):
+            print(f"ERROR: e2e.seed.mode 非法: {seed_mode!r}（允许 declare|enforce；缺省 enforce）"
+                  "——契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.7", file=sys.stderr)
+            return 2
+
+        # 网络边界打桩通道（契约 §5.8，2026-10-12）：mode off（缺省 = 现行为）/ on（放行 mock: 行）/ auto（混合穿透）。
+        # 与 seed 通道**正交**：seed 的 declare 豁免辖环境播种声明，mock 是运行期网络行为、无豁免态。
+        mock_cfg = e2e.get("mock") or {}
+        mock_mode = mock_cfg.get("mode") or "off"
+        if mock_mode not in ("off", "on", "auto"):
+            print(f"ERROR: e2e.mock.mode 非法: {mock_mode!r}（允许 off|on|auto；缺省 off）"
                   "——契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.8", file=sys.stderr)
             return 2
-        if login_mode == "none":
-            # none（2026-10-16，RFC-20261015-02）：显式声明「靶场无访问门」⇒ 取证与形态字段一律
-            # 不得残留（含 storage_key 与 body_format）。与 fabricated 的
-            # 「收窄」相反：全弃（fabricated = 收窄，none = 全弃，两条判据同构成镜像）。
-            leftover = [k for k in ("endpoint", "username_field", "password_field", "token_key", "storage_key", "body_format", "probe") if app_login.get(k) is not None and str(app_login.get(k)).strip()]
-            if leftover:
-                print(f"ERROR: e2e.app_login.mode=none 与残留取证字段互斥（{leftover}）"
-                      "——无门项目请写 app_login: {mode: none}，整段不留取证值", file=sys.stderr)
-                return 2
-        else:
-            # 字段矩阵（RFC-20261112-01 §8.3）：矩阵外字段（含 storage_state）一律拒绝。
-            unknown = [k for k in app_login if k not in APP_LOGIN_KEYS]
-            if unknown:
-                print(f"ERROR: e2e.app_login 含矩阵外字段 {unknown}（允许 {list(APP_LOGIN_KEYS)}）"
-                      "——state 路径固定为 .atlas-auth/state.json，不接受 profile 覆盖", file=sys.stderr)
-                return 2
-            if login_mode == "fabricated":
-                # fabricated（契约 §5.8，2026-10-12）：纯前端桩项目——不发真实登录请求，
-                # setup 直写假令牌 ⇒ 必填收窄为 storage_key（其余取证字段无消费方）。
-                # probe 禁写：假令牌不可能通过认证探针（RFC-20261112-01 §8.3）。
-                forbidden = [k for k in ("endpoint", "username_field", "password_field",
-                                         "token_key", "body_format", "probe")
-                             if app_login.get(k) is not None]
-                if forbidden:
-                    print(f"ERROR: e2e.app_login.mode=fabricated 禁写字段 {forbidden}"
-                          "——桩项目只允许 mode + storage_key", file=sys.stderr)
-                    return 2
-                required = ("storage_key",)
-            else:
-                required = APP_LOGIN_FIELDS
-            missing = [k for k in required if not str(app_login.get(k) or "").strip()]
-            if missing:
-                print(f"ERROR: e2e.app_login 段不完整（mode={login_mode}，缺 {missing}）——要么补齐，"
-                      "要么按形态声明（真实登录=real；无门=mode: none）", file=sys.stderr)
-                return 2
-            if login_mode == "real":
-                probe_errors = auth_state.probe_config_errors(app_login.get("probe"))
-                if probe_errors:
-                    print("ERROR: e2e.app_login.probe 缺失或非法：" + "；".join(probe_errors)
-                          + "（real 形态必须能判定会话可用性，RFC-20261112-01 §4.2）", file=sys.stderr)
-                    return 2
-
-    # 数据播种通道（契约 §5.7，2026-09-28）：`e2e.seed.hook`（项目自定实现，路径相对项目根）。
-    # `e2e.seed.mode`（B197-1，2026-10-07）：声明 / 发射解耦开关——enforce（缺省 = 现行为，
-    # 每用例运行期播种）/ declare（`seed:` 行只参与静态对账，不发射运行期播种）。
-    seed_cfg = e2e.get("seed") or {}
-    seed_hook = seed_cfg.get("hook")
-    seed_mode = seed_cfg.get("mode") or "enforce"
-    if seed_mode not in ("declare", "enforce"):
-        print(f"ERROR: e2e.seed.mode 非法: {seed_mode!r}（允许 declare|enforce；缺省 enforce）"
-              "——契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.7", file=sys.stderr)
-        return 2
-
-    # 网络边界打桩通道（契约 §5.8，2026-10-12）：mode off（缺省 = 现行为）/ on（放行 mock: 行）/ auto（混合穿透）。
-    # 与 seed 通道**正交**：seed 的 declare 豁免辖环境播种声明，mock 是运行期网络行为、无豁免态。
-    mock_cfg = e2e.get("mock") or {}
-    mock_mode = mock_cfg.get("mode") or "off"
-    if mock_mode not in ("off", "on", "auto"):
-        print(f"ERROR: e2e.mock.mode 非法: {mock_mode!r}（允许 off|on|auto；缺省 off）"
-              "——契约见 shared/stack-profile.md §2 + rings/e2e/reference.md §5.8", file=sys.stderr)
-        return 2
-    # api_prefix 支持标量或列表（2026-11-12 多前缀能力回归真源；生成物 ATLAS_MOCK_PREFIXES）。
-    # 归一化在 `_support/stack_profile.py` 单源实现，校验器与生成器共用同一口径。
-    mock_prefix, mock_prefix_bad = _sp.normalize_mock_prefixes(mock_cfg.get("api_prefix"), mock_mode)
-    if mock_prefix_bad:
-        print(f"ERROR: e2e.mock.mode={mock_mode} 的 api_prefix 非法"
-              "（每项须以 / 开头、无空白；契约 §5.8）：", file=sys.stderr)
-        for err in mock_prefix_bad:
-            print(f"  - {err}", file=sys.stderr)
-        return 2
+        # api_prefix 支持标量或列表（2026-11-12 多前缀能力回归真源；生成物 ATLAS_MOCK_PREFIXES）。
+        # 归一化在 `_support/stack_profile.py` 单源实现，校验器与生成器共用同一口径。
+        mock_prefix, mock_prefix_bad = _sp.normalize_mock_prefixes(mock_cfg.get("api_prefix"), mock_mode)
+        if mock_prefix_bad:
+            print(f"ERROR: e2e.mock.mode={mock_mode} 的 api_prefix 非法"
+                  "（每项须以 / 开头、无空白；契约 §5.8）：", file=sys.stderr)
+            for err in mock_prefix_bad:
+                print(f"  - {err}", file=sys.stderr)
+            return 2
 
     cases = gather_cases(cases_dir, cases_prefix)
+    if not cases:
+        print("no cases（门控态或未建用例）；不生成脚本。")
+        return 0
+    idx_path = root / (e2e.get("index") or lay.print_value("e2e_index"))
+    idx_text = idx_path.read_text(encoding="utf-8") if idx_path.is_file() else ""
+    urls = page_urls(idx_text)
+    miss_route = sorted(set(cases) - set(urls))
+    if miss_route:
+        print(f"ERROR: 索引页面表缺路由：{miss_route}（页面表 = {idx_path}，契约 §3.2）",
+              file=sys.stderr)
+        return 2
+
+    ext_page_targets: dict[str, str] = {}
+    for _pg, _rt in urls.items():
+        _ext_t = case_block.parse_external_route(_rt)
+        if _ext_t is not None:
+            ext_page_targets[_pg] = _ext_t
+    if runner == "node-playwright" and ext_page_targets:
+        print(f"ERROR: e2e.runner=node-playwright 下禁止页面表出现 external 路由：{sorted(ext_page_targets)}",
+              file=sys.stderr)
+        return 2
+    _unknown_ext = sorted({f"{p}:{t}" for p, t in ext_page_targets.items() if t not in ext_target_names})
+    if runner != "node-playwright" and _unknown_ext:
+        print(f"ERROR: 页面表 external 路由指向未登记 target：{_unknown_ext}（已登记={sorted(ext_target_names)}）",
+              file=sys.stderr)
+        return 2
+    if runner == "external":
+        _non_ext_pages = sorted(set(cases) - set(ext_page_targets))
+        if _non_ext_pages:
+            print(f"ERROR: e2e.runner=external 下所有页面须为 external:<target> 路由，发现浏览器路由页={_non_ext_pages}",
+                  file=sys.stderr)
+            return 2
+
+    ui_cases = {p: items for p, items in cases.items() if p not in ext_page_targets}
+    ext_cases = {p: items for p, items in cases.items() if p in ext_page_targets}
+
+    case_states = index_case_states(idx_text)
+    # 校验外部用例（pages[] 混用与 exec_ref 唯一/合法性；UI 用例禁止带 exec_ref）
+    bad_ext_cases: list[str] = []
+    seen_active_xrefs: dict[tuple[str, str], str] = {}
+    for _pg, _items in ui_cases.items():
+        for _c in _items:
+            if _c.get("exec_ref"):
+                bad_ext_cases.append(f"{_c['id']}: 非 external 页面({_pg})禁止声明 exec_ref")
+    for _pg, _items in ext_cases.items():
+        _tgt = ext_page_targets[_pg]
+        for _c in _items:
+            _cpgs = list(_c.get("pages") or [])
+            _mixed = [p for p in _cpgs if p not in ext_page_targets or ext_page_targets[p] != _tgt]
+            if _mixed:
+                bad_ext_cases.append(f"{_c['id']}: external 用例 pages[] 不得跨其他目标或浏览器路由 ({_cpgs})")
+            _xref = _c.get("exec_ref")
+            if not case_block.is_valid_exec_ref(_xref):
+                bad_ext_cases.append(f"{_c['id']}: external 用例缺合法 exec_ref（非空无空白，得 {_xref!r}）")
+            else:
+                _st = case_states.get(_c["id"], ("red", ""))[0]
+                if _st not in ("blocked", "skipped"):
+                    _rk = (_tgt, str(_xref).strip())
+                    if _rk in seen_active_xrefs:
+                        bad_ext_cases.append(f"{_c['id']}: 同靶场({_tgt}) active exec_ref={_rk[1]!r} 重复")
+                    else:
+                        seen_active_xrefs[_rk] = _c["id"]
+    if bad_ext_cases:
+        print("ERROR: external 用例与路由约束不合法（RFC-20261216-02）：", file=sys.stderr)
+        for _b in bad_ext_cases[:20]:
+            print(f"  - {_b}", file=sys.stderr)
+        return 2
+
     # 响亮原则：用例写了 `seed:` 但没声明通道 ⇒ 生成期就 WARN（否则只能等运行期才发現）。
     # declare 模式下无运行期播种面 ⇒ 不发此 WARN（改发 hook 无用警告）。
     if seed_hook is None and seed_mode == "enforce":
-        seeded = [c["id"] for items in cases.values() for c in items if c.get("seed")]
+        seeded = [c["id"] for items in ui_cases.values() for c in items if c.get("seed")]
         if seeded:
             print(f"WARN: {len(seeded)} 条用例写了 `seed:` 但 stack-profile 未声明 e2e.seed.hook"
                   f" ⇒ 生成物会在运行期跳过播种并警告（例：{seeded[:3]}）", file=sys.stderr)
@@ -2385,7 +2482,7 @@ def main() -> int:
     if seed_mode == "declare":
         # declare 分流（B197-1）：清空 case 的 seed 发射面。静态对账不受影响——
         # validate_e2e_index 的 seed×models 门直接读分片文件，不经生成器。
-        for items in cases.values():
+        for items in ui_cases.values():
             for c in items:
                 c["seed"] = []
 
@@ -2393,7 +2490,7 @@ def main() -> int:
     # ① mode 未开而分片有 mock: 行 ⇒ 中止（防全后端项目静默屏蔽真 API 回归——
     #    镜像 seed 的 enforce/declare 先例：缺省 = 现行为，显式声明才放行）；
     # ② mode on/auto ⇒ 编译全部 mock 行（语法 + 锚定 + fixture 存在，fail-loud 不静默降级）。
-    mock_lines_present = [c["id"] for items in cases.values() for c in items if c.get("mock")]
+    mock_lines_present = [c["id"] for items in ui_cases.values() for c in items if c.get("mock")]
     if mock_lines_present and mock_mode not in ("on", "auto"):
         print("ERROR: 分片出现 mock: 行但 e2e.mock 未声明 mode: on 或 auto（契约 §5.8——"
               "防全后端项目静默屏蔽真实 API 回归；纯前端桩或混合穿透项目显式声明后放行）：", file=sys.stderr)
@@ -2410,7 +2507,7 @@ def main() -> int:
     else:
         fixtures_root = e2e_root / "fixtures"
     bad_mock: list[str] = []
-    for items in cases.values():
+    for items in ui_cases.values():
         for c in items:
             c["_mock"] = None
             if mock_mode in ("on", "auto") and c.get("mock"):
@@ -2433,7 +2530,7 @@ def main() -> int:
     if isinstance(preset_cfg, dict):
         preset_keys = {str(k).strip() for k in (preset_cfg.get("keys") or []) if str(k).strip()}
     bad_session: list[str] = []
-    for items in cases.values():
+    for items in ui_cases.values():
         for c in items:
             c["_session"] = None
             entries = c.get("会话") or []
@@ -2483,7 +2580,7 @@ def main() -> int:
             str(k).strip() for k in (qpreset_cfg.get("hash_keys") or []) if str(k).strip()
         }
     bad_inject: list[str] = []
-    for items in cases.values():
+    for items in ui_cases.values():
         for c in items:
             c["_inject_keys"] = []
             c["_inject_query"] = None
@@ -2537,7 +2634,7 @@ def main() -> int:
     # 契约 §5.5 `hash参数:`（2026-10-22，HashRouter）：第二遍独立校验，不能复用 `参数:`
     # 分支的 `continue`（没有常规 `参数:` 的用例同样要能声明 hash 参数）。
     bad_hash_inject: list[str] = []
-    for items in cases.values():
+    for items in ui_cases.values():
         for c in items:
             c["_inject_hash_keys"] = []
             c["_inject_hash_query"] = None
@@ -2608,7 +2705,7 @@ def main() -> int:
     # 「upload fixture 引用存在」为双保险）。
     bad_upload: list[str] = []
     fixtures_root = e2e_root / "fixtures"
-    for items in cases.values():
+    for items in ui_cases.values():
         for c in items:
             for s in c.get("step") or []:
                 verb, _tid, value, _ = parse_line(s)
@@ -2629,21 +2726,10 @@ def main() -> int:
             print(f"  - {b}", file=sys.stderr)
         print(f"  共 {len(bad_upload)} 条", file=sys.stderr)
         return 2
-    idx_path = root / (e2e.get("index") or lay.print_value("e2e_index"))
-    urls = page_urls(idx_path.read_text(encoding="utf-8")) if idx_path.is_file() else {}
-    if not cases:
-        print("no cases（门控态或未建用例）；不生成脚本。")
-        return 0
-    miss_route = sorted(set(cases) - set(urls))
-    if miss_route:
-        print(f"ERROR: 索引页面表缺路由：{miss_route}（页面表 = {idx_path}，契约 §3.2）",
-              file=sys.stderr)
-        return 2
-
     # 契约 §5.5（多靶场，beta.16）：`靶场:` 取值闭集 —— 名字必须 ∈ `e2e.targets`；
     # 整段未声明而用例钉名 ⇒ 中止（不猜、不静默降级；与 validate_e2e_index 文本期门双保险）。
     bad_target_ref: list[str] = []
-    for _page, items in cases.items():
+    for _page, items in ui_cases.items():
         for c in items:
             _t_name = str(c.get("靶场") or "").strip()
             if _t_name and _t_name not in targets:
@@ -2667,9 +2753,9 @@ def main() -> int:
             print(f"  - {r}", file=sys.stderr)
         return 2
 
-    # 动词合法性（契约 §5.5）：词表外的动词 → 中止并列出违规行
+    # 动词合法性（契约 §5.5）：词表外的动词 → 中止并列出违规行（仅对 UI 路由页校验）
     bad: list[str] = []
-    for _page, items in cases.items():
+    for _page, items in ui_cases.items():
         for c in items:
             for kind, allowed in (("step", ACTION_VERBS), ("expected", ASSERT_VERBS)):
                 for s in c.get(kind) or []:
@@ -2694,9 +2780,69 @@ def main() -> int:
 
     results: list[dict] = []
     generated = 0
-    idx_text = idx_path.read_text(encoding="utf-8") if idx_path.is_file() else ""
-    case_states = index_case_states(idx_text)
-    for page, items in cases.items():
+    manifest_path = scripts_dir / e2e_external.EXTERNAL_MANIFEST_NAME
+    if runner in ("external", "hybrid"):
+        manifest_targets: dict[str, list[dict]] = {t["name"]: [] for t in ext_targets_cfg}
+        for _pg in sorted(ext_cases):
+            _tgt = ext_page_targets[_pg]
+            for _c in ext_cases[_pg]:
+                _st = case_states.get(_c["id"], ("red", ""))[0]
+                if _st in ("blocked", "skipped"):
+                    continue
+                manifest_targets.setdefault(_tgt, []).append({
+                    "case_id": _c["id"],
+                    "page": _pg,
+                    "exec_ref": str(_c["exec_ref"]).strip(),
+                })
+        manifest_obj = {
+            "schema_version": 1,
+            "runner": runner,
+            "targets": manifest_targets,
+            "pages": {p: ext_page_targets[p] for p in sorted(ext_cases)},
+        }
+        write(manifest_path, json.dumps(manifest_obj, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+              args.apply, results)
+    elif manifest_path.is_file():
+        if args.apply:
+            manifest_path.unlink()
+        results.append({"file": str(manifest_path) + "（mode 切换清理）", "changed": True})
+
+    if runner == "external":
+        # 切至 pure external 时清掉上一轮自动生成的 Playwright 产物（不动手写与 _support/）
+        if scripts_dir.is_dir():
+            for _cand in sorted(scripts_dir.glob("*.ts")):
+                try:
+                    _head = _cand.read_text(encoding="utf-8")[:400]
+                except OSError:
+                    continue
+                if "AUTO-GENERATED by atlas scripts/gen_e2e_scripts.py" not in _head:
+                    continue
+                if args.apply:
+                    _cand.unlink()
+                results.append({"file": str(_cand) + "（external 切换清理）", "changed": True})
+            _tp = scripts_dir / ".atlas-trace-policy.json"
+            if _tp.is_file():
+                if args.apply:
+                    _tp.unlink()
+                results.append({"file": str(_tp) + "（external 切换清理）", "changed": True})
+        update_root_gitignore(root, args.apply, results)
+        if idx_path.is_file():
+            rebuilt = render_reverse_view(idx_path.read_text(encoding="utf-8"), cases)
+            if rebuilt is not None:
+                write(idx_path, rebuilt, args.apply, results)
+        out = {"root": str(root), "runner": runner, "base_url": base,
+               "apply": args.apply, "generated": generated, "results": results,
+               "review_gate": {"ok": gate_ok, "reasons": gate_reasons, "auto_healed": will_auto_heal}}
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(f"gen_e2e_scripts @ {root}  runner={runner}")
+            for r in results:
+                print(f"  {'~' if r['changed'] else '='} {r['file']}")
+            print(f"生成 {generated} 个页面脚本（external 清单已就绪{'；dry-run，加 --apply 写盘' if not args.apply else ''}）")
+        return 0
+
+    for page, items in ui_cases.items():
         # 宿主注入型 base query（issue #27 / D104）：页面级 URL 先合并 ⇒ 零步基线 `data.url`
         # （**第三处**发射面：`atlasZeroStepBaseline` 内 `page.goto(data.url)`）与 `守卫:` 缺省值同享。
         # 壳前缀统一（RFC-20261122-01）：style=hash 时页面表路由（业务段）重组进 hash。
@@ -3028,9 +3174,9 @@ def main() -> int:
     # 头标记的生成物，绝不碰手写资产；dry-run 同样记 changed ⇒ 明确要求 `--apply` 收口。
     for f in sorted(scripts_dir.glob(f"*{ext}")):
         retired_page = f.name[: -len(ext)]
-        if retired_page.endswith(".request") and retired_page[: -len(".request")] in cases:
+        if retired_page.endswith(".request") and retired_page[: -len(".request")] in ui_cases:
             continue  # D142：request 断言独立文件，属于现役页面
-        if retired_page in cases:
+        if retired_page in ui_cases:
             continue
         try:
             head = f.read_text(encoding="utf-8")[:400]
@@ -3249,7 +3395,7 @@ def main() -> int:
     # `ATLAS_REQUEST_TRACE` 得到每案 `trace_enabled`——单个 bool 表达不了「批内只有部分案
     # 是 request-only」。
     trace_policy = {c["id"]: {"request_assertion": bool(case_uses_request(c))}
-                    for items in cases.values() for c in items}
+                    for items in ui_cases.values() for c in items}
     write(scripts_dir / ".atlas-trace-policy.json",
           json.dumps(trace_policy, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
           args.apply, results)

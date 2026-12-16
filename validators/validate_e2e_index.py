@@ -206,6 +206,8 @@ def _task_case_ids(repo: Path) -> set[str]:
 # 保名兼容（本文件内与外部按名引用）
 case_block = load_module("case_block")
 parse_block = case_block.parse_block
+parse_external_route = case_block.parse_external_route
+is_valid_exec_ref = case_block.is_valid_exec_ref
 # 查询串单源（`_support/url_merge.py`）：键提取 / 去 query 后的路径形态，与生成器**同一函数对象**
 url_merge = load_module("url_merge")
 # 用例 ID 文法体单源（正文归 rings/e2e/reference.md §5.3；锚点本处自留）
@@ -752,12 +754,21 @@ def validate(root: Path) -> Result:
     # （不中断校验、不新增门行）：词表执法点在生成器（fail-loud 中止），门册计数链不动。
     _route_style = None
     _route_base = ""
+    _e2e_runner = "node-playwright"
+    _external_target_names: set[str] = set()
     _prof_file = lay.stack_profile
     if _prof_file.is_file():
         try:
             _cfg = stack_profile.parse_profile(_prof_file.read_text(encoding="utf-8")).get("e2e") or {}
             _route_base = str(_cfg.get("app_base_url") or "")
             _route_style = stack_profile.normalize_route_style(_cfg.get("route_style"))
+            if isinstance(_cfg.get("runner"), str) and _cfg.get("runner").strip():
+                _e2e_runner = _cfg.get("runner").strip()
+            _ext_cfg = _cfg.get("external") if isinstance(_cfg, dict) else None
+            if isinstance(_ext_cfg, dict):
+                for _t in (_ext_cfg.get("targets") or []):
+                    if isinstance(_t, dict) and isinstance(_t.get("name"), str) and _t["name"].strip():
+                        _external_target_names.add(_t["name"].strip())
         except Exception:
             _route_style = None
     shard_files = sorted(cases.glob("*.md")) if cases.is_dir() else []
@@ -813,26 +824,85 @@ def validate(root: Path) -> Result:
                           "状态原因只在 blocked/skipped 时填写并与状态匹配"))
             if field_bad else "")
 
+    # 预提取页面表的 `external:<target>` 页映射（用于分片必填字段与 UI/DOM 门分流）
+    page_rows = [ln for ln in text.splitlines()
+                 if re.match(r"^\|\s*[a-z0-9][a-z0-9-]*\s*\|\s*(?:/|external:)", ln)]
+    external_page_targets: dict[str, str] = {}
+    for _pln in page_rows:
+        _pcells = [c.strip() for c in _pln.strip().strip("|").split("|")]
+        if len(_pcells) >= 2 and _pcells[0] not in ("页面", "---"):
+            _ext_t = parse_external_route(_pcells[1])
+            if _ext_t is not None:
+                external_page_targets[_pcells[0]] = _ext_t
+
     # 分片块
     blocks, file_page = gather_shards(cases) if cases.is_dir() else ({}, {})
+    grid_by_id = {g["用例ID"]: g for g in grid}
     needed = ("id", "pages", "precondition", "step", "expected", "testid")
+    needed_ext = ("id", "pages", "precondition", "intent", "exec_ref")
     block_bad = []
+    ext_ref_bad: list[str] = []
+    route_mix_bad: list[str] = []
+    external_case_ids: set[str] = set()
+    seen_active_exec_refs: dict[tuple[str, str], str] = {}
     for cid, d in blocks.items():
-        missing_keys = [k for k in needed if not d.get(k)]
-        # 契约 §5.5（issue #100，`DESIGN.md` D226）：`testid` 必填、**纯接口用例允许空列表** —— 键显式
-        # 写在块里（`testid:` 冒号后留空）且整条用例不触达页面元素时，空清单是「评估过为无」，不按
-        # 缺字段报。省略键、或含元素操作的用例写空清单 ⇒ 仍 FAIL（与生成器不发射锚点同一判据）。
-        if (missing_keys == ["testid"]
-                and "testid" in case_block.block_keys(d.get("_body", ""))
-                and case_block.is_pure_api_block(d)):
-            missing_keys = []
+        _bkeys = case_block.block_keys(d.get("_body", ""))
+        _has_exec_ref = "exec_ref" in _bkeys
+        _exec_ref_val = d.get("exec_ref")
+        _pgs = list(d.get("pages") or [])
+        _grid_row = grid_by_id.get(cid, {})
+        _primary_page = _grid_row.get("页面")
+        _all_pgs = list(_pgs)
+        if _primary_page and _primary_page not in _all_pgs:
+            _all_pgs.insert(0, _primary_page)
+        _ext_pgs = [p for p in _all_pgs if p in external_page_targets]
+        _ui_pgs = [p for p in _all_pgs if p not in external_page_targets]
+        _ext_targets = sorted({external_page_targets[p] for p in _ext_pgs})
+        if _ext_pgs and _ui_pgs:
+            route_mix_bad.append(f"{cid}:混用浏览器路由与 external 路由 ({_all_pgs})")
+        if len(_ext_targets) > 1:
+            route_mix_bad.append(f"{cid}:跨多个 external target ({_ext_targets})")
+        is_ext_case = bool(_ext_pgs) and not _ui_pgs and len(_ext_targets) == 1
+        if _ext_pgs:
+            external_case_ids.add(cid)
+        if _e2e_runner == "node-playwright" and _has_exec_ref:
+            ext_ref_bad.append(f"{cid}:node-playwright 模式下禁止声明 exec_ref")
+        elif not is_ext_case and _has_exec_ref and not _ext_pgs:
+            ext_ref_bad.append(f"{cid}:非 external 路由用例禁止声明 exec_ref")
+
+        if is_ext_case:
+            missing_keys = [k for k in needed_ext if not d.get(k)]
+            if _has_exec_ref and not is_valid_exec_ref(_exec_ref_val):
+                ext_ref_bad.append(f"{cid}:exec_ref 格式非法（须为非空无空白单 token，得 {_exec_ref_val!r}）")
+            elif is_valid_exec_ref(_exec_ref_val):
+                _status = _grid_row.get("状态", "")
+                if _status not in ("blocked", "skipped"):
+                    _rk = (_ext_targets[0], str(_exec_ref_val))
+                    if _rk in seen_active_exec_refs:
+                        ext_ref_bad.append(
+                            f"{cid}:同靶场({_ext_targets[0]}) exec_ref={_exec_ref_val!r} "
+                            f"与 {seen_active_exec_refs[_rk]} 重复")
+                    else:
+                        seen_active_exec_refs[_rk] = cid
+        else:
+            missing_keys = [k for k in needed if not d.get(k)]
+            # 契约 §5.5（issue #100，`DESIGN.md` D226）：`testid` 必填、**纯接口用例允许空列表** —— 键显式
+            # 写在块里（`testid:` 冒号后留空）且整条用例不触达页面元素时，空清单是「评估过为无」，不按
+            # 缺字段报。省略键、或含元素操作的用例写空清单 ⇒ 仍 FAIL（与生成器不发射锚点同一判据）。
+            if (missing_keys == ["testid"]
+                    and "testid" in _bkeys
+                    and case_block.is_pure_api_block(d)):
+                missing_keys = []
         if missing_keys:
             block_bad.append(f"{cid}在{d.get('_file', '')}(缺:{','.join(missing_keys)})")
     res.add("分片块字段齐", "PASS" if not block_bad else "FAIL",
             (f"缺字段={_format_list(block_bad)}"
              + _fix(root, "在分片的 atlas-case 块补齐 "
-                          "id/pages/precondition/step/expected/testid"))
+                          "id/pages/precondition/step/expected/testid（external 路由用 id/pages/precondition/intent/exec_ref）"))
             if block_bad else "")
+    res.add("external 路由与 exec_ref",
+            "PASS" if (not route_mix_bad and not ext_ref_bad) else "FAIL",
+            _format_list(route_mix_bad + ext_ref_bad) if (route_mix_bad or ext_ref_bad) else "")
 
     # 父仓「成员依赖」必填（RFC-20261108-02 §3.7 / §5.4）：缺失 FAIL、清单外成员 FAIL、
     # 共享用例（同一 case 被多个需求引用）的并集不一致 FAIL。成员依赖只服务 BLOCKED 与
@@ -962,8 +1032,6 @@ def validate(root: Path) -> Result:
 
     # pages 合法性（E1：页清单唯一来源 = 索引页面表 §3.2；无页面表时退化为分片文件名）
     idx_text = text
-    page_rows = [ln for ln in idx_text.splitlines()
-                 if re.match(r"^\|\s*[a-z0-9][a-z0-9-]*\s*\|\s*/", ln)]
     # issue #49：是否启用第 5 列只看**表头**——任意第 5 列（如「备注」）不得被误当覆盖就绪。
     # 多张「页面/路由」表时优先选带 `覆盖就绪` 的表头；4 列表的行按缺省值回落。
     page_table_headers = [
@@ -990,6 +1058,7 @@ def validate(root: Path) -> Result:
     if page_rows:
         known = set()
         routes: list[str] = []
+        ui_routes: list[str] = []
         page_bad2: list[str] = []
         for ln in page_rows:
             cells = [c.strip() for c in ln.strip().strip("|").split("|")]
@@ -997,12 +1066,20 @@ def validate(root: Path) -> Result:
                 continue
             slug, route = cells[0], cells[1]
             known.add(slug)
-            if not route.startswith("/") or route in routes:
-                page_bad2.append(f"{slug}:{route}")
+            ext_t = parse_external_route(route)
+            if ext_t is not None:
+                if _e2e_runner == "node-playwright":
+                    page_bad2.append(f"{slug}:node-playwright下禁止external路由({route})")
+                elif ext_t not in _external_target_names:
+                    page_bad2.append(f"{slug}:external target({ext_t})未登记于 e2e.external.targets")
+            else:
+                if not route.startswith("/") or route in ui_routes:
+                    page_bad2.append(f"{slug}:{route}")
+                ui_routes.append(route)
+                routes.append(route)
             if (coverage_header_index is not None and len(cells) > coverage_header_index
                     and cells[coverage_header_index] not in ("", "—", "是", "否")):
                 page_bad2.append(f"{slug}:覆盖就绪={cells[coverage_header_index]}")
-            routes.append(route)
         page_routes = routes
         page_routes_map = {}
         for ln in page_rows:
@@ -1014,7 +1091,7 @@ def validate(root: Path) -> Result:
         _full_form_routes = sorted({r for r in routes if "#" in r}) if _route_style == "hash" else []
         res.add("页面表合法",
                 "FAIL" if page_bad2 else ("WARN" if _full_form_routes else "PASS"),
-                f"路由非/开头或重复 / 覆盖就绪取值非法={page_bad2[:8]}" if page_bad2
+                f"路由非法/重复或 external 靶场未登记 / 覆盖就绪非法={page_bad2[:8]}" if page_bad2
                 else (f"style=hash 下以下路由仍是全形态（含 #），应迁移为业务段：{_full_form_routes[:8]}"
                       if _full_form_routes else ""))
     if known is None:
@@ -1329,7 +1406,8 @@ def validate(root: Path) -> Result:
     else:
         zero_evidence = [
             g for g in grid
-            if blocks.get(g["用例ID"], {}).get("expected")
+            if g["用例ID"] not in external_case_ids
+            and blocks.get(g["用例ID"], {}).get("expected")
             and all(_step_anchor(e) is None and e.lstrip().startswith(EXEMPT_PREFIX)
                     for e in blocks[g["用例ID"]]["expected"])
         ]
@@ -1422,6 +1500,18 @@ def validate(root: Path) -> Result:
         exp = [_strip_prefix(e) for e in raw_exp]
         intent = d.get("intent", "")
         step = d.get("step", [])
+        if g["用例ID"] in external_case_ids:
+            # 外部靶场用例（RFC-20261216-02 §2.1(3)）：保留 intent 门与（选填 step/expected 的）占位检查；
+            # 豁免 DOM/Playwright 动词词表、testid、R2/R3/R7/R10/R11、goto 路由、参数/会话/auth 等浏览器门。
+            if any(any(w in str(x) for w in PLACEHOLDERS) for x in (raw_exp + step)):
+                empty_exp.append(g["用例ID"])
+            if not intent:
+                intent_bad.append(g["用例ID"])
+            elif len(intent) < 10:
+                intent_short.append(g["用例ID"])
+            elif any(w in intent for w in INTENT_BLACK):
+                intent_bad.append(g["用例ID"])
+            continue
         # 动词合法性（契约 §5.5）：step 首个 token ∈ ACTION_VERBS；expected 首个 token ∈ ASSERT_VERBS
         for s in step:
             first = strip_inline_comment(s).split(" ", 1)[0].strip()
@@ -1971,14 +2061,15 @@ def validate(root: Path) -> Result:
             (f"{_format_list(tol_hits)} (💡 改为显式前置复位或值断言；确属业务文案/已评估 ⇒ 行尾 `# 容忍: <理由>` 豁免)")
             if tol_hits else "")
     res.add("文案为渲染后文案", "PASS" if not i18n else "WARN", f"疑似 i18n/枚举={_format_list(i18n)}")
+    ui_blocks = {cid: d for cid, d in blocks.items() if cid not in external_case_ids}
     # 文案齐套（#74，2026-11-21，WARN 纪律面）：域级 PRD 文案规范表 ⇄ 分片文案断言差集
-    _lvl, _det = copy_coverage_check(prd_files, blocks)
+    _lvl, _det = copy_coverage_check(prd_files, ui_blocks)
     res.add("文案齐套", _lvl, _det)
     # 契约 §5.7：结构化 `seed:` 的实体 × 字段 ⇔ structure 的 data-models 事实（静态对账）
     _lvl, _det = seed_models_check(root, blocks)
     res.add("seed × models 对账", _lvl, _det)
     # 契约 §5.5（B201-1，2026-10-12）：upload 行的 fixture 引用存在（值形态 + 文件存在）
-    _lvl, _det = upload_fixture_check(root, blocks, lay)
+    _lvl, _det = upload_fixture_check(root, ui_blocks, lay)
     res.add("upload fixture 引用存在", _lvl, _det)
     # D143：manual.md 旧行 + `atlas-manual` 块（解析单源 `_support/manual_block.py`）
     manual_path = e2e / "manual.md"

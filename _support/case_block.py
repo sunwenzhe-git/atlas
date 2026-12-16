@@ -130,6 +130,30 @@ def line_verb(line: str) -> str:
     return code.split(None, 1)[0] if code else ""
 
 
+# 外部执行用例绑定引用与页面表路由前缀（RFC-20261216-02）：
+#   页面表路由：`external:<target>`（<target> 须匹配 ^[a-z0-9-]+$）；
+#   用例块标量：`exec_ref`（非空且无空白字符；标量已由 strip_inline_comment 剥行尾注释）。
+EXTERNAL_ROUTE_PREFIX = "external:"
+EXTERNAL_TARGET_NAME_RE = re.compile(r"^[a-z0-9-]+$")
+EXEC_REF_RE = re.compile(r"^\S+$")
+
+
+def parse_external_route(route: str) -> str | None:
+    """若 `route` 为 `external:<target>` 形态，返回 target 名（非法目标名返回空串）；否则返回 None。"""
+    s = str(route or "").strip()
+    if not s.startswith(EXTERNAL_ROUTE_PREFIX):
+        return None
+    target = s[len(EXTERNAL_ROUTE_PREFIX):].strip()
+    return target if EXTERNAL_TARGET_NAME_RE.fullmatch(target) else ""
+
+
+def is_valid_exec_ref(value: object) -> bool:
+    """`exec_ref` 标量合法性：非空字符串且不含空白字符。"""
+    if not isinstance(value, str):
+        return False
+    return bool(EXEC_REF_RE.fullmatch(value.strip()))
+
+
 def is_pure_api_block(d: dict) -> bool:
     """该用例块是否为纯接口用例：`expected` 至少一条且全为 `api`；`step` 非空且全为无元素参数的动作。"""
     steps = [line_verb(s) for s in (d.get("step") or [])]

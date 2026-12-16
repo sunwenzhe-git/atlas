@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -48,6 +49,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support import evidence_archive as evidence  # noqa: E402
+from _support import e2e_external  # noqa: E402
 
 PRE_TIMEOUT_S = 180
 BATCH_CASE_ID = "verify-batch"  # RFC-20261025-02 批级语义:显式批标识,非用例 ID(D121)
@@ -106,20 +108,69 @@ def _parse_rows(output: str) -> list[dict]:
     return rows
 
 
+def _is_e2e_row(row: dict) -> bool:
+    name = str(row.get("name") or "")
+    summary = str(row.get("summary") or "")
+    return (
+        name.startswith("E2E 真跑")
+        or (name == "E2E" and summary.startswith("真跑"))
+        or name == "e2e_real_run"
+    )
+
+
 def step_run(root: Path, py: str) -> dict:
     """run = atlas_check 默认模式(含全量真跑);**恒重跑**(留档是唯一短路门户——
-    results.json 在失败批同样存在,按它跳过 = 假绿通道,落刀现场修正 2026-10-25)。"""
+    results.json 在失败批同样存在,按它跳过 = 假绿通道,落刀现场修正 2026-10-25)。
+
+    优先以 `--json` 读结构化门行（防文本列 `E2E 真跑` 按空白切分丢语义），同时保留
+    `_parse_rows` 回退兼容纯文本输出；若 `E2E 真跑` 为 `SKIP` 或 `FAIL`（或缺失），
+    本步直接判 FAIL 以阻断下游假回填与伪 PASS 留档。
+    """
     started = time.perf_counter()
     check = root / ".atlas" / "scripts" / "atlas_check.py"
     if not check.is_file():
         return {"name": "run", "status": "FAIL", "detail": "atlas_check.py 不存在(未装配?)",
                 "duration_ms": 0, "rows": [], "real_run_count": 0}
-    pr = subprocess.run([py, str(check), "--root", str(root)], capture_output=True, text=True)
+    pr = subprocess.run([py, str(check), "--root", str(root), "--json"], capture_output=True, text=True)
     dur = int((time.perf_counter() - started) * 1000)
     out = (pr.stdout or "") + (pr.stderr or "")
-    return {"name": "run", "status": "ok" if pr.returncode == 0 else "FAIL",
-            "detail": f"atlas_check exit={pr.returncode}" + ("" if pr.returncode == 0 else f":{out.strip()[-400:]}"),
-            "duration_ms": dur, "rows": _parse_rows(out), "real_run_count": 1}
+    rows: list[dict] = []
+    parsed_json = False
+    try:
+        payload = json.loads(pr.stdout or "")
+        if isinstance(payload, dict) and isinstance(payload.get("rows"), list):
+            parsed_json = True
+            for r in payload["rows"]:
+                if isinstance(r, dict):
+                    rows.append({
+                        "status": str(r.get("status") or ""),
+                        "name": str(r.get("name") or ""),
+                        "summary": str(r.get("detail") or ""),
+                        "skip_reason": r.get("skip_reason"),
+                    })
+    except (json.JSONDecodeError, TypeError, ValueError):
+        parsed_json = False
+    if not parsed_json:
+        rows = _parse_rows(out)
+
+    e2e_rows = [r for r in rows if _is_e2e_row(r)]
+    blocked_e2e = [r for r in e2e_rows if r.get("status") in ("SKIP", "FAIL")]
+    if pr.returncode != 0:
+        return {"name": "run", "status": "FAIL",
+                "detail": f"atlas_check exit={pr.returncode}:{out.strip()[-400:]}",
+                "duration_ms": dur, "rows": rows, "real_run_count": 1}
+    if not e2e_rows or blocked_e2e:
+        why = (
+            "E2E 真跑未就绪或被跳过（SKIP/FAIL：禁止回填索引与留档）："
+            + (f"{blocked_e2e[0].get('status')} {blocked_e2e[0].get('summary', '')}"
+               if blocked_e2e else "未输出 E2E 真跑门行")
+        )
+        return {"name": "run", "status": "FAIL",
+                "detail": why,
+                "duration_ms": dur, "rows": rows, "real_run_count": 1}
+    return {"name": "run", "status": "ok",
+            "detail": f"atlas_check exit=0",
+            "duration_ms": dur, "rows": rows, "real_run_count": 1}
 
 
 def _evidence_paths(root: Path) -> list[str]:
@@ -152,43 +203,57 @@ def _import_console():
     return e2e_console, write_claim
 
 
-def _draft_from_results(run_dir: Path) -> dict | None:
-    """Playwright JSON 报告(`results.json`)→ 逐用例 draft `{用例ID: {"ok": bool}}`。
+def _draft_from_results(run_dir: Path, root: Path | None = None) -> dict | None:
+    """Playwright JSON 报告(`results.json`) 与外部结果(`e2e-external-results.json`)→ 逐用例 draft `{用例ID: {"ok": bool}}`。
 
     `suites[].specs[].title` 首词 = 用例 ID(如「E2E-HOME-001 点击后标题就绪」);
     `expected`/`flaky` ⇒ ok(都以通过收尾);`unexpected` ⇒ 红;`skipped` 不入 draft
     (未执行,不回填——索引原样保留,状态语义 = 上一批)。
     """
+    has_any_source = False
+    draft: dict[str, dict] = {}
     rf = run_dir / "results.json"
-    if not rf.is_file():
-        return None
-    try:
-        data = json.loads(rf.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    statuses: dict[str, list[str]] = {}
+    if rf.is_file():
+        try:
+            data = json.loads(rf.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            has_any_source = True
+            statuses: dict[str, list[str]] = {}
 
-    def walk(suite: dict) -> None:
-        for spec in suite.get("specs", []):
-            title = (spec.get("title") or "").strip()
-            cid = title.split(None, 1)[0] if title else ""
-            if not cid.startswith("E2E-"):
-                continue
-            for t in spec.get("tests", []):
-                st = t.get("status")
-                if st in {"expected", "flaky", "unexpected", "skipped"}:
-                    statuses.setdefault(cid, []).append(st)
-        for s2 in suite.get("suites", []):
-            walk(s2)
+            def walk(suite: dict) -> None:
+                for spec in suite.get("specs", []):
+                    title = (spec.get("title") or "").strip()
+                    cid = title.split(None, 1)[0] if title else ""
+                    if not cid.startswith("E2E-"):
+                        continue
+                    for t in spec.get("tests", []):
+                        st = t.get("status")
+                        if st in {"expected", "flaky", "unexpected", "skipped"}:
+                            statuses.setdefault(cid, []).append(st)
+                for s2 in suite.get("suites", []):
+                    walk(s2)
 
-    for s in data.get("suites", []) or []:
-        walk(s)
-    draft = {}
-    for cid, sts in statuses.items():
-        ran = [x for x in sts if x != "skipped"]
-        if ran:
-            draft[cid] = {"ok": all(x in {"expected", "flaky"} for x in ran)}
-    return draft
+            for s in data.get("suites", []) or []:
+                walk(s)
+            for cid, sts in statuses.items():
+                ran = [x for x in sts if x != "skipped"]
+                if ran:
+                    draft[cid] = {"ok": all(x in {"expected", "flaky"} for x in ran)}
+
+    if root is not None:
+        ext_res = e2e_external.load_external_results(root)
+        if isinstance(ext_res, dict) and isinstance(ext_res.get("targets"), dict):
+            has_any_source = True
+            for _tname, tdata in ext_res["targets"].items():
+                if not isinstance(tdata, dict):
+                    continue
+                for cid, entry in (tdata.get("draft") or {}).items():
+                    if isinstance(entry, dict) and "ok" in entry:
+                        draft[str(cid)] = {"ok": bool(entry["ok"])}
+
+    return draft if has_any_source else None
 
 
 def _ledger_signature(root: Path) -> dict:
@@ -260,10 +325,11 @@ def step_backfill(root: Path) -> dict:
         return {"name": "backfill", "status": "FAIL",
                 "detail": f"e2e_console/write_claim 不可导入(装配残缺?):{type(e).__name__}: {e}",
                 "duration_ms": int((time.perf_counter() - started) * 1000)}
-    draft = _draft_from_results(lay.e2e_run_dir)
+    eff_run_dir = Path(os.environ["ATLAS_RUN_DIR"]) if os.environ.get("ATLAS_RUN_DIR") else lay.e2e_run_dir
+    draft = _draft_from_results(eff_run_dir, root=root)
     if draft is None:
         return {"name": "backfill", "status": "SKIP",
-                "detail": "无 results.json(合法态:无可解析执行结果,不回填)",
+                "detail": "无 results.json 或 e2e-external-results.json(合法态:无可解析执行结果,不回填)",
                 "duration_ms": int((time.perf_counter() - started) * 1000)}
 
     def _fail_step(detail: str) -> dict:
@@ -430,11 +496,18 @@ def _fail(root: Path, steps: list[dict], rows: list[dict], real_run: int, as_jso
         _failed = []
     fail_evidence = evidence.archive_run_artifacts(
         root, source="atlas_verify", phase="fail", failed_cases=_failed)
+    ext_failed: list[str] = []
+    ext_res = e2e_external.load_external_failures(root)
+    if isinstance(ext_res, dict):
+        for _tname, tdata in (ext_res.get("targets") or {}).items():
+            if isinstance(tdata, dict):
+                ext_failed.extend(tdata.get("failed_details") or [])
     report = {"ok": False, "short_circuit": False, "steps": steps, "rows": rows,
               "real_run_count": real_run, "archive": None,
               "failed_step": next((s["name"] for s in reversed(steps) if s["status"] == "FAIL"), None),
               "completed_steps": [s["name"] for s in steps if s["status"] in {"ok", "SKIP"}],
               "evidence": _evidence_paths(root),
+              "external_failed_details": ext_failed,
               "evidence_archive": {"pre_run": pre_evidence, "fail": fail_evidence}}
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -443,6 +516,8 @@ def _fail(root: Path, steps: list[dict], rows: list[dict], real_run: int, as_jso
               file=sys.stderr)
         if report["evidence"]:
             print(f"[留证] 失败构件:{report['evidence']}", file=sys.stderr)
+        for fd in ext_failed[:10]:
+            print(f"[外部失败] {fd}", file=sys.stderr)
     return 1
 
 

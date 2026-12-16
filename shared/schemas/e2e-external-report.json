@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "atlas:e2e-external-report:v2",
+  "title": "Atlas E2E external execution report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "target", "source", "executions"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "target": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9-]+$"},
+    "source": {"enum": ["auto", "manual"]},
+    "target_revision": {"type": "string", "minLength": 1},
+    "target_env": {"type": "string", "minLength": 1},
+    "executions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/execution"}
+    }
+  },
+  "$defs": {
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["test_id", "outcome"],
+      "properties": {
+        "test_id": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["passed", "failed", "skipped", "error", "blocked"]},
+        "reason": {"type": "string"},
+        "duration_ms": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

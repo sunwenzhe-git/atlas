@@ -255,6 +255,8 @@ function memberBlock(m) {
 
 function rowHTML(c) {
   const isManual = c.type === 'manual';
+  const isExt = c.case_runner === 'external';
+  const caseRunnable = isExt ? !!c.external_can_run : canRun();
   const e = effective(c.id);
   const busy = S.busy === c.id;
   const nodeid = S.nodeids[c.id];
@@ -310,6 +312,7 @@ function rowHTML(c) {
       <div class="cline">${esc(c.intent)}</div>
       <div class="cmeta">
         ${isManual ? '' : `<span class="tag">${esc(c.type)}</span>`}
+        ${isExt ? `<span class="tag" title="外部执行靶场 ${esc(c.external_target || '')} · exec_ref=${esc(c.exec_ref || '')}">EXT · ${esc(c.external_target || '')}</span>` : ''}
         ${(c.mock && c.mock.length) ? '<span class="tag mocked" title="本用例声明了 mock: 桩行——执行绿可能有桩支撑（契约 §5.8 桩披露）">MOCKED</span>' : ''}
         ${isStale ? `<span class="tag stale" title="代码或脚本已变动（${esc(revState.reason || '')}）">STALE 需重审</span>` : ''}
         ${isLegacy ? `<span class="tag" style="background:#555;color:#ddd" title="旧账本快照无提交指纹">LEGACY</span>` : ''}
@@ -327,13 +330,15 @@ function rowHTML(c) {
       ${isManual
         ? `<button class="btn btn-run" data-open="${c.id}" ${S.busy ? 'disabled' : ''}
             title="自动打开浏览器到 ${esc(c.page)} 页，剩下的自己点；点完勾右侧「通过」">打开</button>`
-        : `<button class="btn btn-run" data-run="${c.id}" ${(S.busy || !canRun() || c.status === 'blocked' || c.status === 'skipped') ? 'disabled' : ''}
+        : `<button class="btn btn-run" data-run="${c.id}" ${(S.busy || !caseRunnable || c.status === 'blocked' || c.status === 'skipped') ? 'disabled' : ''}
             title="${c.status === 'blocked' || c.status === 'skipped'
               ? esc(`[${c.status}] ${c.reason || '合法不可跑'}——不进走查面，合法性已留痕索引`)
-              : (canRun() ? '' : (srcCfg().applicable === false ? '本源无实体页面，不参与执行' : (srcCfg().why || '该来源不可执行')))}">执行</button>`}
+              : (isExt && !c.external_can_run
+                ? esc(`外部靶场 ${c.external_target || ''} 未配置 run_case_command（只读外部报告模式）`)
+                : (caseRunnable ? '' : (srcCfg().applicable === false ? '本源无实体页面，不参与执行' : (srcCfg().why || '该来源不可执行'))))}">执行</button>`}
       <span style="margin-left:6px">${pill}</span>
       ${e ? `<div class="who" title="${esc(e.ts || '')} · exit=${e.exit} · slowmo ${e.slowmo || ''}">`
-        + `${esc(hhmm(e.ts))} · exit=${e.exit} · ${Math.round((e.duration_ms || 0) / 1000)}s${nodeid ? '' : ' · ⚠ 无 node id'}</div>` : ''}
+        + `${esc(hhmm(e.ts))} · exit=${e.exit} · ${Math.round((e.duration_ms || 0) / 1000)}s${(nodeid || isExt) ? '' : ' · ⚠ 无 node id'}</div>` : ''}
       ${excerpt}
       ${out ? `<button class="btn btn-ghost" data-out="${c.id}">输出</button>` : ''}
     </td>
@@ -363,6 +368,7 @@ function detailHTML(c) {
   }
   return `<div class="detail">
     <h4>数据前提（precondition，不执行）</h4><ul>${li(c.precondition)}</ul>
+    ${c.exec_ref ? `<h4>外部引用（exec_ref）</h4><div><code>${esc(c.exec_ref)}</code></div>` : ''}
     <h4>步骤（step）</h4><ul>${li(c.step)}</ul>
     <h4>预期（expected）</h4><ul>${li(c.expected)}</ul>
     ${(c.mock && c.mock.length) ? `<h4>打桩（mock，契约 §5.8；执行绿可能有桩支撑）</h4><ul>${li(c.mock)}</ul>` : ''}

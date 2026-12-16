@@ -39,9 +39,12 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 
-parse_block = load_module("case_block").parse_block
+_case_block = load_module("case_block")
+parse_block = _case_block.parse_block
+parse_external_route = _case_block.parse_external_route
 # F5 行内注释单源口径（2026-11-12）：`testid:` 清单项与 step/expected 同形，可带行内 `#` 说明
-strip_inline_comment = load_module("stack_profile").strip_inline_comment
+_sp = load_module("stack_profile")
+strip_inline_comment = _sp.strip_inline_comment
 
 # RFC-20261108-02 §3.7：父仓模式的 testid 命名空间按成员仓隔离，不在 solution 根合并扫描。
 # 三条缓解：① 跨仓用例禁写成员 testid，或必须标注成员归属；② 成员 `app_hash` 变化必须重跑
@@ -168,18 +171,51 @@ TEST_FILE_MARKS = (".test.", ".spec.", ".cy.", ".stories.")
 MAX_SCAN_BYTES = 2 * 1024 * 1024
 CASE_BLOCK = re.compile(r"```atlas-case\s*\n(.*?)```", re.S)
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)+$")
-# 页面表（契约 §3.2）：行形如 `| login | /login | 域 | 实现状态 |`；其 slug 列 = 页清单唯一真相源。
-PAGE_ROW = re.compile(r"^\|\s*([a-z0-9][a-z0-9-]*)\s*\|\s*(/\S*)\s*\|")
+# 页面表（契约 §3.2）：行形如 `| login | /login | 域 | 实现状态 |` 或 `| svc | external:<target> | 域 | 实现状态 |`；其 slug 列 = 页清单唯一真相源。
+PAGE_ROW = re.compile(r"^\|\s*([a-z0-9][a-z0-9-]*)\s*\|\s*((?:/|external:)\S*)\s*\|")
 PAGE_STATES = ("已实现", "实现中", "未开始")
 # 缺状态列 ⇒ 按最严处理：**缺列不得静默放宽**判据（fail-closed）。
 DEFAULT_PAGE_STATE = "已实现"
 
 
-def index_page_states(root: Path, lay=None) -> dict[str, str] | None:
+def read_e2e_runner(root: Path, lay=None) -> str:
+    """读取 `stack-profile.yaml` 的 `e2e.runner`（缺省 `node-playwright`）。"""
+    p = (lay or load_layout(root)).stack_profile
+    if not p.is_file():
+        return "node-playwright"
+    try:
+        prof = _sp.parse_profile(p.read_text(encoding="utf-8"))
+    except OSError:
+        return "node-playwright"
+    e2e = prof.get("e2e")
+    if isinstance(e2e, dict):
+        runner = e2e.get("runner")
+        if isinstance(runner, str) and runner.strip():
+            return runner.strip()
+    return "node-playwright"
+
+
+def external_pages_from_index(root: Path, lay=None) -> set[str]:
+    """返回索引页面表中路由为 `external:<target>` 的页 slug 集合（`hybrid` 下从 testid 校验剔除）。"""
+    idx = (lay or load_layout(root)).e2e_index
+    if not idx.is_file():
+        return set()
+    ext: set[str] = set()
+    for ln in idx.read_text(encoding="utf-8").splitlines():
+        m = PAGE_ROW.match(ln)
+        if not m or m.group(1) == "页面":
+            continue
+        if parse_external_route(m.group(2)) is not None:
+            ext.add(m.group(1))
+    return ext
+
+
+def index_page_states(root: Path, lay=None, *, exclude_external: bool = False) -> dict[str, str] | None:
     """页清单 + 实现状态 ← 索引**页面表**（契约 §3.2，E1 起页 ↔ 路由的唯一真相源）。
 
     返回 `{slug: 状态}`；**无页面表 ⇒ `None`**（调用方退化为分片名并记 WARN）。
     状态列缺失 ⇒ 该页取 `DEFAULT_PAGE_STATE`（已实现）——缺列不得静默放宽（`3509 §B106`）。
+    `exclude_external=True` 时剔除 `external:<target>` 外部路由页（`hybrid` 不对外部页扫 UI testid）。
     """
     idx = (lay or load_layout(root)).e2e_index
     if not idx.is_file():
@@ -188,6 +224,8 @@ def index_page_states(root: Path, lay=None) -> dict[str, str] | None:
     for ln in idx.read_text(encoding="utf-8").splitlines():
         m = PAGE_ROW.match(ln)
         if not m or m.group(1) == "页面":
+            continue
+        if exclude_external and parse_external_route(m.group(2)) is not None:
             continue
         cells = [c.strip() for c in ln.strip().strip("|").split("|")]
         state = cells[3] if len(cells) > 3 and cells[3] and cells[3] != "---" else DEFAULT_PAGE_STATE
@@ -413,7 +451,8 @@ def file_testid_decls(clean_text: str, pages: list[str] | None = None) -> tuple[
             tpl_values)
 
 
-def shard_landings(cases: Path, proto_pages: list[str] | None = None) -> dict[str, dict[str, list[str]]]:
+def shard_landings(cases: Path, proto_pages: list[str] | None = None,
+                   exclude_pages: set[str] | None = None) -> dict[str, dict[str, list[str]]]:
     """分片声明的 testid 落点 → `{页 slug: {tid: [路径, ...]}}`（契约 §5.5 的 `落点:` 行）。
 
     `落点:` 行形态：`- <tid> <相对项目根的路径>`。
@@ -421,9 +460,12 @@ def shard_landings(cases: Path, proto_pages: list[str] | None = None) -> dict[st
     不按分片文件名 —— 否则共享元素在市场分片里登记、却要按 app 页查（口径不一 = 新的半通）。
     """
     pages = proto_pages or []
+    excluded = exclude_pages or set()
     out: dict[str, dict[str, list[str]]] = {}
     for md in sorted(cases.glob("*.md")):
         home = page_of(md)
+        if home in excluded:
+            continue
         for block in CASE_BLOCK.findall(md.read_text(encoding="utf-8", errors="ignore")):
             for line in parse_block(block).get("落点") or []:
                 parts = line.split(None, 1)
@@ -457,7 +499,8 @@ def collect_testids_expanded(
     """
     lay = lay or load_layout(root)
     cases = lay.e2e_cases_dir
-    shard_pages = sorted(p.stem for p in cases.glob("*.md")) if cases.is_dir() else []
+    ext_pages = external_pages_from_index(root, lay)
+    shard_pages = [p.stem for p in sorted(cases.glob("*.md")) if p.stem not in ext_pages] if cases.is_dir() else []
     files = _scan_files([root / g for g in (globs or [])])
     # 剥注释只做一次：第一次循环就把 clean 文本存进 texts，第二次循环复用。
     # 此前每文件调两次 strip_comments（同一份文本，纯重复）；输出逐字不变，实测省约 110ms/14%（P5-A，D141）。
@@ -467,7 +510,7 @@ def collect_testids_expanded(
         all_tids.update(TESTID_ATTR.findall(clean))
         all_tids.update(DATASET_TESTID.findall(clean))
         all_tids.update(SETATTR_TESTID.findall(clean))
-    states = index_page_states(root, lay)
+    states = index_page_states(root, lay, exclude_external=True)
     if states:
         pages = sorted(set(states) | set(shard_pages))
     else:
@@ -511,7 +554,8 @@ def tid_owner(tid: str, pages: list[str]) -> str | None:
     return max(hits, key=len) if hits else None
 
 
-def shard_testids(cases: Path, proto_pages: list[str] | None = None) -> dict[str, set[str]]:
+def shard_testids(cases: Path, proto_pages: list[str] | None = None,
+                  exclude_pages: set[str] | None = None) -> dict[str, set[str]]:
     """分片侧（用例侧）testid 集合 = **`testid:` 声明 ∪ `step`/`expected` 派生**，**按 testid 归属页归集**。
 
     两处 2026-09-25 修正：
@@ -523,9 +567,12 @@ def shard_testids(cases: Path, proto_pages: list[str] | None = None) -> dict[str
     **双向集合校验的强度不变**：原型上有、用例侧完全没有的，仍报「多余（用例未引）」。
     """
     pages = proto_pages or []
+    excluded = exclude_pages or set()
     per_page: dict[str, set[str]] = {}
     for md in sorted(cases.glob("*.md")):
         home = page_of(md)
+        if home in excluded:
+            continue
         for _cid, used, listed in case_testid_usage(md):
             for t in used | listed:
                 per_page.setdefault(tid_owner(t, pages) or home, set()).add(t)
@@ -601,6 +648,12 @@ def validate(root: Path) -> Result:
                 "不在 solution 根合并扫描；" + _TESTID_NOTE)
         return res
 
+    # RFC-20261216-02：纯外部运行器模式（e2e.runner == "external"）无前端 UI testid，返回 N/A。
+    if read_e2e_runner(root, lay) == "external":
+        res.add("门控态", "N/A",
+                "e2e.runner=external：纯外部执行器模式不扫描前端 data-testid")
+        return res
+
     # 门控态：抽取源或用例目录缺一 —— 本环无输入（本环比的是**两个集合**，缺一侧就没得比）。
     # 注意抽取源要**真的在磁盘上**（只看 globs 已声明会把「刚接入、代码还没落地」误判为有输入）。
     has_src = any((root / g).exists() for g in globs)
@@ -634,14 +687,17 @@ def validate(root: Path) -> Result:
                     "`python3 .atlas/scripts/gen_testid_stub.py --root .` 生成"
                     "（rings/e2e/reference.md §4.1）")
 
+    ext_pages = external_pages_from_index(root, lay)
     tpl_patterns: list[re.Pattern] = []
     src_ids, counts, sources, expanded, same_file_dups = collect_testids_expanded(
         root, globs, tpl_patterns, lay)
-    states = index_page_states(root, lay)
-    # 归属页词表：有页面表则以它为准（唯一真相源）；否则沿用「前端前缀 ∪ 分片名」（`3509 §B106`）
-    attr_pages = (sorted(set(states) | {p.stem for p in cases.glob("*.md")}) if states
-                  else sorted((set(src_ids) - {""}) | {p.stem for p in cases.glob("*.md")}))
-    shard_ids = shard_testids(cases, attr_pages)
+    states = index_page_states(root, lay, exclude_external=True)
+    # 归属页词表：有页面表则以它为准（唯一真相源）；否则沿用「前端前缀 ∪ 分片名」（`3509 §B106`）；
+    # `hybrid` 模式下剔除 `external:<target>` 外部路由页，避免外部页参与 UI testid 归属或被报未实现。
+    ui_shard_stems = {p.stem for p in cases.glob("*.md") if p.stem not in ext_pages}
+    attr_pages = (sorted(set(states) | ui_shard_stems) if states
+                  else sorted((set(src_ids) - {""}) | ui_shard_stems))
+    shard_ids = shard_testids(cases, attr_pages, exclude_pages=ext_pages)
     if not src_ids and not shard_ids:
         res.add("门控态", "N/A", "前端无 testid 且无分片引用")
         return res
@@ -744,6 +800,8 @@ def validate(root: Path) -> Result:
                 # 3509 §B40：把「哪条用例的清单列过它」一并给出，避免定位到错误的用例
                 where = {}
                 for md2 in sorted(cases.glob("*.md")):
+                    if page_of(md2) in ext_pages:
+                        continue
                     for c2, u2, l2 in case_testid_usage(md2):
                         for t2 in orphan:
                             if t2 in u2 or t2 in l2:
@@ -800,7 +858,7 @@ def validate(root: Path) -> Result:
     #  * 已实现页：**声明了但不对**（文件不存在 / 文件内无可解析声明）= 假陈述 ⇒ FAIL；
     #  * 未实现/进行中页：正向应然先行（落点已登记但代码尚未埋点/文件未建）⇒ WARN（未实现页落点待落地）；
     #  * 未登记落点 = 纪律缺口（存量清零过渡）⇒ WARN（升 FAIL 触发见 shared/gates.md）。
-    landings = shard_landings(cases, attr_pages)
+    landings = shard_landings(cases, attr_pages, exclude_pages=ext_pages)
     bad_land_hard, bad_land_soft, no_land = [], [], []
     for page, ids in sorted(shard_ids.items()):
         page_state = (states or {}).get(page, DEFAULT_PAGE_STATE)

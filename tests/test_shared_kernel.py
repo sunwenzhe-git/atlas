@@ -426,3 +426,103 @@ def test_loader_caches_same_object() -> None:
     a = load_module("stack_profile")
     b = load_module("stack_profile")
     assert a is b is sp
+
+
+def test_e2e_external_profile_parsing_and_case_block() -> None:
+    """RFC-20261216-02：stack_profile 解析 e2e.external.targets[] 与 case_block exec_ref/external 路由。"""
+    prof = sp.parse_profile("""
+product: demo
+e2e:
+  runner: hybrid
+  app_base_url: http://127.0.0.1:3000
+  external:
+    targets:
+      - name: svc-a
+        target_env: local
+        probe_tcp: 127.0.0.1:9000
+        result: .adapter-out/svc-a.json
+        adapter_paths: [scripts/ext_a.py, scripts/common.sh]
+        timeout_s: 90
+      - name: svc-b
+        probe_command: python3 scripts/probe_b.py
+        result_command: python3 scripts/res_b.py
+        adapter_paths:
+          - scripts/ext_b.py
+        zombie_key: keep-me-for-validator
+""")
+    e2e = prof["e2e"]
+    assert e2e["runner"] == "hybrid"
+    targets = e2e["external"]["targets"]
+    assert [t["name"] for t in targets] == ["svc-a", "svc-b"]
+    assert targets[0]["adapter_paths"] == ["scripts/ext_a.py", "scripts/common.sh"]
+    assert targets[1]["adapter_paths"] == ["scripts/ext_b.py"]
+    assert targets[1]["zombie_key"] == "keep-me-for-validator"
+
+    assert cb.parse_external_route("external:svc-a") == "svc-a"
+    assert cb.parse_external_route("external:") == ""
+    assert cb.parse_external_route("/orders") is None
+    assert cb.parse_external_route("external:BAD_CAP") == ""
+    assert cb.is_valid_exec_ref("pkg/suite#TestCreate")
+    assert not cb.is_valid_exec_ref("")
+    assert not cb.is_valid_exec_ref("has space")
+
+    parsed = cb.parse_block("id: E2E-EXT-001\nexec_ref: pkg/suite#TestCreate # 注释\n")
+    assert parsed["exec_ref"] == "pkg/suite#TestCreate"
+
+
+def test_e2e_external_freshness_dirty_surfaces_and_probe_gate(tmp_path) -> None:
+    """RFC-20261216-02：新鲜度门的脏面 = 暂存面 ∪ 工作树面；申报面不得整体豁免 E2E 判分资产。
+
+    变异证明 M342：① 脏面退回只取 `git diff`（漏掉 `git add` 未提交的改动）；
+    ② `local_dirty_paths` 允许申报 `product/` 整目录豁免。
+    """
+    import subprocess as sp_
+
+    ext = load_module("e2e_external")
+    root = tmp_path / "repo"
+    (root / ".atlas").mkdir(parents=True)
+    (root / "product" / "e2e" / "cases").mkdir(parents=True)
+    case = root / "product" / "e2e" / "cases" / "svc.md"
+    case.write_text("# svc\n", encoding="utf-8")
+
+    def git(*args: str) -> None:
+        sp_.run(["git", *args], cwd=str(root), check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("add", ".")
+    git("commit", "-qm", "init")
+
+    head, half, undeclared, err = ext._git_head_and_dirty(root)
+    assert err is None and head and not (half or undeclared)
+
+    # 全暂存（index ≠ HEAD，工作树 == index）必须算脏
+    case.write_text("# svc changed\n", encoding="utf-8")
+    git("add", "product/e2e/cases/svc.md")
+    head, half, undeclared, err = ext._git_head_and_dirty(root)
+    assert err is None
+    assert "product/e2e/cases/svc.md" in (half + undeclared), (half, undeclared)
+
+    # 申报面不得把 E2E 判分资产整体豁免（用**未暂存**改动，才真正走申报面判断）
+    git("commit", "-qm", "staged-change")
+    case.write_text("# svc changed again\n", encoding="utf-8")
+    (root / ".atlas" / "config.yaml").write_text(
+        "structure:\n  local_dirty_paths:\n    - product/\n", encoding="utf-8")
+    head, half, undeclared, err = ext._git_head_and_dirty(root)
+    assert err is None
+    assert "product/e2e/cases/svc.md" in (half + undeclared), (half, undeclared)
+
+    # 申报面仍可豁免真正的常驻本地脏面（非判分资产）
+    (root / "notes.txt").write_text("local\n", encoding="utf-8")
+    (root / ".atlas" / "config.yaml").write_text(
+        "structure:\n  local_dirty_paths:\n    - notes.txt\n", encoding="utf-8")
+    head, half, undeclared, err = ext._git_head_and_dirty(root)
+    assert err is None and "notes.txt" not in (half + undeclared), (half, undeclared)
+
+    # 声明 command 却无任何探针 ⇒ 不得当作「就绪」（否则靶场没起会被报成用例失败）
+    ok_no_probe, why = ext.probe_target({"name": "svc", "command": "true"}, root)
+    assert ok_no_probe is False and "probe_tcp" in why
+    ok_offline, _ = ext.probe_target(
+        {"name": "svc", "result": ".adapter-out/a.json"}, root)
+    assert ok_offline is True

@@ -28,10 +28,10 @@ import atlas_check as ac  # noqa: E402
 # 归因 → 给人看的待办（措辞面向使用者，不含框架名）
 HINTS = {
     "gate_off": "本项目未接入 E2E（无分片、无脚本目录）——设计结论，无需动作。",
-    "not_declared": "靶场未声明：在 stack-profile 的 e2e.app_base_url 填入真实应用地址。",
-    "not_generated": "用例脚本未生成：先过 E2E 环独立审查，再运行 gen_e2e_scripts.py --apply。",
+    "not_declared": "靶场未声明：在 stack-profile 的 e2e.app_base_url 或 e2e.external.targets 填入真实靶场信息。",
+    "not_generated": "用例脚本/清单未生成：先过 E2E 环独立审查，再运行 gen_e2e_scripts.py --apply。",
     "app_login_undeclared": "登录形态未声明：按 e2e 环契约的人工会话取出路径录一份会话。",
-    "env_not_ready": "靶场不可达：先拉起真实应用，再重跑本命令。",
+    "env_not_ready": "靶场不可达：先拉起真实应用或外部服务，再重跑本命令。",
 }
 
 
@@ -69,7 +69,7 @@ def main() -> int:
     prof = lay.stack_profile
     text = prof.read_text(encoding="utf-8") if prof.is_file() else ""
     base_url = ac._profile_scalar(text, "app_base_url")
-    reachable = ac._url_reachable(base_url)[0] if base_url else None
+    reachable = ac.e2e_probe_reachable(text, root, lay.e2e_scripts_dir, args.page)
     reason = ac.e2e_readiness(text, lay.e2e_cases_dir, lay.e2e_scripts_dir, args.page, reachable)
 
     # 未声明登录形态不阻断真跑（人工会话可兜底），其余未就绪态一律不跑

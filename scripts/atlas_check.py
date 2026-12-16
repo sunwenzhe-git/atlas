@@ -50,7 +50,10 @@ pw_runner = load_module("pw_runner")
 # 标量取值曾不过剥注释 ⇒ `reset: null   # 真跑前…` 整段被当成命令执行（2026-10-17 现场
 # 百炼/v2前端：`e2e.reset 失败（exit 127）：/bin/sh: null: command not found`——**假红，且在
 # 跑到用例之前**）。D94 ③ 把这批「其余文本期门」登记为残余，本处是其中一处的现场实证。
-strip_inline_comment = load_module("stack_profile").strip_inline_comment
+_sp = load_module("stack_profile")
+strip_inline_comment = _sp.strip_inline_comment
+_cb = load_module("case_block")
+e2e_external = load_module("e2e_external")
 
 VALIDATORS = (
     "validate_stack_profile",
@@ -457,7 +460,21 @@ def check_serial_execution(root: Path, rows: Row) -> None:
     同域用例必须按序串行（零步基线先于改态用例）；并行调度会打乱定义序 ⇒ 恒真误报 / 前提被前序污染。
     手改配置或封装运行方式注入并行 ⇒ **FAIL**（正确性纪律，不是「过期」的新鲜度问题 ⇒ 不降 WARN）。
     """
-    cfg = load_layout(root).e2e_scripts_dir / "playwright.config.ts"
+    lay = load_layout(root)
+    prof = lay.stack_profile
+    runner = "node-playwright"
+    if prof.is_file():
+        try:
+            e2e_cfg = (_sp.parse_profile(prof.read_text(encoding="utf-8")).get("e2e") or {})
+            if isinstance(e2e_cfg, dict) and isinstance(e2e_cfg.get("runner"), str):
+                runner = e2e_cfg["runner"].strip() or "node-playwright"
+        except Exception:
+            pass
+    if runner == "external":
+        rows.add("执行串行", "N/A",
+                 "e2e.runner=external：无 Playwright 配置，外部靶场按目标顺序串行执行")
+        return
+    cfg = lay.e2e_scripts_dir / "playwright.config.ts"
     if not cfg.is_file():
         rows.add("执行串行", "SKIP",
                  f"无 {load_layout(root).print_value('e2e_scripts')}/playwright.config.ts（E2E 资产未建）")
@@ -979,6 +996,102 @@ def app_login_declared(text: str) -> bool:
     return False
 
 
+def _load_e2e_cfg(text: str) -> dict:
+    if not text.strip():
+        return {}
+    try:
+        prof = _sp.parse_profile(text)
+    except Exception:
+        return {}
+    e2e = prof.get("e2e")
+    return e2e if isinstance(e2e, dict) else {}
+
+
+def _index_external_pages(lay) -> dict[str, str]:
+    idx = lay.e2e_index
+    if not idx.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for ln in idx.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^\|\s*([a-z0-9][a-z0-9-]*)\s*\|\s*(external:\S+)\s*\|", ln)
+        if m and m.group(1) != "页面":
+            tgt = _cb.parse_external_route(m.group(2))
+            if tgt is not None:
+                out[m.group(1)] = tgt
+    return out
+
+
+def _index_active_external_cases(lay) -> dict[str, list[tuple[str, str]]]:
+    """索引主表里**活跃**外部用例 → `{靶场名: [(页面, 用例ID)]}`（`blocked` / `skipped` 不计活跃）。
+
+    manifest 是生成物，可能与索引漂移（新增用例忘重跑生成器、页面改名）。判分若只信
+    manifest，一条没验也能判绿；故以索引为准做对账，manifest 侧缺失即 FAIL。
+    """
+    idx = lay.e2e_index
+    if not idx.is_file():
+        return {}
+    page_target = _index_external_pages(lay)
+    if not page_target:
+        return {}
+    columns = ["用例ID", "页面", "中文标题", "类型", "关联AC", "需求", "状态", "状态原因", "分片"]
+    header: list[str] | None = None
+    out: dict[str, list[tuple[str, str]]] = {}
+    for ln in idx.read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if not s.startswith("|"):
+            header = None
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if header is None:
+            header = cells
+            continue
+        if all(set(c) <= set("-: ") for c in cells if c):
+            continue
+        if header != columns:
+            continue
+        cells += [""] * (len(columns) - len(cells))
+        row = dict(zip(header, cells))
+        page = row.get("页面", "")
+        state = row.get("状态", "")
+        cid = row.get("用例ID", "")
+        target = page_target.get(page)
+        if not target or not cid or state in ("blocked", "skipped"):
+            continue
+        out.setdefault(target, []).append((page, cid))
+    return out
+
+
+
+def e2e_probe_reachable(text: str, root: Path, scripts_dir: Path, page: str | None) -> bool | None:
+    """按 `e2e.runner` 探测真实靶场是否可达（供 `e2e_trigger` 使用）。"""
+    e2e = _load_e2e_cfg(text)
+    runner = str(e2e.get("runner") or "node-playwright").strip()
+    if runner == "node-playwright":
+        base_url = _profile_scalar(text, "app_base_url")
+        return _url_reachable(base_url)[0] if base_url else None
+    manifest = e2e_external.load_external_manifest(scripts_dir)
+    ext_pages = (manifest.get("pages") or {}) if manifest else {}
+    targets_cfg, errs = e2e_external.validate_external_config(e2e, root=root)
+    if runner == "hybrid" and page and page not in ext_pages:
+        base_url = _profile_scalar(text, "app_base_url")
+        return _url_reachable(base_url)[0] if base_url else None
+    probes: list[bool] = []
+    if runner == "hybrid" and page is None:
+        base_url = _profile_scalar(text, "app_base_url")
+        if base_url:
+            probes.append(_url_reachable(base_url)[0])
+    if not errs and targets_cfg:
+        selected = targets_cfg
+        if page and page in ext_pages:
+            selected = [t for t in targets_cfg if t["name"] == ext_pages[page]]
+        for t in selected:
+            ok_t, _ = e2e_external.probe_target(t, root)
+            probes.append(ok_t)
+    if not probes:
+        return None
+    return all(probes)
+
+
 def e2e_readiness(text: str, cases_dir: Path, scripts_dir: Path, page: str | None,
                   reachable: bool | None = None) -> str | None:
     """就绪归因：`None` = 可跑；否则返回 `E2E_SKIP_REASONS` 之一。
@@ -987,8 +1100,56 @@ def e2e_readiness(text: str, cases_dir: Path, scripts_dir: Path, page: str | Non
     not_generated → app_login_undeclared → env_not_ready。
     `reachable=None` 表示尚未探测（早退分支用）：此时不产出 env_not_ready。
     """
+    e2e = _load_e2e_cfg(text)
+    runner = str(e2e.get("runner") or "node-playwright").strip()
     has_cases = cases_dir.is_dir() and any(cases_dir.glob("*.md"))
     has_scripts = scripts_dir.is_dir() and any(scripts_dir.glob("*.spec.ts"))
+
+    if runner == "external":
+        if not has_cases and not scripts_dir.is_dir():
+            return "gate_off"
+        targets_cfg, errs = e2e_external.validate_external_config(e2e)
+        if errs or not targets_cfg:
+            return "not_declared"
+        manifest = e2e_external.load_external_manifest(scripts_dir)
+        if not scripts_dir.is_dir() or manifest is None:
+            return "not_generated"
+        if page and page not in (manifest.get("pages") or {}):
+            return "not_generated"
+        if reachable is False:
+            return "env_not_ready"
+        return None
+
+    if runner == "hybrid":
+        if not has_cases and not scripts_dir.is_dir():
+            return "gate_off"
+        manifest = e2e_external.load_external_manifest(scripts_dir)
+        ext_pages = (manifest.get("pages") or {}) if manifest else {}
+        if page and page in ext_pages:
+            targets_cfg, errs = e2e_external.validate_external_config(e2e)
+            if errs or not targets_cfg:
+                return "not_declared"
+            if reachable is False:
+                return "env_not_ready"
+            return None
+        if not _profile_scalar(text, "app_base_url"):
+            return "not_declared"
+        targets_cfg, errs = e2e_external.validate_external_config(e2e)
+        if errs or not targets_cfg:
+            return "not_declared"
+        if manifest is None:
+            return "not_generated"
+        if page and not (scripts_dir / f"{page}.spec.ts").is_file():
+            return "not_generated"
+        ui_md = [p for p in (cases_dir.glob("*.md") if cases_dir.is_dir() else []) if p.stem not in ext_pages]
+        if ui_md and not has_scripts:
+            return "not_generated"
+        if not app_login_declared(text):
+            return "app_login_undeclared"
+        if reachable is False:
+            return "env_not_ready"
+        return None
+
     if not has_cases and not scripts_dir.is_dir():
         return "gate_off"
     if not _profile_scalar(text, "app_base_url"):
@@ -1002,136 +1163,180 @@ def e2e_readiness(text: str, cases_dir: Path, scripts_dir: Path, page: str | Non
     return None
 
 
-def check_e2e(root: Path, rows: Row, page: str | None) -> None:
-    # 整门 wall time：含 reset / TCP 探测 / runner / browser probe / 真跑；
-    # 早退 SKIP 行没有执行段，duration_ms 保持 None。
-    started_gate = time.perf_counter()
-    lay = load_layout(root)
-    prof = lay.stack_profile
-    text = prof.read_text(encoding="utf-8") if prof.is_file() else ""
-    # 值抽取正则只用 `[^\S\n]`（同行空白），不得用 `\s`——`\s` 会跨行匹配，把下一行的
-    # 键名当成值（2026-10-04 门禁负向用例 #2：`app_base_url:` 空值后跟 `reset:` ⇒ 被误读成已声明）。
-    m = re.search(r"^[^\S\n]*cases_dir:[^\S\n]*(\S+)", text, re.M)
-    scripts = lay.e2e_scripts_dir
+def _run_external_e2e(
+    root: Path,
+    lay,
+    text: str,
+    e2e_cfg: dict,
+    scripts: Path,
+    page: str | None,
+    started_gate: float,
+    *,
+    allow_reset: bool = True,
+) -> tuple[str, str, str, str, int, dict]:
+    """执行外部 E2E 靶场链路，返回 `(name, level, summary, full_output, code, extra)`。"""
     _reason = e2e_readiness(text, lay.e2e_cases_dir, scripts, page)
     if not scripts.is_dir():
-        rows.add("E2E 真跑", "SKIP", "无脚本目录（门控态）",
-                 extra={"skip_reason": _reason or "gate_off"})
-        return
-    # 页面脚本扩展名（单轨 node-playwright，3507 BO 单轨化）
+        return ("E2E 真跑", "SKIP", "无脚本目录（门控态）", "", 0,
+                {"skip_reason": _reason or "gate_off"})
+    targets_cfg, cfg_errs = e2e_external.validate_external_config(e2e_cfg, root=root)
+    if cfg_errs:
+        msg = e2e_external.sanitize_text_for_payload("；".join(cfg_errs))
+        return ("E2E 真跑", "FAIL", f"e2e.external 配置不合法：{msg[:120]}", msg, 1, {})
+    manifest = e2e_external.load_external_manifest(scripts)
+    if manifest is None:
+        return ("E2E 真跑", "SKIP", "未生成 .atlas-external-manifest.json（先跑 gen_e2e_scripts）",
+                "", 0, {"skip_reason": _reason or "not_generated"})
+
+    if page is not None:
+        tname = (manifest.get("pages") or {}).get(page)
+        if not tname:
+            return ("E2E 真跑", "SKIP", f"无 {page} 外部靶场映射（pages 未建或未生成）",
+                    "", 0, {"skip_reason": _reason or "not_generated"})
+        selected_targets = [t for t in targets_cfg if t["name"] == tname]
+        if not selected_targets:
+            return ("E2E 真跑", "FAIL", f"外部靶场 {tname!r} 未在 e2e.external.targets 登记",
+                    "", 1, {})
+    else:
+        selected_targets = targets_cfg
+
+    # 探针先行：只有至少一个需要执行本地 command 的 target 通过探针后，才执行 e2e.reset
+    probed: dict[str, tuple[bool, str]] = {
+        t["name"]: e2e_external.probe_target(t, root) for t in selected_targets
+    }
+    if allow_reset and any(probed[t["name"]][0] and t.get("command") for t in selected_targets):
+        mreset = re.search(r"^[^\S\n]*reset:[^\S\n]*(\S.*\S)[^\S\n]*$", text, re.M)
+        if mreset and strip_inline_comment(mreset.group(1)) not in ("null", "~"):
+            reset_cmd = _reset_command(mreset.group(1))
+            code_r, out_r = run(reset_cmd, root, timeout=300, shell=True)
+            if code_r != 0:
+                safe_out = e2e_external.sanitize_text_for_payload(out_r)
+                return ("E2E 真跑" + (f"[{page}]" if page else "（external）"), "FAIL",
+                        f"e2e.reset 失败（exit {code_r}）：{safe_out.strip()[-200:]}",
+                        safe_out, code_r, {})
+
+    results_by_target: dict[str, dict] = {}
+    target_results: list[dict] = []
+    manifest_targets = manifest.get("targets") or {}
+    # 索引 ⇄ manifest 对账：manifest 是生成物，可能与索引漂移（新增用例忘重跑生成器、
+    # 页面改名）。只信 manifest 会让「一条没验」也判绿并写回填快照。
+    index_cases = _index_active_external_cases(lay)
+    for t in selected_targets:
+        tname = t["name"]
+        ok_probe, why_probe = probed[tname]
+        if not ok_probe:
+            res_t = {
+                "target": tname,
+                "status": "SKIP",
+                "skip_reason": "env_not_ready",
+                "summary": f"{tname}: ENV_ISSUE（{why_probe}）",
+                "detail": why_probe,
+                "draft": {},
+                "failed_details": [],
+            }
+        else:
+            t_cases = list(manifest_targets.get(tname, []))
+            if page is not None:
+                t_cases = [c for c in t_cases if c.get("page") == page]
+            want = [(pg, cid) for pg, cid in index_cases.get(tname, [])
+                    if page is None or pg == page]
+            have_ids = {str(c.get("case_id")) for c in t_cases}
+            drift = [cid for _pg, cid in want if cid not in have_ids]
+            if drift:
+                msg = (f"{tname}: 索引活跃用例未进入 .atlas-external-manifest.json：{drift[:5]}"
+                       "（manifest 过期，请重跑 gen_e2e_scripts --apply）")
+                res_t = {
+                    "target": tname, "status": "FAIL", "skip_reason": None,
+                    "summary": msg, "detail": msg, "draft": {}, "failed_details": [],
+                }
+            else:
+                res_t = e2e_external.evaluate_target(t, t_cases, root)
+        results_by_target[tname] = res_t
+        target_results.append(res_t)
+
+    # 聚合优先级（RFC-20261216-02）：FAIL > SKIP > ok
+    has_fail = any(r["status"] == "FAIL" for r in target_results)
+    has_skip = any(r["status"] == "SKIP" for r in target_results)
+    summary_text = e2e_external.sanitize_text_for_payload(
+        "；".join(r["summary"] for r in target_results if r.get("summary"))
+    )
+    full_output = e2e_external.sanitize_text_for_payload(
+        "\n\n".join(r["detail"] for r in target_results if r.get("detail"))
+    )
+    row_name = f"E2E 真跑[{page}]" if page else "E2E 真跑（external）"
+    if has_fail:
+        e2e_external.write_failed_diagnostics(root, results_by_target)
+        return (row_name, "FAIL", summary_text, full_output, 1, {})
+    if has_skip:
+        return ("E2E 真跑", "SKIP", f"ENV_ISSUE：{summary_text}", full_output, 0,
+                {"skip_reason": "env_not_ready"})
+    e2e_external.write_external_results(root, results_by_target)
+    return (row_name, "ok", summary_text or "外部靶场全部通过", full_output, 0, {})
+
+
+def _run_playwright_e2e(
+    root: Path,
+    lay,
+    text: str,
+    scripts: Path,
+    page: str | None,
+    started_gate: float,
+    *,
+    check_layout_spec: bool = True,
+) -> tuple[str, str, str, str, str, int, dict]:
+    """执行 node-playwright 真跑分支，返回 `(name, level, summary, command, full_output, code, extra)`。"""
+    m = re.search(r"^[^\S\n]*cases_dir:[^\S\n]*(\S+)", text, re.M)
+    _reason = e2e_readiness(text, lay.e2e_cases_dir, scripts, page)
+    if not scripts.is_dir():
+        return ("E2E 真跑", "SKIP", "无脚本目录（门控态）", "", "", 0,
+                {"skip_reason": _reason or "gate_off"})
     _ext = ".spec.ts"
     target = scripts if not page else scripts / f"{page}{_ext}"
     if page and not Path(target).is_file():
-        rows.add("E2E 真跑", "SKIP", f"无 {page}{_ext}（{strip_inline_comment(m.group(1)) if m else 'cases_dir'} 未建？）",
-                 extra={"skip_reason": _reason or "not_generated"})
-        return
-    # 版面骨架干跑对账（`RFC-20261209-02` / D223，WARN 级非阻断；仅六页全量跑，--page 单页跳过）：
-    # 骨架声明变而 layout.spec.ts 未再生成 ⇒ WARN 指名重跑（与分片⇔用例脚本同待遇的生成物对账）。
-    # 无 product/layout/ 声明目录 = 门控态零感知（零强制；R-2 口径：判分在真跑，本段只做对账不出结论）。
-    if page is None and (root / "product" / "layout").is_dir():
-        _lstarted = time.perf_counter()
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        try:
-            import gen_layout_spec as _gls  # noqa: E402
-            _units, _errs = _gls.collect(root)
-            if _errs:
-                rows.add("版面骨架对账", "WARN",
-                         f"骨架解析中止 {len(_errs)} 处（例：{_errs[0][:80]}）——词表封闭 fail-closed，修声明后重跑",
-                         duration_ms=_elapsed_ms(_lstarted))
-            elif _units:
-                _want = _gls.compile_spec(_units, _gls.page_routes(lay.e2e_index))
-                _have = (scripts / "layout.spec.ts").read_text(encoding="utf-8") \
-                    if (scripts / "layout.spec.ts").is_file() else ""
-                if _want != _have:
-                    rows.add("版面骨架对账", "WARN",
-                             "骨架变而 layout.spec.ts 未再生成 —— 用版面骨架生成器再生成后重跑（契约 rings/e2e §13）",
-                             duration_ms=_elapsed_ms(_lstarted))
-                else:
-                    rows.add("版面骨架对账", "ok", f"{len(_units)} 页骨架与生成物一致",
-                             duration_ms=_elapsed_ms(_lstarted))
-            else:
-                rows.add("版面骨架对账", "SKIP", "声明目录无有效页（门控态）",
-                         duration_ms=_elapsed_ms(_lstarted))
-        except Exception as exc:  # noqa: BLE001 — 旧装配缺件不得让巡检崩溃
-            rows.add("版面骨架对账", "SKIP",
-                     f"无法加载 scripts/gen_layout_spec.py（{type(exc).__name__}；旧装配？install.sh --update）",
-                     duration_ms=_elapsed_ms(_lstarted))
-    # E1 单段：真实栈由业务侧拉起，atlas_check 不再起原型静态服务。
+        return ("E2E 真跑", "SKIP",
+                f"无 {page}{_ext}（{strip_inline_comment(m.group(1)) if m else 'cases_dir'} 未建？）",
+                "", "", 0, {"skip_reason": _reason or "not_generated"})
     mbase = re.search(r"^[^\S\n]*app_base_url:[^\S\n]*(\S+)", text, re.M)
     if not mbase or strip_inline_comment(mbase.group(1)) in ("null", "~", '""', "''"):
-        rows.add("E2E 真跑", "SKIP",
-                 "e2e.app_base_url 为空（单段执行：真实栈地址未声明；业务侧拉起后重跑）",
-                 extra={"skip_reason": _reason or "not_declared"})
-        return
-    # 地址已声明但**靶场不可达** ⇒ 同为「未就绪」，不是失败（`gates.md` 2.2 本行的「不查什么」
-    # = 真栈没起来时的任何结论，那时只报 SKIP）：少这一步就会把整批 `goto` 失败记成 FAIL
-    # （2026-10-04 实测 79 failed 全因前端未起），真红与假红不可区分 ⇒ 狼来了效应（`3509 §B189-1`）。
+        return ("E2E 真跑", "SKIP",
+                "e2e.app_base_url 为空（单段执行：真实栈地址未声明；业务侧拉起后重跑）",
+                "", "", 0, {"skip_reason": _reason or "not_declared"})
     _ok, _why = _url_reachable(strip_inline_comment(mbase.group(1)))
     if not _ok:
-        rows.add("E2E 真跑", "SKIP",
-                 f"ENV_ISSUE：e2e.app_base_url 不可达（{strip_inline_comment(mbase.group(1))}；{_why}）"
-                 "——真实栈未就绪，非用例失败",
-                 extra={"skip_reason": "env_not_ready"})
-        return
-    # 靶场重置（2026-09-30，台账 P4）：零步基线与用例前提假设种子初始态，真栈持久化
-    # 跨 run 残留 ⇒ 声明了 `e2e.reset`（shell 命令串）就在真跑前执行；非零 ⇒ FAIL
-    # （重置失败时继续跑 = 带着脏状态跑，结论不可信）。
+        return ("E2E 真跑", "SKIP",
+                f"ENV_ISSUE：e2e.app_base_url 不可达（{strip_inline_comment(mbase.group(1))}；{_why}）"
+                "——真实栈未就绪，非用例失败",
+                "", "", 0, {"skip_reason": "env_not_ready"})
     mreset = re.search(r"^[^\S\n]*reset:[^\S\n]*(\S.*\S)[^\S\n]*$", text, re.M)
     if mreset and strip_inline_comment(mreset.group(1)) not in ("null", "~"):
         reset_cmd = _reset_command(mreset.group(1))
         code_r, out_r = run(reset_cmd, root, timeout=300, shell=True)
         if code_r != 0:
-            rows.add("E2E 真跑" + (f"[{page}]" if page else "（六页）"), "FAIL",
-                     f"e2e.reset 失败（exit {code_r}）：{out_r.strip()[-200:]}",
-                     command=reset_cmd, full_output=out_r, code=code_r,
-                     duration_ms=_elapsed_ms(started_gate))
-            return
-    # node 单轨（3507 BO）：运行器解析 + **可解析性判据**（issue #24，`DESIGN.md` D101）。
-    # 判据本体 = 「从 `资产根/e2e/scripts/` 出发 `@playwright/test` 可解析」——
-    # 即 `gates.md` 2.2 本行早写明的「按**依赖可导入性**，不按路径存在」；
-    # 二进制存在只是必要条件（此前把它当充要条件 ⇒ ESM 项目上「找得到 bin、解析不到模块」半生效，
-    # 错误落到运行期并被计成「跑失败 / 无结果」）。解析/探针/修复全走单源内核 `_support/pw_runner.py`。
+            return ("E2E 真跑" + (f"[{page}]" if page else "（六页）"), "FAIL",
+                    f"e2e.reset 失败（exit {code_r}）：{out_r.strip()[-200:]}",
+                    reset_cmd, out_r, code_r, {})
     nm = re.search(r"^[^\S\n]*node_modules:[^\S\n]*(\S+)", text, re.M)
     nm_rel = Path(strip_inline_comment(nm.group(1))) if nm else None
     pw_bin, node_path, runner_source, why = pw_runner.resolve(root, str(nm_rel) if nm_rel else None)
     if pw_bin is None:
         disp_bin = (nm_rel / ".bin" / pw_runner.PW_BIN_NAME) if nm_rel else "未配置"
         hint = f"（提示：请在 {nm_rel.parent if nm_rel else '.'} 执行 npm i -D {pw_runner.MODULE_SPEC}）"
-        rows.add("E2E 真跑", "FAIL",
-                 f"node-playwright 可执行文件不存在：{disp_bin}（stack-profile e2e.node_modules）{hint}",
-                 command="", full_output=f"pw_bin not found: {pw_bin}\n提示：请先在对应目录安装 {pw_runner.MODULE_SPEC}",
-                 duration_ms=_elapsed_ms(started_gate))
-        return
-    # 判据本体（与执行器同一实现、同一修复）：不成立 ⇒ 先试全局兜底修复，复检仍不过 ⇒ FAIL。
-    # 修复成功 ⇒ 真跑能跑，但结论依赖**机器全局状态**（非项目自足）⇒ 降为 WARN 并在行内写明。
+        return ("E2E 真跑", "FAIL",
+                f"node-playwright 可执行文件不存在：{disp_bin}（stack-profile e2e.node_modules）{hint}",
+                "", f"pw_bin not found: {pw_bin}\n提示：请先在对应目录安装 {pw_runner.MODULE_SPEC}", 1, {})
     runner_status, runner_detail, runner_note = pw_runner.ensure_resolvable(
         scripts, pw_runner.resolution_root(scripts, root), source=runner_source, nm_dir=node_path)
     if runner_status == "fail":
-        rows.add("E2E 真跑", "FAIL",
-                 f"node 运行器判据不成立：{runner_detail}（判据 = 依赖可导入性，不按路径存在；gates.md 2.2）",
-                 command="", full_output=f"probe failed at {scripts}\n{runner_detail}",
-                 duration_ms=_elapsed_ms(started_gate))
-        return
-    # 浏览器就绪判据（issue #38，`DESIGN.md` D124）：模块可解析 ≠ launch 可成——npm 装包不自动
-    # 下载浏览器，缺 ⇒ launch 阶段才炸，门此前已判「就绪」= 谎报（错误落到 Playwright 内部报错、
-    # 非门的显式输出）。判据 = playwright 自算的 chromium 可执行路径存在（吃 `PLAYWRIGHT_BROWSERS_PATH`），
-    # 或 `ATLAS_PLAYWRIGHT_CHANNEL` 已设（launch 走系统通道浏览器，缓存判据不适用）。
-    # 不成立 ⇒ FAIL 指名安装命令——与上分支「运行器可执行不存在 ⇒ FAIL + npm i 提示」同族：
-    # E2E 意图已声明、依赖装了一半，不是「前置未声明」的 SKIP。
+        return ("E2E 真跑", "FAIL",
+                f"node 运行器判据不成立：{runner_detail}（判据 = 依赖可导入性，不按路径存在；gates.md 2.2）",
+                "", f"probe failed at {scripts}\n{runner_detail}", 1, {})
     br_ok, br_detail = pw_runner.probe_browser(scripts)
     if not br_ok:
-        rows.add("E2E 真跑", "FAIL",
-                 f"node 浏览器判据不成立：{br_detail}",
-                 command="", full_output=f"browser probe at {scripts}\n{br_detail}",
-                 duration_ms=_elapsed_ms(started_gate))
-        return
+        return ("E2E 真跑", "FAIL",
+                f"node 浏览器判据不成立：{br_detail}",
+                "", f"browser probe at {scripts}\n{br_detail}", 1, {})
     spec_arg = f"{page}.spec.ts" if page else ""
     node_path_env = f"NODE_PATH={node_path} " if node_path else ""
-    # **执行 cwd = 生成物所在目录**（issue #29 / `DESIGN.md` D106）：生成物里的相对路径全是
-    # cwd 相对的（`storageState: ".atlas-auth/state.json"`、`outputDir: ".atlas-run"`、mock fixture）。
-    # 此前本门用 cwd=项目根 + `-c <相对路径>` 跑，Playwright 把 storageState 解析到 `<root>/.atlas-auth/`
-    # ⇒ **读不到人的会话**（并在那儿写一个空 state）⇒ 未登录态跑用例 ⇒ 20s 超时假红。
-    # 控制台（`e2e_console`）本来就是 `cd scripts` 再跑 —— 本门与它对齐，两个入口一个口径。
     cmd = f"{node_path_env}{pw_bin} test -c playwright.config.ts {spec_arg}".strip()
     code, out = run(cmd, scripts, timeout=1800, shell=True)
     m2 = re.findall(r"(\d+) (passed|failed|error)", out)
@@ -1206,14 +1411,126 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
 
     level = "ok" if code == 0 else "FAIL"
     if level == "ok" and runner_note:
-        # 运行器来自全局兜底：真跑跑得起来，但结论依赖**机器全局状态**而非项目自足 ⇒ 降档
-        # 可见（WARN 不是失败，也不假装「项目自足」）；本次有没有补链写在词尾。
         level = "WARN"
         summary = f"{summary} ｜ {runner_note}" + (f"（{runner_detail}）" if runner_detail else "")
-    rows.add("E2E 真跑" + (f"[{page}]" if page else "（六页）"),
-             level, summary,
-             command=cmd, full_output=full_err_output, code=code,
-             duration_ms=_elapsed_ms(started_gate))
+    return ("E2E 真跑" + (f"[{page}]" if page else "（六页）"),
+            level, summary, cmd, full_err_output, code, {})
+
+
+def check_e2e(root: Path, rows: Row, page: str | None) -> None:
+    started_gate = time.perf_counter()
+    # 先清陈旧外部结果：SKIP env_not_ready 或中断时绝不能残留上一批产物供下游回填
+    e2e_external.clear_external_results(root)
+    lay = load_layout(root)
+    prof = lay.stack_profile
+    text = prof.read_text(encoding="utf-8") if prof.is_file() else ""
+    scripts = lay.e2e_scripts_dir
+    e2e_cfg = _load_e2e_cfg(text)
+    runner = str(e2e_cfg.get("runner") or "node-playwright").strip()
+
+    if runner == "external":
+        rname, rlevel, rsum, rfout, rcode, rextra = _run_external_e2e(
+            root, lay, text, e2e_cfg, scripts, page, started_gate, allow_reset=True)
+        rows.add(rname, rlevel, rsum, command="", full_output=rfout,
+                 code=(rcode if rlevel == "FAIL" else None),
+                 duration_ms=(None if rlevel == "SKIP" else _elapsed_ms(started_gate)),
+                 extra=(rextra or None))
+        return
+
+    # 版面骨架干跑对账（仅 UI / 混合全量模式执行）
+    if scripts.is_dir() and page is None and (root / "product" / "layout").is_dir():
+        _lstarted = time.perf_counter()
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import gen_layout_spec as _gls  # noqa: E402
+            _units, _errs = _gls.collect(root)
+            if _errs:
+                rows.add("版面骨架对账", "WARN",
+                         f"骨架解析中止 {len(_errs)} 处（例：{_errs[0][:80]}）——词表封闭 fail-closed，修声明后重跑",
+                         duration_ms=_elapsed_ms(_lstarted))
+            elif _units:
+                _want = _gls.compile_spec(_units, _gls.page_routes(lay.e2e_index))
+                _have = (scripts / "layout.spec.ts").read_text(encoding="utf-8") \
+                    if (scripts / "layout.spec.ts").is_file() else ""
+                if _want != _have:
+                    rows.add("版面骨架对账", "WARN",
+                             "骨架变而 layout.spec.ts 未再生成 —— 用版面骨架生成器再生成后重跑（契约 rings/e2e §13）",
+                             duration_ms=_elapsed_ms(_lstarted))
+                else:
+                    rows.add("版面骨架对账", "ok", f"{len(_units)} 页骨架与生成物一致",
+                             duration_ms=_elapsed_ms(_lstarted))
+            else:
+                rows.add("版面骨架对账", "SKIP", "声明目录无有效页（门控态）",
+                         duration_ms=_elapsed_ms(_lstarted))
+        except Exception as exc:  # noqa: BLE001 — 旧装配缺件不得让巡检崩溃
+            rows.add("版面骨架对账", "SKIP",
+                     f"无法加载 scripts/gen_layout_spec.py（{type(exc).__name__}；旧装配？install.sh --update）",
+                     duration_ms=_elapsed_ms(_lstarted))
+
+    if runner == "hybrid":
+        ext_index_pages = _index_external_pages(lay)
+        manifest = e2e_external.load_external_manifest(scripts)
+        manifest_pages = (manifest.get("pages") or {}) if manifest else {}
+        if page is not None and (page in manifest_pages or page in ext_index_pages):
+            rname, rlevel, rsum, rfout, rcode, rextra = _run_external_e2e(
+                root, lay, text, e2e_cfg, scripts, page, started_gate, allow_reset=True)
+            rows.add(rname, rlevel, rsum, command="", full_output=rfout,
+                     code=(rcode if rlevel == "FAIL" else None),
+                     duration_ms=(None if rlevel == "SKIP" else _elapsed_ms(started_gate)),
+                     extra=(rextra or None))
+            return
+
+        if page is not None:
+            pname, plevel, psum, pcmd, pfout, pcode, pextra = _run_playwright_e2e(
+                root, lay, text, scripts, page, started_gate)
+            rows.add(pname, plevel, psum, command=pcmd, full_output=pfout,
+                     code=(None if plevel == "SKIP" else pcode),
+                     duration_ms=(None if plevel == "SKIP" else _elapsed_ms(started_gate)),
+                     extra=(pextra or None))
+            return
+
+        # 混合全量（page is None）：UI + 外部两轨各跑，按 FAIL > SKIP > WARN > ok 汇总
+        pname, plevel, psum, _pcmd, pfout, pcode, pextra = _run_playwright_e2e(
+            root, lay, text, scripts, None, started_gate)
+        ename, elevel, esum, efout, ecode, eextra = _run_external_e2e(
+            root, lay, text, e2e_cfg, scripts, None, started_gate,
+            allow_reset=(plevel in ("SKIP", "FAIL")))
+        combined_summary = e2e_external.sanitize_text_for_payload(f"[UI] {psum} ｜ [EXT] {esum}")
+        combined_output = e2e_external.sanitize_text_for_payload(
+            "\n\n".join(x for x in (pfout, efout) if x)
+        )
+        if plevel == "FAIL" or elevel == "FAIL":
+            # 任一轨失败即不得留下可回填的外部快照（RFC-20261216-02 §2.1(4)⑤）：
+            # 外部轨自身通过时已写过快照，此处必须撤掉，否则跨批残留成回填面。
+            e2e_external.clear_external_results(root)
+            rows.add("E2E 真跑（hybrid）", "FAIL", combined_summary,
+                     command="", full_output=combined_output,
+                     code=(pcode or ecode or 1),
+                     duration_ms=_elapsed_ms(started_gate))
+            return
+        if plevel == "SKIP" or elevel == "SKIP":
+            e2e_external.clear_external_results(root)
+            s_reason = (pextra or {}).get("skip_reason") or (eextra or {}).get("skip_reason")
+            if (pextra or {}).get("skip_reason") == "env_not_ready" or (eextra or {}).get("skip_reason") == "env_not_ready":
+                s_reason = "env_not_ready"
+            rows.add("E2E 真跑", "SKIP", combined_summary, command="",
+                     full_output=combined_output,
+                     extra={"skip_reason": s_reason} if s_reason else None)
+            return
+        final_level = "WARN" if plevel == "WARN" else "ok"
+        rows.add("E2E 真跑（hybrid）", final_level, combined_summary,
+                 command="", full_output=combined_output, code=0,
+                 duration_ms=_elapsed_ms(started_gate))
+        return
+
+    # 缺省 / node-playwright 单轨路径（与既有输出逐字节同构）
+    pname, plevel, psum, pcmd, pfout, pcode, pextra = _run_playwright_e2e(
+        root, lay, text, scripts, page, started_gate)
+    rows.add(pname, plevel, psum,
+             command=pcmd, full_output=pfout,
+             code=(None if plevel == "SKIP" else pcode),
+             duration_ms=(None if plevel == "SKIP" else _elapsed_ms(started_gate)),
+             extra=(pextra or None))
 
 
 def _git_state(root: Path) -> tuple[str, bool | None]:

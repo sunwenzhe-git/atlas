@@ -1736,3 +1736,450 @@ def test_check_events_optional_association_fields(monkeypatch) -> None:
         ev2 = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
         assert ev2["rc"] == 1
         assert "skip_reason" not in ev2["rows"][0]
+
+
+def test_check_e2e_external_anti_false_green_and_payload_safety() -> None:
+    """RFC-20261216-02：外部靶场探针先于执行并清旧结果、五道防假绿门、git 离线新鲜度与载荷策略。
+
+    变异证明 M339：撤掉 check_e2e 的 `clear_external_results`、探针前置、`source=manual` 拒收、
+    活跃用例 `exec_ref` 缺失/skipped 拦截或离线 `target_revision` git 校验 ⇒ 本钉对应边界放行而红。
+    """
+    import socket
+
+    ck = _load_check()
+    # 占一个随后立即关闭的端口确保闭口不可达
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        closed_port = s.getsockname()[1]
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=str(root), check=True)
+
+        (root / "product" / "e2e" / "cases").mkdir(parents=True)
+        (root / "product" / "e2e" / "scripts").mkdir(parents=True)
+        (root / "scripts").mkdir(parents=True)
+        (root / ".atlas" / "runs").mkdir(parents=True)
+
+        (root / "product" / "e2e" / "scripts" / ".atlas-external-manifest.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "runner": "external",
+                "pages": {"svc": "svc-a"},
+                "targets": {"svc-a": [
+                    {"case_id": "E2E-SVC-001", "page": "svc", "exec_ref": "pkg#TestOne"},
+                    {"case_id": "E2E-SVC-002", "page": "svc", "exec_ref": "pkg#TestTwo"},
+                ]},
+            }),
+            encoding="utf-8",
+        )
+
+        # 1. 探针失败：pre-populate 陈旧结果必须被清空，且不得触发 command，行返回 SKIP env_not_ready
+        stale_res = root / ".atlas" / "runs" / "e2e-external-results.json"
+        stale_res.write_text('{"schema_version":2,"draft":{"E2E-SVC-001":{"ok":true}}}', encoding="utf-8")
+        marker = root / "ran.marker"
+        (root / "scripts" / "run_ext.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).write_text('RAN')\n",
+            encoding="utf-8",
+        )
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        probe_tcp: 127.0.0.1:{closed_port}
+        command: {sys.executable} scripts/run_ext.py
+        result: .adapter-out/a.json
+""", encoding="utf-8")
+        rows = ck.Row()
+        ck.check_e2e(root, rows, None)
+        e2e_row = [r for r in rows.rows if r["name"].startswith("E2E 真跑")][0]
+        assert e2e_row["status"] == "SKIP" and e2e_row.get("skip_reason") == "env_not_ready", e2e_row
+        assert not stale_res.is_file(), "env_not_ready 后绝不能保留旧结果"
+        assert not marker.is_file(), "探针失败时禁止执行本地 command"
+
+        # 2. command 存在且报告缺 exec_ref / source=manual / active skipped ⇒ 即使 exit 0 也必须 FAIL + 脱敏
+        (root / "scripts" / "probe_ok.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+        (root / ".adapter-out").mkdir(exist_ok=True)
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        probe_command: {sys.executable} scripts/probe_ok.py
+        command: {sys.executable} scripts/run_ext.py
+        result: .adapter-out/a.json
+""", encoding="utf-8")
+
+        def _run_with_report(report_obj: dict) -> dict:
+            (root / "scripts" / "run_ext.py").write_text(
+                f"import json\nfrom pathlib import Path\n"
+                f"Path('.adapter-out/a.json').write_text({json.dumps(report_obj)!r}, encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            r = ck.Row()
+            ck.check_e2e(root, r, None)
+            row = [x for x in r.rows if x["name"].startswith("E2E 真跑")][0]
+            assert ck.payload_violations({"rows": r.rows, "failures": r.failures}) == []
+            return row
+
+        # 2a. 缺 TestTwo（包退出码 0 仍判 FAIL）
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [{"test_id": "pkg#TestOne", "outcome": "passed"}],
+        })
+        assert row["status"] == "FAIL" and "TestTwo" in row["detail"], row
+
+        # 2b. active 用例 outcome=skipped ⇒ FAIL
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "skipped", "reason": "skip it"},
+            ],
+        })
+        assert row["status"] == "FAIL", row
+
+        # 2c. source=manual ⇒ FAIL
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "manual",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        })
+        assert row["status"] == "FAIL", row
+
+        # 2d. 失败输出里混入 `--apply`/`--write` ⇒ payload_violations 仍干净
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "failed", "reason": "try gen_e2e_scripts --apply --write"},
+            ],
+        })
+        assert row["status"] == "FAIL", row
+
+        # 2e. command 全通过（允许省略 target_revision）⇒ ok + 落盘 e2e-external-results.json
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        })
+        assert row["status"] == "ok", row
+        assert stale_res.is_file()
+
+        # 2f. 失败批只落诊断明细，绝不写可回填快照（否则 atlas_verify 会读成 green）
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "failed", "reason": "boom"},
+            ],
+        })
+        assert row["status"] == "FAIL", row
+        assert not stale_res.is_file(), "失败批不得留下可回填的外部结果快照"
+        fail_diag = root / ".atlas" / "runs" / "e2e-external-failures.json"
+        assert fail_diag.is_file()
+        diag = json.loads(fail_diag.read_text(encoding="utf-8"))
+        assert diag["backfillable"] is False and diag["draft"] == {}, diag
+        assert any("TestTwo" in d for d in diag["targets"]["svc-a"]["failed_details"]), diag
+
+        # 2g. 失败诊断明细也是单批证据：下一轮起跑必须先清掉，不得把上一批明细当本轮证据
+        fail_diag.write_text(json.dumps({
+            "schema_version": 2, "backfillable": False, "draft": {},
+            "targets": {"svc-a": {"status": "FAIL", "summary": "上一批",
+                                  "failed_details": ["FAILED: 上一批的陈旧明细"]}},
+        }, ensure_ascii=False), encoding="utf-8")
+        row = _run_with_report({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        })
+        assert row["status"] == "ok", row
+        assert not fail_diag.is_file(), "上一批失败明细必须在起跑清场时被清掉"
+
+        # 3. 无 command 的离线 result_command：缺 target_revision / 脏树 ⇒ FAIL；匹配 HEAD 且干净 ⇒ ok
+        (root / "scripts" / "res_cmd.py").write_text(
+            "from pathlib import Path\nprint(Path('.adapter-out/a.json').read_text(encoding='utf-8'))\n",
+            encoding="utf-8",
+        )
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        target_env: ci
+        result_command: {sys.executable} scripts/res_cmd.py
+""", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(root), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(root), text=True).strip()
+
+        # 缺 target_revision ⇒ FAIL
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto", "target_env": "ci",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        r = ck.Row()
+        ck.check_e2e(root, r, None)
+        assert [x for x in r.rows if x["name"].startswith("E2E 真跑")][0]["status"] == "FAIL"
+
+        # 1 字符短 SHA ⇒ FAIL（禁用无长度下限的双向前缀匹配）
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto", "target_env": "ci",
+            "target_revision": head[:1],
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        r_short = ck.Row()
+        ck.check_e2e(root, r_short, None)
+        short_row = [x for x in r_short.rows if x["name"].startswith("E2E 真跑")][0]
+        assert short_row["status"] == "FAIL" and "7-40 位" in short_row["detail"], short_row
+
+        # target_revision 匹配 HEAD + target_env 匹配 + 干净工作树 ⇒ ok
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "target_revision": head[:12], "target_env": "ci",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        r2 = ck.Row()
+        ck.check_e2e(root, r2, None)
+        assert [x for x in r2.rows if x["name"].startswith("E2E 真跑")][0]["status"] == "ok", r2.rows
+
+        # 工作区修改未提交用例/配置 ⇒ FAIL（禁止整目录豁免 product/）
+        (root / "product" / "e2e" / "cases" / "svc.md").write_text("# dirty\n", encoding="utf-8")
+        r3 = ck.Row()
+        ck.check_e2e(root, r3, None)
+        assert [x for x in r3.rows if x["name"].startswith("E2E 真跑")][0]["status"] == "FAIL", r3.rows
+
+        # check_serial_execution 在 pure external 下记 N/A
+        rs = ck.Row()
+        ck.check_serial_execution(root, rs)
+        assert rs.rows[0]["status"] == "N/A", rs.rows
+
+        # 跨靶场顶替：svc-a 报告里塞入 svc-b 的 test_id 不能顶替 svc-b 缺失用例
+        (root / "product" / "e2e" / "scripts" / ".atlas-external-manifest.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "runner": "external",
+                "pages": {"svc": "svc-a", "svc2": "svc-b"},
+                "targets": {
+                    "svc-a": [
+                        {"case_id": "E2E-SVC-001", "page": "svc", "exec_ref": "pkg#TestOne"},
+                        {"case_id": "E2E-SVC-002", "page": "svc", "exec_ref": "pkg#TestTwo"},
+                    ],
+                    "svc-b": [
+                        {"case_id": "E2E-SVC-003", "page": "svc2", "exec_ref": "pkg#TestThree"},
+                    ],
+                },
+            }),
+            encoding="utf-8",
+        )
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        probe_command: {sys.executable} scripts/probe_ok.py
+        result: .adapter-out/a.json
+      - name: svc-b
+        result: .adapter-out/b.json
+""", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(root), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "two-targets"], cwd=str(root), check=True)
+        head2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(root), text=True).strip()
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto", "target_revision": head2,
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+                {"test_id": "pkg#TestThree", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        (root / ".adapter-out" / "b.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-b", "source": "auto", "target_revision": head2,
+            "executions": [],
+        }), encoding="utf-8")
+        r4 = ck.Row()
+        ck.check_e2e(root, r4, None)
+        cross_row = [x for x in r4.rows if x["name"].startswith("E2E 真跑")][0]
+        assert cross_row["status"] == "FAIL" and "pkg#TestThree" in cross_row["detail"], cross_row
+
+        # 5. 索引活跃用例未进入 manifest（manifest 过期）⇒ FAIL，不得因「零用例」判绿并写回填快照
+        (root / "product" / "e2e" / "e2e-index.md").write_text("""# E2E 索引
+
+## 主表
+| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |
+|---|---|---|---|---|---|---|---|---|
+| E2E-SVC-001 | svc | 一 | acceptance | AC-A-001 | | red | | [cases/svc.md](cases/svc.md) |
+| E2E-SVC-002 | svc | 二 | acceptance | AC-A-002 | | red | | [cases/svc.md](cases/svc.md) |
+| E2E-SVC-009 | svc | 新加未重生成 | acceptance | AC-A-003 | | red | | [cases/svc.md](cases/svc.md) |
+
+## 页面表
+| 页面 | 路由 | 域 | 实现状态 |
+|---|---|---|---|
+| svc | external:svc-a | demo | 已实现 |
+""", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(root), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "stale-manifest"], cwd=str(root), check=True)
+        head_m = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(root), text=True).strip()
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto", "target_revision": head_m,
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        r_stale = ck.Row()
+        ck.check_e2e(root, r_stale, None)
+        stale_row = [x for x in r_stale.rows if x["name"].startswith("E2E 真跑")][0]
+        assert stale_row["status"] == "FAIL" and "E2E-SVC-009" in stale_row["detail"], stale_row
+        assert not stale_res.is_file(), "manifest 过期不得写出可回填快照"
+
+        # 6. no-op command 不能买断新鲜度豁免：命令跑过 ≠ 命令产出了本次报告
+        (root / "product" / "e2e" / "e2e-index.md").write_text("""# E2E 索引
+
+## 主表
+| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |
+|---|---|---|---|---|---|---|---|---|
+| E2E-SVC-001 | svc | 一 | acceptance | AC-A-001 | | red | | [cases/svc.md](cases/svc.md) |
+| E2E-SVC-002 | svc | 二 | acceptance | AC-A-002 | | red | | [cases/svc.md](cases/svc.md) |
+
+## 页面表
+| 页面 | 路由 | 域 | 实现状态 |
+|---|---|---|---|
+| svc | external:svc-a | demo | 已实现 |
+""", encoding="utf-8")
+        (root / "scripts" / "noop.py").write_text("pass\n", encoding="utf-8")
+        (root / "scripts" / "read_a.py").write_text(
+            "from pathlib import Path\nprint(Path('.adapter-out/a.json').read_text(encoding='utf-8'))\n",
+            encoding="utf-8",
+        )
+        # 预先放一份「旧报告」：没有 target_revision、且工作区脏
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto",
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        (root / "product" / "stack-profile.yaml").write_text(f"""product: demo
+apps:
+  - name: api
+    path: api
+    kind: backend
+    role: landing
+    stack: svc
+e2e:
+  runner: external
+  cases_dir: product/e2e/cases
+  index: product/e2e/e2e-index.md
+  scripts_dir: product/e2e/scripts
+  external:
+    targets:
+      - name: svc-a
+        probe_command: {sys.executable} scripts/probe_ok.py
+        command: {sys.executable} scripts/noop.py
+        result_command: {sys.executable} scripts/read_a.py
+""", encoding="utf-8")
+        (root / "dirty-note.txt").write_text("uncommitted\n", encoding="utf-8")
+        r_noop = ck.Row()
+        ck.check_e2e(root, r_noop, None)
+        noop_row = [x for x in r_noop.rows if x["name"].startswith("E2E 真跑")][0]
+        assert noop_row["status"] == "FAIL", noop_row
+        assert "本次" in noop_row["detail"] or "target_revision" in noop_row["detail"], noop_row
+        assert not stale_res.is_file(), "no-op command 不得写出可回填快照"
+
+        # 7. hybrid 全量：UI 轨 FAIL 时，外部轨已写下的快照必须被撤掉
+        #    （§2.1(4)⑤「任一靶场或 UI 轨失败 ⇒ 不写快照」）
+        #    外部轨必须**自身通过**才会写快照，故先落一份干净、合法的外部报告再跑。
+        # 第 6 段遗留 command/result_command 组合，这里整体重写 external 段为纯离线 result
+        prof = (root / "product" / "stack-profile.yaml").read_text(encoding="utf-8")
+        head_part = prof.split("  external:\n")[0]
+        (root / "product" / "stack-profile.yaml").write_text(
+            head_part.replace("  runner: external\n", "  runner: hybrid\n")
+            + "  external:\n    targets:\n      - name: svc-a\n        result: .adapter-out/a.json\n",
+            encoding="utf-8")
+        (root / "dirty-note.txt").unlink(missing_ok=True)
+        subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "hyb-clean"], cwd=str(root), check=True)
+        head_hyb = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(root), text=True).strip()
+        (root / ".adapter-out" / "a.json").write_text(json.dumps({
+            "schema_version": 2, "target": "svc-a", "source": "auto", "target_revision": head_hyb,
+            "executions": [
+                {"test_id": "pkg#TestOne", "outcome": "passed"},
+                {"test_id": "pkg#TestTwo", "outcome": "passed"},
+            ],
+        }), encoding="utf-8")
+        stale_res.write_text('{"schema_version":2,"draft":{"E2E-SVC-001":{"ok":true}}}', encoding="utf-8")
+        _orig_pw = ck._run_playwright_e2e
+
+        def _ui_fail(*a, **kw):
+            return ("E2E 真跑（hybrid）", "FAIL", "UI 轨判据不成立（夹具）", "", "boom", 1, {})
+
+        ck._run_playwright_e2e = _ui_fail
+        try:
+            r_hyb = ck.Row()
+            ck.check_e2e(root, r_hyb, None)
+        finally:
+            ck._run_playwright_e2e = _orig_pw
+        hyb_row = [x for x in r_hyb.rows if x["name"].startswith("E2E 真跑")][0]
+        assert hyb_row["status"] == "FAIL", hyb_row
+        assert "passed" in hyb_row["detail"] and "svc-a" in hyb_row["detail"], (
+            f"外部轨应自身通过才构成该场景：{hyb_row}")
+        assert not stale_res.is_file(), "UI 轨失败后不得留下外部回填快照"

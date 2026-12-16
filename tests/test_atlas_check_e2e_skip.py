@@ -106,3 +106,38 @@ def test_row_extra_merges_but_human_fields_unchanged():
     assert row["detail"] == "无脚本目录（门控态）"
     assert row["skip_reason"] == "gate_off"
     assert rows.failed is False
+
+
+def test_e2e_readiness_external_and_hybrid(tmp_path: Path):
+    ck = _load_ck()
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (cases / "svc.md").write_text("# svc\n", encoding="utf-8")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+
+    # external 未配置 targets ⇒ not_declared
+    assert ck.e2e_readiness("e2e:\n  runner: external\n", cases, scripts, None) == "not_declared"
+
+    ext_cfg = (
+        "e2e:\n  runner: external\n  external:\n    targets:\n"
+        "      - name: svc-a\n        result: .adapter-out/a.json\n"
+    )
+    # 缺 .atlas-external-manifest.json ⇒ not_generated
+    assert ck.e2e_readiness(ext_cfg, cases, scripts, None) == "not_generated"
+
+    (scripts / ".atlas-external-manifest.json").write_text(
+        '{"runner": "external", "targets": {"svc-a": []}, "pages": {"svc": "svc-a"}}',
+        encoding="utf-8",
+    )
+    assert ck.e2e_readiness(ext_cfg, cases, scripts, None, reachable=False) == "env_not_ready"
+    # external 不依赖 app_base_url / app_login ⇒ reachable=True 时就绪
+    assert ck.e2e_readiness(ext_cfg, cases, scripts, None, reachable=True) is None
+
+    # hybrid --page 指向 external 页时同样只验 external 侧
+    hyb_cfg = (
+        "e2e:\n  runner: hybrid\n  external:\n    targets:\n"
+        "      - name: svc-a\n        result: .adapter-out/a.json\n"
+    )
+    assert ck.e2e_readiness(hyb_cfg, cases, scripts, "svc", reachable=True) is None
+    assert ck.e2e_readiness(hyb_cfg, cases, scripts, None, reachable=True) == "not_declared"

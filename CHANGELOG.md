@@ -21,6 +21,14 @@
 
 - fix(e2e): `validators/validate_e2e_index.py` 的「分片块字段齐」不再把纯接口用例的显式空 `testid:` 报成 `缺:testid`——每条 `expected` 都是 `api` 主动接口断言、每条 `step` 都不触达页面元素（`goto` / `refresh` / `send`）且 `testid:` 键写在块里时放行；省略键、混入元素步骤 / 元素断言 / `request` 被动断言仍 FAIL 并点名 `缺:testid`。配套 `scripts/gen_e2e_scripts.py`：该形态不再发射页面就绪锚点 `atlasAwaitAnyDeclared(page, [], …)`（空清单恒不命中，修复前每条用例在等待上限处超时红），守卫导航照旧。判据单源 `_support/case_block.py::is_pure_api_block`，索引校验器与生成器共用；空清单写法 `testid: []` / `testid: ""` / 仅注释与裸 `testid:` 等价（`parse_block` 解析侧归一，`成员依赖` 同款先例——不归一会被读成 `["[]"]` 这类真值假项，含元素操作的用例反而绕过判据）；含元素面用例的行为逐字不变（`DESIGN.md` D226）。
 
+### E2E 外部执行接入与宿主 AI 自主接线（RFC-20261216-02 / issue #101，2026-12-16）
+
+- feat(e2e): `e2e.runner` 扩三态 `node-playwright`（缺省）/ `external`（纯外部，无浏览器与 `app_base_url` 依赖）/ `hybrid`（两轨并存）；外部用例只挂索引页面表 `路由 = external:<target>` 的分片页，禁止用例级 `runner` 覆盖、与 `/` 页混写、同靶场活跃用例共用同一 `exec_ref`（M337 / M338）。
+- feat(e2e): 新增独立 `shared/schemas/e2e-external-report.json` 与判分内核 `_support/e2e_external.py`，`result` / `result_command` 统一只收完整信封；探针先行、按靶场全 active `exec_ref` 覆盖、`source: manual` 硬拒、纯离线报告强校 `target_revision` 7–40 位 SHA 前向匹配与工作区干净（仅豁免 `.atlas/`、`.adapter-out/`、`e2e_reviews_dir/` 与 `structure.local_dirty_paths`）、多靶场与 `hybrid` 按 `FAIL > SKIP > PASS` 聚合（M339）。
+- fix(e2e): `atlas_verify` 改读 `atlas_check --json` 结构化门行，见 `E2E 真跑 = SKIP/FAIL` 立即停环——不回填索引、不写当日留档，重起靶场后当日重跑不再被短路（M340）；`e2e_console` 按 `case_runner` 分流执行外部单条、按靶场隔离适配器指纹，未配置 `run_case_command` 时禁用假单条按钮（M341）。
+- test(e2e): 新增三例真装配留出夹具（`tests/test_e2e_external_holdout.py`，真实 `bash install.sh` + 真实子进程 + 本地 TCP socket，零 monkeypatch）：停服 `env_not_ready` 不动索引不产留档、重起回填 `green` 并过 `workflow finish` 前置；多靶场互不顶替；`hybrid` 下 `validate_testids` 零误报且四类离线负例逐条按预期原因判红。
+- fix(e2e): 落刀后独立复核暴露的六处假绿/误判通道一并收口——活跃用例集改以索引主表对账 manifest（过期生成物不再「零用例全通过」）；`command` 豁免新鲜度改为「本次报告确由该命令产出」（`result` / `result_command` 均按产物 `mtime` 判定，no-op 命令不再买断豁免）；脏面改取 `git diff HEAD`（含已暂存未提交）；`structure.local_dirty_paths` 不得覆盖 `product/e2e/cases/`、索引、`scripts/` 与 `stack-profile.yaml`；`hybrid` 下 UI 轨失败同样清外部快照；声明 `command` 却无探针时按未就绪处理（M342）。
+
 ---
 
 ## [v0.5.0-beta.17] - 2026-12-16

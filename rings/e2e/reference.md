@@ -78,7 +78,7 @@ product/e2e/
 
 **`覆盖就绪`（可选第 5 列，2026-10-30，issue #49）**：`是` / `否` / `—`（空同 `—`）。`是` ⇒ 即使 `实现状态` 为 `实现中` / `未开始`，该页也参与 AC 反向覆盖与 AC×覆盖维度对账；`否` ⇒ 显式不参与（含 `已实现` 页）；缺列 / `—` ⇒ 回落到 `实现状态 == 已实现`（存量项目行为不变）。**出现该列即切页级作用域（即使全 `—`）；只有缺列才保留旧域级判据。`—` 只是逐页值的回落，不是作用域开关。** 该列只影响追溯门的作用域，不改变 testid 双向集合门与 `实现状态` 的判据。
 
-（`页面` = slug；`路由` **以 `/` 开头**且全表唯一，**可含 hash 段**（如 `/console/#/app/agent/detail`——hash 路由应用的壳前缀与 `#` 都属**路径形态**；`#` 必须紧邻 `/`，否则会被 `.atlas-case` 的行内注释语义吞掉，见 §5.5）；**宿主注入的 query（如 tenant）不进 `路由`**，由 `e2e.app_base_url` 承载（见 §5.5「宿主注入型 base query 的转发」）；`域` = 域级 PRD 的域 slug；`实现状态` ∈ `已实现` / `实现中` / `未开始`。主表引用的每个 `页面` 必须在页面表里。声明 `e2e.route_style: hash` 时（壳前缀统一，2026-11-22 `RFC-20261122-01`）：`路由` 收窄为**业务段**（不含壳前缀、不含 `#`）——壳前缀与 hash 形态由 `app_base_url` 单源承载，生成期经 `_support/url_merge.merge_base_prefix` 统一重组进 hash（判别式与幂等钉见 §5.5 ⑥）；含 `#` 的**全形态** = 存量兼容形态（路径与 hash 段逐字节原样，仅 query union），照跑 + 「页面表合法」迁移 WARN。）
+（`页面` = slug；`路由` 支持两类形态，全表唯一：① **浏览器路由**：**以 `/` 开头**，**可含 hash 段**（如 `/console/#/app/agent/detail`——hash 路由应用的壳前缀与 `#` 都属**路径形态**；`#` 必须紧邻 `/`，否则会被 `.atlas-case` 的行内注释语义吞掉，见 §5.5）；② **外部靶场路由**（2026-12-16，`RFC-20261216-02`）：形如 `external:<target>`（`<target>` 匹配 `^[a-z0-9-]+$` 且必须在 `e2e.external.targets[].name` 登记）；仅在 `e2e.runner ∈ {external, hybrid}` 时允许，纯 `node-playwright` 下出现即 FAIL；外部靶场路由不设 `实现状态=未开始/实现中` 与 UI `testid` 对账。**宿主注入的 query（如 tenant）不进 `路由`**，由 `e2e.app_base_url` 承载（见 §5.5「宿主注入型 base query 的转发」）；`域` = 域级 PRD 的域 slug；`实现状态` ∈ `已实现` / `实现中` / `未开始`。主表引用的每个 `页面` 必须在页面表里。声明 `e2e.route_style: hash` 时（壳前缀统一，2026-11-22 `RFC-20261122-01`）：`路由` 收窄为**业务段**（不含壳前缀、不含 `#`）——壳前缀与 hash 形态由 `app_base_url` 单源承载，生成期经 `_support/url_merge.merge_base_prefix` 统一重组进 hash（判别式与幂等钉见 §5.5 ⑥）；含 `#` 的**全形态** = 存量兼容形态（路径与 hash 段逐字节原样，仅 query union），照跑 + 「页面表合法」迁移 WARN。）
 
 **`实现状态` 的判据（E1，`3509 §B106`）**：testid 门（§8.1）对**页**做应然↔实然对账，而实现粒度是**页内特性** —— 「前端有该页任意 testid」不足以判定「已实现」（壳层 testid 会让一个尚未实现的页被严判）。故：
 
@@ -244,6 +244,11 @@ testid:
 **父仓 `成员依赖`（2026-11-08，`RFC-20261108-02`）**：solution 根的分片用例块**必填** `成员依赖:`（允许空列表），取值 = 该跨仓用例依赖的 `members[].name` 列表。空列表规范写法是 `成员依赖:`（冒号后留空）；解析侧兼容手写 `成员依赖: []` 并归一为空列表。该字段只服务「依赖成员不可用 ⇒ `BLOCKED`」与「清单外成员 ⇒ FAIL」，**不承担 `stale` 粒度**（应用内容变化 ⇒ 全部父仓用例 `stale`）。存量用例用 `atlas solution e2e init --migrate` 批量补齐；不跑迁移直接升级 ⇒ 存量用例全红是预期行为。
 
 **`testid` 必填、纯接口用例允许空列表（2026-12-16，`DESIGN.md` D226）**：`testid:` 是元素齐全守卫与静态双向集合校验的应然清单，**键必须写在块里**；空列表规范写法是 `testid:`（冒号后留空），手写 `testid: []` / `testid: ""` / 仅注释同义（解析侧归一为空清单）。空列表只在**纯接口用例**下被接受 —— 每条 `expected` 都是 `api` 主动接口断言（至少一条），且每条 `step` 都不触达页面元素（`goto` / `refresh` / `send`）。该形态没有元素面，生成物不发射页面就绪锚点；守卫导航照旧（接口断言依赖该 context 的会话）。省略 `testid` 键、或含元素操作 / 元素断言 / `request` 被动断言的用例写空列表 ⇒ **校验器 FAIL**（`分片块字段齐`，`缺:testid`）。判定单源 = `_support/case_block.py` 的 `is_pure_api_block`（动词面，索引校验器与生成器共用）与 `parse_block` 的空值归一；「键必须写在块里」由索引校验器在文本期判。
+
+**外部靶场用例与 `exec_ref`（2026-12-16，`RFC-20261216-02`）**：当用例的落点页或 `pages[]` 路由指向页面表 `external:<target>` 时（由 `e2e.runner ∈ {external, hybrid}` 放行），该用例进入**外部执行器分支**：
+- **路由边界（硬）**：同一用例的 `pages[]` **禁止**同时包含浏览器路由 `/` 与 `external:`，也**禁止**跨两个不同的 `external:<target>`；违例 ⇒ 文本期 FAIL；
+- **必填与豁免字段**：外部用例必填 **`id` / `pages` / `precondition` / `intent` / `exec_ref`**；其中 `exec_ref` 必须是非空单 token 稳定标识（无空白，匹配 `^\S+$`，对应外部执行器/报告里的可解析锚点 `test_id` 或选择标识，且同一 active external target 下不得重复）；`step`、`expected` 仍鼓励描述清晰语义，但**不再强制闭集 UI 动词校验**，**`testid:` 与 DOM 同源断言规则（R11 同控件回读 / R3 元素异源）整项豁免**；`node-playwright` 模式下用例若写 `exec_ref` ⇒ FAIL；
+- **宿主 AI 自主接线职责**：若目标仓库没有现成的通用驱动接口，AI 应**就近在目标仓内（不改动 `.atlas/` 核心）**编写薄适配器脚本（把原生端到端运行器 / 客户端的真实执行输出归一为 `shared/schemas/e2e-external-report.json` v2 信封，并按需提供单条运行脚本与探针），在 `product/stack-profile.yaml` 的 `e2e.external.targets[]` 登记 `probe_tcp`/`probe_command`、`command`、`run_case_command`、`result`/`result_command` 与 `adapter_paths`；**不得**将外部实现细节硬编码回 `.atlas/`。
 
 **`step` / `expected` 行格式（机器可执行，2026-09-23 定）**：
 
@@ -583,6 +588,15 @@ testid:
 - **`app_login.mode: fabricated`（2026-10-12 补，§5.8）**：`mode` 显式 `fabricated` 时 setup **不发真实登录请求**——直接把固定假令牌写入 storageState（必填字段收窄为 `storage_key`）。真实登录语义（换取失败 ⇒ 报错中止）只属缺省的 `real`。
 - **`atlas-hold.ts` 生成物（2026-10-12 补，§10.1）**：页面脚本的 `test` / `expect` 引入源——承载控制台「跑完留窗（`ATLAS_KEEP_OPEN=1`）+ 结果哨兵（`ATLAS_RESULT_FILE`）」；环境变量未设时行为与 `@playwright/test` 原生一致。**留窗 fixture 必须同时依赖 `context` 与 `page`**（2026-11-11 实测修正）：只依赖 `context` 时 `page` 在其后 setup，teardown 反向先关页 ⇒ `context.pages()` 已空、留窗被瞬间放行（浏览器随用例结束立刻关闭）。py 时代的等价物 `conftest.py` 已随单轨化退役。
 - 命令：`python3 .atlas/scripts/gen_e2e_scripts.py --root <项目根> [--apply]`。
+- **`external` 与 `hybrid` 轨生成及执行语义（2026-12-16，`RFC-20261216-02`）**：
+  - **生成阶段（`gen_e2e_scripts.py`）**：`e2e.runner = external` 或 `hybrid` 下，仅对浏览器 `/` 页发射 `.spec.ts`；`external:<target>` 页不生成 `.spec.ts`，统一写出 `<e2e.scripts_dir>/.atlas-external-manifest.json`（记录模式、页→靶场映射及每个 active/inactive 用例的 `exec_ref`）。纯 `external` 下跳过 `playwright.config.ts` / `atlas.setup.ts` / `atlas-hold.ts` / `atlas-teardown.ts` / `.atlas-trace-policy.json` / `hooks.ts` 及其 `app_base_url` / `node_modules` / `app_login` 前置检查，并在模式从 `hybrid`/`node-playwright` 切向 `external` 时清理陈旧的自动生成 Playwright 脚本（`_support/` 不动）。
+  - **执行与验收口径（`atlas_check.py` / `e2e_trigger.py` / `atlas_verify.py`）**：
+    1. **先清后探**：每次检查前先清陈旧 `.atlas/runs/e2e-external-results.json`；逐 target 先执行 `probe_tcp` / `probe_command`（任一不可达 ⇒ 该 target 记 `SKIP env_not_ready`）；
+    2. **串行执行链**：探针通过 → 执行 `e2e.reset`（若声明）→ 若配置 `command` 则以项目根为 cwd 运行本地测试（并先清旧 `result` 文件）→ 通过 `result` 或 `result_command` 获取合法 `e2e-external-report` JSON；
+    3. **外部报告信封与五道防假绿**：报告必须满足 `shared/schemas/e2e-external-report.json`（`schema_version: 2`, `target`, `source`, `executions[{test_id, outcome, reason?, duration_ms?}]`）：① `source == "manual"` 在自动门下恒 FAIL；② 必须全量覆盖该 target 下全部 active 用例的 `exec_ref` 且 `test_id` 不得重复（缺漏 / `failed` / `error` / active 用例 `skipped` ⇒ FAIL；`blocked` ⇒ `SKIP env_not_ready`）；**active 用例集以索引主表为准**（`blocked` / `skipped` 不计），`.atlas-external-manifest.json` 缺登记即 FAIL（生成物过期不得当作「零用例全通过」）；③ **新鲜度**：只有配置并实际执行本地实时 `command`、且本次报告确由该 `command` 产出（`result` 按 `mtime`、`result_command` 按它读回的文件 `mtime` 判定）才豁免 `target_revision`；仅用 `result` / `result_command` 时强制要求 `target_revision` 为 7–40 位 hex SHA 且前缀匹配当前 `HEAD`、工作区干净（脏面 = 与 `HEAD` 的全部差异，**含已暂存未提交**；仅豁免 `.atlas/`、`.adapter-out/`、`<e2e_reviews_dir>/` 及 `structure.local_dirty_paths`，且申报条目不得覆盖 `product/e2e/cases/`、索引、`scripts/`、`stack-profile.yaml`；半暂存态或非 git 仓一律 FAIL）；④ 若 target 声明 `target_env`，报告 `target_env` 须精确匹配（不匹配 ⇒ `FAIL`）；⑤ **多靶场 / `hybrid` 汇总优先级 = `FAIL > SKIP > PASS`**；
+    4. **验收门禁联动（`atlas_verify.py`）**：结构化解析 `E2E 真跑` 行状态，若为 `SKIP` 或 `FAIL` 则中止于运行与诊断阶段，**绝不**写入索引回填（`step_backfill`）或产出伪 PASS 归档。
+    5. **失败批不落可回填快照**：仅当全部靶场与 UI 轨都通过才写 `.atlas/runs/e2e-external-results.json`；任一靶场或 `hybrid` 下 UI 轨失败则改落 `.atlas/runs/e2e-external-failures.json`（`backfillable: false`、`draft` 恒空，只带诊断明细），回填路径只读前者 ⇒ 失败现场可取证、却不可能被 `atlas_verify` 读成 `green`。两份产物都是单批证据，起跑清场时一并清除。
+    6. **探针豁免只有一种形态**：仅「纯离线（`result` / `result_command`）且未配 `command`」可跳过探针；声明 `command` 却无 `probe_tcp` / `probe_command` ⇒ 无法区分「靶场没起」与「用例真失败」，按未就绪处理而不是报用例失败。
 
 ---
 
@@ -601,7 +615,7 @@ testid:
 | **实现期薄桩存在** | `.atlas/spec/conventions/testid.md` 不存在 ⇒ 本器**就地自动补齐 + `PASS`**（F32 兜底，2026-10-15；detail 披露兜底语义）。**FAIL** 只在生成失败时（生成器定位不到 / render 抛错——手跑 `python3 .atlas/scripts/gen_testid_stub.py --root .` 兜底；§4.1） |
 | 命名规范 | 分片新声明须 `^[a-z0-9]+(-[a-z0-9]+)+$` 且首段 == 该页 slug（否则 FAIL）；存量实然命名降 WARN（§4 保持现状承诺） |
 | 全站唯一 | 同名 testid 出现于多页 / 多元素 → FAIL |
-| 门控态 | 无页面表或无用例目录 → N/A |
+| 门控态 | 纯 `e2e.runner == "external"`（全项目无浏览器路由）或无页面表或无用例目录 → N/A；`hybrid` 下仅对非 `external:` 页校验，忽略 `external:` 页分片与前缀 |
 
 ### 8.2 `validators/validate_e2e_index.py`
 
@@ -614,7 +628,7 @@ testid:
 | 行字段 | 除 `状态原因` 外各列非空；`状态原因` 仅 `blocked`/`skipped` 时非空 |
 | 分片链接 | 文件存在，且分片含以 `<ID>` 开头的 `##` 标题 |
 | 索引↔分片标题一致 | 索引 `中文标题` == 分片 `## <ID> <标题>` 的**标题段**（空白归一后全等）→ **FAIL**（2026-09-25 补，依据 `3509 §B31`：锚点存在 ≠ 标题一致 —— 前者只证明链接指向分片，标题文本是在索引与分片各存一份的副本） |
-| 分片块 | 字段齐（`id`/`pages`/`precondition`/`step`/`expected`/`testid`——`testid` 键必写，纯接口用例允许空列表）；块 `id` 属于索引；无孤儿（分片有索引外用例）；无死链（索引用例在分片缺失） |
+| 分片块 | 字段齐（浏览器用例：`id`/`pages`/`precondition`/`step`/`expected`/`testid`——`testid` 键必写，纯接口用例允许空列表；`external:` 路由用例：`id`/`pages`/`precondition`/`intent`/`exec_ref` 且同靶场 active `exec_ref` 唯一，`testid`/`step`/`expected` 可省，禁止单用例 `pages[]` 混写 `/` 与 `external:` 或跨多 `external:`）；块 `id` 属于索引；无孤儿；无死链 |
 | `pages` 合法性 | 每页均为已知页面（索引**页面表**的页 slug）；`page` ∈ `pages` |
 | 反向视图一致 | 反向视图 == 由「主表 + 分片」推导的集合 |
 | `goto` 查询键须已声明 | `goto` **可以**带常规查询串，但每个键必须 ① ∈ `e2e.query_preset.keys` **∧** ② ∈ 本用例 `参数:` 声明；缺一即 **FAIL**（**2026-10-18 重靶**，`DESIGN.md` D109；原门为「`goto` 不带查询参数」一刀切）。**原靶仍在 FAIL 面内**：未声明的查询键（原型专有 `?state=` 那类调试参数 = 「数据态直达」形态）照样红 |

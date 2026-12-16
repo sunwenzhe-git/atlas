@@ -30,7 +30,9 @@ from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 
 _sp = load_module("stack_profile")
+_e2e_ext = load_module("e2e_external")
 from _support import backend_abi_v2 as abi  # noqa: E402
+E2E_RUNNERS = _sp.E2E_RUNNERS
 # 保名兼容（出厂测试引用 `vsp.parse_profile` / `vsp.strip_inline_comment` / `vsp.yaml_scalar`）
 parse_profile = _sp.parse_profile
 strip_inline_comment = _sp.strip_inline_comment
@@ -228,12 +230,25 @@ def validate(root: Path) -> Result:
     e2e_prof = prof.get("e2e") or {}
     if isinstance(e2e_prof, dict):
         runner = e2e_prof.get("runner")
-        # B201-4 单轨化（3507 BO，2026-10-09）：python-playwright 已退役。
-        # 唯一合法值 = node-playwright；缺省 = node-playwright（未声明 = 合法）；
-        # 显式 python-playwright / 其它值 ⇒ FAIL（响亮拒绝，不静默改行为——同 B197-1 缺省判据）。
-        res.add("e2e.runner 枚举（单轨）",
-                "PASS" if (runner is None or runner == "node-playwright") else "FAIL",
-                f"值={runner!r} 允许=['node-playwright']（缺省同值；python-playwright 已退役，B201-4/3507 BO）")
+        # RFC-20261216-02：e2e.runner ∈ ("node-playwright", "external", "hybrid")；缺省 = node-playwright；
+        # 显式 python-playwright（已退役，B201-4/3507 BO）/ 其它值 ⇒ FAIL（响亮拒绝，不静默改行为）。
+        res.add("e2e.runner 枚举",
+                "PASS" if (runner is None or runner in E2E_RUNNERS) else "FAIL",
+                f"值={runner!r} 允许={list(E2E_RUNNERS)}（缺省 node-playwright；python-playwright 已退役，B201-4/3507 BO）")
+        ext_present = "external" in e2e_prof and e2e_prof.get("external") is not None
+        if runner is None or runner == "node-playwright":
+            if ext_present:
+                res.add("e2e.external 契约", "FAIL",
+                        "e2e.runner 为 node-playwright（或缺省）时禁止声明 e2e.external；如需外部执行请设 runner 为 external 或 hybrid")
+            else:
+                res.add("e2e.external 契约", "PASS", "node-playwright 模式下未声明 e2e.external")
+        elif runner in ("external", "hybrid"):
+            targets, ext_errs = _e2e_ext.validate_external_config(e2e_prof, root=root)
+            res.add("e2e.external 契约",
+                    "PASS" if not ext_errs else "FAIL",
+                    f"{len(targets)} 个外部 target 合法" if not ext_errs else "；".join(ext_errs))
+        else:
+            res.add("e2e.external 契约", "SKIP", f"e2e.runner={runner!r} 非法，跳过 e2e.external 检查")
         # 视口与配色（2026-11-11）：可选；缺省保持运行器原生默认，声明了就必须合法。
         viewport = e2e_prof.get("viewport")
         if viewport is None:
@@ -384,7 +399,7 @@ def validate(root: Path) -> Result:
     # 文案必须中性——本器判不了靶场有没有访问门，不得断言「每次都需人工登录」。
     if isinstance(e2e_prof, dict):
         base_url = e2e_prof.get("app_base_url")
-        if (base_url or "").strip() and not app_login:
+        if e2e_prof.get("runner") != "external" and (base_url or "").strip() and not app_login:
             res.add("e2e 登录形态未声明", "WARN",
                     "e2e.app_base_url 已声明而 e2e.app_login 未声明：有门项目将退化为人工登录且会话"
                     "短命（长走查必断）；无门项目请显式声明 app_login: {mode: none}；"

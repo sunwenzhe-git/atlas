@@ -115,6 +115,9 @@ url_merge = load_module("url_merge")
 auth_state = load_module("auth_state")
 # 运行期输出目录（仓库外、每次 run 独立；D194）：结构上消除仓内受限写与并发互清。
 run_workspace = load_module("run_workspace")
+# 外部 E2E 执行器契约与适配器摘要（RFC-20261216-02）
+e2e_external = load_module("e2e_external")
+_case_block = load_module("case_block")
 
 
 # ---------------------------------------------------------------- 代码提交与生成脚本指纹（D128）
@@ -273,6 +276,21 @@ def _script_inventory(root: Path) -> list[tuple[str, Path]]:
         if all(k != key for k, _ in inv):
             inv.append((key, prep))
         break
+    # 外部靶场适配脚本（RFC-20261216-02）：随 adapter_paths 计入脚本清单
+    try:
+        prof = load_layout(root).stack_profile
+        if prof.is_file():
+            parsed_prof = load_profile_parser(root).parse_profile(prof.read_text(encoding="utf-8"))
+            targets_cfg, _errs = e2e_external.validate_external_config(_e2e_section(parsed_prof), root=root)
+            seen_rel = {k for k, _ in inv}
+            for t in targets_cfg:
+                for rel in sorted(t.get("adapter_paths") or []):
+                    p_ap = root / rel
+                    if p_ap.is_file() and rel not in seen_rel:
+                        inv.append((rel, p_ap))
+                        seen_rel.add(rel)
+    except Exception:
+        pass
     return inv
 
 
@@ -548,18 +566,52 @@ def case_content_hashes(root: Path) -> dict[str, str]:
     return out
 
 
+def _external_fingerprint_maps(root: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """返回 `({target_name: config_and_adapter_digest16}, {case_id: target_name})`（按靶场隔离）。"""
+    ext_targets: dict[str, str] = {}
+    ext_case_targets: dict[str, str] = {}
+    try:
+        lay = load_layout(root)
+        if lay.stack_profile.is_file():
+            parsed_prof = load_profile_parser(root).parse_profile(lay.stack_profile.read_text(encoding="utf-8"))
+            targets_cfg, _errs = e2e_external.validate_external_config(_e2e_section(parsed_prof), root=root)
+            for t in targets_cfg:
+                ext_targets[t["name"]] = e2e_external.target_config_digest(t, root)[:16]
+        routes = page_routes(root)
+        page_to_tgt = {
+            pg: tgt for pg, rt in routes.items()
+            if (tgt := _case_block.parse_external_route(rt)) is not None
+        }
+        if page_to_tgt and lay.e2e_index.is_file():
+            mod = load_validator(root)
+            for head, body in mod.tables(lay.e2e_index.read_text(encoding="utf-8")):
+                if head == mod.MAIN_COLUMNS:
+                    pidx = head.index("页面")
+                    cidx = head.index("用例ID")
+                    for row in body:
+                        if len(row) > max(pidx, cidx) and row[pidx] in page_to_tgt:
+                            ext_case_targets[row[cidx]] = page_to_tgt[row[pidx]]
+                    break
+    except Exception:
+        pass
+    return ext_targets, ext_case_targets
+
+
 def review_fingerprint(root: Path) -> dict:
     """`case_review_state` 复算用的当前指纹面（不进 `provenance` 的前端负载）。
 
     D198：新增 `case`（用例内容指纹，评审新鲜度的**唯一权威**）；`cases`（生成物脚本块）
-    仅保留给旧账本迁移期做保守兜底。
+    仅保留给旧账本迁移期做保守兜底；外部靶场增加 per-target 适配器与配置摘要隔离。
     """
     _shared, shared_hash, _fallback = shared_script_hashes(root)
+    ext_targets, ext_case_targets = _external_fingerprint_maps(root)
     return {
         "scripts": script_file_hashes(root),
         "shared_hash": shared_hash,
         "cases": case_fingerprints(load_layout(root).e2e_scripts_dir),
         "case": case_content_hashes(root),
+        "external_targets": ext_targets,
+        "external_case_targets": ext_case_targets,
     }
 
 
@@ -639,6 +691,14 @@ def case_review_state(cid: str, snap: dict, current: dict | None) -> dict:
             if cur_case != fp["case"]:
                 return {"state": "stale",
                         "reason": "用例内容变动（step/expected/testid 等）", "prov": prov}
+            cur_ext_tgt = (current.get("external_case_targets") or {}).get(cid)
+            if fp.get("ext_target") or cur_ext_tgt:
+                old_tgt = fp.get("ext_target")
+                old_dig = fp.get("ext_digest")
+                cur_dig = (current.get("external_targets") or {}).get(cur_ext_tgt or old_tgt or "")
+                if old_tgt != cur_ext_tgt or not old_dig or old_dig != cur_dig:
+                    return {"state": "stale",
+                            "reason": f"外部靶场配置或适配器脚本变动（{cur_ext_tgt or old_tgt}）", "prov": prov}
             res = {"state": "fresh", "prov": prov}
             if prov.get("git_dirty"):
                 res["warning"] = "提交时工作区有未提交改动（dirty），提交后请先落库"
@@ -751,7 +811,9 @@ def page_routes(root: Path) -> dict:
             break
         if in_table and line.startswith("|") and not line.startswith("| 页面") and "---" not in line:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) >= 2 and cells[0] and cells[1].startswith("/"):
+            if len(cells) >= 2 and cells[0] and (
+                cells[1].startswith("/") or _case_block.parse_external_route(cells[1]) is not None
+            ):
                 routes[cells[0]] = cells[1]
     return routes
 
@@ -777,9 +839,11 @@ def read_sources(root: Path) -> dict:
     """
     profile = load_layout(root).stack_profile
     prof = load_profile_parser(root).parse_profile(profile.read_text(encoding="utf-8"))
-    app = _e2e_section(prof).get("app_base_url")
+    e2e_cfg = _e2e_section(prof)
+    runner = str(e2e_cfg.get("runner") or "node-playwright").strip()
+    app = e2e_cfg.get("app_base_url")
     try:
-        style = load_profile_parser(root).normalize_route_style(_e2e_section(prof).get("route_style"))
+        style = load_profile_parser(root).normalize_route_style(e2e_cfg.get("route_style"))
     except ValueError:
         style = None
     if _is_solution_root(root):
@@ -789,9 +853,26 @@ def read_sources(root: Path) -> dict:
                     "why": "本源无实体页面（solution 根 / 父仓），不参与真实应用执行"},
             "route_style": style,
         }
+    if runner == "external":
+        targets_cfg, errs = e2e_external.validate_external_config(e2e_cfg, root=root)
+        ok_ext = bool(targets_cfg) and not errs
+        ext_names = ", ".join(t["name"] for t in targets_cfg)
+        return {
+            "app": {
+                "label": "外部靶场",
+                "base_url": f"external ({ext_names})" if ext_names else None,
+                "configured": ok_ext,
+                "applicable": True,
+                "runner": "external",
+                "why": ("外部执行器已声明" if ok_ext
+                        else ("e2e.external 配置异常：" + "；".join(errs) if errs else "e2e.external.targets 未配置")),
+            },
+            "route_style": style,
+        }
     return {
         "app": {"label": "真实应用", "base_url": app, "configured": bool(app),
                 "applicable": True,
+                "runner": runner,
                 "why": "真实应用（e2e.app_base_url）为 null ⇒ 契约要求向用户索取，不猜默认" if not app
                        else "真实应用（e2e.app_base_url）"},
         "route_style": style,
@@ -864,14 +945,31 @@ def snapshot(root: Path) -> dict:
             "先对齐 " + lay.print_value("e2e_index") + "；改过契约 / 校验器后必须重启本控制台。")
     idx = {name: i for i, name in enumerate(header)}
 
+    routes = page_routes(root)
+    ext_page_targets = {
+        pg: tgt for pg, rt in routes.items()
+        if (tgt := _case_block.parse_external_route(rt)) is not None
+    }
+    ext_target_cfgs: dict[str, dict] = {}
+    try:
+        prof = load_profile_parser(root).parse_profile(load_layout(root).stack_profile.read_text(encoding="utf-8"))
+        targets_cfg, _errs = e2e_external.validate_external_config(_e2e_section(prof), root=root)
+        ext_target_cfgs = {t["name"]: t for t in targets_cfg}
+    except Exception:
+        ext_target_cfgs = {}
+
     cases = []
     for r in rows:
         cid = r[idx["用例ID"]]
         blk = blocks.get(cid, {})
         acs = ac_coverage.split_acs(r[idx["关联AC"]])
+        pg_name = r[idx["页面"]]
+        is_ext = pg_name in ext_page_targets
+        ext_tgt_name = ext_page_targets.get(pg_name, "")
+        ext_t_cfg = ext_target_cfgs.get(ext_tgt_name) or {}
         cases.append({
             "id": cid,
-            "page": r[idx["页面"]],
+            "page": pg_name,
             "title": r[idx["中文标题"]],
             "type": r[idx["类型"]],
             # 主 AC + 全量 token 列表（多值时前端逐个渲染，不显示原始逗号串）
@@ -891,6 +989,10 @@ def snapshot(root: Path) -> dict:
             "mock": blk.get("mock", []),
             # 契约 §5.5（2026-10-21，D130）：前端覆盖维度（C01-C14）
             "dimensions": blk.get("覆盖维度", []),
+            "case_runner": "external" if is_ext else "node-playwright",
+            "exec_ref": blk.get("exec_ref") or "",
+            "external_target": ext_tgt_name,
+            "external_can_run": bool(is_ext and ext_t_cfg.get("run_case_command")),
         })
     # 需求名（fail-soft 增强）：随用例带给前端「需求」主行与搜索 haystack（2026-11-22）。
     titles = need_titles(root, [c.get("need") or "" for c in cases])
@@ -1615,6 +1717,88 @@ class Runner:
         threading.Thread(target=self._run, args=(case, nodeid, slowmo, source, base_url, pw_bin, nm_dir), daemon=True).start()
         return True, ""
 
+    def start_external(self, case: dict, target_cfg: dict, source: str) -> tuple[bool, str]:
+        """执行单条外部用例（调用 target.run_case_command 并通过 env 注入 ATLAS_EXTERNAL_EXEC_REF）。"""
+        run_cmd = target_cfg.get("run_case_command")
+        if not run_cmd:
+            return False, f"外部靶场 {target_cfg.get('name')} 未声明 run_case_command"
+        exec_ref = str(case.get("exec_ref") or "").strip()
+        if not exec_ref:
+            return False, f"{case['id']} 缺少 exec_ref"
+        with self.cond:
+            if self.running:
+                return False, f"已有用例在跑（{self.case}）——本控制台并发=1"
+            self._reap_finished()
+            self.running = True
+            self.case = case["id"]
+            self.lines = []
+            self.done = None
+            self._collect_held_windows()
+        self.run_prov = run_provenance(self.root)
+        threading.Thread(target=self._run_external, args=(case, target_cfg, source), daemon=True).start()
+        return True, ""
+
+    def _run_external(self, case: dict, target_cfg: dict, source: str) -> None:
+        tname = str(target_cfg.get("name") or "")
+        exec_ref = str(case.get("exec_ref") or "").strip()
+        run_cmd = str(target_cfg.get("run_case_command") or "")
+        argv = e2e_external.split_command(run_cmd)
+        timeout_s = int(str(target_cfg.get("timeout_s") or self.timeout))
+        t0 = time.time()
+        exit_code = -1
+        timed_out = False
+
+        ok_probe, why_probe = e2e_external.probe_target(target_cfg, self.root)
+        if not ok_probe:
+            self._emit(f"[ENV_ISSUE] 外部靶场 {tname} 不可达：{why_probe}")
+        elif not argv:
+            self._emit(f"[ERROR] run_case_command 解析为空：{run_cmd!r}")
+        else:
+            env = {
+                **os.environ,
+                "ATLAS_EXTERNAL_EXEC_REF": exec_ref,
+                "ATLAS_EXTERNAL_TARGET": tname,
+                "ATLAS_CASE_ID": str(case["id"]),
+            }
+            self._emit(f"# 外部靶场 {tname} · exec_ref={exec_ref}\n$ {join_command(argv)}\n")
+            try:
+                proc = subprocess.Popen(
+                    argv, cwd=str(self.root), stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                    errors="replace", bufsize=1, env=env,
+                )
+                self._proc = proc
+                threading.Thread(target=self._pump, args=(proc,), daemon=True).start()
+                while True:
+                    if proc.poll() is not None:
+                        exit_code = proc.returncode
+                        break
+                    if time.time() - t0 > timeout_s:
+                        self._kill()
+                        timed_out = True
+                        break
+                    time.sleep(0.1)
+            except Exception as exc:
+                self._emit(f"外部单条执行启动失败：{exc}")
+        dur = int((time.time() - t0) * 1000)
+        ok = (exit_code == 0 and not timed_out)
+        with self.cond:
+            raw = list(self.lines)
+        ev = {
+            "kind": "done", "case": case["id"], "nodeid": exec_ref, "ok": ok,
+            "exit": exit_code, "duration_ms": dur, "timeout": timed_out,
+            "held": False, "slowmo": 0, "head": False, "source": source,
+            "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "tail": "\n".join(_clean(ln) for ln in raw[-80:]),
+        }
+        if self.run_prov:
+            ev["prov"] = self.run_prov
+        with self.cond:
+            self.running = False
+            self._proc = None
+            self.done = ev
+            self.cond.notify_all()
+
     def _reap_finished(self) -> None:
         """移除已自行退出（人手动关窗）的持窗进程；**绝不主动 kill**。调用方须已持 cond 锁。"""
         self._held_procs = [p for p in self._held_procs if p.poll() is None]
@@ -1982,6 +2166,10 @@ def _compact(entry: dict, prov: dict | None = None, cid: str | None = None) -> d
                     # D198：用例内容指纹（真相源 md），评审新鲜度以它为准
                     "case": (run_prov.get("case") or {}).get(cid),
                 }
+                _ext_tgt = (run_prov.get("external_case_targets") or {}).get(cid)
+                if _ext_tgt:
+                    out["prov"]["fp"]["ext_target"] = _ext_tgt
+                    out["prov"]["fp"]["ext_digest"] = (run_prov.get("external_targets") or {}).get(_ext_tgt)
     if not out["ok"] and entry.get("tail"):
         out["tail"] = "\n".join(str(entry["tail"]).splitlines()[-80:])
     return out
@@ -2217,6 +2405,9 @@ class Handler(BaseHTTPRequestHandler):
         if not route:
             self._json({"ok": False, "error": f"{item['page']} 不在索引页面表里，无法跳转"}, 409)
             return
+        if _case_block.parse_external_route(route) is not None:
+            self._json({"ok": False, "error": f"{item['page']} 为外部靶场路由（{route}），无浏览器地址"}, 409)
+            return
         url = manual_open_url(self.app.root, route)
         opener_cmd = ["open"] if sys.platform == "darwin" else (["xdg-open"] if shutil.which("xdg-open") else None)
         if opener_cmd is None:
@@ -2235,7 +2426,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         source = "app"
         src = read_sources(self.app.root).get(source)
-        if not src or src.get("applicable") is False or not src.get("configured"):
+        if not src or src.get("applicable") is False:
             why = (src or {}).get("why", "未知来源")
             self._json({"ok": False, "error": f"{source} 不可执行：{why}"}, 409)
             return
@@ -2253,6 +2444,34 @@ class Handler(BaseHTTPRequestHandler):
             # 契约 §7：合法不可跑（生成物为 test.skip，本就无 node id）——如实拒绝，不指向重跑生成。
             reason = case.get("reason") or ""
             self._json({"ok": False, "error": f"{cid} 在索引里是 {case['status']}（合法不可跑）{('：' + reason) if reason else ''}"}, 409)
+            return
+        if case.get("case_runner") == "external":
+            tname = case.get("external_target") or ""
+            try:
+                prof = load_profile_parser(self.app.root).parse_profile(
+                    load_layout(self.app.root).stack_profile.read_text(encoding="utf-8"))
+                targets_cfg, errs = e2e_external.validate_external_config(_e2e_section(prof), root=self.app.root)
+            except Exception as exc:
+                self._json({"ok": False, "error": f"读取 e2e.external 失败：{exc}"}, 409)
+                return
+            if errs:
+                self._json({"ok": False, "error": "e2e.external 配置不合法：" + "；".join(errs)}, 409)
+                return
+            t_cfg = next((t for t in targets_cfg if t["name"] == tname), None)
+            if not t_cfg:
+                self._json({"ok": False, "error": f"{cid} 归属外部靶场 {tname!r} 未登记"}, 409)
+                return
+            if not t_cfg.get("run_case_command"):
+                self._json({"ok": False, "error": f"外部靶场 {tname!r} 未配置 run_case_command（只读报告模式不支持控制台单条触发）"}, 409)
+                return
+            ok, err = self.app.runner.start_external(case, t_cfg, source)
+            self._json({"ok": ok, "error": err, "nodeid": case.get("exec_ref"), "source": source,
+                        "base_url": f"external:{tname}"}, 200 if ok else 409)
+            return
+
+        if not src.get("configured"):
+            why = src.get("why", "未配置")
+            self._json({"ok": False, "error": f"{source} 不可执行：{why}"}, 409)
             return
         if not nodeid:
             self._json({"ok": False, "error": f"{cid} 在生成脚本里找不到 node id，先重跑 gen_e2e_scripts.py --apply"}, 409)
