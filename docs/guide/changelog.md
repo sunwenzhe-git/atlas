@@ -6,6 +6,16 @@
 
 ---
 
+## [v0.5.0-beta.15] - 2026-12-16
+
+### api 适配器支持 Go 组根空路径 `""` 注册（2026-12-16）
+
+- fix(api): `adapters/api.py` 的 `GO_METHOD_RE` 允许匹配空字符串路径 `""`，`extract_go_routes()` 在接收者经 `_go_group_prefixes` 判定为路由组变量（`known` / `unknown` / `excluded_map`）或当前函数作用域存在 `<recv>.Group(...)` 调用时，将 `""` 按组根合成完整前缀（`_join_route(prefix, "")`，死方法进 `excluded`、不可知进 `skipped`）；`q.Get("")` 等非路由组接收者仍按原逻辑排除，避免 `q.Get("delay_ms")` 类调用误入路线且不再静默丢弃 `group.GET("", h)` 组根端点。
+
+> **升级须知（已装配的 Go 采纳仓）**：升级后重跑 `refresh_structure.py --apply`（或 `--chain`），此前被漏抽的组根端点会以完整组前缀落入对应域的 `apis.md`，旧表同键语义列继续保留、新增行按 `validate_structure` WARN 补填即可。
+
+---
+
 ## [v0.5.0-beta.14] - 2026-12-15
 
 ### `refresh_structure.domain_of()` 剥除 `source_file` 行号后缀（issue #97，2026-12-15）
