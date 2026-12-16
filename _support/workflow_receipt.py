@@ -126,6 +126,56 @@ def _staged_scope_digest(root: Path, paths: list[str]) -> str:
     return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
+def _per_file_scope_ok(root: Path, files: list[dict]) -> bool:
+    """按 `review_scope.files` 逐文件复算暂存 blob。
+
+    清单外路径忽略（回推产物由 `check_task_review_passed` 的白名单负责）。
+    大文件 `size_mtime` 模式无法从 blob 逐字节复算 ⇒ 返回 False，调用方回退整体摘要。
+    """
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) \
+                or not isinstance(item.get("sha256"), str):
+            raise ReceiptError("review_scope.files 形态非法")
+        rel = item["path"]
+        expected = item["sha256"]
+        mode = item.get("hash_mode", review_scope_core.HASH_SHA256)
+        if mode == review_scope_core.HASH_ABSENT:
+            probe = subprocess.run(["git", "cat-file", "-e", f":{rel}"], cwd=root,
+                                   capture_output=True, timeout=60)
+            if probe.returncode == 0:
+                raise ReceiptError("review_scope 与当前暂存内容不符")
+            continue
+        if mode != review_scope_core.HASH_SHA256:
+            return False
+        result = subprocess.run(["git", "show", f":{rel}"], cwd=root,
+                                capture_output=True, timeout=60)
+        if result.returncode != 0:
+            raise ReceiptError("review_scope 与当前暂存内容不符")
+        if len(result.stdout) > review_scope_core.MAX_HASH_BYTES \
+                or _sha(result.stdout) != expected:
+            raise ReceiptError("review_scope 与当前暂存内容不符")
+    return True
+
+
+def _scope_files_match_tree(root: Path, tree: str, files: list[dict]) -> bool:
+    """`review_scope.files` 里的路径与重建 tree 内容逐项比对；清单外路径忽略。"""
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) \
+                or not isinstance(item.get("sha256"), str):
+            return False
+        data = _tree_bytes(root, tree, item["path"])
+        mode = item.get("hash_mode", review_scope_core.HASH_SHA256)
+        if mode == review_scope_core.HASH_ABSENT:
+            if data is not None:
+                return False
+            continue
+        if mode != review_scope_core.HASH_SHA256 or data is None:
+            return False
+        if len(data) > review_scope_core.MAX_HASH_BYTES or _sha(data) != item["sha256"]:
+            return False
+    return True
+
+
 def _review_summary(root: Path, rel: str) -> dict:
     path = safe_path(root, rel)
     if not path.is_file() or path.is_symlink():
@@ -140,10 +190,16 @@ def _review_summary(root: Path, rel: str) -> dict:
     scope = value.get("review_scope")
     if not isinstance(scope, dict) or not scope.get("sha256"):
         raise ReceiptError("review 报告缺 review_scope，不能绑定暂存内容")
-    staged = [path for path in _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACDMRT", "-z").split("\0")
-              if path and not path.startswith("product/reviews/") and path != ORIGIN_REL]
-    if scope.get("sha256") != _staged_scope_digest(root, staged):
-        raise ReceiptError("review_scope 与当前暂存内容不符")
+    files = scope.get("files")
+    if isinstance(files, list) and files and _per_file_scope_ok(root, files):
+        pass
+    else:
+        # 旧报告无 files（或大文件无法逐字节复算）：保留原整体摘要路径。
+        staged = [path for path in _git(root, "diff", "--cached", "--name-only",
+                                        "--diff-filter=ACDMRT", "-z").split("\0")
+                  if path and not path.startswith("product/reviews/") and path != ORIGIN_REL]
+        if scope.get("sha256") != _staged_scope_digest(root, staged):
+            raise ReceiptError("review_scope 与当前暂存内容不符")
     return {"path": rel, "artifact_path": REVIEW_ARTIFACT_REL, "sha256": _sha(raw),
             "status": "PASS", "scope_sha256": scope["sha256"]}
 
@@ -706,8 +762,14 @@ def verify_receipt(root: str | Path, *, mode: str | None = None,
             raise ReceiptError("review 报告状态/内容与 receipt 不符")
         if _sha(review_raw) != receipt["review"]["sha256"]:
             raise ReceiptError("review 报告 sha256 与 receipt 不符")
-        if review["review_scope"]["sha256"] != _tree_scope_digest(root, receipt["base"], rebuilt) \
-                or review["review_scope"]["sha256"] != receipt["review"]["scope_sha256"]:
+        scope = review["review_scope"]
+        scope_files = scope.get("files")
+        if isinstance(scope_files, list) and scope_files:
+            if not _scope_files_match_tree(root, rebuilt, scope_files):
+                raise ReceiptError("review_scope 与重建 staged tree 不符")
+        elif scope["sha256"] != _tree_scope_digest(root, receipt["base"], rebuilt):
+            raise ReceiptError("review_scope 与重建 staged tree 不符")
+        if scope["sha256"] != receipt["review"]["scope_sha256"]:
             raise ReceiptError("review_scope 与重建 staged tree 不符")
         origin_raw = _tree_bytes(root, rebuilt, ORIGIN_REL)
         if origin_raw is None:

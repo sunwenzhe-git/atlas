@@ -1301,6 +1301,56 @@ def test_render_apis_empty_shared_preserves_tail_handwritten_and_dry_run(tmp_pat
 
 # ---- issue #98：api 类别按路径前缀（api_paths）二级分域 ----
 
+def test_m331_render_apis_migrates_shared_semantics_to_domain(tmp_path) -> None:
+    """M331：shared→domain 迁移只读目标文件、不从 shared 兜底 ⇒ 语义列被清空。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = {
+        "atlas_version": "0.1.0", "product": "demo",
+        "baseline": {"branch": "main", "commit": "fixture-baseline"},
+        "apps": [{"name": "app", "path": ".", "kind": "fullstack", "role": "landing", "stack": "js"}],
+        "categories": {},
+        "domains": [
+            {"id": "orders", "name": "订单", "apps": ["app"], "status": "候选",
+             "globs": ["client/orders/**"], "api_paths": ["/api/orders", "/api/orders/*"]},
+        ],
+    }
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    write_profile(root, "product: demo\napps:\n  - name: app\n    path: .\n"
+                        "    kind: fullstack\n    role: landing\n    stack: js\n"
+                        "adapters:\n  api: api\n")
+    (root / "server").mkdir(parents=True, exist_ok=True)
+    (root / "server" / "index.js").write_text(
+        "app.get('/api/orders', listOrders);\napp.get('/api/health', health);\n",
+        encoding="utf-8")
+    api_json = root / ".adapter-out" / "api" / "app.json"
+    p_api = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "adapters" / "api.py"),
+         "--root", str(root), "--app", "app", "--out", str(api_json)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert p_api.returncode == 0, p_api.stdout + p_api.stderr
+
+    shared = sd / "global" / "apis-shared.md"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| GET | /api/orders | 查询订单列表 | page | list | index |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stdout + r.stderr
+    orders = sd / "current" / "orders" / "apis.md"
+    text = orders.read_text(encoding="utf-8")
+    assert "| GET | /api/orders | 查询订单列表 | page | list |" in text, text
+    assert "| GET | /api/orders |" not in shared.read_text(encoding="utf-8")
+
+
 def test_render_apis_single_entry_routes_by_api_paths_and_preserves_semantics(tmp_path) -> None:
     """issue #98 端到端：单入口路由文件经真实 `adapters/api.py` 产出后，按 `api_paths` 分回各域并保留语义列。"""
     root = tmp_path
@@ -1481,6 +1531,45 @@ def test_render_apis_tie_falls_back_to_shared_with_warning(tmp_path) -> None:
 
 
 # ---- issue #99：render_apis 重写 global/apis-shared.md 保留旧行语义列 ----
+
+def test_m332_pointer_rows_keep_per_app_semantics_and_no_drift(tmp_path) -> None:
+    """M332：指针行按两列去重/合并 ⇒ 两 app 同 spec_entry 折叠或语义互抄；且漂移键不得被污染。"""
+    root = tmp_path
+    build(root)
+    sd = root / ".atlas" / "spec" / "structure"
+    meta = dict(META)
+    meta["apps"] = [
+        {"name": "app", "path": ".", "kind": "backend", "role": "landing", "stack": "js"},
+        {"name": "docs-app", "path": "docs-app", "kind": "backend", "role": "landing", "stack": "js"},
+    ]
+    meta["domains"] = []
+    (sd / "_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    shared = sd / "global" / "apis-shared.md"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.write_text(
+        "<!-- atlas:facts:begin -->\n# 跨域共享接口 / 真相源入口\n\n"
+        "| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| — | /openapi.json | 真相源入口 | token-app | 3.1-app | app |\n"
+        "| — | /openapi.json | 真相源入口 | token-docs | 3.1-docs | docs-app |\n"
+        "<!-- atlas:facts:end -->\n",
+        encoding="utf-8",
+    )
+    api_dir = root / ".adapter-out" / "api"
+    api_dir.mkdir(parents=True, exist_ok=True)
+    for name, source in (("app", "server/app.py"), ("docs-app", "docs-app/app.py")):
+        (api_dir / f"{name}.json").write_text(json.dumps({
+            "category": "api", "spec_entry": "/openapi.json", "source_files": [source],
+        }, ensure_ascii=False), encoding="utf-8")
+
+    r = run(root, "--apply")
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = shared.read_text(encoding="utf-8")
+    assert "| — | /openapi.json | 真相源入口 | token-app | 3.1-app | app |" in text, text
+    assert "| — | /openapi.json | 真相源入口 | token-docs | 3.1-docs | docs-app |" in text, text
+    drift = root / ".adapter-out" / "_drift.json"
+    assert not drift.is_file(), drift.read_text(encoding="utf-8")
+
 
 def test_render_apis_shared_preserves_semantics_and_is_idempotent(tmp_path) -> None:
     """issue #99：`global/apis-shared.md` 同键保留 `用途/请求要点/响应要点`，更新 enum 列，重跑幂等。"""

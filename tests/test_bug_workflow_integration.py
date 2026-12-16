@@ -31,7 +31,9 @@ from _support.bug_record import (
     refresh_hashes, sha256_bytes, write_record,
 )
 from _support.workflow_causes import load_attempts
-from _support.workflow_finish import FinishError, check_task_review_passed, finish_task
+from _support.workflow_finish import (
+    FinishError, check_task_review_passed, finish_task, review_allowed_extras,
+)
 from _support.workflow_plan import lineage_status, load_tasks
 from scripts import atlas_workflow as workflow
 from scripts.atlas_review import seal_bug_anchor
@@ -572,6 +574,39 @@ def test_cmd_verify_runs_change_backflow_before_review(tmp_path: Path, monkeypat
                               resolves=None, round=None, staged=True)
     assert workflow.cmd_verify(args, fixture.root) == 0
     assert reviewed and read_record(fixture.req_root)["backflow_status"] == "applied"
+
+
+def test_m327_verify_seals_with_backflow_artifacts_and_rejects_extra(
+        tmp_path: Path, monkeypatch) -> None:
+    """M327：verify 不传回推产物白名单（或 receipt 仍按整暂存面比）⇒ 本用例红。"""
+    fixture = _make_bug_fixture(tmp_path)
+    _write_review(fixture)  # review_scope 只含 IMPL，回推产物在暂存面
+    real_run = subprocess.run
+
+    def fake_review(argv, *args, **kwargs):
+        if any("atlas_review.py" in str(item) for item in argv):
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_review)
+    args = argparse.Namespace(unit=UNIT, dry_run=False, json=True, check_cmd=None,
+                              resolves=None, round=None, staged=True)
+    assert workflow.cmd_verify(args, fixture.root) == 0
+    assert (fixture.root / ".atlas/runs/workflow-review-origin.json").is_file()
+
+
+def test_verify_whitelist_excludes_extra_staged_file(tmp_path: Path) -> None:
+    """白名单只放合法回推产物：额外路径仍必须被 scope_stale 拦住。"""
+    fixture = _make_bug_fixture(tmp_path)
+    extra = fixture.root / "src/extra.py"
+    extra.write_text("print('extra')\n", encoding="utf-8")
+    git(fixture.root, "add", "--", "src/extra.py")
+    _write_review(fixture)
+    extras = review_allowed_extras(fixture.root, fixture.task)
+    passed, reason, cause = check_task_review_passed(
+        fixture.root, UNIT, bug_artifacts=extras or None)
+    assert not passed and cause == "scope_stale"
+    assert "src/extra.py" in reason or "extra.py" in reason
 
 
 def test_verify_pending_backflow_is_uncharged(tmp_path: Path, monkeypatch,

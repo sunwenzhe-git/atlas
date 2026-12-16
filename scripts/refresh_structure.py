@@ -694,23 +694,39 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
                 "请求要点": "", "响应要点": ""}
 
     groups, shared = group_by_domain_role(items, apps, domains, use_api_paths=True)
+    spath = base / "global" / "apis-shared.md"
+    sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
+
+    def _merged_prev(domain_old: dict) -> dict:
+        """共享旧行作兜底、域文件非空值优先（M331：迁移瞬间也要继承手写语义列）。"""
+        merged = {k: dict(v) for k, v in sold.items()}
+        for key, row in domain_old.items():
+            target = merged.setdefault(key, {})
+            for header, value in row.items():
+                if value:
+                    target[header] = value
+        return merged
+
     for (dom, role), its in sorted(groups.items()):
         path = base / role / dom / "apis.md"
         existed = path.is_file()
         old = old_rows_by_key(path, API_HEADER, ["方法", "路径"])
         cds, new_keys = dedup_by_row_key([cells(it) for it in its], ["方法", "路径"])
-        rows = [merge_cells(old, API_HEADER, ["方法", "路径"], enum, c) for c in cds]
+        rows = [merge_cells(_merged_prev(old), API_HEADER, ["方法", "路径"], enum, c) for c in cds]
         write_facts(path, [f"# {dom} · 接口清单（{role}）", "",
                            "> 事实区自动渲染；语义列（用途/请求要点/响应要点）保留既有。", ""]
                     + render_table(API_HEADER, rows, where=f"{role}/{dom}/apis.md"), apply, results)
         record_drift(path, old, new_keys, "apis", results, existed)
-    spath = base / "global" / "apis-shared.md"
-    sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
-    scell_rows = [{"方法": "—", "路径": p.get("spec_entry", ""), "来源模块": p.get("app", ""),
-                   "用途": "真相源入口", "请求要点": "", "响应要点": ""} for p in pointers]
-    scell_rows += [cells(it) for it in shared]
-    scds, skeys = dedup_by_row_key(scell_rows, ["方法", "路径"])
-    srows = [merge_cells(sold, API_HEADER, ["方法", "路径"], enum, c) for c in scds]
+    pointer_rows = [{"方法": "—", "路径": p.get("spec_entry", ""), "来源模块": p.get("app", ""),
+                     "用途": "真相源入口", "请求要点": "", "响应要点": ""} for p in pointers]
+    pointer_old = old_rows_by_key(spath, API_HEADER, ["方法", "路径", "来源模块"])
+    pcds, pkeys = dedup_by_row_key(pointer_rows, ["方法", "路径", "来源模块"])
+    scds0, skeys0 = dedup_by_row_key([cells(it) for it in shared], ["方法", "路径"])
+    srows = [merge_cells(pointer_old, API_HEADER, ["方法", "路径", "来源模块"], enum, c)
+             for c in pcds]
+    srows += [merge_cells(sold, API_HEADER, ["方法", "路径"], enum, c) for c in scds0]
+    # 漂移键仍用两列（旧表也是两列）：三列只用于判等/合并，避免假“新增+消失”。
+    skeys = [(k[0], k[1]) for k in pkeys] + skeys0
     if srows:
         sexisted = spath.is_file()
         record_drift(spath, sold, skeys, "apis", results, sexisted)
@@ -755,7 +771,9 @@ def render_models(base: Path, items: list[dict], apps: list[dict], domains: list
         sexisted = spath.is_file()
         sold = old_rows_by_key(spath, MODEL_HEADER, ["表/模型", "字段"])
         scds, skeys = dedup_by_row_key([cells(it) for it in shared], ["表/模型", "字段"])
-        rows = [merge_cells({}, MODEL_HEADER, ["表/模型", "字段"], enum, c) for c in scds]
+        # 六列都是适配器机器事实（MODEL_HEADER 全列在 enum 集内），sold 仅表意、
+        # 不改变“适配器值优先”的刷新结果；传 {} 会误导读者以为这里会继承手写。
+        rows = [merge_cells(sold, MODEL_HEADER, ["表/模型", "字段"], enum, c) for c in scds]
         write_facts(spath, ["# 跨域共享数据模型（无域归属）", "",
                             "> 无 domain globs 命中时落此；请在域内引用或补 globs。", ""]
                     + render_table(MODEL_HEADER, rows, where="global/data-models-shared.md"), apply, results)

@@ -25,6 +25,7 @@ from pathlib import Path
 
 from _support import change_set
 from _support import review_scope_core as scope_core
+from _support.ac_coverage import split_acs
 from _support.bug_backflow import validate_backflow
 from _support.docs_governance import DocsGovernanceError, check_docs_for_ids, docs_mode
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
@@ -234,6 +235,27 @@ def _scope_matches(root: Path, data: dict, *,
     if not parts:
         parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重跑 verify")
     return False, "；".join(parts)
+
+
+def _attempt_written_extras(root: Path, task: dict) -> set[str]:
+    """重试路径的写回暂存物（B3 NB1）：无落点/无 attempt ⇒ 空集零影响。"""
+    rel = task.get("requirement_root")
+    if not isinstance(rel, str) or not rel.strip():
+        return set()
+    try:
+        from _support.fact_writeback import attempt_written_files
+        return set(attempt_written_files(root, rel) or ())
+    except Exception:  # noqa: BLE001 —— 台账不可得视为无写回暂存物
+        return set()
+
+
+def review_allowed_extras(root: Path, task: dict, backflow: dict | None = None) -> set[str]:
+    """封口门 / receipt 允许的合法产物集合：回推产物 ∪ attempt 写回物。
+
+    verify 与 finish 共用同一集合，避免两侧白名单分叉（M327）。
+    """
+    check = backflow if backflow is not None else validate_backflow(root, task)
+    return set(check.get("artifacts") or ()) | _attempt_written_extras(root, task)
 
 
 def check_task_review_passed(root: Path, unit: str, *,
@@ -581,7 +603,8 @@ def check_e2e_precondition(root: Path, task: dict) -> dict:
     acs = [str(a) for a in (task.get("acs") or []) if str(a).strip()]
     if not acs:
         return {"status": "SKIP", "reason": "任务卡未声明 AC，无法定位 E2E 适用面", "acs": []}
-    scoped = [g for g in grid if any(a in (g.get("关联AC") or "") for a in acs)]
+    scoped = [g for g in grid
+              if any(a in split_acs(g.get("关联AC")) for a in acs)]
     if not scoped:
         return {"status": "SKIP", "reason": f"本任务 AC 未出现在 E2E 索引：{acs}", "acs": acs}
     counts = dict(Counter((g.get("状态") or "") for g in scoped))
@@ -1033,14 +1056,7 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
     # attempt 台账 written_files 与 bug_artifacts 同构；无落点/无 attempt ⇒ 空集零影响。
     # fw_artifacts 非空时沿 bug_artifacts 既有契约要求 v4 review_scope（legacy 报告
     # 重试 ⇒ 指引重新 verify，同缺陷收口口径）。
-    fw_artifacts: set[str] = set()
-    _fw_req_rel = task.get("requirement_root")
-    if isinstance(_fw_req_rel, str) and _fw_req_rel.strip():
-        try:
-            from _support.fact_writeback import attempt_written_files
-            fw_artifacts = attempt_written_files(root, _fw_req_rel)
-        except Exception:  # noqa: BLE001 —— 台账不可得视为无写回暂存物
-            fw_artifacts = set()
+    fw_artifacts = _attempt_written_extras(root, task)
     review_dir: str | None = None
     if bug_check["applicable"]:
         passed, reason, cause = check_task_review_passed(

@@ -364,6 +364,50 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261216-01",
+      "title": "apis/data-models 语义列留空 WARN 门",
+      "why_not_now": "本批只修跨文件继承，新增语义列判据会扩大产出义务并撞 T3 兼容评估；先观察继承修复后是否仍有静默留空",
+      "created_at": "2026-12-16",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-03-31",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "校验器"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261216-02",
+      "title": "golden 行为面/载荷面分离（--check-behavior / --check-payload）",
+      "why_not_now": "本批只归一化版本噪声，未拆行为面与载荷面；若后续仍频繁因载荷变化重录，再评估分档",
+      "created_at": "2026-12-16",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-03-31",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "装配项"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }

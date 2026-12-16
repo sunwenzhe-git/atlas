@@ -72,6 +72,42 @@ VERSION_SENSITIVE_TESTS = (
 CI_POLL_INTERVAL_SEC = 15
 CI_POLL_TIMEOUT_SEC = 900
 
+# 发版必须真实出现并通过的测试 job（与 .github/workflows/tests.yml 的 name: 逐字一致；
+# test_release_gate 解析该文件交叉校验，改名时提交即红）。
+REQUIRED_CI_JOBS = (
+    "POSIX batch preflight",
+    "Windows smoke (Git Bash / CLI)",
+    "Windows native (PowerShell, no bash)",
+)
+CI_BAD_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required"}
+
+
+def ci_gate_verdict(runs: list[dict]) -> tuple[str, str]:
+    """CI 闸三值：`bad` / `waiting` / `green`（`runs` = check-runs 列表）。
+
+    - 任一 job 结论落在 `CI_BAD_CONCLUSIONS` ⇒ bad（含非必需 job：Deploy 红仍拦）；
+    - 必需 job 缺失 ⇒ waiting（点名缺失项，首轮即出声）；
+    - 必需 job 未完成或结论非 success（含 skipped/neutral）⇒ waiting / bad；
+    - 其余 ⇒ green。
+    """
+    names = {str(r.get("name") or ""): r for r in runs}
+    bad = [name for name, r in names.items()
+           if r.get("status") == "completed" and r.get("conclusion") in CI_BAD_CONCLUSIONS]
+    if bad:
+        return "bad", "结论失败：" + ", ".join(sorted(bad))
+    missing = [name for name in REQUIRED_CI_JOBS if name not in names]
+    if missing:
+        return "waiting", "缺少必需检查：" + ", ".join(missing)
+    unfinished = [name for name in REQUIRED_CI_JOBS
+                  if names[name].get("status") != "completed"]
+    if unfinished:
+        return "waiting", "必需检查进行中：" + ", ".join(unfinished)
+    not_green = [name for name in REQUIRED_CI_JOBS
+                 if names[name].get("conclusion") != "success"]
+    if not_green:
+        return "bad", "必需检查未通过：" + ", ".join(not_green)
+    return "green", ""
+
 
 def check_release_commit_scope(root: Path = ROOT_DIR, commit: str = "HEAD") -> None:
     """被 tag 的发版提交不得夹带版本落点之外的文件（bisect / 单点回滚能力）。
@@ -441,8 +477,9 @@ def wait_for_ci_green(sha: str, version: str) -> None:
     print(f"⏳ 等待 GitHub Actions 对 {short} 全绿（最多 {CI_POLL_TIMEOUT_SEC}s）...")
     deadline = time.time() + CI_POLL_TIMEOUT_SEC
     last_state = ""
+    last_detail = ""
     while time.time() < deadline:
-        code, body = github_api("GET", f"/repos/{slug}/commits/{sha}/check-runs", token)
+        code, body = github_api("GET", f"/repos/{slug}/commits/{sha}/check-runs?per_page=100", token)
         if code != 200 or not isinstance(body, dict):
             msg = body.get("message", "") if isinstance(body, dict) else ""
             print(f"  ⚠️ 查询 CI 失败（HTTP {code}）：{msg}")
@@ -450,25 +487,23 @@ def wait_for_ci_green(sha: str, version: str) -> None:
             runs = body.get("check_runs") or []
             if not runs:
                 print("  ⚠️ 尚无 check-runs（CI 可能未触发）")
-            elif all(r.get("status") == "completed" for r in runs):
-                bad = [r for r in runs
-                       if r.get("conclusion") not in ("success", "neutral", "skipped")]
-                if bad:
-                    names = ", ".join(f"{r.get('name')}={r.get('conclusion')}" for r in bad)
-                    raise RuntimeError(
-                        f"CI 未通过（{names}）——已推送 main，但未打 tag / 未发布 npm。"
-                        f"修复并 push 后可用 `--publish-only {version}` 续跑。")
-                print("  ✅ CI 全绿")
-                return
             else:
+                verdict, detail = ci_gate_verdict(runs)
+                if verdict == "bad":
+                    raise RuntimeError(
+                        f"CI 未通过（{detail}）——已推送 main，但未打 tag / 未发布 npm。"
+                        f"修复并 push 后可用 `--publish-only {version}` 续跑。")
+                if verdict == "green":
+                    print("  ✅ CI 全绿")
+                    return
                 state = ", ".join(f"{r.get('name')}:{r.get('status')}" for r in runs)
-                if state != last_state:
-                    print(f"  … 进行中：{state}")
-                    last_state = state
+                if state != last_state or detail != last_detail:
+                    print(f"  … 进行中：{state}（{detail}）")
+                    last_state, last_detail = state, detail
         time.sleep(CI_POLL_INTERVAL_SEC)
     raise RuntimeError(
-        f"等待 CI 超时（{CI_POLL_TIMEOUT_SEC}s）——未打 tag / 未发布 npm；"
-        f"CI 完成后可用 `--publish-only {version}` 续跑。")
+        f"等待 CI 超时（{CI_POLL_TIMEOUT_SEC}s，{last_detail or '无 check-runs'}）——"
+        f"未打 tag / 未发布 npm；CI 完成后可用 `--publish-only {version}` 续跑。")
 
 
 def sync_guide_mirror(root: Path = ROOT_DIR) -> bool:

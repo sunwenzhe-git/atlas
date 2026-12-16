@@ -37,8 +37,8 @@
       资产根下的既有内容永不覆盖；AGENTS.md 指针段与接线触点就地更新、重跑即恢复。
 
 移植口径：装配逻辑单源在本文件；历史 golden 基线
-`proposals/RFC-20261103-04-installer-golden/` 是 2026-11-03 的冻结快照，
-不再逐字节对齐（移除旧宿主执行器后输出已变更）。叶子脚本
+`proposals/RFC-20261103-04-installer-golden/` 是手动回归工具（版本三件已归一化，
+纯版本发版不重录；装配器行为/载荷变化后按需 `--record`）。叶子脚本
 （`_support/layout.py` / `patches/*/apply-patches.py` / `scripts/pkg_digest.py` /
 `scripts/ablation.py`）继续复用，不是第二实现。
 """
@@ -86,6 +86,24 @@ def say(*parts: str) -> None:
 
 def die(code: int) -> None:
     sys.exit(code)
+
+
+def atlas_entries(target: str) -> list[str] | None:
+    try:
+        return os.listdir(Path(target) / ".atlas")
+    except OSError:
+        return None
+
+
+def atlas_has_project_content(target: str) -> bool:
+    """`.atlas` 里是否存在 `runs/` 之外的条目（M333）。
+
+    `atlas_check --fast` 会建 `.atlas/runs/`；只看目录存在会把 debris 当已装配
+    （卡 init），只认 VERSION/validators 又会把中断装配/clone 当未装配（卡 update）。
+    空 `.atlas` 不算项目内容：交给后续 P3-b 消融守卫判断（active 事务仍 exit 2）。
+    """
+    entries = atlas_entries(target)
+    return bool(entries) and any(name != "runs" for name in entries)
 
 
 def run(desc: str, action=None) -> None:
@@ -378,8 +396,9 @@ def main() -> None:
         say(f"  [profile] {profile_name} => {expanded}")
     say("")
 
-    if IS_UPDATE and not os.path.isdir(os.path.join(TARGET, ".atlas")):
-        say(f"错误：目标项目尚未装配 atlas（{TARGET}/.atlas 不存在），无法执行 update。")
+    entries = atlas_entries(TARGET)
+    if IS_UPDATE and (entries is None or (entries and not atlas_has_project_content(TARGET))):
+        say(f"错误：目标项目尚未装配 atlas（{TARGET}/.atlas 不存在或只有运行记录），无法执行 update。")
         say("      如需首次装配，请执行: atlas init")
         die(1)
 
@@ -391,9 +410,9 @@ def main() -> None:
             die(1)
 
     # ── 临时守卫（2026-09-28 加；副本先改、源包后回灌的分歧窗口防 rm -rf 卷走）──
-    if (not DRY_RUN and os.path.isdir(os.path.join(TARGET, ".atlas"))
+    if (not DRY_RUN and atlas_has_project_content(TARGET)
             and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
-        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在），本次运行会整包覆盖。")
+        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在 runs 之外的装配内容），本次运行会整包覆盖。")
         say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
         say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
         say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")

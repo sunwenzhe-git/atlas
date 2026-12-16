@@ -81,11 +81,11 @@ def changed_files(root: Path, base: str) -> list[str]:
     return sorted(out)
 
 
-def _tokens(rel: str) -> set[str]:
-    """反查用的字面量：整条相对路径、文件名、以及够长的模块名。"""
+def _tokens(rel: str, *, include_stem: bool = True) -> set[str]:
+    """反查用的字面量：整条相对路径、文件名，以及够长的模块名（可按需不含 stem）。"""
     p = Path(rel)
     toks = {rel, p.name}
-    if p.suffix == ".py" and len(p.stem) >= 3:
+    if include_stem and p.suffix == ".py" and len(p.stem) >= 3:
         toks.add(p.stem)
     return toks
 
@@ -114,6 +114,19 @@ def select(root: Path, changed: list[str]) -> tuple[dict[str, list[str]], list[s
             hits = [rel]
         elif rel in LEDGER_FILES or rel.startswith(LEDGER_PREFIXES):
             hits = _existing(root, LEDGER_TESTS)
+            # 复盘 R4 + M329：validators 的专测常只以路径或 `validators.<stem>`
+            # 点号导入出现；窄集之外并入这两类反查（不加裸 stem，防泛命中）。
+            if rel.startswith("validators/"):
+                toks = _tokens(rel, include_stem=False)
+                if Path(rel).suffix == ".py":
+                    toks.add(f"validators.{Path(rel).stem}")
+                    toks.add(f"validators import {Path(rel).stem}")
+                hits = sorted(set(hits) | {
+                    name for name, text in test_texts.items()
+                    if any(tok in text for tok in toks)
+                })
+            elif rel == "scripts/atlas_check.py":
+                hits = sorted(set(hits) | set(_existing(root, ("tests/test_atlas_check.py",))))
         elif rel in ASSEMBLY_FILES or rel.startswith(ASSEMBLY_PREFIXES):
             hits = _existing(root, ASSEMBLY_TESTS)
 

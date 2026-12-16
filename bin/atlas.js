@@ -227,7 +227,15 @@ switch (command) {
     const hasProfile = passthroughArgs.some(
       (a) => a === '--profile' || a.startsWith('--profile='));
     const hasConfig = fs.existsSync(path.join(targetDir, 'atlas.config.yaml'));
-    const hasAtlas = fs.existsSync(path.join(targetDir, '.atlas'));
+    // 只用于提问/引导：`.atlas` 里只有 runs/ 视同未装配（M333），
+    // 覆盖保护仍由 install.py 的 atlas_has_project_content 承担。
+    let hasAtlas = false;
+    try {
+      hasAtlas = fs.readdirSync(path.join(targetDir, '.atlas'))
+        .some((name) => name !== 'runs');
+    } catch (err) {
+      hasAtlas = false;
+    }
     const shouldPrompt = !hasAssetsRoot && !hasConfig && !hasAtlas
       && !hasDryRun && !hasProfile
       && process.stdin.isTTY && process.stdout.isTTY;

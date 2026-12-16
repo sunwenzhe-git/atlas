@@ -578,6 +578,39 @@ def _write_e2e_index(root: Path, row: str) -> None:
     p.write_text("# E2E 索引\n\n" + E2E_HEADER + row + "\n", encoding="utf-8")
 
 
+def test_m330_plan_ac_match_is_token_exact(tmp_path: Path) -> None:
+    """M330：plan 用子串匹配 AC ⇒ 本用例红（AC-HOME-011 不得带出 AC-HOME-01）。"""
+    root = make_clean_project(tmp_path)
+    prd = root / "product" / "prd" / "home-prd.md"
+    prd.write_text(prd.read_text(encoding="utf-8")
+                   + "| AC-HOME-01 | 邻号短 AC |\n| AC-HOME-011 | 邻号长 AC |\n",
+                   encoding="utf-8")
+    p = run(root, "plan", "--unit", "T-30", "--requirement", "落实 AC-HOME-011")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/T-30/task.json").read_text(encoding="utf-8"))
+    assert meta["acs"] == ["AC-HOME-011"], meta["acs"]
+
+
+def test_m330_finish_ac_match_is_token_exact(tmp_path: Path) -> None:
+    """M330：finish 用子串匹配 AC ⇒ 邻号 AC 的 red/green 会误伤或借绿，本用例红。"""
+    root = make_clean_project(tmp_path)
+    run(root, "plan", "--unit", "T-31", "--requirement", "落实 AC-HOME-001")
+    run(root, "dispatch", "--unit", "T-31")
+    task_json = root / ".atlas/tasks/T-31/task.json"
+    meta = json.loads(task_json.read_text(encoding="utf-8"))
+    meta["acs"] = ["AC-HOME-01"]
+    task_json.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _write_pass_review(root, "T-31")
+    _write_e2e_index(
+        root, "| E2E-HOME-011 | home | 邻号 | 功能 | AC-HOME-011 | T-31 | red | 失败 | cases/x.md |")
+
+    p = run(root, "finish", "--unit", "T-31")
+    assert p.returncode == 0, p.stdout + p.stderr
+    archived = json.loads((root / ".atlas/tasks/archive" / _month() / "T-31/task.json")
+                          .read_text(encoding="utf-8"))
+    assert archived["e2e_precondition"]["status"] == "SKIP"
+
+
 def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     """#69：本任务 AC 关联的 E2E 用例为 red 时，finish 必须阻断。"""
     root = make_clean_project(tmp_path)

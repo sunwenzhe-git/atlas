@@ -78,6 +78,47 @@ def test_stack_profile_template_and_installer_remove_retired_graph_probe() -> No
         assert "atlas check --fast" in real.stdout
 
 
+def test_m333_debris_allows_init_and_project_state_allows_update(tmp_path: Path) -> None:
+    """M333：init/update 仍只看 `.atlas` 目录存在 ⇒ debris 卡 init、clone 卡 update，本用例红。"""
+    debris = tmp_path / "debris"
+    debris.mkdir()
+    check = subprocess.run(
+        [sys.executable, str(ATLAS_CHECK), "--root", str(debris), "--fast"],
+        capture_output=True, text=True, timeout=120)
+    assert check.returncode == 0, check.stdout + check.stderr
+    assert (debris / ".atlas/runs/check-events.jsonl").is_file()
+    init = subprocess.run(
+        [sys.executable, str(INSTALL_PY), "--target", str(debris),
+         "--no-wiring", "--no-skill"], capture_output=True, text=True, timeout=120)
+    assert init.returncode == 0, init.stdout + init.stderr
+    assert (debris / ".atlas/VERSION").is_file()
+
+    runs_only = tmp_path / "runs-only"
+    (runs_only / ".atlas/runs").mkdir(parents=True)
+    update = subprocess.run(
+        [sys.executable, str(INSTALL_PY), "--update", "--target", str(runs_only),
+         "--no-wiring", "--no-skill"], capture_output=True, text=True, timeout=120)
+    assert update.returncode == 1, update.stdout + update.stderr
+    assert "尚未装配" in update.stdout + update.stderr
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    assert subprocess.run(
+        [sys.executable, str(INSTALL_PY), "--target", str(clone),
+         "--no-wiring", "--no-skill"], capture_output=True, text=True, timeout=120).returncode == 0
+    for rel in (".atlas/validators", ".atlas/VERSION", ".atlas/MANIFEST.json"):
+        path = clone / rel
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.is_file():
+            path.unlink()
+    repaired = subprocess.run(
+        [sys.executable, str(INSTALL_PY), "--update", "--target", str(clone),
+         "--no-wiring", "--no-skill"], capture_output=True, text=True, timeout=120)
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert (clone / ".atlas/VERSION").is_file()
+
+
 def test_guidance_uninstalled_and_source_repo(tmp_path: Path) -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

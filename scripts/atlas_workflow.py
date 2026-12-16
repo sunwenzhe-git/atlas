@@ -69,7 +69,7 @@ from _support.workflow_dispatch import (  # noqa: E402
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
-    scan_review_rounds, deferred_open_count, staged_files
+    scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras
 )
 from _support.workflow_receipt import create_workflow_origin
 from _support.workflow_causes import (  # noqa: E402
@@ -788,7 +788,9 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     # 缺口打到 stderr、不改退出码（升格 FAIL 另案）。
     # 落点模式（RFC-20261122-03）：逐卡对账之外再跑跨卡落点覆盖性与状态机对账。
     if pr.returncode == 0 and not args.dry_run:
-        passed, review_dir, review_cause = check_task_review_passed(root, args.unit)
+        extras = review_allowed_extras(root, change_task) if change_task else set()
+        passed, review_dir, review_cause = check_task_review_passed(
+            root, args.unit, bug_artifacts=extras or None)
         if not passed:
             return die(review_dir, exit_code_for(review_cause))
         has_head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root,

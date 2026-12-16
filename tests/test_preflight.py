@@ -38,11 +38,18 @@ def _mk_root(tmp: Path) -> Path:
         'Q = "install.py"\n', encoding="utf-8")
     (tmp / "tests" / "test_b.py").write_text(
         'def test_b():\n    assert True\n', encoding="utf-8")
+    (tmp / "tests" / "test_dotted.py").write_text(
+        'from validators.baz import y\n', encoding="utf-8")
+    (tmp / "tests" / "test_import_form.py").write_text(
+        'from validators import baz\n', encoding="utf-8")
+    (tmp / "tests" / "test_atlas_check.py").write_text(
+        'def test_placeholder():\n    pass\n', encoding="utf-8")
     for name in NARROW:
         (tmp / "tests" / name).write_text(
             'def test_placeholder():\n    pass\n', encoding="utf-8")
     (tmp / "scripts" / "foo.py").write_text("x = 1\n", encoding="utf-8")
     (tmp / "validators" / "bar.py").write_text("y = 1\n", encoding="utf-8")
+    (tmp / "validators" / "baz.py").write_text("y = 1\n", encoding="utf-8")
     (tmp / "install.py").write_text("z = 1\n", encoding="utf-8")
     return tmp
 
@@ -54,15 +61,18 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def test_maps_module_name_and_path_references(tmp_path):
+    """M329：validators 只取窄集、不并路径/点号反查 ⇒ 本用例红。"""
     root = _mk_root(tmp_path)
     mapping, uncovered = preflight.select(
-        root, ["scripts/foo.py", "validators/bar.py"])
+        root, ["scripts/foo.py", "validators/bar.py", "validators/baz.py"])
     assert mapping["scripts/foo.py"] == ["tests/test_a.py"]
-    # validators/* 是派生键的源（复盘 R4）：不再走字面量回退，直接进账本窄集
+    # validators/* 是派生键的源（复盘 R4）：窄集之外还要并上路径/点号反查
     ledger = ["tests/test_canonical_consistency.py", "tests/test_gate_registry.py",
               "tests/test_ledger_snapshot.py", "tests/test_map_anchors.py",
               "tests/test_orchestrator_rehearsal.py"]
-    assert mapping["validators/bar.py"] == ledger
+    assert mapping["validators/bar.py"] == sorted(ledger + ["tests/test_a.py"])
+    assert mapping["validators/baz.py"] == sorted(
+        ledger + ["tests/test_dotted.py", "tests/test_import_form.py"])
     assert uncovered == []
 
 
@@ -94,8 +104,9 @@ def test_ledger_and_assembly_narrow_sets(tmp_path):
                 "tests/test_project_wiring.py", "tests/test_orchestrator_rehearsal.py"]
     assert mapping["DESIGN.md"] == sorted(ledger)
     assert mapping["shared/gates.md"] == sorted(ledger)
-    # 派生源改动必须触发账本测试（复盘 R4/C4/B2：改源必改派生值）
-    assert mapping["scripts/atlas_check.py"] == sorted(ledger)
+    # 派生源改动必须触发账本测试（复盘 R4/C4/B2：改源必改派生值）；
+    # atlas_check 另并上定向专测；validators 的专测由路径/点号反查并入。
+    assert mapping["scripts/atlas_check.py"] == sorted(ledger + ["tests/test_atlas_check.py"])
     assert mapping["validators/validate_x.py"] == sorted(ledger)
     assert mapping["install.py"] == sorted(assembly)
     assert mapping[".github/workflows/tests.yml"] == sorted(assembly)

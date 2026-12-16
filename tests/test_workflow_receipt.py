@@ -172,6 +172,56 @@ def test_fresh_checkout_rebuilds_tree_with_temporary_index_and_preserves_real_in
     assert not list((fresh / ".git").glob("atlas-receipt-index-*"))
 
 
+def test_per_file_review_scope_ignores_extra_but_detects_change(tmp_path):
+    """M327 配套：有 files 的 review_scope 逐文件复算；清单外忽略、清单内篡改必红。"""
+    from _support.review_scope_core import scope_digest, sha256_file
+    from _support.workflow_receipt import _review_summary
+
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    files = [{"path": "src/app.txt", "sha256": sha256_file(tmp_path / "src/app.txt"),
+              "hash_mode": "sha256"}]
+    write(tmp_path, REVIEW_REL, json.dumps({
+        "status": "PASS", "ok": True, "unit": "01",
+        "review_scope": {"sha256": scope_digest(files), "files": files},
+    }))
+    assert _review_summary(tmp_path, REVIEW_REL)["scope_sha256"] == scope_digest(files)
+
+    # 清单外暂存文件不影响（白名单由 check_task_review_passed 负责）
+    write(tmp_path, "src/extra.txt", "extra\n")
+    git(tmp_path, "add", "src/extra.txt")
+    assert _review_summary(tmp_path, REVIEW_REL)["scope_sha256"] == scope_digest(files)
+
+    # 清单内文件被篡改 ⇒ 必须红
+    write(tmp_path, "src/app.txt", "changed\n")
+    git(tmp_path, "add", "src/app.txt")
+    with pytest.raises(ReceiptError, match="暂存内容"):
+        _review_summary(tmp_path, REVIEW_REL)
+
+
+def test_scope_files_match_tree_ignores_extra_and_detects_change(tmp_path):
+    """M327 配套：重建 tree 只比 review_scope.files，清单外路径不参与。"""
+    from _support.review_scope_core import sha256_file
+    from _support.workflow_receipt import _scope_files_match_tree
+    tree_of = lambda: git(tmp_path, "write-tree")
+
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    files = [{"path": "src/app.txt", "sha256": sha256_file(tmp_path / "src/app.txt"),
+              "hash_mode": "sha256"}]
+    assert _scope_files_match_tree(tmp_path, tree_of(), files)
+
+    write(tmp_path, "src/extra.txt", "extra\n")
+    git(tmp_path, "add", "src/extra.txt")
+    assert _scope_files_match_tree(tmp_path, tree_of(), files)
+
+    write(tmp_path, "src/app.txt", "changed\n")
+    git(tmp_path, "add", "src/app.txt")
+    assert not _scope_files_match_tree(tmp_path, tree_of(), files)
+
+
 def test_typechange_to_symlink_invalidates_all_review_scopes(tmp_path):
     from _support.workflow_receipt import _review_summary, _tree_scope_digest
     from _support.workflow_finish import _scope_matches

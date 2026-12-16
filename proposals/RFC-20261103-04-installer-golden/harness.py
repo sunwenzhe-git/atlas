@@ -20,8 +20,11 @@
   * 空目录清单（目录是否被创建本身也是可观察行为）。
 
 goldens 放在 `proposals/RFC-20261103-04-installer-golden/`（proposals 不随包装配，
-不会把快照塞进每个项目的 `.atlas/tests/`）。包内容一变（装配集文件有增删改），
-基线摘要随之变化 ⇒ **常规发版后需重录**；该 harness 的窗口是移植期，不是长期 CI 门。
+不会把快照塞进每个项目的 `.atlas/tests/`）。版本三件（`.atlas/VERSION` 首行、
+`.atlas/MANIFEST.json` 的 `digest` 与 `package.json` 哈希、`.atlas/package.json`
+的 `version`）已归一化 ⇒ **纯版本发版不再需要重录**；装配器行为或装配载荷变化时
+仍用 `--record` 重录，重录 diff 应只反映载荷/行为变化。该 harness 是手动回归工具，
+不是长期 CI 门。
 
 2026-11-19（v0.4.0-beta.1）：执行层移除 Trellis 后统一重录；场景不再种 `.trellis`，
 也不再传已退役的 `--no-patch` / `--no-trellis`。
@@ -48,6 +51,7 @@ BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
 ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 ISO_BYTES_RE = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 VER_RE = re.compile(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+STAMP_RE = re.compile(r"装配版本戳（[0-9a-f]{16}）")
 
 MODIFY_PATCH = """diff --git a/a.txt b/a.txt
 --- a/a.txt
@@ -127,6 +131,7 @@ def normalize_text(text: str, ctx: Ctx) -> str:
             text = text.replace(variant, token)
     text = ISO_RE.sub("<TIMESTAMP>", text)
     text = VER_RE.sub("<VERSION>", text)
+    text = STAMP_RE.sub("装配版本戳（<DIGEST>）", text)
     return text
 
 
@@ -154,12 +159,28 @@ def snapshot(ctx: Ctx) -> dict:
             continue
         data = p.read_bytes()
         if rel == ".atlas/VERSION":
-            # 行 1 = 源包摘要（应稳定）；行 2 = 时间；行 3 = 源包绝对路径。
+            # 行 1 = 源包摘要（随 package.json 版本变）；行 2 = 时间；行 3 = 源包绝对路径。
             lines = data.decode("utf-8").splitlines()
             if len(lines) >= 3:
+                lines[0] = "<DIGEST>"
                 lines[1] = "<TIMESTAMP>"
                 lines[2] = "<PKG>"
             data = ("\n".join(lines) + "\n").encode("utf-8")
+        elif rel == ".atlas/MANIFEST.json":
+            # digest 与 package.json 的 sha256 都随版本号变；只归这两处，其余逐字节。
+            manifest = json.loads(data.decode("utf-8"))
+            manifest["digest"] = "<DIGEST>"
+            files = manifest.get("files")
+            if isinstance(files, dict) and "package.json" in files:
+                files["package.json"] = "<PACKAGE_JSON>"
+            data = (json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=1)
+                    + "\n").encode("utf-8")
+        elif rel == ".atlas/package.json":
+            pkg = json.loads(data.decode("utf-8"))
+            if isinstance(pkg, dict) and "version" in pkg:
+                pkg["version"] = "<VERSION>"
+            data = (json.dumps(pkg, ensure_ascii=False, sort_keys=True, indent=1)
+                    + "\n").encode("utf-8")
         elif rel == ".atlas/ABLATION":
             # begin 写的项目内标记含 started 时间戳。
             data = ISO_BYTES_RE.sub(b"<TIMESTAMP>", data)

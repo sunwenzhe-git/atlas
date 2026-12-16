@@ -162,22 +162,60 @@ def test_non_release_head_is_out_of_scope(tmp_path) -> None:
     release.check_release_commit_scope(tmp_path)
 
 
+REQUIRED_JOBS = (
+    "POSIX batch preflight",
+    "Windows smoke (Git Bash / CLI)",
+    "Windows native (PowerShell, no bash)",
+)
+
+
+def _run(name: str, conclusion: str = "success", status: str = "completed") -> dict:
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+def test_m328_ci_gate_requires_all_jobs_and_deploy_red_blocks() -> None:
+    """M328：必需 job 缺失/跳过仍放行，或 Deploy 红被放行 ⇒ 本用例红。"""
+    verdict = getattr(release, "ci_gate_verdict", None)
+    assert verdict is not None, "release.py 缺 ci_gate_verdict"
+    # 仅文档构建完成：必需 job 尚未出现 ⇒ waiting，点名缺失项
+    state, detail = verdict([_run("build")])
+    assert state == "waiting" and "POSIX batch preflight" in detail
+    # 必需 job 被 skipped ⇒ bad（跳过不是通过）
+    runs = [_run(name) for name in REQUIRED_JOBS]
+    runs[1]["conclusion"] = "skipped"
+    state, detail = verdict(runs)
+    assert state == "bad" and "Windows smoke" in detail
+    # 三个必需全绿 + Deploy 红 ⇒ 仍必须拦
+    state, detail = verdict([_run(name) for name in REQUIRED_JOBS]
+                            + [_run("build"), _run("Deploy", "failure")])
+    assert state == "bad" and "Deploy" in detail
+    # 三个必需全绿 + 非必需 neutral/skipped + Deploy 绿 ⇒ green
+    state, detail = verdict([_run(name) for name in REQUIRED_JOBS]
+                            + [_run("build"), _run("Deploy"), _run("optional", "skipped")])
+    assert state == "green", detail
+
+
+def test_required_jobs_match_workflow_file() -> None:
+    """REQUIRED_CI_JOBS 必须与 tests.yml 的 job 名逐字一致（防改名后发版白等）。"""
+    import re
+    text = (PKG_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    names = set(re.findall(r"^    name:\s*(.+?)\s*$", text, re.M))
+    assert set(release.REQUIRED_CI_JOBS) == names
+
+
 def test_ci_gate_blocks_red_runs(monkeypatch) -> None:
-    """CI 红 ⇒ 中止（tag/npm 都不产生）；绿/中性/跳过 ⇒ 放行。"""
+    """CI 红 ⇒ 中止（tag/npm 都不产生）；三个必需 job 全绿才放行。"""
     monkeypatch.setattr(release, "get_github_token", lambda: "t")
     monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
     monkeypatch.setattr(release.time, "sleep", lambda *_: None)
 
-    red = {"check_runs": [{"name": "windows", "status": "completed",
-                           "conclusion": "failure"}]}
+    red = {"check_runs": [_run("windows", "failure")]}
     monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, red))
     with pytest.raises(RuntimeError, match="CI 未通过"):
         release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
 
-    green = {"check_runs": [
-        {"name": "build", "status": "completed", "conclusion": "success"},
-        {"name": "optional", "status": "completed", "conclusion": "skipped"},
-    ]}
+    green = {"check_runs": [_run(name) for name in REQUIRED_JOBS]
+             + [_run("build"), _run("optional", "skipped")]}
     monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, green))
     release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
 

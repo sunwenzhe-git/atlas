@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3",
+    "python3.12",
     "<PKG>/install.py"
   ],
   "runs": [

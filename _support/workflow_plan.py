@@ -252,7 +252,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
 
     known_acs = scan_known_acs(root)
     context = text if tasks_text is None else f"{text}\n{tasks_text}"
-    mentioned_acs = [ac for ac in known_acs if ac in context]
+    mentioned_acs = _mentioned_acs(context, known_acs)
 
     items = scan_task_items(tasks_text) if tasks_text is not None else []
     if tasks_text is not None and not items:
@@ -266,7 +266,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
         # 需求小项正文「依赖：」行显式声明，机器不代拟顺序。
         group_ids = {f"{unit}-{idx:02d}" for idx in range(1, len(items) + 1)}
         for idx, (_line_no, raw_title, body) in enumerate(items, start=1):
-            item_acs = [ac for ac in mentioned_acs if ac in raw_title or ac in body]
+            item_acs = _mentioned_acs(f"{raw_title}\n{body}", mentioned_acs)
             tasks.append({
                 "id": f"{unit}-{idx:02d}",
                 "title": _plain_title(raw_title),
@@ -294,7 +294,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
                 "如需先后关系请把清单拆成多个勾选框条目")
         title = _plain_title(raw_title)
         details = body
-        item_acs = [ac for ac in mentioned_acs if ac in raw_title or ac in body]
+        item_acs = _mentioned_acs(f"{raw_title}\n{body}", mentioned_acs)
         _warn_unclaimed_acs(known_acs, text, item_acs)
     else:
         # 单一工作单元：无组内序号可指，「依赖：」声明在此为非法形态
@@ -327,13 +327,23 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
     return tasks
 
 
+def _ac_present(ac: str, text: str) -> bool:
+    """AC token 边界匹配：`AC-HOME-01` 不命中 `AC-HOME-011`（M330）。"""
+    return re.search(r"(?<![A-Za-z0-9_-])" + re.escape(ac) + r"(?![A-Za-z0-9_-])",
+                     text) is not None
+
+
+def _mentioned_acs(text: str, candidates: list[str]) -> list[str]:
+    return [ac for ac in candidates if _ac_present(ac, text)]
+
+
 def _warn_unclaimed_acs(known_acs: list[str], requirement_text: str,
                         claimed: list[str]) -> None:
     """清单模式下需求正文提到、但没有任何条目认领的 AC ⇒ stderr WARN（不置红）。"""
     if not requirement_text.strip():
         return
     unclaimed = [ac for ac in known_acs
-                 if ac in requirement_text and ac not in claimed]
+                 if _ac_present(ac, requirement_text) and ac not in claimed]
     if unclaimed:
         print("WARN（任务清单）: 需求正文提到的 AC 未被任何条目声明："
               + "、".join(unclaimed) + "（在对应条目正文补上 AC，或确认不需要）",
