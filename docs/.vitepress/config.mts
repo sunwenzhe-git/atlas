@@ -115,7 +115,7 @@ export default defineConfig({
         items: [
           { text: '全流程设计总览', link: '/design/overview' },
           { text: '结构环设计', link: '/design/structure-ring' },
-          { text: '产品（PRD）环设计', link: '/design/prd-ring' },
+          { text: '产品事实环设计', link: '/design/facts-ring' },
           { text: 'E2E 环设计', link: '/design/e2e-ring' },
           { text: '跨项目分发设计', link: '/design/distribution' }
         ]
