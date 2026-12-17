@@ -45,6 +45,7 @@
     "docs:preview": "vitepress preview docs"
   },
   "devDependencies": {
+    "typebox": "^1.4.9",
     "vitepress": "^1.6.4"
   },
   "keywords": [
