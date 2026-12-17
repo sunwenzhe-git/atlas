@@ -6,6 +6,13 @@
 
 ---
 
+## [v0.5.0-beta.20] - 2026-12-17
+
+### 产品事实迁移的仓库边界（issue #104，2026-12-17）
+
+- fix(deps): `package.json` 补声明 `extensions/pi.ts` 引用的 `typebox` 依赖——此前主树跑全量测试恒红 4 条（bun 解析 `typebox` 失败），全新 clone / CI 靠 bun 自动安装缺包掩盖了漏声明。
+- fix(migrate): `atlas migrate facts` 只迁移当前仓——嵌套 Git 仓（`.git` 目录 / worktree 子模块的 `.git` 文件）与 `atlas.solution.yaml` 声明的成员仓不读取、不改写；整目录搬迁遇嵌套仓或与成员仓重叠时拒绝写入（预览与 `--apply` 同拦）。成员仓迁移需逐仓单独执行；父仓 ac-crosswalk 的成员路径只随成员仓实际落点同步（成员仓后迁移时重跑本命令补同步），未迁移成员的行保持原路径；`<assets>/atlas-reports/` 历史归档与任意层级的 `.atlas` / `reviews` / `archive` 不再进入引用改写面。
+
 ## [v0.5.0-beta.19] - 2026-12-17
 
 ### 产品事实命名与旧仓显式迁移（#103，2026-12-17）
