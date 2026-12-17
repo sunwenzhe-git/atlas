@@ -117,11 +117,12 @@ def pointer_acs(card_dir: Path) -> list[str]:
 def _prd_ac_tokens(root: Path) -> set[str]:
     """采纳仓域级 PRD 中出现过的 AC 编号全集（存在性校验数据源）。
 
-    glob 口径与 prd_schema 一致（`prd/*.md` 与 `*/prd/*.md`）；全文词匹配
+    glob 口径与 prd_schema 一致（`facts/*.md` / `prd/*.md` 与 `*/facts/*.md` / `*/prd/*.md`）；全文词匹配
     （\b 边界），防杜撰编号，不要求特定表格形态。
     """
     tokens: set[str] = set()
-    for path in sorted(root.glob("prd/*.md")) + sorted(root.glob("*/prd/*.md")):
+    for path in (sorted(root.glob("facts/*.md")) + sorted(root.glob("prd/*.md"))
+                 + sorted(root.glob("*/facts/*.md")) + sorted(root.glob("*/prd/*.md"))):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -132,8 +133,9 @@ def _prd_ac_tokens(root: Path) -> set[str]:
 
 
 def prd_schema(root: Path) -> int:
-    """成员 PRD 声明 `prd_schema: 2` ⇒ 2；否则按存量 1（fail-safe）。"""
-    for path in sorted(root.glob("*/prd/*-prd.md")) + sorted(root.glob("prd/*-prd.md")):
+    """成员产品事实声明 `prd_schema: 2` ⇒ 2；否则按存量 1（fail-safe）。"""
+    for path in (sorted(root.glob("*/facts/*-facts.md")) + sorted(root.glob("*/prd/*-prd.md"))
+                 + sorted(root.glob("facts/*-facts.md")) + sorted(root.glob("prd/*-prd.md"))):
         m = SCHEMA_RE.search(path.read_text(encoding="utf-8", errors="replace"))
         if m and m.group(1) == "2":
             return 2

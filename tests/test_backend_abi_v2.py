@@ -296,12 +296,12 @@ def _project(
     mode: str = "enforce",
     baseline: dict | None = None,
 ) -> Path:
-    prd_dir = tmp_path / "product" / "prd"
+    prd_dir = tmp_path / "product" / "facts"
     prd_dir.mkdir(parents=True)
     lines = ["# PRD", "## 五、验收标准", "| AC ID | 场景 | 回指规则 |", "|---|---|---|"]
     for ac in prd_acs:
         lines.append(f"| `{ac}` | Given x When y Then z | `R-001` |")
-    (prd_dir / "test-prd.md").write_text("\n".join(lines), encoding="utf-8")
+    (prd_dir / "test-facts.md").write_text("\n".join(lines), encoding="utf-8")
 
     profile = [
         "product: 测试项目",

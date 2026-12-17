@@ -234,7 +234,7 @@ class BugBackflowTests(unittest.TestCase):
             genesis_hash = record["content_sha256"]
             records.append_history(
                 record, "analysis", source_sha256=record["source"]["sha256"],
-                document_sha256={"product/prd/demo-prd.md": "b" * 64},
+                document_sha256={"product/facts/demo-facts.md": "b" * 64},
             )
         records.write_record(req_root, record)
         loaded = records.read_record(req_root)
@@ -246,7 +246,7 @@ class BugBackflowTests(unittest.TestCase):
         self.assertIsNone(loaded["history"][0]["prev_content_sha256"])
         self.assertEqual(loaded["history"][1]["seq"], 2)
         self.assertEqual(loaded["history"][1]["prev_content_sha256"], genesis_hash)
-        self.assertEqual(loaded["history"][1]["document_sha256"], {"product/prd/demo-prd.md": "b" * 64})
+        self.assertEqual(loaded["history"][1]["document_sha256"], {"product/facts/demo-facts.md": "b" * 64})
 
     def test_bootstrap_with_valid_related_requirement(self) -> None:
         defect_id = "BUG-20261202-01"
@@ -411,7 +411,7 @@ class BugBackflowTests(unittest.TestCase):
         req_root = self._prepare_bug()
         self._write(REQUIREMENT_REL, (self.root / REQUIREMENT_REL).read_text(encoding="utf-8") + "\n文档产物\n")
         self._write(REPORT_REL, (self.root / REPORT_REL).read_text(encoding="utf-8") + "补充证据\n")
-        self._write("product/prd/demo-prd.md", "# Demo PRD\n")
+        self._write("product/facts/demo-facts.md", "# Demo PRD\n")
         record = records.read_record(req_root)
         record["root_cause"] = "文档产物不得进入实现指纹"
         record["report"]["sha256"] = hashlib.sha256((self.root / REPORT_REL).read_bytes()).hexdigest()
@@ -419,9 +419,9 @@ class BugBackflowTests(unittest.TestCase):
         records.refresh_hashes(record)
         records.write_record(req_root, record)
         self._write("src/record.json", '{"implementation": 2}\n')
-        git(self.root, "add", REQUIREMENT_REL, REPORT_REL, "product/prd/demo-prd.md", RECORD_REL,
+        git(self.root, "add", REQUIREMENT_REL, REPORT_REL, "product/facts/demo-facts.md", RECORD_REL,
             "src/record.json")
-        artifacts = {RECORD_REL, REQUIREMENT_REL, REPORT_REL, "product/prd/demo-prd.md"}
+        artifacts = {RECORD_REL, REQUIREMENT_REL, REPORT_REL, "product/facts/demo-facts.md"}
         snapshot = backflow.source_snapshot(self.root, "staged", None, artifacts)
         self.assertEqual([item["path"] for item in snapshot["implementation_files"]], ["src/record.json"])
         implementation = snapshot["implementation_files"][0]
@@ -602,11 +602,11 @@ class BugBackflowTests(unittest.TestCase):
 
     def test_required_staged_excludes_unchanged_confirmed_and_existing_stub(self) -> None:
         req_root = self._prepare_bug()
-        prd = self._write("product/prd/demo-prd.md", "# Demo\n")
+        prd = self._write("product/facts/demo-facts.md", "# Demo\n")
         digest = hashlib.sha256(prd.read_bytes()).hexdigest()
         record = records.read_record(req_root)
         record["documents"] = [{
-            "path": "product/prd/demo-prd.md", "action": "confirmed",
+            "path": "product/facts/demo-facts.md", "action": "confirmed",
             "version": {"supported": False, "before": None, "after": None},
             "change_ref": None, "before_sha256": digest, "after_sha256": digest,
         }]
@@ -620,7 +620,7 @@ class BugBackflowTests(unittest.TestCase):
 
     def test_decision_path_mismatch_writes_nothing(self) -> None:
         self._assert_rejected_decision_writes_nothing(
-            lambda payload: payload["decisions"][0].update(path="product/prd/other.md"),
+            lambda payload: payload["decisions"][0].update(path="product/facts/other.md"),
             "path 与 conflict.path 不一致",
         )
 

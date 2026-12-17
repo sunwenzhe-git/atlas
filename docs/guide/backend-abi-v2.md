@@ -93,13 +93,13 @@ v1 的归一化记录以「文件 + 行号」为隐含身份，抽取器一换�
 
 ## 5. 门判定
 
-输入：manifest、execution、PRD 声明的 AC 集合（`owned_acs`）、模式、可选基线。
+输入：manifest、execution、产品事实声明的 AC 集合（`owned_acs`）、模式、可选基线。
 
 | 场景 | advisory | enforce |
 |---|---|---|
 | 测试执行 `failed` / `error` | `FAIL` | `FAIL` |
-| 无主 AC（测试挂了 PRD 没有的 AC） | WARN | `FAIL` |
-| 孤儿 AC（PRD 有、无任何测试挂载） | WARN | `FAIL` |
+| 无主 AC（测试挂了产品事实没有的 AC） | WARN | `FAIL` |
+| 孤儿 AC（产品事实有、无任何测试挂载） | WARN | `FAIL` |
 | AC 挂了但未通过（含 skipped） | WARN | `FAIL` |
 | `coverage_complete=false` 或 `parse_errors` 非空 | WARN | `FAIL` |
 | execution 引用了未知 `test_id` | WARN | WARN |

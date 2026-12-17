@@ -16,7 +16,7 @@
   - task 记录缺失 / 不可解析 / 其余未知值 ⇒ 该任务 **SKIP + 原因**（响亮，不假红）。
 
 判据（四态出口，评审 P1-1）：
-  - 第 2 问 =「是」⇒ 受影响域级 PRD（`资产根/prd/<domain>-prd.md`，资产根默认
+  - 第 2 问 =「是」⇒ 受影响域级产品事实（`资产根/facts/<domain>-facts.md`；旧仓 `prd/<domain>-prd.md` 兼容，资产根默认
     `product/`；域由 `atlas-apply.md` 内的路径引用解析）的走查节须有确认行；缺失 / 形态非法 ⇒ **FAIL**
     指名域与文件。
   - 三问小节在、但第 2 问**不可解析** ⇒ **WARN** 指名 + 要求人工核对
@@ -73,9 +73,9 @@ CONFIRM_LINE_RE = re.compile(r"^\s*>\s*已确认\s*[：:]")
 CONFIRM_VALUE_RE = re.compile(r"^\s*>\s*已确认\s*[：:]\s*(\S+)\s*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-# 受影响域：报告里对域级 PRD 的路径引用（`<资产根>/prd/<domain>-prd.md`；默认 product/）
+# 受影响域：报告里对域级产品事实的路径引用（`<资产根>/facts/<domain>-facts.md`；旧仓 `prd/<domain>-prd.md` 兼容；默认 product/）
 DOMAIN_PRD_RE = re.compile(
-    r"(?:^|[^\w./-])(?:[A-Za-z0-9_.-]+/)*prd/([A-Za-z0-9][A-Za-z0-9_-]*)-prd\.md")
+    r"(?:^|[^\w./-])(?:[A-Za-z0-9_.-]+/)*(?:facts|prd)/([A-Za-z0-9][A-Za-z0-9_-]*)-(?:facts|prd)\.md")
 
 
 class Result:
@@ -233,15 +233,15 @@ def check_task(root: Path, res: Result, task_dir: Path, lay) -> None:
     domains = affected_domains(apply_text)
     if not domains:
         res.add(f"task:{name}", "WARN",
-                f"第 2 问＝是，但报告里未引用任何 `{lay.print_value('prd')}/<domain>-prd.md`"
+                f"第 2 问＝是，但报告里未引用任何 `{lay.print_value('facts')}/<domain>{lay.facts_suffix}`"
                 "（受影响域不可解析）——请人工核对")
         return
     for domain in domains:
-        rel = lay.prd_dir.relative_to(root) / f"{domain}-prd.md"
-        prd = lay.prd_dir / f"{domain}-prd.md"
+        prd = lay.domain_fact(domain)
+        rel = prd.relative_to(root)
         label = f"task:{name} / {domain}"
         if not prd.is_file():
-            res.add(label, "FAIL", f"第 2 问＝是，但受影响域级 PRD 不存在：{rel.as_posix()}")
+            res.add(label, "FAIL", f"第 2 问＝是，但受影响域级产品事实不存在：{rel.as_posix()}")
             continue
         cstate, cdetail = walkthrough_confirmation(
             prd.read_text(encoding="utf-8", errors="replace"))

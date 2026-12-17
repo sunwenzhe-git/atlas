@@ -67,7 +67,7 @@
   * 审查器启动时先提取预审文件数 `N`（preview Will review），审查结束后以 CLI `manifest.coverage.completed[]` 的去重数计 `M`（无 coverage 才回退 summary）。**`M < N`、`partial/failed` 或 `failed_files` 非空 ⇒ 报告至少 `WARN` 起步**；发现任何 `Critical` 级缺陷，一票否决收口。
   * **coverage 假绿防线（Batch A，`RFC-20261031-01`）**：CLI `status=partial` 且 coverage 实际 `completed=4/failed=2`、summary 自报 6 时，转换器必须以 coverage 写 `reviewed=4` + `failed_files`，不得写 6/6；`summary` 与 coverage 不一致写 `cli_warnings`。
 
-### 3. 后端/全栈测试执行结果 ⇔ PRD AC 对账门 (`validate_backend_abi_v2.py`)
+### 3. 后端/全栈测试执行结果 ⇔产品事实AC 对账门 (`validate_backend_abi_v2.py`)
 * ABI v2.1 接管：`backend_test.targets[]` 声明 extractor 与结果来源；manifest 由 `adapters/ac/` 提取，execution 由 `_support/backend_exec_v2.py` 产出（`result_command` 或 JUnit/JSON/NDJSON 结果文件）。
 * AC 挂载只认「manifest 有该 AC + execution=passed + `weak_reasons` 空 + `coverage_complete`」；`skipped` 不计覆盖；`failed/error` ⇒ **FAIL**；waiver 只进 `waived_debt`，不自动解锁覆盖。
 * 无主 AC、覆盖或维度净减（基线）⇒ enforce **FAIL**；契约/配置错误 ⇒ 退出码 `2`；缺 extractor / 基线 / 结果 / 报告过期 ⇒ `3`（未就绪，`atlas_check` 记 `SKIP`）。
@@ -98,7 +98,7 @@
   * **历史兼容**：缺省 `schema_version = 1` 沿用旧「任一 Critical 即 FAIL」语义且**不回扫存量报告**（回扫 = 永久红 = 静音门）；Batch A 新字段均为可选，无 coverage 的 v2 存量报告保持原判。
 
 ### 8. AC × 覆盖维度门 (`validate_e2e_index.py` 内的一行)
-* 域级 PRD §五 可选第 4 列声明每条 AC 的适用维度（`C01`–`C14` E2E 闭集），用例分片 `覆盖维度:` 声明打击面，校验器算差集；
+* 域级产品事实 §五 可选第 4 列声明每条 AC 的适用维度（`C01`–`C14` E2E 闭集），用例分片 `覆盖维度:` 声明打击面，校验器算差集；
 * 缺维度 ⇒ `WARN` 点名；写了词表外形态（如 `C15`）⇒ `WARN` 出声；**未声明 ⇒ `N/A`**，不给存量项目凭空造红门；
 * **第 4 列 = E2E 通道；后端列 `后端适用覆盖维度` 归 `validate_backend_abi_v2`（D153），本门不读、不并集**；
 * 它补的是「反向覆盖门」的语义盲区：从「有没有用例」升级到「失败面有没有被覆盖」。

@@ -27,8 +27,8 @@ def run(root: Path, *args: str) -> subprocess.CompletedProcess:
 
 
 def make_project(root: Path) -> Path:
-    (root / "product" / "prd").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "prd" / "home-prd.md").write_text(
+    (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
+    (root / "product" / "facts" / "home-facts.md").write_text(
         "# 首页 PRD\n\n| AC ID | 验收断言 |\n|---|---|\n| AC-HOME-001 | 首页标题展示 |\n",
         encoding="utf-8")
     return root

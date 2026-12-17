@@ -76,8 +76,8 @@ def make_project(root: Path, *, llm: str | None = "fake-model", cli: str | None 
         head += f"  cli: {cli_path}\n  llm: {llm if llm is not None else 'null'}\n"
     (root / "product" / "stack-profile.yaml").write_text(head, encoding="utf-8")
     if assets:
-        (root / "product" / "prd").mkdir(parents=True, exist_ok=True)
-        (root / "product" / "prd" / "prd.md").write_text("# PRD\n", encoding="utf-8")
+        (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
+        (root / "product" / "facts" / "facts.md").write_text("# PRD\n", encoding="utf-8")
         (root / "product" / "e2e" / "cases").mkdir(parents=True, exist_ok=True)
         (root / "product" / "e2e" / "e2e-index.md").write_text("# E2E\n", encoding="utf-8")
         (root / "product" / "e2e" / "cases" / "c1.md").write_text("# case\n", encoding="utf-8")

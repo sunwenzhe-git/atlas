@@ -3,7 +3,7 @@
 
 职责：
 1. 读取业务需求输入（文本/Markdown，或需求落点 `<assets_root>/requirements/<slug>/`，
-   RFC-20261122-03），结合项目单源事实表（PRD、AC、架构透镜 FRAS）；
+   RFC-20261122-03），结合项目单源事实表（产品事实、AC、架构透镜 FRAS）；
 2. 自动拆分为平级工作单元清单（Task DAG，严禁无限深度的子任务树；默认各卡互相独立、
    可并行派发，先后关系由小项正文「依赖：」行显式声明）；
 3. 生成符合 Atlas 契约规范的任务卡（`prd.md`，带 `atlas-acceptance:` 与四列 Confirmed 表）
@@ -48,20 +48,28 @@ class PlanError(ValueError):
 def scan_known_acs(root: Path) -> dict[str, str]:
     """扫描项目内所有已知的 AC ID 及来源文件相对路径。"""
     root = root.resolve()
-    prd_dir = root / "product" / "prd"
+    try:
+        lay = load_layout(root)
+    except LayoutError:
+        return {}
+    dirs = [lay.facts_dir]
+    legacy = lay.assets_root / "prd"
+    if legacy != lay.facts_dir and legacy.is_dir():
+        dirs.append(legacy)
     acs: dict[str, str] = {}
-    if not prd_dir.is_dir():
-        return acs
-    for p in sorted(prd_dir.rglob("*.md")):
-        try:
-            text = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+    for base in dirs:
+        if not base.is_dir():
             continue
-        rel = str(p.relative_to(root)).replace("\\", "/")
-        for m in AC_RE.finditer(text):
-            ac_id = m.group(0)
-            if ac_id not in acs:
-                acs[ac_id] = rel
+        for p in sorted(base.rglob("*.md")):
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = str(p.relative_to(root)).replace("\\", "/")
+            for m in AC_RE.finditer(text):
+                ac_id = m.group(0)
+                if ac_id not in acs:
+                    acs[ac_id] = rel
     return acs
 
 
@@ -714,7 +722,7 @@ def write_requirements_index(root: Path) -> str | None:
                 listed.update(domains)
                 for slug in sorted(listed):
                     if not slug or slug == GLOBAL_FACT_KEY:
-                        continue  # __global__ 不得成为域节（合法性 WARN 由 validate_prd 面）
+                        continue  # __global__ 不得成为域节（合法性 WARN 由 validate_facts 面）
                     domain_map.setdefault(slug, []).append(child.name)
     stamp = datetime.now().strftime("%Y-%m-%dT%H:%M")
     lines = [

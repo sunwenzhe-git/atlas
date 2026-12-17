@@ -2,7 +2,7 @@
 
 > **状态**：Phase 1（2026-11-04）+ solution task 增量（2026-11-05）+ 可复现锁 / `check --strict` 增量（2026-11-07，`[Unreleased]`）。父级只做只读整合与**窄写成员任务卡**（`.atlas/tasks`）；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / `targets[]`、跨仓影响面与图谱、成员拆分导出属 Phase 4 可选增强，见源包提案 RFC-20261104-02 / RFC-20261105-02（装配态无 proposals）。
 >
-> 本层不复制成员 PRD / 域事实 / 成员 E2E；父仓持有跨仓 E2E，成员保留本地 E2E。父仓跨仓 E2E 的清单选择器是 `requirements[].case_ids`：**多成员需求必须有 `case_ids`（禁止 `cross_repo_e2e: none`）**；单成员需求 `case_ids` 或 `cross_repo_e2e: none` 二选一，两者都无 ⇒ `solution check` FAIL。资产归属的单源是 `atlas.solution.yaml` 的 `members[].assets`。
+> 本层不复制成员产品事实/ 域事实 / 成员 E2E；父仓持有跨仓 E2E，成员保留本地 E2E。父仓跨仓 E2E 的清单选择器是 `requirements[].case_ids`：**多成员需求必须有 `case_ids`（禁止 `cross_repo_e2e: none`）**；单成员需求 `case_ids` 或 `cross_repo_e2e: none` 二选一，两者都无 ⇒ `solution check` FAIL。资产归属的单源是 `atlas.solution.yaml` 的 `members[].assets`。
 
 ## 1. 落点
 
@@ -12,15 +12,15 @@
 ├── atlas.solution.yaml          # 本契约：members / mode / assets / contracts
 ├── atlas.solution.lock.json     # 成员 url/branch/commit + 契约指纹；被父仓 Git 跟踪，作为可复现基线
 ├── .atlas/                      # solution 层 Atlas 装配（Phase 1 只读检查所需）
-├── <assets_root>/               # 父级 PRD / E2E / solution stack-profile
+├── <assets_root>/               # 父级产品事实/ E2E / solution stack-profile
 │   ├── stack-profile.yaml
-│   ├── prd/prd.md               # 产品级需求源
-│   ├── prd/solution-prd.md      # 跨仓域级 PRD（完整域形态）
-│   └── prd/README.md            # 追溯总表（含 solution 行）
+│   ├── facts/facts.md               # 产品级需求源
+│   ├── facts/solution-facts.md      # 跨仓域级产品事实（完整域形态）
+│   └── facts/README.md            # 追溯总表（含 solution 行）
 └── <member>/                    # 成员仓：untracked、不 ignore、保留自己的 .git
 ```
 
-- solution 根是独立 git 仓，只跟踪 Atlas 资产、清单、锁、父级 PRD；成员目录 **untracked 且不被任何 ignore 规则覆盖**。
+- solution 根是独立 git 仓，只跟踪 Atlas 资产、清单、锁、父级产品事实；成员目录 **untracked 且不被任何 ignore 规则覆盖**。
 - 锁文件必须被父仓 Git 跟踪且与父仓 `HEAD` 一致；否则 `check --strict` 判 `FAIL`（CI 无法还原锁定版本）。
 - 禁止在 solution 根 `.gitignore` / `.ignore` / `.rgignore` / `.git/info/exclude` 命中成员；子目录下的同名 ignore 文件沿成员路径逐级检测。
 - 禁止设置 `status.showUntrackedFiles=no`；所有消费者用 `--untracked-files=all` 并逐成员根过滤。
@@ -30,8 +30,8 @@
 | 字段 | 必需 | 语义 |
 |---|---|---|
 | `version` | 是 | `1`（存量）或 `2`（定义源契约）；`definition` / `acceptance_cutover` / `min_atlas` 仅 v2 |
-| `definition.domain` | v2 | 定义源 PRD 的域；与 PRD front matter `domain` 同源 |
-| `definition.path` | v2 | 定义源 PRD 相对路径，必须指向一份 `*-prd.md` |
+| `definition.domain` | v2 | 定义源产品事实的域；与产品事实 front matter `domain` 同源 |
+| `definition.path` | v2 | 定义源产品事实相对路径，必须指向一份 `*-facts.md` |
 | `acceptance_cutover` | 否 | v2 的验收切点 `YYYY-MM-DD`；`init` 写默认 `2027-03-31`，人可改（本批无 `--cutover` CLI，手改后重跑 `lock --update`） |
 | `min_atlas` | 否 | v2 的最低 Atlas 版本；`init` / `migrate` 写 `0.4.0` |
 | `solution` | 是 | 方案名 |
@@ -45,7 +45,7 @@
 | `contracts[].producer` / `consumer` | 否 | 必须是 members 名称 |
 | `contracts[].producer_path` / `consumer_path` | 否 | 相对各自成员仓的文件路径 |
 | `requirements[].id` | 否 | 父级需求 ID；与 `member` 组合唯一 |
-| `requirements[].acs` | 否 | 父级 AC ID，顿号/逗号分隔；必须是定义源 PRD 的 AC 定义行——方案 AC 写 `AC-SOLUTION-*`（§五 表），字段契约写 `AC-CONTRACT-*`（§五-b 表）；契约 AC 不参与方案 AC 定义校验 |
+| `requirements[].acs` | 否 | 父级 AC ID，顿号/逗号分隔；必须是定义源产品事实的 AC 定义行——方案 AC 写 `AC-SOLUTION-*`（§五 表），字段契约写 `AC-CONTRACT-*`（§五-b 表）；契约 AC 不参与方案 AC 定义校验 |
 | `requirements[].member` | 否 | 必须是 members 名称 |
 | `requirements[].task_slug` | 否 | 任务 slug；不含路径分隔符 / `..` / `MM-DD-` 前缀；创建后冻结 |
 | `requirements[].scope` | 否 | 单行本地 scope；含 `#` 时必须加引号；只在成员任务 `solution.md` 中展开 |
@@ -87,12 +87,12 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - `init` 只在成员齐全且都不在 detached HEAD 时自动写入首版锁；成员未 clone 时暂不写，避免 `head: null` 的假锁。
 - `adopt` 不移动、不复制成员资产；推荐在各成员仓先运行 `atlas init`，再从父仓自动识别直属子目录中「Git 仓 + Atlas 资产」的成员。显式 `--member name=path` 列出全部成员时不做自动识别，也不改变 `assets: member`；未初始化的成员会收到 WARN，补齐后运行 `atlas solution check`。首锁条件与 `init` 相同。
 - `diff` 只读对账：按成员输出自锁以来的 commit / diffstat、已暂存 / 未暂存 / 工作区改动；锁中 commit 不在本地时显式提示先 fetch。
-- `check` 的 manifest schema / 路径逃逸是输入错误（exit 2）；默认模式下成员非 git、被 ignore、被跟踪/gitlink、锁漂移、PRD 骨架未补齐 ⇒ WARN。
-- **成员就绪两档**（2026-12-14，`RFC-20261214-02` R6b）：`未装线束`（该成员仓没跑 `atlas init`）/ `已装线束·未开户`（有 `atlas.config.yaml` 或 `.atlas/`，但没有 `<该成员自己的资产根>/prd/prd.md` 或结构事实）。**资产根必须读成员自己的 `atlas.config.yaml`，不得写死 `product/`**——自定义资产根的已开户成员会被误判成未开户。判据单源 = `_support/solution.py::member_onboarding`（三态 `none` / `partial` / `done`，与 `extensions/pi.ts` 的 `Onboarding` 同口径）。
-- `check --strict` 把以下升为 `FAIL` 并返回 exit 1：锁缺失、锁未被父仓跟踪或与父仓 `HEAD` 不一致、锁↔清单 `url/path` 不一致、成员 dirty 或 dirty 无法判断、缺 URL、成员/契约版本漂移；`requirements[].acs` 引用方案 PRD 中不存在的 AC 定义行**默认即 FAIL**（宽限旗标 `--allow-dangling-acs` 已于 0.5.0 移除；PRD 缺失 / 路径不匹配 / 零定义共用空集 guard ⇒ FAIL，同口径）。除 AC 定义行外，其余默认仍为 WARN。采纳仓不跑 `solution check --strict` 就等于没有这道门（最小 CI 样例见 §5.1）。
+- `check` 的 manifest schema / 路径逃逸是输入错误（exit 2）；默认模式下成员非 git、被 ignore、被跟踪/gitlink、锁漂移、产品事实骨架未补齐 ⇒ WARN。
+- **成员就绪两档**（2026-12-14，`RFC-20261214-02` R6b）：`未装线束`（该成员仓没跑 `atlas init`）/ `已装线束·未开户`（有 `atlas.config.yaml` 或 `.atlas/`，但没有 `<该成员自己的资产根>/facts/facts.md` 或结构事实）。**资产根必须读成员自己的 `atlas.config.yaml`，不得写死 `product/`**——自定义资产根的已开户成员会被误判成未开户。判据单源 = `_support/solution.py::member_onboarding`（三态 `none` / `partial` / `done`，与 `extensions/pi.ts` 的 `Onboarding` 同口径）。
+- `check --strict` 把以下升为 `FAIL` 并返回 exit 1：锁缺失、锁未被父仓跟踪或与父仓 `HEAD` 不一致、锁↔清单 `url/path` 不一致、成员 dirty 或 dirty 无法判断、缺 URL、成员/契约版本漂移；`requirements[].acs` 引用方案产品事实中不存在的 AC 定义行**默认即 FAIL**（宽限旗标 `--allow-dangling-acs` 已于 0.5.0 移除；产品事实缺失 / 路径不匹配 / 零定义共用空集 guard ⇒ FAIL，同口径）。除 AC 定义行外，其余默认仍为 WARN。采纳仓不跑 `solution check --strict` 就等于没有这道门（最小 CI 样例见 §5.1）。
 - `--lenient` 只放宽「成员工作区缺席」一项（记 `SKIP`，`member_workspace_absent`）；仓内存在任一封条（`<assets_root>/reviews/apply/**/*.seal.json`）即**拒绝执行**（exit 2，首行 `[FAIL] --lenient 仅限无封条`）。只有锁、没有封条时（fresh clone）允许执行。
-- `migrate --to 2` 只补缺（`definition` / `acceptance_cutover` / `min_atlas`，以及 PRD front matter 的 `prd_version` / `prd_schema`），已有字段一律不动，**不自动 `lock`**；B-0 的 `definition.path` 白名单只接受 `<assets_root>/prd/solution-prd.md`，非默认名 ⇒ 拒绝且不写任何文件。`--check-members` 只读打印逐成员卡片的 `git add -f` 命令（含 archive 实际路径）。
-- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：固定 `--no-start`（不领取）、用 `--meta solution/requirement/member` 做幂等、写 `solution.md` 指针并 `add-context`；不写代码/资产/PRD，不自动 commit。重复/失败显式报告；`--resume`/`--update` 只处理已有任务。
+- `migrate --to 2` 只补缺（`definition` / `acceptance_cutover` / `min_atlas`，以及产品事实 front matter 的 `prd_version` / `prd_schema`），已有字段一律不动，**不自动 `lock`**；B-0 的 `definition.path` 白名单只接受 `<assets_root>/facts/solution-facts.md`，非默认名 ⇒ 拒绝且不写任何文件。`--check-members` 只读打印逐成员卡片的 `git add -f` 命令（含 archive 实际路径）。
+- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：固定 `--no-start`（不领取）、用 `--meta solution/requirement/member` 做幂等、写 `solution.md` 指针并 `add-context`；不写代码/资产/产品事实，不自动 commit。重复/失败显式报告；`--resume`/`--update` 只处理已有任务。
 - `commit` 入口保留给 Phase 2；Phase 1 调用时显式报「未交付」。
 - **`adopt` / `init` 交尾**（2026-12-14，`RFC-20261214-02` R6a）：成功后在 stdout 打印固定摘要——父仓持有什么、成员持有什么、两类预期提醒（`未装线束` / `已装线束·未开户`）、三条下一步命令。文案单源在本节，`scripts/atlas_solution.py` 只渲染（`render_adopt_epilogue`）；`--json` 形态不打印。
 
@@ -106,16 +106,16 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 | `solution diff`（成员相对锁的提交 / diffstat / 工作区对账） | 本次新增，未发布 |
 | `check --strict`（CI 门禁，`overall=FAIL` → exit 1） | 本次新增，未发布 |
 
-## 4. 父级 PRD
+## 4. 父级产品事实
 
-- `prd.md` 是产品级需求源；`solution-prd.md` 是跨仓域级 PRD，必须按 `templates/prd/domain.md` 完整形态落盘：`domain: solution`、`domain_code: SOLUTION`、`AC-SOLUTION-NNN`（三位）、FN/R/AC、§五三列 AC 表、结构类 AC 清单；`prd.md` §五列出 `solution`，README 追溯行 7 列且计数一致。
-- `validate_prd` 对能证明是原样骨架的 `solution-prd.md` 报 WARN，不将它计作已填写的域。**域级与全局两个判定相互独立**（2026-12-14，`RFC-20261214-02` R1）：域级填掉之后，全局骨架的豁免不随之消失，否则首次填写那一刻 PRD 门会转红、报「缺必填章节」。全局判定不依赖锁（`product` / `date` 取自文件自身 front matter）。
+- `facts.md` 是产品级需求源；`solution-facts.md` 是跨仓域级产品事实，必须按 `templates/facts/domain.md` 完整形态落盘：`domain: solution`、`domain_code: SOLUTION`、`AC-SOLUTION-NNN`（三位）、FN/R/AC、§五三列 AC 表、结构类 AC 清单；`facts.md` §五列出 `solution`，README 追溯行 7 列且计数一致。
+- `validate_facts` 对能证明是原样骨架的 `solution-facts.md` 报 WARN，不将它计作已填写的域。**域级与全局两个判定相互独立**（2026-12-14，`RFC-20261214-02` R1）：域级填掉之后，全局骨架的豁免不随之消失，否则首次填写那一刻产品事实门会转红、报「缺必填章节」。全局判定不依赖锁（`product` / `date` 取自文件自身 front matter）。
 - **骨架判据 = 「无实质内容」，不是「逐字节相等」**（同 R1 / 评审 A-6）：不含任何 FN / R / AC 编号，且归一化（CRLF、行尾空白、纯 HTML 注释）后等于任一已知骨架形态。改 `status`、去尾空格、加注释仍算骨架；正文任何增删改都转红。
-- **全局骨架豁免跨越 `lock --update`**（2026-12-15 补，残留 ②）：定义源填成真实 PRD 并重锁后，锁里的骨架指纹消失，但全局 `prd.md` 若仍是骨架，豁免**必须继续成立**——否则文档写的下一步（`lock --update`）正好把门打红。判据不依赖锁里是否还有骨架指纹。
-- **无首锁时的骨架识别**（同 R3）：成员仓没提交、`init`/`adopt` 不写首锁时，只要「工作树无锁 ∧ 该仓任何分支历史都无锁 ∧ 清单 v2 且 `definition` 指默认落点 ∧ 文件等于按自身 front matter 重算的骨架 ∧ 非 shallow clone」五条同时成立，仍认作骨架；否则按普通 PRD 校验。
-- **全局骨架的 §五 域列带反引号**（同 R2）：`| \`solution\` |` 是 `DOMAIN_SLUG` 认得出的形态。旧形态（不带反引号）继续识别，兼容期到 2027-06-30（`.atlas/deferred.json` 登记）。**改渲染器必须与 `validate_prd` 的 `extra` 判据同批落刀**——反引号会让 `solution` 被识别成「已列」，而域级骨架已从磁盘域列表移除，不豁免就报「清单多=['solution']」。
-- **首次填写**：保留 `domain: solution`、`domain_code: SOLUTION` 和 `prd_version: 1`，填写真实内容、同步全局 §五 与追溯总表，提交 PRD 后执行 `atlas solution lock --update`，再提交锁。即使空骨架已提交并刷新过锁，首次填写也不需要评审号。路径变更、版本变化、日期倒退或结构降档不享受此例外。
-- PRD front matter 的整数 `prd_version` 表示身份（递增），`prd_schema` 表示结构档位；`init` 取域模板的初值（当前为 1、2），`migrate` 对缺失字段补 1。
+- **全局骨架豁免跨越 `lock --update`**（2026-12-15 补，残留 ②）：定义源填成真实产品事实并重锁后，锁里的骨架指纹消失，但全局 `facts.md` 若仍是骨架，豁免**必须继续成立**——否则文档写的下一步（`lock --update`）正好把门打红。判据不依赖锁里是否还有骨架指纹。
+- **无首锁时的骨架识别**（同 R3）：成员仓没提交、`init`/`adopt` 不写首锁时，只要「工作树无锁 ∧ 该仓任何分支历史都无锁 ∧ 清单 v2 且 `definition` 指默认落点 ∧ 文件等于按自身 front matter 重算的骨架 ∧ 非 shallow clone」五条同时成立，仍认作骨架；否则按普通产品事实校验。
+- **全局骨架的 §五 域列带反引号**（同 R2）：`| \`solution\` |` 是 `DOMAIN_SLUG` 认得出的形态。旧形态（不带反引号）继续识别，兼容期到 2027-06-30（`.atlas/deferred.json` 登记）。**改渲染器必须与 `validate_facts` 的 `extra` 判据同批落刀**——反引号会让 `solution` 被识别成「已列」，而域级骨架已从磁盘域列表移除，不豁免就报「清单多=['solution']」。
+- **首次填写**：保留 `domain: solution`、`domain_code: SOLUTION` 和 `prd_version: 1`，填写真实内容、同步全局 §五 与追溯总表，提交产品事实后执行 `atlas solution lock --update`，再提交锁。即使空骨架已提交并刷新过锁，首次填写也不需要评审号。路径变更、版本变化、日期倒退或结构降档不享受此例外。
+-产品事实 front matter 的整数 `prd_version` 表示身份（递增），`prd_schema` 表示结构档位；`init` 取域模板的初值（当前为 1、2），`migrate` 对缺失字段补 1。
 - `prd_schema: 2` 起 Assumptions 表**立即**要求 `证据状态` / `证据指针` 两列，缺列 ⇒ `evidence_columns_missing` FAIL；`prd_schema: 1` 享缓冲：`2027-06-30`（含）前只报 `evidence_deadline_approaching` WARN，`2027-07-01` 起 FAIL。无 Assumptions 表（写「无」或开户最小集整节缺席）不判缺列。D 批加证据列时把模板升到 2。
 
 ## 5. 跨仓契约锁
@@ -127,7 +127,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - 默认 `check` 只对漂移发 WARN，不判断语义兼容；跨仓契约的语义兼容归人工/独立评审。
 - 成员内部改动不改变 solution 根 `git status`；Phase 2 的 baseline/freshness 必须把成员 HEAD + dirty 纳入。
 - URL 安全：只接受 `http/https/ssh/git/file` 或 `user@host:path`；http(s) userinfo、任意形式的密码、token/签名查询参数一律拒绝写入清单与锁（避免凭据落盘）。
-- 父仓只存清单、锁与父级 PRD/骨架；成员代码与成员 Atlas 资产留在成员仓，不迁移（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
+- 父仓只存清单、锁与父级产品事实/骨架；成员代码与成员 Atlas 资产留在成员仓，不迁移（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
 - `--allow-unverifiable-chain` 是**窄开关**：只把「锁里声明的 `definition.commit` 提交对象在本地缺失」这一类 `definition_commit_unverifiable` 降为 WARN；不降「已首次刷新后又被改回 null」，也不复用 `--lenient`。
 - 锁版本：v1 清单写 `schema_version: 1`；v2 清单首次 `lock --update` 写 `2`（`LOCK_SCHEMA_VERSION`，以清单 v2 为准，与 `init` 的 `reader_version` 分支在 0.3.x/0.4.0 上等价）。
 - **定义源锁**（v2）：锁 `definition` 记录 `domain / path / prd_version / prd_schema / prd_date / sha256 / blob / commit`；`sha256` 按 CRLF 归一后计算，`blob` 为 `git hash-object` 结果。原始骨架额外保存 `skeleton_sha256`，首次填写后移除。旧锁按方案名、日期和域模板复算；内容、已提交的文件或锁历史无法证明是同一骨架时，仍执行正常变更检查。
@@ -173,7 +173,7 @@ atlas solution check --strict
 - solution 根不创建 `.atlas/tasks`（成员各自持有）；`check` 若发现 `.atlas/config.yaml`，只做成员 `path` 文本校验（不校验 `git: true`）。
 - Phase 4（可选增强）：多 host / `targets[]`、跨仓影响面与代码图谱、成员拆分导出、更多宿主集成；不在当前 Phase 1–3 的交付范围。
 - 自动领取/自动启动不在本层：`task create` 只创建任务卡；成员仍需 `atlas workflow dispatch` 选择任务。
-- 父级 `task create` 是 Phase 1 的唯一窄写例外：只写成员 `.atlas/tasks`（任务卡/指针/context），不写成员代码/资产/PRD。
+- 父级 `task create` 是 Phase 1 的唯一窄写例外：只写成员 `.atlas/tasks`（任务卡/指针/context），不写成员代码/资产/产品事实。
 
 ### 6.1 父仓只读聚合视图（二期，2026-11-08，`RFC-20261108-02`）
 

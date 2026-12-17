@@ -21,7 +21,7 @@ atlas/
 ├── _support/                单源内核支持库（模块加载 / profile 解析 / 用例块解析）
 ├── shared/                  三环与 apply 共享契约（唯一副本）
 ├── skills/                  平台装配单元（瘦桩，指回 .atlas/）
-├── rings/                   各环执行契约：structure / prd / e2e（reference.md）
+├── rings/                   各环执行契约：structure / facts / e2e（reference.md）
 ├── apply/                   跨环增量契约：reference.md（apply + adopt + all）
 ├── patches/                 装配期锚点补丁（见 §五）
 ├── templates/               stack-profile + prd / 结构 / 用例 / 控制台 / ADR 模板
@@ -129,7 +129,7 @@ atlas/
 
 ## 八、机器校验与命令面
 
-**校验器（代表性清单）**：`validate_structure` / `validate_stack_profile` / `validate_prd` / `validate_testids` / `validate_e2e_index` / `validate_backend_abi_v2` / `validate_adr` / `validate_walkthrough`。
+**校验器（代表性清单）**：`validate_structure` / `validate_stack_profile` / `validate_facts` / `validate_testids` / `validate_e2e_index` / `validate_backend_abi_v2` / `validate_adr` / `validate_walkthrough`。
 
 **脚本侧工具链**：`atlas_check`（门总览：校验器 / 出厂测试 / 生成物 / 真跑）、`refresh_structure`（事实区刷新）、`gen_e2e_scripts`（脚本派生）、`gen_testid_stub`（testid 薄桩）、`impact_report` / `impact_reconcile`（影响面预测与对账）、`pkg_digest`（装配版本摘要）、`backflow`（回灌助手）、`closeout_derive`（收口步骤派生）、`write_claim`（写面 claim 仲裁）、`mutation_proof`（变异证明）、`e2e_console`（评审控制台）。
 

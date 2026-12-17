@@ -206,7 +206,7 @@ def compute_src_digest(src: Path) -> str:
 
 # ---------------------------------------------------------------- 前置检查
 
-LAYOUT_KEYS_UPDATE = ["stack_profile", "prd", "e2e", "e2e_cases", "e2e_scripts",
+LAYOUT_KEYS_UPDATE = ["stack_profile", "facts", "e2e", "e2e_cases", "e2e_scripts",
                       "e2e_index", "e2e_reviews", "console_ledger"]
 
 
@@ -530,7 +530,7 @@ def main() -> None:
             if r.returncode != 0:
                 die(2)
         if new_assets_root != "product":
-            for p in ("stack-profile.yaml", "prd", "e2e", "adr",
+            for p in ("stack-profile.yaml", "facts", "prd", "e2e", "adr",
                       "design.md", "reviews", "atlas-reports"):
                 if os.path.exists(os.path.join(TARGET, "product", p)):
                     say(f"错误：所选资产根 {new_assets_root} 不是默认 product，但 product/{p} 已存在（双根风险）。")
@@ -857,12 +857,12 @@ def main() -> None:
     c("收口清单", f"{atlas_dest}/shared/closeout.md")
     c("独立审查骨架契约", f"{atlas_dest}/shared/independent-review.md")
     c("structure 环契约", f"{atlas_dest}/rings/structure/reference.md")
-    c("prd 环契约", f"{atlas_dest}/rings/prd/reference.md")
+    c("产品事实环契约", f"{atlas_dest}/rings/facts/reference.md")
     c("e2e 环契约", f"{atlas_dest}/rings/e2e/reference.md")
     c("apply 契约", f"{atlas_dest}/apply/reference.md")
     c("校验器 validate_structure", f"{atlas_dest}/validators/validate_structure.py")
     c("校验器 validate_stack_profile", f"{atlas_dest}/validators/validate_stack_profile.py")
-    c("校验器 validate_prd", f"{atlas_dest}/validators/validate_prd.py")
+    c("校验器 validate_facts", f"{atlas_dest}/validators/validate_facts.py")
     c("校验器 validate_testids", f"{atlas_dest}/validators/validate_testids.py")
     c("校验器 validate_e2e_index", f"{atlas_dest}/validators/validate_e2e_index.py")
     c("校验器 validate_backend_abi_v2", f"{atlas_dest}/validators/validate_backend_abi_v2.py")
@@ -879,6 +879,7 @@ def main() -> None:
     c("校验器 validate_bug_ledger", f"{atlas_dest}/validators/validate_bug_ledger.py")
     c("校验器 validate_deferred", f"{atlas_dest}/validators/validate_deferred.py")
     c("旧工具迁移 CLI", f"{atlas_dest}/scripts/atlas_migrate.py")
+    c("产品事实迁移 CLI", f"{atlas_dest}/scripts/atlas_facts_migrate.py")
     c("Incident CLI", f"{atlas_dest}/scripts/atlas_incident.py")
     c("Docs governance CLI", f"{atlas_dest}/scripts/atlas_docs.py")
     c("Runtime Topology CLI", f"{atlas_dest}/scripts/atlas_topology.py")
@@ -956,7 +957,7 @@ def main() -> None:
     c("共享内核（E2E 外部执行接入）", f"{atlas_dest}/_support/e2e_external.py")
     c("pi 宿主扩展", f"{atlas_dest}/extensions/pi.ts")
     c("结构模板", f"{atlas_dest}/templates/structure/_meta.json")
-    c("PRD 模板", f"{atlas_dest}/templates/prd/domain.md")
+    c("产品事实模板", f"{atlas_dest}/templates/facts/domain.md")
     c("E2E 模板", f"{atlas_dest}/templates/e2e/e2e-index.md")
     c("ADR 模板", f"{atlas_dest}/templates/adr/template.md")
     c("审查指引模板", f"{atlas_dest}/templates/reviews/README.md")
@@ -1036,8 +1037,8 @@ def main() -> None:
             say("")
             say("首次开户（二选一）：")
             say("存量项目 → /atlas-apply adopt —— 只登记既有结构基线 + 开户最小集：")
-            say("           不重写老 PRD、不为老页面补历史用例。")
-            say("全新项目 → /atlas-apply all —— structure → prd → e2e 逐环全量。")
+            say("           不重写老产品事实、不为老页面补历史用例。")
+            say("全新项目 → /atlas-apply all —— structure → facts → e2e 逐环全量。")
             if first_run_mark:
                 say(f"（检测到 {first_run_mark}：看起来是前者；也可以只说「帮我把这个项目接入 Atlas 工作流」）")
             else:

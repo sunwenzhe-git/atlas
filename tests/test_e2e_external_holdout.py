@@ -49,7 +49,7 @@ def _write_passing_review(root: Path, dirname: str = "2026-12-16-holdout") -> No
     )
     (rdir / "README.md").write_text("# 独立审查通过\n\n无阻塞。\n", encoding="utf-8")
     files = []
-    for base in (root / "product" / "e2e" / "cases", root / "product" / "prd"):
+    for base in (root / "product" / "e2e" / "cases", root / "product" / "facts"):
         if not base.is_dir():
             continue
         for p in sorted(base.rglob("*.md")):
@@ -70,13 +70,13 @@ def _write_passing_review(root: Path, dirname: str = "2026-12-16-holdout") -> No
 def _write_minimal_prd(root: Path, domain: str, ac_ids: list[str]) -> None:
     from test_validators import FM_DOMAIN, FM_GLOBAL, PRD_DEMO, PRD_GLOBAL
 
-    prd_dir = root / "product/prd"
+    prd_dir = root / "product/facts"
     prd_dir.mkdir(parents=True, exist_ok=True)
     global_prd = (FM_GLOBAL + PRD_GLOBAL).replace("demo", domain)
     domain_prd = (FM_DOMAIN + PRD_DEMO.format(ac=ac_ids[0], rows="")).replace("AC-HOME-999", ac_ids[1])
     domain_prd = domain_prd.replace("demo", domain).replace("DEMO", ac_ids[0].split("-")[1])
-    (prd_dir / "prd.md").write_text(global_prd, encoding="utf-8")
-    (prd_dir / f"{domain}-prd.md").write_text(domain_prd, encoding="utf-8")
+    (prd_dir / "facts.md").write_text(global_prd, encoding="utf-8")
+    (prd_dir / f"{domain}-facts.md").write_text(domain_prd, encoding="utf-8")
 
 
 def _commit(root: Path, message: str) -> str:

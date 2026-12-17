@@ -57,7 +57,7 @@ APPLY_YES = """# T1 · 交付报告
 
 ## 3. 影响面清单
 
-- `product/prd/demo-prd.md`：新增旅程 1 条
+- `product/facts/demo-facts.md`：新增旅程 1 条
 """
 
 APPLY_UNCLEAR = APPLY_YES.replace(
@@ -71,7 +71,7 @@ APPLY_NO_Q2 = """## 2. 三问门判定
 1. 是否改动既有能力？是
 
 ## 3. 影响面清单
-- `product/prd/demo-prd.md`
+- `product/facts/demo-facts.md`
 """
 APPLY_NO_SECTION = """# 报告
 
@@ -83,7 +83,7 @@ apply T1
 
 def _prd(root: Path, domain: str = "demo", confirm: str | None = "2026-10-23",
          with_section: bool = True, template_note: bool = False) -> Path:
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
     lines = [f"# {domain} 域 PRD", "", "## 七、变更记录", "", "- 2026-10-23 初稿", ""]
     if with_section:
@@ -93,7 +93,7 @@ def _prd(root: Path, domain: str = "demo", confirm: str | None = "2026-10-23",
         if template_note:
             lines += ["> [初稿无「已确认」行 = 未确认；重派生本节时必须删除旧的「已确认」行待重确认]", ""]
         lines += ["### 旅程 1：查看列表（FN-01）", "", "1. 入口：`/demo` ⇒ 列表可见"]
-    p = d / f"{domain}-prd.md"
+    p = d / f"{domain}-facts.md"
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return p
 
@@ -145,7 +145,7 @@ def test_yes_without_confirmation_line_fails(tmp_path) -> None:
     res = MOD.run(tmp_path)
     assert res.status == "FAIL", _checks(res)
     bad = [c for c in res.checks if c["status"] == "FAIL"]
-    assert bad and "demo" in bad[0]["check"] and "demo-prd.md" in bad[0]["detail"]
+    assert bad and "demo" in bad[0]["check"] and "demo-facts.md" in bad[0]["detail"]
     assert MOD.main(["--root", str(tmp_path)]) == 1
 
 
@@ -186,7 +186,7 @@ def test_missing_domain_prd_fails(tmp_path) -> None:
     """
     d = _task(tmp_path)
     _apply(d, APPLY_YES)
-    # 不建 demo-prd.md
+    # 不建 demo-facts.md
     res = MOD.run(tmp_path)
     assert res.status == "FAIL", _checks(res)
     assert any("不存在" in c["detail"] for c in res.checks if c["status"] == "FAIL")
@@ -216,7 +216,7 @@ def test_missing_second_question_line_warns(tmp_path) -> None:
 
 def test_yes_without_domain_reference_warns(tmp_path) -> None:
     d = _task(tmp_path)
-    _apply(d, APPLY_YES.replace("`product/prd/demo-prd.md`：新增旅程 1 条", "（影响面见会话）"))
+    _apply(d, APPLY_YES.replace("`product/facts/demo-facts.md`：新增旅程 1 条", "（影响面见会话）"))
     _prd(tmp_path, confirm=None)
     res = MOD.run(tmp_path)
     assert res.status == "WARN", _checks(res)

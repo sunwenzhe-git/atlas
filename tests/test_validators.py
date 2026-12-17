@@ -30,7 +30,7 @@ def load(name: str, rel: str):
 vt = load("validate_testids", "validators/validate_testids.py")
 ve = load("validate_e2e_index", "validators/validate_e2e_index.py")
 gn = load("gen_e2e_scripts", "scripts/gen_e2e_scripts.py")
-vpr = load("validate_prd", "validators/validate_prd.py")
+vpr = load("validate_facts", "validators/validate_facts.py")
 vsp = load("validate_stack_profile", "validators/validate_stack_profile.py")
 
 TOKENS = ":root{--c:#111111}\n"
@@ -162,10 +162,10 @@ def _index_levels(case: str) -> dict:
 
 
 def mk_prd(root: Path, listing: str = "| `AC-HOME-001` | 纯渲染构成，页面初值即终态 |") -> None:
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "prd.md").write_text(FM_GLOBAL + PRD_GLOBAL, encoding="utf-8")
-    (d / "demo-prd.md").write_text(FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows=listing),
+    (d / "facts.md").write_text(FM_GLOBAL + PRD_GLOBAL, encoding="utf-8")
+    (d / "demo-facts.md").write_text(FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows=listing),
                                    encoding="utf-8")
 
 
@@ -238,7 +238,7 @@ Web。
 
 | 域 slug | 中文名 | 一句话职责 | 域级文件 |
 |---|---|---|---|
-| `demo` | 演示域 | 用于夹具 | `product/prd/demo-prd.md` |
+| `demo` | 演示域 | 用于夹具 | `product/facts/demo-facts.md` |
 
 ## 六、范围与处置 / 功能范围
 
@@ -326,11 +326,11 @@ PRD_DEMO = """# demo 域 PRD
 
 
 def mk_prd_raw(root: Path, global_text: str, domain_text: str | None = None) -> None:
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "prd.md").write_text(global_text, encoding="utf-8")
+    (d / "facts.md").write_text(global_text, encoding="utf-8")
     if domain_text is not None:
-        (d / "demo-prd.md").write_text(domain_text, encoding="utf-8")
+        (d / "demo-facts.md").write_text(domain_text, encoding="utf-8")
 
 
 def _p4(root: Path) -> dict:
@@ -357,7 +357,7 @@ ADOPT_FM_DOMAIN = (
 ADOPT_PRD_DOMAIN = """# {name} — 域级 PRD
 
 > 本文件是**应然**文档，不挂实现状态。
-> 对应 structure 模块与页面见 `product/prd/README.md` 的追溯总表。
+> 对应 structure 模块与页面见 `product/facts/README.md` 的追溯总表。
 
 - **In Scope**：夹具用途。
 - **Out of Scope**：无。
@@ -437,16 +437,16 @@ def mk_adopt_opening(root: Path, *, drop_domain: bool = False, blank_ref: bool =
     blank_ref    → AC 的「回指规则」列清空；
     legacy_rel_path → 域级引用回退成模板旧写法 ../README.md。
     """
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
     # 夹具幂等：先清掉上一轮铺的域级文件 —— 否则「少铺一份」的变异会因为旧文件还在而假绿
     # （实测踩到：同名临时目录下三侧变异连铺，drop_domain 那侧一动不动）
-    for old in d.glob("*-prd.md"):
+    for old in d.glob("*-facts.md"):
         old.unlink()
     (d / "README.md").write_text("# 追溯总表\n\n夹具。\n", encoding="utf-8")
     slugs = ("demo1", "demo2")
-    rows = "\n".join(f"| `{s}` | 夹具 | 夹具 | `product/prd/{s}-prd.md` |" for s in slugs)
-    (d / "prd.md").write_text(FM_GLOBAL + ADOPT_PRD_GLOBAL.replace("{rows}", rows), encoding="utf-8")
+    rows = "\n".join(f"| `{s}` | 夹具 | 夹具 | `product/facts/{s}-facts.md` |" for s in slugs)
+    (d / "facts.md").write_text(FM_GLOBAL + ADOPT_PRD_GLOBAL.replace("{rows}", rows), encoding="utf-8")
     for i, s in enumerate(slugs):
         if drop_domain and i == len(slugs) - 1:
             continue
@@ -455,8 +455,8 @@ def mk_adopt_opening(root: Path, *, drop_domain: bool = False, blank_ref: bool =
         text += ADOPT_PRD_DOMAIN.format(name=f"夹具{code}", code=code,
                                         ref="" if blank_ref else f"`{code}-R-001`")
         if legacy_rel_path:
-            text = text.replace("`product/prd/README.md`", "`../README.md`")
-        (d / f"{s}-prd.md").write_text(text, encoding="utf-8")
+            text = text.replace("`product/facts/README.md`", "`../README.md`")
+        (d / f"{s}-facts.md").write_text(text, encoding="utf-8")
 
 
 def _p3(root: Path) -> dict:
@@ -1547,9 +1547,9 @@ def test_e2e_index_coverage_dimensions_pass_and_warn() -> None:
         assert check is not None and check["level"] == "N/A", check
 
         # 构造带 4 列「适用覆盖维度」的域 PRD（区间写法 C01-C02 须展开为两维）
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
-        (prd_dir / "home-prd.md").write_text(
+        (prd_dir / "home-facts.md").write_text(
             "---\ndomain: home\n---\n\n"
             "## 五、验收标准\n\n"
             "| AC ID | 场景 | 回指规则 | 适用覆盖维度 |\n"
@@ -1588,9 +1588,9 @@ def test_e2e_dimension_check_uses_shared_parser(monkeypatch) -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, INDEX_WITH_PAGE)
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
-        (prd_dir / "home-prd.md").write_text(
+        (prd_dir / "home-facts.md").write_text(
             "---\ndomain: home\n---\n\n"
             "## 五、验收标准\n\n"
             "| AC ID | 场景 | 回指规则 | 适用覆盖维度 |\n"
@@ -1637,12 +1637,12 @@ def test_e2e_dim_header_located_by_name() -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, INDEX_WITH_PAGE)
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
         mk_cases(root, CASE_GOOD.strip()[:-3] + "覆盖维度:\n  - C01正常流\n```\n")
 
         def check_for(text: str):
-            (prd_dir / "home-prd.md").write_text(text, encoding="utf-8")
+            (prd_dir / "home-facts.md").write_text(text, encoding="utf-8")
             res = ve.validate(root)
             return next(c for c in res.checks if c["check"] == "AC × 覆盖维度")
 
@@ -1711,12 +1711,12 @@ def test_e2e_dim_header_requires_canonical_first_three_columns() -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, INDEX_WITH_PAGE)
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
         mk_cases(root, CASE_GOOD.strip()[:-3] + "覆盖维度:\n  - C01正常流\n```\n")
 
         def check_for(text: str):
-            (prd_dir / "home-prd.md").write_text(text, encoding="utf-8")
+            (prd_dir / "home-facts.md").write_text(text, encoding="utf-8")
             res = ve.validate(root)
             return next(c for c in res.checks if c["check"] == "AC × 覆盖维度")
 
@@ -1780,9 +1780,9 @@ def test_e2e_dim_header_unaccepted_table_is_diagnosed() -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, INDEX_WITH_PAGE)
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
-        prd_path = prd_dir / "home-prd.md"
+        prd_path = prd_dir / "home-facts.md"
         mk_cases(root, CASE_GOOD.strip()[:-3] + "覆盖维度:\n  - C01\n```\n")
 
         def run(text: str):
@@ -1812,7 +1812,7 @@ def test_e2e_dim_header_unaccepted_table_is_diagnosed() -> None:
             check, suspects = run(text)
             assert check["level"] == "N/A", (case, check)
             if case["expect_reason"]:
-                assert suspects == [{"file": "home-prd.md", "col": 4,
+                assert suspects == [{"file": "home-facts.md", "col": 4,
                                      "header": case["header"], "reason": case["expect_reason"]}], (case, suspects)
                 assert f"第4列表头「{case['header']}」" in check["detail"], (case, check)
                 # H-1：诊断文案不得出现任何 AC ID（通配，覆盖 AC-HOME-001 / AC-BE-002 等）
@@ -1824,18 +1824,18 @@ def test_e2e_dim_header_unaccepted_table_is_diagnosed() -> None:
         # #2 / #3 的诊断整句逐字（文案与渲染哨兵 `未采信表=` 的耦合点）
         check, suspects = run(prd(table(["AC ID", "场景", "回指规则", "覆盖维度"],
                                        [AC, "首页展示正常", "HOME-R-001", "C01-C02"])))
-        assert check["detail"] == NA_BASE + "未采信表=1（home-prd.md 第4列表头「覆盖维度」）", check
+        assert check["detail"] == NA_BASE + "未采信表=1（home-facts.md 第4列表头「覆盖维度」）", check
         check, suspects = run(prd(table(["AC ID", "场景", "回指规则", "后端适用覆盖维度"],
                                        [AC, "首页展示正常", "HOME-R-001", "C01-C02"])))
         assert check["detail"] == (
-            NA_BASE + "未采信表=1（home-prd.md 第4列表头「后端适用覆盖维度」= 后端列，非 E2E 列）"
+            NA_BASE + "未采信表=1（home-facts.md 第4列表头「后端适用覆盖维度」= 后端列，非 E2E 列）"
         ), check
 
         # #9：表头名对、前三列/列序未通过 ⇒ header_ok_order_rejected（唯一维度格在该列）
         check, suspects = run(prd(table(["场景", "AC ID", "回指规则", "适用覆盖维度"],
                                        ["首页展示正常", AC, "HOME-R-001", "C01"])))
         assert check["level"] == "N/A", check
-        assert suspects == [{"file": "home-prd.md", "col": 4,
+        assert suspects == [{"file": "home-facts.md", "col": 4,
                              "header": "适用覆盖维度", "reason": "header_ok_order_rejected"}], suspects
         assert "第4列表头「适用覆盖维度」表头正确但列序未通过" in check["detail"], check
         assert re.search(r"AC-[A-Z0-9]+-\d+", check["detail"]) is None, check
@@ -1845,7 +1845,7 @@ def test_e2e_dim_header_unaccepted_table_is_diagnosed() -> None:
             ["AC ID", "场景", "回指规则", "覆盖维度", "后端适用覆盖维度"],
             [AC, "首页展示正常", "HOME-R-001", "C01", "C02"])))
         assert check["level"] == "N/A", check
-        assert suspects == [{"file": "home-prd.md", "col": 4,
+        assert suspects == [{"file": "home-facts.md", "col": 4,
                              "header": "覆盖维度", "reason": "misspelled_header"}], suspects
         assert "后端列，非 E2E 列" not in check["detail"], check
         assert re.search(r"AC-[A-Z0-9]+-\d+", check["detail"]) is None, check
@@ -1854,30 +1854,30 @@ def test_e2e_dim_header_unaccepted_table_is_diagnosed() -> None:
         # #7 坏表在后 ⇒ PASS（好表 AC-001 的 C01 被用例覆盖）
         check, suspects = run(prd(good("C01"), bad("C03-C04", "`AC-HOME-002`")))
         assert check["level"] == "PASS", check
-        assert suspects == [{"file": "home-prd.md", "col": 4,
+        assert suspects == [{"file": "home-facts.md", "col": 4,
                              "header": "覆盖维度", "reason": "misspelled_header"}], suspects
         # 好表声明照常统计 ⇒ 诊断与 declared 同时存在（压制回归的正向钉）；整句逐字，与 #14 同形
         assert check["detail"] == (
             "1 条覆盖就绪 AC 声明维度全量覆盖"
-            + "未采信表=1（home-prd.md 第4列表头「覆盖维度」）"
+            + "未采信表=1（home-facts.md 第4列表头「覆盖维度」）"
         ), check
         assert re.search(r"AC-[A-Z0-9]+-\d+", check["detail"]) is None, check
 
         # #8 同 AC 坏表 + 好表缺 C02 ⇒ FAIL；基础缺口文案含 AC ID，H-1 只对诊断段断言
         check, suspects = run(prd(good("C01-C02"), bad("C03-C04")))
         assert check["level"] == "FAIL" and "AC-HOME-001缺C02" in check["detail"], check
-        assert suspects == [{"file": "home-prd.md", "col": 4,
+        assert suspects == [{"file": "home-facts.md", "col": 4,
                              "header": "覆盖维度", "reason": "misspelled_header"}], suspects
         assert re.search(r"AC-[A-Z0-9]+-\d+", check["detail"].split("未采信表=", 1)[1]) is None, check
 
         # #14 坏表在前、好表在后 ⇒ 确定性 PASS（渲染面 #14 侧的钉子）
         check, suspects = run(prd(bad("C03-C04", "`AC-HOME-002`"), good("C01")))
         assert check["level"] == "PASS", check
-        assert suspects == [{"file": "home-prd.md", "col": 4,
+        assert suspects == [{"file": "home-facts.md", "col": 4,
                              "header": "覆盖维度", "reason": "misspelled_header"}], suspects
         assert check["detail"] == (
             "1 条覆盖就绪 AC 声明维度全量覆盖"
-            + "未采信表=1（home-prd.md 第4列表头「覆盖维度」）"
+            + "未采信表=1（home-facts.md 第4列表头「覆盖维度」）"
         ), check
 
         # 分组 ②：#4（有列无维度）/ #5（3 列）⇒ 0 诊断、detail 与今天逐字一致
@@ -1928,9 +1928,9 @@ def test_e2e_dim_header_accepted_has_no_diagnostic() -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, INDEX_WITH_PAGE)
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
-        prd_path = prd_dir / "home-prd.md"
+        prd_path = prd_dir / "home-facts.md"
         mk_cases(root, CASE_GOOD.strip()[:-3] + "覆盖维度:\n  - C01\n```\n")
 
         def run(text: str):
@@ -2705,7 +2705,7 @@ def test_e2e_index_zero_evidence_without_struct_list_reports_na() -> None:
 
 def test_prd_struct_ac_list_must_reference_existing_ac() -> None:
     """契约 §4「五」（2026-09-25 补）：结构类 AC 清单是 E2E 那道门的**唯一输入** ——
-    清单引用了本文档 AC 表里不存在的 AC ⇒ `validate_prd` 参数4 FAIL（否则门静默失效）。
+    清单引用了本文档 AC 表里不存在的 AC ⇒ `validate_facts` 参数4 FAIL（否则门静默失效）。
     """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -2714,7 +2714,7 @@ def test_prd_struct_ac_list_must_reference_existing_ac() -> None:
         ok = {c["check"]: c["status"] for c in vpr.validate(root).checks}
         assert ok["参数4 追溯完整"] == "PASS", ok
 
-        (root / "product" / "prd" / "demo-prd.md").write_text(
+        (root / "product" / "facts" / "demo-facts.md").write_text(
             FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows="| `AC-HOME-777` | 幽灵 AC |"),
             encoding="utf-8")
         bad = {c["check"]: c["status"] for c in vpr.validate(root).checks}
@@ -2729,7 +2729,7 @@ def test_prd_domain_missing_core_sections_fails() -> None:
         mk_prd(root)
         # 破坏二、功能清单
         bad_text = (FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows="")).replace("## 二、功能清单", "## 功能草案")
-        (root / "product" / "prd" / "demo-prd.md").write_text(bad_text, encoding="utf-8")
+        (root / "product" / "facts" / "demo-facts.md").write_text(bad_text, encoding="utf-8")
         bad = {c["check"]: c["status"] for c in vpr.validate(root).checks}
         assert bad["参数4 追溯完整"] == "FAIL", bad
 
@@ -3218,15 +3218,15 @@ def test_prd_trace_registers_uncovered_domains() -> None:
 
 | 域 slug | 中文名 | 编号前缀 CODE | 域级文件 |
 |---|---|---|---|
-| `demo` | 演示域 | `DEMO` | `product/prd/demo-prd.md` |
-| `other` | 另一域 | `OTHER` | `product/prd/other-prd.md` |
+| `demo` | 演示域 | `DEMO` | `product/facts/demo-facts.md` |
+| `other` | 另一域 | `OTHER` | `product/facts/other-facts.md` |
 
 ## 二、追溯总表
 
 | 域 | 域级文件 | structure 模块 | 页面 | 功能数 | 规则数 | AC 数 | E2E 分片 | 范围摘要 |
 |---|---|---|---|---|---|---|---|---|
 """
-    covered = "| 演示域 | `demo-prd.md` | — | `/demo` | 1 | 2 | 2 | — | 已覆盖 |"
+    covered = "| 演示域 | `demo-facts.md` | — | `/demo` | 1 | 2 | 2 | — | 已覆盖 |"
     uncovered = ("| 另一域 | —（未覆盖） | — | — | — | — | — | — "
                  "| 未覆盖（沿用实然）· 基线：`legacy/other/` |")
     dom = (FM_DOMAIN + PRD_DEMO.format(ac="AC-DEMO-001", rows="| `AC-DEMO-001` | 纯渲染 |")
@@ -3236,13 +3236,13 @@ def test_prd_trace_registers_uncovered_domains() -> None:
     incr = _six_as_disposal(trimmed.replace(
         "范围形态：首建\n\n", "范围形态：变更\n覆盖度：增量起步\n基线：上一版 PRD\n\n"))
     incr = incr.replace(
-        "| `demo` | 演示域 | 用于夹具 | `product/prd/demo-prd.md` |",
-        "| `demo` | 演示域 | 用于夹具 | `product/prd/demo-prd.md` |\n"
+        "| `demo` | 演示域 | 用于夹具 | `product/facts/demo-facts.md` |",
+        "| `demo` | 演示域 | 用于夹具 | `product/facts/demo-facts.md` |\n"
         "| `other` | 另一域 | 本轮未覆盖 | — |")
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         mk_prd_raw(root, incr, dom)
-        trace = root / "product" / "prd" / "README.md"
+        trace = root / "product" / "facts" / "README.md"
         trace.write_text(head + covered + "\n", encoding="utf-8")
         c = _p4(root)
         assert c["status"] == "FAIL" and "未覆盖行数" in c["detail"], c
@@ -3329,15 +3329,15 @@ def test_prd_traceability_counts_must_match_reality() -> None:
             root = Path(td)
             body = FM_DOMAIN + PRD_DEMO.format(ac="AC-DEMO-001", rows="| `AC-DEMO-001` | 纯渲染 |")
             mk_prd_raw(root, FM_GLOBAL + PRD_GLOBAL, body)
-            (root / "product" / "prd" / "README.md").write_text(
+            (root / "product" / "facts" / "README.md").write_text(
                 "# 追溯总表\n\n| 域 | 域级文件 | structure 模块 | 页面 | 功能数 | 规则数 | AC 数 |\n"
                 "|---|---|---|---|---|---|---|\n"
-                f"| 演示域 | `demo-prd.md` | — | `/` | {fn} | {nr} | {na} |\n", encoding="utf-8")
+                f"| 演示域 | `demo-facts.md` | — | `/` | {fn} | {nr} | {na} |\n", encoding="utf-8")
             return {c["check"]: c for c in vpr.validate(root).checks}["参数4 追溯总表计数"]
 
     assert _run(1, 2, 1)["status"] == "PASS", _run(1, 2, 1)
     bad = _run(1, 2, 9)
-    assert bad["status"] == "FAIL" and "demo-prd.md" in bad["detail"], bad
+    assert bad["status"] == "FAIL" and "demo-facts.md" in bad["detail"], bad
 
 
 def test_prd_domain_list_must_match_domain_files() -> None:
@@ -3350,11 +3350,11 @@ def test_prd_domain_list_must_match_domain_files() -> None:
         mk_prd(root)
         assert _p4(root)["status"] == "PASS", _p4(root)
 
-        ghost_row = ("\n| `ghost` | 幽灵域 | 无文件 | `product/prd/ghost-prd.md` |")
+        ghost_row = ("\n| `ghost` | 幽灵域 | 无文件 | `product/facts/ghost-facts.md` |")
         mk_prd_raw(root,
                    (FM_GLOBAL + PRD_GLOBAL).replace(
-                       "| `demo` | 演示域 | 用于夹具 | `product/prd/demo-prd.md` |",
-                       "| `demo` | 演示域 | 用于夹具 | `product/prd/demo-prd.md` |" + ghost_row),
+                       "| `demo` | 演示域 | 用于夹具 | `product/facts/demo-facts.md` |",
+                       "| `demo` | 演示域 | 用于夹具 | `product/facts/demo-facts.md` |" + ghost_row),
                    FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows="| `AC-HOME-001` | 纯渲染 |"))
         c = _p4(root)
         assert c["status"] == "FAIL" and "ghost" in c["detail"], c
@@ -3505,7 +3505,7 @@ def test_forbidden_vocabulary_single_source() -> None:
     assert m, "找不到 global-rules §5 占位符禁令"
     tokens = set(re.findall(r"`([^`\n]+)`", m.group(0)))
     vs = load("validate_structure", "validators/validate_structure.py")
-    for mod, name in ((vpr, "validate_prd"), (vs, "validate_structure")):
+    for mod, name in ((vpr, "validate_facts"), (vs, "validate_structure")):
         extra = set(mod.FORBIDDEN) - tokens
         assert not extra, f"{name} FORBIDDEN 超出 §5 单源：{sorted(extra)}"
         for tok in ("[必填", "[条件必填"):
@@ -3644,7 +3644,7 @@ def test_testids_origin_readers_agree() -> None:
     """`origin` 的**词表守恒**（硬约束 7：同一口径的消费者数要先数清，并逐项守恒）。
 
     **三个**代码消费者：`validate_stack_profile.py`（枚举门）、`validate_testids.py`（选抽取源）、
-    `validate_prd.py`（adopt 未开户记 N/A）。变异：任一侧加第三个取值 / 改默认值 ⇒ 本用例红。
+    `validate_facts.py`（adopt 未开户记 N/A）。变异：任一侧加第三个取值 / 改默认值 ⇒ 本用例红。
     """
     assert vt.ORIGINS == vsp.ORIGINS, (vt.ORIGINS, vsp.ORIGINS)
     assert vt.DEFAULT_ORIGIN == vsp.DEFAULT_ORIGIN, (vt.DEFAULT_ORIGIN, vsp.DEFAULT_ORIGIN)
@@ -3667,9 +3667,9 @@ def test_adopt_empty_asset_is_na_not_fail() -> None:
     """G1/G3（2026-09-26 补）：`origin: adopt` 且**尚未开户**时，四个门都记 `N/A` 而不是 FAIL ——
     旧项目接入的入场形态本来就是「资产为空、从第一条需求长起」（`apply/reference.md` §1 的 `adopt`）。
 
-    两侧同测 + 端到端：adopt 空资产 ⇒ 四门无 FAIL；同一目录改成 greenfield ⇒ `validate_prd` 必须 FAIL
-    （缺 `product/prd/prd.md` 是真错，不许被静默放过）。
-    变异：把 `validate_prd` 的 adopt 分支改成恒 False ⇒ 本用例红。
+    两侧同测 + 端到端：adopt 空资产 ⇒ 四门无 FAIL；同一目录改成 greenfield ⇒ `validate_facts` 必须 FAIL
+    （缺 `product/facts/prd.md` 是真错，不许被静默放过）。
+    变异：把 `validate_facts` 的 adopt 分支改成恒 False ⇒ 本用例红。
     """
     app = "apps:\n  - name: web\n    path: web\n    kind: frontend\n" \
           "    role: landing\n    stack: 仅展示\n"
@@ -3683,7 +3683,7 @@ def test_adopt_empty_asset_is_na_not_fail() -> None:
         for mod in (vt, ve):
             assert mod.validate(root).status != "FAIL", (mod.__name__, mod.validate(root).checks)
 
-        # greenfield 侧：缺 `product/prd/prd.md` 是**真错**（早退路径只记参数 1，CLI 由 main 兜底判 FAIL）
+        # greenfield 侧：缺 `product/facts/prd.md` 是**真错**（早退路径只记参数 1，CLI 由 main 兜底判 FAIL）
         (root / "product" / "stack-profile.yaml").write_text(
             "product: 新项目\norigin: greenfield\n" + app, encoding="utf-8")
         checks = {c["check"]: c["status"] for c in vpr.validate(root).checks}
@@ -3699,15 +3699,15 @@ def test_solution_skeleton_is_not_an_extra_domain(tmp_path: Path) -> None:
     subprocess.run(["git", "-C", str(web), "-c", "user.name=a", "-c", "user.email=a@b",
                     "commit", "--allow-empty", "-qm", "init"], check=True)
     mk_adopt_opening(tmp_path)
-    prd = tmp_path / "product/prd"
-    before = (prd / "prd.md").read_bytes()
+    prd = tmp_path / "product/facts"
+    before = (prd / "facts.md").read_bytes()
     assert _p4(tmp_path)["status"] == "PASS"
     solution.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    assert (prd / "prd.md").read_bytes() == before
+    assert (prd / "facts.md").read_bytes() == before
     checks = vpr.validate(tmp_path).checks
     assert not [c for c in checks if c["status"] == "FAIL"], checks
     assert any(c["status"] == "WARN" and "骨架" in c["detail"] for c in checks)
-    for filename in ("demo1-prd.md", "solution-prd.md"):
+    for filename in ("demo1-facts.md", "solution-facts.md"):
         path = prd / filename
         original = path.read_bytes()
         path.write_bytes(original + b"\nTODO\n")
@@ -4229,9 +4229,9 @@ def test_coverage_dimensions_run_for_coverage_ready_implementing_page() -> None:
         root = Path(td)
         mk_prototype(root)
         mk_index(root, _with_page_table_cov("实现中", "是"))
-        prd_dir = root / "product" / "prd"
+        prd_dir = root / "product" / "facts"
         prd_dir.mkdir(parents=True, exist_ok=True)
-        (prd_dir / "home-prd.md").write_text(
+        (prd_dir / "home-facts.md").write_text(
             "---\ndomain: home\n---\n\n"
             "## 五、验收标准\n\n"
             "| AC ID | 场景 | 回指规则 | 适用覆盖维度 |\n"
@@ -4253,9 +4253,9 @@ def test_coverage_dimensions_run_for_coverage_ready_implementing_page() -> None:
 
 
 def _mk_dimension_prd(root: Path) -> None:
-    prd_dir = root / "product" / "prd"
+    prd_dir = root / "product" / "facts"
     prd_dir.mkdir(parents=True, exist_ok=True)
-    (prd_dir / "home-prd.md").write_text(
+    (prd_dir / "home-facts.md").write_text(
         "---\ndomain: demo\n---\n\n"
         "## 五、验收标准\n\n"
         "| AC ID | 场景 | 回指规则 | 适用覆盖维度 |\n"
@@ -4371,14 +4371,14 @@ def test_page_table_extra_column_is_not_treated_as_coverage() -> None:
 
 def _mk_dep(root: Path, demo_dep: str, edges: str) -> None:
     """两份域级 PRD（upstream / demo）+ 全局 §五 mermaid：只喂本判据所需的最小面。"""
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "prd.md").write_text(
+    (d / "facts.md").write_text(
         FM_GLOBAL + "# 全局 PRD\n\n## 五、功能架构\n\n```mermaid\nflowchart LR\n"
         + edges + "\n```\n", encoding="utf-8")
     for slug, name, code, dep in (("upstream", "上游域", "UP", ""),
                                   ("demo", "演示域", "DEMO", demo_dep)):
-        (d / f"{slug}-prd.md").write_text(
+        (d / f"{slug}-facts.md").write_text(
             f"---\ndoc: prd-domain\ndomain: {slug}\ndomain_name: {name}\ndomain_code: {code}\n"
             f"version: 1.0\ndate: 2026-10-04\nstatus: final\ndepends_on: [{dep}]\n---\n\n# {name}\n",
             encoding="utf-8")
@@ -4442,13 +4442,13 @@ def test_prd_depends_on_solid_cycle_fails() -> None:
 
 def _mk_dep_multi(root: Path, domains: list[tuple[str, str, str]], edges: str) -> None:
     """通用夹具：`domains = [(slug, domain_name, depends_on_csv), …]`。"""
-    d = root / "product" / "prd"
+    d = root / "product" / "facts"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "prd.md").write_text(
+    (d / "facts.md").write_text(
         FM_GLOBAL + "# 全局 PRD\n\n## 五、功能架构\n\n```mermaid\nflowchart LR\n"
         + edges + "\n```\n", encoding="utf-8")
     for slug, name, dep in domains:
-        (d / f"{slug}-prd.md").write_text(
+        (d / f"{slug}-facts.md").write_text(
             f"---\ndoc: prd-domain\ndomain: {slug}\ndomain_name: {name}\n"
             f"domain_code: {slug.upper()}\nversion: 1.0\ndate: 2026-10-04\nstatus: final\n"
             f"depends_on: [{dep}]\n---\n\n# {name}\n", encoding="utf-8")
@@ -4505,8 +4505,8 @@ def test_f39_quoted_frontmatter_values_still_resolve() -> None:
         root = Path(td)
         _mk_dep_multi(root, [("platform", "平台", ""), ("ops", "运维台", 'platform')],
                       "  platform --> ops")
-        d = root / "product" / "prd"
-        (d / "ops-prd.md").write_text(
+        d = root / "product" / "facts"
+        (d / "ops-facts.md").write_text(
             '---\ndoc: prd-domain\ndomain: "ops"\ndomain_name: "运维台"\n'
             'version: 1.0\ndate: 2026-10-04\nstatus: final\ndepends_on: ["platform"]\n---\n\n# 运维台\n',
             encoding="utf-8")
@@ -4886,7 +4886,7 @@ def test_index_ac_reverse_coverage_subtracts_unverifiable_list() -> None:
 
 def test_prd_unverifiable_list_ghost_fails() -> None:
     """契约 PRD 环 §五（2026-10-12，`3509 §B201-3`）：不可验清单引用**本域不存在**的 AC
-    （幽灵豁免）⇒ validate_prd 参数 4 **FAIL**（防用幽灵条目遮掩覆盖缺口；与结构类同款自洽）。
+    （幽灵豁免）⇒ validate_facts 参数 4 **FAIL**（防用幽灵条目遮掩覆盖缺口；与结构类同款自洽）。
 
     两侧同测：真条目 ⇒ PASS；幽灵条目 ⇒ FAIL 且指名。
     """
@@ -4923,7 +4923,7 @@ def test_prd_unverifiable_list_ghost_fails() -> None:
 def test_prd_unverifiable_list_requires_expiry_and_compensation() -> None:
     """契约 PRD 环 §五 / E2E §8.2（2026-11-15 诊断 S2）：不可验清单四列化——
 
-    缺列、到期版本 ≤ 当前 version、补偿证据不可解析 ⇒ validate_prd **FAIL**。
+    缺列、到期版本 ≤ 当前 version、补偿证据不可解析 ⇒ validate_facts **FAIL**。
     「测不了」不得是永久白名单（AC-SYNC-013 现场）。
     """
     base = PRD_DEMO.format(ac="AC-HOME-001", rows="")
@@ -4969,8 +4969,8 @@ def test_index_unverifiable_compensation_must_resolve() -> None:
 
 
 def test_prd_illegal_nested_directories_fails() -> None:
-    """契约 rings/prd/reference.md §2（平铺规范）：
-    product/prd/ 除独立审查报告留痕 reviews/ 外严禁子目录（如 domains/）或散落非标准
+    """契约 rings/facts/reference.md §2（平铺规范）：
+    product/facts/ 除独立审查报告留痕 reviews/ 外严禁子目录（如 domains/）或散落非标准
     markdown 文件；reviews/ 是唯一保留子目录（issue #43）。
     存在非法子目录或非标准文件时，参数0 目录规范门必须 FAIL（防静默穿透门控）。
     """
@@ -4987,7 +4987,7 @@ def test_prd_illegal_nested_directories_fails() -> None:
         assert row0["status"] == "PASS"
 
         # reviews/ 是唯一保留子目录（独立审查报告留痕，issue #43）：PASS
-        reviews = root / "product" / "prd" / "reviews" / "2026-10-28-x"
+        reviews = root / "product" / "facts" / "reviews" / "2026-10-28-x"
         reviews.mkdir(parents=True)
         (reviews / "README.md").write_text("# review\n", encoding="utf-8")
         (reviews / "review.json").write_text("{}", encoding="utf-8")
@@ -4996,7 +4996,7 @@ def test_prd_illegal_nested_directories_fails() -> None:
         assert row0_reviews["status"] == "PASS", row0_reviews
 
         # 变异注入：创建非法子目录 domains/ 并放置 markdown
-        nested_dir = root / "product" / "prd" / "domains"
+        nested_dir = root / "product" / "facts" / "domains"
         nested_dir.mkdir(parents=True, exist_ok=True)
         (nested_dir / "nested.md").write_text("# nested", encoding="utf-8")
 
@@ -5017,7 +5017,7 @@ def test_prd_allows_only_solution_contract_files() -> None:
         mk_index(root, _with_page_table("已实现"))
         mk_prd_raw(root, FM_GLOBAL + PRD_GLOBAL,
                    FM_DOMAIN + PRD_DEMO.format(ac="AC-HOME-001", rows=""))
-        prd = root / "product" / "prd"
+        prd = root / "product" / "facts"
 
         (prd / "ac-crosswalk.md").write_text("# 跨接表\n", encoding="utf-8")
         (prd / "ac-crosswalk-waivers.md").write_text("# 豁免\n", encoding="utf-8")
@@ -5654,7 +5654,7 @@ def _copy_level(spec: str | None) -> tuple[str, str]:
         mk_index(root)
         mk_prd(root)
         if spec is not None:
-            p = root / "product" / "prd" / "demo-prd.md"
+            p = root / "product" / "facts" / "demo-facts.md"
             p.write_text(p.read_text(encoding="utf-8") + spec, encoding="utf-8")
         res = ve.validate(root)
         hit = [c for c in res.checks if c["check"] == "文案齐套"]
@@ -5808,7 +5808,7 @@ def test_prd_change_package_trace_source_ids() -> None:
         mk_prototype(root)
         mk_prd(root)
         _mk_requirement(root, "r-1", "# r\n**状态**：已确认\n")
-        demo = root / "product" / "prd" / "demo-prd.md"
+        demo = root / "product" / "facts" / "demo-facts.md"
         demo.write_text(
             demo.read_text(encoding="utf-8")
             + "\n**source_requirement_ids**：ghost-req#R-01\n", encoding="utf-8")

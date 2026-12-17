@@ -306,7 +306,7 @@ def _mark_solution_flow_ready(root: Path) -> None:
 
 
 def _write_solution_prd(root: Path) -> None:
-    (root / "product" / "prd" / "solution-prd.md").write_text(
+    (root / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n"
         "| AC ID | 描述 |\n|---|---|\n"
         "| AC-SOLUTION-001 | 已挂靠 |\n| AC-SOLUTION-002 | 未挂靠 |\n",

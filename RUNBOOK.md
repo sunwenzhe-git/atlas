@@ -41,9 +41,9 @@ python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 
 ## 2. 首建项目级资产（三环全量）
 
-按 `结构 → PRD → E2E`：逐个触发 `atlas-structure` / `atlas-prd` / `atlas-e2e`，或用 `atlas-apply` 的 `all` 模式一次按序跑三环（**E1：原型环已移除**，2026-09-27；应然 UI 的 testid 应然随用例分片产出，见 `rings/e2e/reference.md` §4/§6.2）。
+按 `结构 →产品事实→ E2E`：逐个触发 `atlas-structure` / `atlas-facts` / `atlas-e2e`，或用 `atlas-apply` 的 `all` 模式一次按序跑三环（**E1：原型环已移除**，2026-09-27；应然 UI 的 testid 应然随用例分片产出，见 `rings/e2e/reference.md` §4/§6.2）。
 
-- **门控**：`product/prd/prd.md` §零若有待决策，PRD 只产全局、E2E 只落空骨架——先清零产品待决策再往下。
+- **门控**：`product/facts/facts.md` §零若有待决策，产品事实只产全局、E2E 只落空骨架——先清零产品待决策再往下。
 - 结构事实落 `.atlas/spec/structure/`；A（技术栈/启动）与 H（测试/运行）落项目根 `README.md`。
 
 ---
@@ -52,7 +52,7 @@ python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 
 走 Atlas 执行层：`atlas workflow plan --unit <需求ID> [--requirement <需求落点或文本>] [--tasks <清单文件>]` 建卡（`--requirement` 恒单卡；多卡 = 清单内每条 `- [ ]` 一张 `<需求ID>-NN` 子卡），`atlas workflow dispatch` 出派工单；派工单包含 `atlas-apply` 的 `apply <需求ID>` 指令：
 
-读需求卡 → 推导影响面 → 按 `prd → e2e` 增量更新 → 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
+读需求卡 → 推导影响面 → 按 `facts → e2e` 增量更新 → 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
 
 随时可用 `atlas workflow status` 或 `atlas workflow progress --unit <任务ID>` 查看只读进度与下一步命令。
 
@@ -75,7 +75,7 @@ python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 
 ```bash
 node --version && python3 --version             # 前置（§0）
-ls .atlas/rings/                                # 期望：e2e prd structure（三环）
+ls .atlas/rings/                                # 期望：e2e facts structure（三环）
 ls <平台>/skills/atlas-*                        # 期望：源包全量 atlas-* skill 目录
 python3 .atlas/scripts/atlas_check.py --root . --fast   # 门一行一门：ok|FAIL|WARN|SKIP
 ```
@@ -98,7 +98,7 @@ python3 .atlas/scripts/atlas_check.py --root . --fast   # 门一行一门：ok|F
 python3 .atlas/scripts/atlas_check.py              --root .         # 门总览（逐行读；SKIP 必须带原因）
 python3 .atlas/validators/validate_stack_profile.py --root .
 python3 .atlas/validators/validate_structure.py     --root .
-python3 .atlas/validators/validate_prd.py           --root .
+python3 .atlas/validators/validate_facts.py           --root .
 python3 .atlas/validators/validate_testids.py       --root .
 python3 .atlas/validators/validate_e2e_index.py     --root .
 python3 .atlas/scripts/gen_e2e_scripts.py           --root . --apply   # 需 e2e.app_base_url

@@ -61,7 +61,7 @@ VALIDATORS = (
     "validate_e2e_index",
     "validate_testids",
     "validate_backend_abi_v2",
-    "validate_prd",
+    "validate_facts",
     "validate_adr",
     "validate_walkthrough",
     "validate_task_card",
@@ -92,11 +92,11 @@ def _gate_preconditions(root: Path) -> dict[str, tuple[str, str]]:
         "validate_structure": (
             ".atlas/spec/structure/_meta.json",
             "前置未声明（未就绪，非失败）：结构环未跑（无 .atlas/spec/structure/_meta.json）"),
-        # PRD 资产未建 ⇒ AC 对账门无输入面（B209-1，2026-10-12）；
-        # 2026-10-29：前置改为 PRD 目录，域级 `*-prd.md` 项目不再被 SKIP。
+        # 产品事实资产未建 ⇒ AC 对账门无输入面（B209-1，2026-10-12）；
+        # 2026-10-29：前置改为产品事实目录，域级文件项目不再被 SKIP。
         "validate_backend_abi_v2": (
-            lay.print_value("prd"),
-            f"前置未声明（未就绪，非失败）：PRD 资产未建（无 {lay.print_value('prd')}/）"),
+            lay.print_value("facts"),
+            f"前置未声明（未就绪，非失败）：产品事实资产未建（无 {lay.print_value('facts')}/）"),
         # 架构决策资产未建 ⇒ 未走到这一步（2026-10-13）
         "validate_adr": (
             lay.print_value("adr"),
@@ -450,7 +450,7 @@ def check_validators(root: Path, rows: Row, py: str) -> None:
     if not (root / "atlas.solution.yaml").is_file():
         rows.add("证据列（被引用域）", "N/A",
                  "evidence_columns_parent_only：成员侧无 crosswalk 概念；"
-                 "被引用成员 PRD 的证据列由父仓 atlas solution check 判（E-02）")
+                 "被引用成员产品事实的证据列由父仓 atlas solution check 判（E-02）")
 
 
 def check_serial_execution(root: Path, rows: Row) -> None:
@@ -1639,7 +1639,7 @@ def _onboarding_guidance(root: Path, rows: Row) -> dict[str, str]:
     has_assembled = (root / ".atlas" / "validators").is_dir() or (root / ".atlas" / "VERSION").is_file()
     is_source_repo = _is_source_repo(root)
 
-    has_prd = lay.prd_dir.is_dir() and ((lay.prd_dir / "prd.md").is_file() or any(lay.prd_dir.glob("*-prd.md")))
+    has_prd = lay.facts_dir.is_dir() and (lay.facts_global.is_file() or bool(lay.domain_facts()))
     has_structure = (root / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
     has_e2e_index = lay.e2e_index.is_file()
     has_any_ring_asset = has_prd or has_structure or has_e2e_index
@@ -1680,11 +1680,11 @@ def _onboarding_guidance(root: Path, rows: Row) -> dict[str, str]:
         }
 
     if not has_any_ring_asset and sp_status in ("ok", "WARN"):
-        if rows.failed and row_map.get("validate_prd", {}).get("status") == "FAIL":
+        if rows.failed and row_map.get("validate_facts", {}).get("status") == "FAIL":
             return {
                 "stage": "profile_ready_light",
-                "label": "已建画像 · 待建首版 PRD（greenfield 模式）",
-                "next_step": "请在 Coding Agent 中运行 /atlas-apply all 完成三环开户并生成首版 PRD，随后复跑 atlas check --fast。",
+                "label": "已建画像 · 待建首版产品事实（greenfield 模式）",
+                "next_step": "请在 Coding Agent 中运行 /atlas-apply all 完成三环开户并生成首版产品事实，随后复跑 atlas check --fast。",
             }
         if not rows.failed:
             return {

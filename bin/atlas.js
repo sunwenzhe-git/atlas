@@ -35,7 +35,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
 
 多仓与迁移命令:
   solution  多仓方案层：init / adopt / status / check / lock / task（Phase 1 仅 federated）
-  migrate   迁移 OpenSpec/Trellis/旧文档为代码事实代际（--rollback 仅切指针）
+  migrate   迁移旧工具文档为代码事实代际；migrate facts 迁移旧产品事实目录（预览/--apply）
   e2e       一次性人工登录入口：atlas e2e login（写出 .atlas-auth/state.json）
 
 高阶治理与维护者工具:
@@ -68,6 +68,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   atlas upgrade --tag beta    # 升级全局 CLI 至指定的 tag
   atlas migrate --test-command "python3 -m pytest -q"  # 真跑测试并发布迁移代际
   atlas migrate --rollback    # 只恢复上一代 manifest 指针
+  atlas migrate facts         # 预览旧 product/prd/ → product/facts/（--apply 才写入）
   atlas solution init --name demo --member web=web --member api=api
   atlas solution adopt        # 自动识别成员仓并生成 federated 清单
   atlas solution check        # 只读检查清单 / 守卫 / 契约锁
@@ -254,7 +255,7 @@ switch (command) {
     if (shouldPrompt) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       rl.question(
-        '\nAtlas 项目级资产根目录（PRD / E2E / ADR 等）[product]: ',
+        '\nAtlas 项目级资产根目录（产品事实 / E2E / ADR 等）[product]: ',
         (answer) => {
           rl.close();
           const value = (answer || '').trim() || 'product';
@@ -485,11 +486,14 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
   case 'migrate': {
     const passthroughArgs = args.slice(1);
     const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_migrate.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_migrate.py');
+    const isFacts = passthroughArgs[0] === 'facts';
+    const scriptName = isFacts ? 'atlas_facts_migrate.py' : 'atlas_migrate.py';
+    const scriptPath = path.join(targetDir, '.atlas', 'scripts', scriptName);
+    const fallbackScript = path.join(PKG_ROOT, 'scripts', scriptName);
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
+    const rest = isFacts ? passthroughArgs.slice(1) : passthroughArgs;
 
-    const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
+    const res = runPython([runScript, '--root', targetDir, ...rest], {
       stdio: 'inherit',
       env: { ...process.env, ATLAS_PKG_ROOT: PKG_ROOT },
     });
@@ -768,7 +772,7 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
   1. 在 Agent 会话中直接输入大白话，例如:
      - "帮我把这个项目接入 Atlas 工作流" (意图 = adopt 存量开户)
      - "跑一下三环全量构建，建立应然基线" (意图 = all 全量构建)
-     注意「装配 ≠ 开户」：开户产物是资产根/prd/ 与 .atlas/spec/structure/ 的内容。
+     注意「装配 ≠ 开户」：开户产物是资产根/facts/（旧仓 prd/）与 .atlas/spec/structure/ 的内容。
      若 Agent 因 .atlas/ 已存在而回你「已接入」，改用下面第 2 种（确定性入口）。
   2. 或在支持 Slash Command 的平台中唤起技能:
      /atlas-apply ${sub}

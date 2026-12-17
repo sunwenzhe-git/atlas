@@ -20,7 +20,7 @@ description: Project Harness 是开源项目 Atlas (atlas-project-harness) 系�
 2. **Harness 概念提出**：`Agent = LLM + Harness`，将模型之外围绕它运转的工程外壳统称为 **Harness（线束 / 挽具）**。
 3. **Harness Engineering 分层**：`Harness = Agent Harness + User / Project Harness`
    - **Agent Harness（内置 / 运行时层）**：由 AI 厂商或工具开发者构建（如 Claude Code、Codex、Cursor、Agent SDK），负责 Agent Loop、Tools、Sandbox、Context、Memory、Approval 与 Hooks，解决**“如何让模型跑起来”**。
-   - **Project Harness（项目仓库视角）**：沉淀在具体软件项目的 Git 仓库内，**更换底层 Coding Agent 依然生效**，通过应然资产（Spec/PRD/AC/结构事实）、机器门禁与闭环验证，解决**“如何让 Agent 按项目的规矩把活干对、干全”**。
+   - **Project Harness（项目仓库视角）**：沉淀在具体软件项目的 Git 仓库内，**更换底层 Coding Agent 依然生效**，通过应然资产（Spec/产品事实/AC/结构事实）、机器门禁与闭环验证，解决**“如何让 Agent 按项目的规矩把活干对、干全”**。
 
 ### 计算机体系结构类比
 

@@ -9,7 +9,7 @@ Atlas 的产物**不散落**：每个文件都有唯一归属地、唯一写者�
 | 落点 | 归属 | `install.sh` 是否覆盖 |
 |---|---|---|
 | `<项目根>/.atlas/` | atlas **包产物**（共享契约、环契约、模板、适配器、校验器、刷新脚本） | 会刷新（属包，非用户数据） |
-| `<项目根>/product/` | atlas **项目产物**（PRD、E2E、设计档案） | **永不覆盖** |
+| `<项目根>/product/` | atlas **项目产物**（产品事实、E2E、设计档案） | **永不覆盖** |
 | `<项目根>/.atlas/spec/structure/` | **结构事实**（抽取产物；结构环事实层（`paths:` 索引）） | 由结构环 / 刷新脚本维护 |
 | `<项目根>/.atlas/spec/conventions/` | **约定类注入薄桩**（当前仅 `testid.md`，派生视图） | 由 E2E 环维护 |
 
@@ -23,7 +23,7 @@ Atlas 的产物**不散落**：每个文件都有唯一归属地、唯一写者�
 product/
 ├── stack-profile.yaml          # 技术栈画像（atlas 认识这个项目的唯一入口）
 ├── reviews/                    # <日期>-<主题>/ 缺口清单 + calibration.jsonl 校准账本
-├── prd/                        # README.md 追溯总表 + prd.md + <domain>-prd.md
+├── facts/                      # README.md 追溯总表 + facts.md + <domain>-facts.md
 │   └── reviews/                # 独立审查报告（README.md + review.json + inputs/）
 └── e2e/                        # e2e-index.md + cases/<page>.md + scripts/<page>.<ext>
     └── reviews/                # 独立审查报告 + console/ 人工评审账本（append-only）+ <日期>-acceptance-<域>/ / <日期>-first-run/ / <日期>-verify/ 留痕（非报告）

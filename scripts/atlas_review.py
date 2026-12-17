@@ -149,10 +149,10 @@ def _asset_root(root: Path) -> tuple[str, str, str]:
     """返回 (prd 目录, 用例目录, 索引路径) 的布局值；布局失败回退 product/ 默认。"""
     try:
         lay = load_layout(root)
-        return (lay.print_value("prd"), lay.print_value("e2e_cases"),
+        return (lay.print_value("facts"), lay.print_value("e2e_cases"),
                 lay.print_value("e2e_index"))
     except LayoutError:
-        return "product/prd", "product/e2e/cases", "product/e2e/e2e-index.md"
+        return "product/facts", "product/e2e/cases", "product/e2e/e2e-index.md"
 
 
 def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespace,
@@ -368,7 +368,7 @@ def main() -> int:
     ap.add_argument("--cli", help="覆盖 stack-profile 的 impl_review.cli")
     ap.add_argument("--background", help="显式 background Markdown；缺省生成指针化文件")
     ap.add_argument("--requirement", help="需求卡路径（background 指针）")
-    ap.add_argument("--prd", help="域级 PRD 目录/文件（background 指针）")
+    ap.add_argument("--prd", help="域级产品事实目录/文件（background 指针）")
     ap.add_argument("--cases", help="用例分片目录（background 指针）")
     ap.add_argument("--out", help="报告目录（默认 product/reviews/<日期>-impl-review-<unit>）")
     ap.add_argument("--inputs", dest="inputs", action="store_true", default=True,

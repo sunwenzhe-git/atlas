@@ -2,7 +2,7 @@
 
 核心纯函数全覆盖（解析 fail-closed / 单元格序列 / 行编辑三操作 / 四联动 /
 retire 依赖闭包〔候选文档基面，NF2〕/ 漂移逐行匹配 / attempt 台账 / 状态行推进）；
-收口门集成测试以 monkeypatch 隔离差分校验（validate_prd 需要 full PRD 资产，
+收口门集成测试以 monkeypatch 隔离差分校验（validate_facts 需要 full PRD 资产，
 属 test_validators 域）——NB1（新鲜度门 allowed_extra）在 test_atlas_workflow.py
 收口门族以 v4 夹具真锚覆盖。差分校验本体另有一组不打桩的用例（文件尾「差分校验真跑」），
 含装配后布局的端到端。
@@ -59,7 +59,7 @@ def _make_req(root: Path, slug: str = "demo-req", *, status: str = "已确认",
 
 def _make_domain(root: Path, slug: str = "demo") -> Path:
     """最小域文件：§二/§四/§五/§七 + frontmatter version + 文案表（行操作锚齐全）。"""
-    prd = root / "product" / "prd"
+    prd = root / "product" / "facts"
     prd.mkdir(parents=True, exist_ok=True)
     text = "\n".join([
         "---",
@@ -105,7 +105,7 @@ def _make_domain(root: Path, slug: str = "demo") -> Path:
         "| 1.0.0 | 2026-11-01 | 初版 | — | — |",
         "",
     ]) + "\n"
-    path = prd / f"{slug}-prd.md"
+    path = prd / f"{slug}-facts.md"
     path.write_text(text, encoding="utf-8")
     return path
 
@@ -189,8 +189,8 @@ def test_register_requires_committed_tree(tmp_path: Path) -> None:
     assert "fact_snapshot" in fields
     # 脏树：工作树内容 ≠ HEAD blob ⇒ 拒绝（D1 前置校验）
     _make_domain(root)  # touch（mtime 变但内容同 → sha 同）；改内容制造真脏
-    (root / "product" / "prd" / "demo-prd.md").write_text(
-        (root / "product" / "prd" / "demo-prd.md").read_text(encoding="utf-8") + "\n<!-- dirty -->\n",
+    (root / "product" / "facts" / "demo-facts.md").write_text(
+        (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8") + "\n<!-- dirty -->\n",
         encoding="utf-8")
     result2 = register_fact_snapshot(root, req, force=True)
     assert result2["status"] == "rejected"
@@ -265,7 +265,7 @@ def test_readme_count_sync(tmp_path: Path) -> None:
     readme = tmp_path / "README.md"
     readme.write_text(
         "| 域 | 域级文件 | 说明 | 状态 | FN | R | AC |\n|---|---|---|---|---|---|---|\n"
-        "| 演示 | `demo-prd.md` | — | 已覆盖 | 1 | 1 | 1 |\n", encoding="utf-8")
+        "| 演示 | `demo-facts.md` | — | 已覆盖 | 1 | 1 | 1 |\n", encoding="utf-8")
     rlines = readme.read_text(encoding="utf-8").splitlines()
     # counts 由调用面从域候选文本统计（域文件加一条 FN 行验证计数 1→2）
     domain_lines = _make_domain(tmp_path).read_text(encoding="utf-8").splitlines()
@@ -301,13 +301,13 @@ def test_attempt_ledger_lifecycle(tmp_path: Path) -> None:
     req = _make_req(tmp_path)
     assert attempts_load(req) == [] and current_attempt(req) is None
     attempts_append(req, {"attempt_id": "fw-a", "domains": {
-        "demo": {"status": "applied", "written_files": ["product/prd/demo-prd.md"]}}})
+        "demo": {"status": "applied", "written_files": ["product/facts/demo-facts.md"]}}})
     attempts_append(req, {"attempt_id": "fw-b", "domains": {
         "demo": {"status": "conflict"}}})
     assert current_attempt(req)["attempt_id"] == "fw-b"
     files = {f for r in attempts_load(req) for d in (r.get("domains") or {}).values()
              for f in d.get("written_files") or []}
-    assert "product/prd/demo-prd.md" in files
+    assert "product/facts/demo-facts.md" in files
 
 
 # ── D6 收口门（差分校验 monkeypatch 隔离）────────────────────────────────────
@@ -344,12 +344,12 @@ def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> No
     gate = run_closeout_gate(root, "product/requirements/demo-req")
     assert gate["status"] == "applied", gate
     assert gate["status_advanced"] is True
-    prd = (root / "product" / "prd" / "demo-prd.md").read_text(encoding="utf-8")
+    prd = (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8")
     assert "演示功能乙" in prd
     fields = read_requirement_fields(req)
     assert fields["状态"] == "已收口"
     # 四联动①③：version bump 与来源需求 ID 都落在域文件（契约 §12.8）
-    prd_text = (root / "product" / "prd" / "demo-prd.md").read_text(encoding="utf-8")
+    prd_text = (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8")
     assert "version: 1.0.1" in prd_text
     assert "**source_requirement_ids**：demo-req" in prd_text
     # 重跑幂等：已收口 ⇒ skipped
@@ -384,7 +384,7 @@ def test_gate_conflict_keeps_split(tmp_path: Path, monkeypatch) -> None:
     (root / ".atlas").mkdir()
     req = _prepare_gate_fixture(root)
     # 制造漂移重叠：改掉现行 FN 行（before 失配）
-    prd = root / "product" / "prd" / "demo-prd.md"
+    prd = root / "product" / "facts" / "demo-facts.md"
     prd.write_text(prd.read_text(encoding="utf-8").replace("演示功能甲", "被并行改过的名字"),
                    encoding="utf-8")
     import _support.fact_writeback as fw
@@ -440,7 +440,7 @@ def test_gate_children_pending(tmp_path: Path) -> None:
     doc.write_text(text, encoding="utf-8")
     from _support.fact_writeback import refresh_snapshot_block
     doc.write_text(refresh_snapshot_block(
-        text, ["**fact_snapshot**：如下", "demo：product/prd/demo-prd.md @ a sha256:" + "0" * 64]),
+        text, ["**fact_snapshot**：如下", "demo：product/facts/demo-facts.md @ a sha256:" + "0" * 64]),
         encoding="utf-8")
     # 子需求：未收口 + parent 反指
     child = _make_req(root, slug="child-req", status="已拆",
@@ -455,7 +455,7 @@ def test_preview_warns_on_drift(tmp_path: Path) -> None:
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
     req = _prepare_gate_fixture(root)
-    prd = root / "product" / "prd" / "demo-prd.md"
+    prd = root / "product" / "facts" / "demo-facts.md"
     prd.write_text(prd.read_text(encoding="utf-8").replace("演示功能甲", "漂移后的名字"),
                    encoding="utf-8")
     text, findings = render_preview(root, "product/requirements/demo-req")
@@ -492,7 +492,7 @@ def test_children_pending_gate_M273(tmp_path: Path) -> None:
         "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
         "| add | FN | FN-DEMO-009 | | FN-DEMO-009 \\| 新功能 |")
     doc.write_text(refresh_snapshot_block(
-        text, ["**fact_snapshot**：如下", "demo：product/prd/demo-prd.md @ a sha256:" + "0" * 64]),
+        text, ["**fact_snapshot**：如下", "demo：product/facts/demo-facts.md @ a sha256:" + "0" * 64]),
         encoding="utf-8")
     _make_req(root, slug="child-req", status="已拆",
               metadata={"parent_requirement": "parent-req#R-01",
@@ -522,14 +522,14 @@ def test_allowed_extra_nb1_M274(tmp_path: Path) -> None:
                          "hash_source": "worktree"},
     }), encoding="utf-8")
     # 写回文件已暂存（attempt written_files）
-    prd = root / "product" / "prd"
+    prd = root / "product" / "facts"
     prd.mkdir(parents=True)
-    (prd / "demo-prd.md").write_text("x\n", encoding="utf-8")
-    subprocess.run(["git", "add", "product/prd/demo-prd.md"], cwd=root, check=True,
+    (prd / "demo-facts.md").write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "product/facts/demo-facts.md"], cwd=root, check=True,
                    capture_output=True)
     data = json.loads((review / "review.json").read_text(encoding="utf-8"))
     ok_with, _, _ = check_task_review_passed(
-        root, "T-X", bug_artifacts={"product/prd/demo-prd.md"})
+        root, "T-X", bug_artifacts={"product/facts/demo-facts.md"})
     assert ok_with is True
     ok_without, why, cause = check_task_review_passed(root, "T-X")
     assert ok_without is False and cause == "scope_stale"  # NB1：无 allowed_extra ⇒ 重试被拦
@@ -549,15 +549,15 @@ def test_archived_requirement_zero_action_M272(tmp_path: Path) -> None:
         "| add | FN | FN-DEMO-077 | | FN-DEMO-077 \\| 新功能 |")
     from _support.fact_writeback import refresh_snapshot_block
     doc.write_text(refresh_snapshot_block(
-        text, ["**fact_snapshot**：如下", "demo：product/prd/demo-prd.md @ a sha256:" + "0" * 64]),
+        text, ["**fact_snapshot**：如下", "demo：product/facts/demo-facts.md @ a sha256:" + "0" * 64]),
         encoding="utf-8")
     month = root / "product" / "requirements" / "archive" / "2026-11"
     month.mkdir(parents=True)
     req.rename(month / "arch-req")
-    prd_before = (root / "product" / "prd" / "demo-prd.md").read_text(encoding="utf-8")
+    prd_before = (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8")
     gate = run_closeout_gate(root, "product/requirements/arch-req")
     assert gate["skipped_reason"] == "archived_requirement"
-    assert (root / "product" / "prd" / "demo-prd.md").read_text(encoding="utf-8") == prd_before
+    assert (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8") == prd_before
 
 
 def test_fake_closeout_warn_M275(tmp_path: Path) -> None:
@@ -601,7 +601,7 @@ def test_skipped_domain_blocks_advance_and_warn_exempt_NFA(tmp_path: Path, monke
         "| add | FN | FN-DEMO-077 | | FN-DEMO-077 \\| 全局联动新增 |")
     from _support.fact_writeback import refresh_snapshot_block
     doc.write_text(refresh_snapshot_block(
-        text, ["**fact_snapshot**：如下", "demo：product/prd/demo-prd.md @ a sha256:" + "0" * 64]),
+        text, ["**fact_snapshot**：如下", "demo：product/facts/demo-facts.md @ a sha256:" + "0" * 64]),
         encoding="utf-8")
     import _support.fact_writeback as fw
     monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
@@ -643,7 +643,7 @@ def test_second_delta_table_failclosed_NFD() -> None:
 # ── D6 收口门：差分校验真跑（issue #93）──────────────────────────────────────
 #
 # 上面的收口门用例把 `_differential_validate` 整体打桩成「无新 FAIL」，等于差分校验本体从未被
-# 跑过——它按项目根找 `validators/validate_prd.py`，而项目根下有该目录的只有 Atlas 源仓自身，
+# 跑过——它按项目根找 `validators/validate_facts.py`，而项目根下有该目录的只有 Atlas 源仓自身，
 # 装配后的业务仓（校验器在 `.atlas/validators/`）每个域都会被判 failed。下面这组不打桩。
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -692,7 +692,7 @@ def test_differential_validate_reports_only_new_fail(tmp_path: Path) -> None:
     root = _git_repo(tmp_path)
     mk_prd(root)
     _commit_all(root)
-    rel = "product/prd/demo-prd.md"
+    rel = "product/facts/demo-facts.md"
     good = (root / rel).read_text(encoding="utf-8")
     new_fails, env_errs = fw._differential_validate(root, {rel: good + "\n"})
     assert env_errs == [] and new_fails == [], (env_errs, new_fails)
@@ -719,7 +719,7 @@ def test_differential_validate_validator_crash_is_env_error(tmp_path: Path, monk
 
     monkeypatch.setattr(fw, "_run_validator", crashing)
     new_fails, env_errs = fw._differential_validate(
-        root, {"product/prd/demo-prd.md": "# 候选\n"})
+        root, {"product/facts/demo-facts.md": "# 候选\n"})
     assert new_fails == []
     assert env_errs and "SyntaxError" in env_errs[0], env_errs
     monkeypatch.setattr(fw, "_run_validator", real_run)
@@ -739,7 +739,7 @@ def test_gate_env_error_is_skipped_not_failed(tmp_path: Path, monkeypatch) -> No
     assert demo["skipped_reason"] == "differential_env_unavailable"
     assert "候选树物化失败" in demo["reason"]
     assert gate["status_advanced"] is False
-    assert "演示功能乙" not in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert "演示功能乙" not in (root / "product/facts/demo-facts.md").read_text(encoding="utf-8")
     assert read_requirement_fields(req)["状态"] == "已拆"
     assert any("demo" in duty for duty in gate["manual_duties"]), gate.get("manual_duties")
 
@@ -752,7 +752,7 @@ def test_gate_runs_real_differential_validation(tmp_path: Path) -> None:
     gate = run_closeout_gate(root, "product/requirements/demo-req")
     assert gate["status"] == "applied", gate
     assert gate["domains"]["demo"]["status"] == "applied"
-    assert "演示功能乙" in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert "演示功能乙" in (root / "product/facts/demo-facts.md").read_text(encoding="utf-8")
     assert read_requirement_fields(req)["状态"] == "已收口"
 
 
@@ -775,7 +775,7 @@ def test_closeout_gate_applies_in_installed_layout(tmp_path: Path, atlas_tracked
     assert r.returncode == 0, (r.stdout[-800:], r.stderr[-400:])
     proj = tmp_path / "proj"
     shutil.copytree(stage, proj)
-    assert (proj / ".atlas" / "validators" / "validate_prd.py").is_file()
+    assert (proj / ".atlas" / "validators" / "validate_facts.py").is_file()
     assert not (proj / "validators").exists()
     root = _git_repo(proj)
     if not atlas_tracked:
@@ -786,7 +786,7 @@ def test_closeout_gate_applies_in_installed_layout(tmp_path: Path, atlas_tracked
     gate = _run_installed_gate(root)
     assert gate["status"] == "applied", gate
     assert gate["domains"]["demo"]["status"] == "applied", gate["domains"]
-    assert "演示功能乙" in (root / "product/prd/demo-prd.md").read_text(encoding="utf-8")
+    assert "演示功能乙" in (root / "product/facts/demo-facts.md").read_text(encoding="utf-8")
     assert read_requirement_fields(req)["状态"] == "已收口"
 
 
@@ -807,7 +807,7 @@ def test_differential_validate_rejects_silent_interpreter(tmp_path: Path) -> Non
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:
         new_fails, env_errs = fw._differential_validate(
-            root, {"product/prd/demo-prd.md": "# 候选\n"})
+            root, {"product/facts/demo-facts.md": "# 候选\n"})
     finally:
         if old is None:
             os.environ.pop("ATLAS_PYTHON", None)
@@ -845,7 +845,7 @@ def test_differential_validate_baseline_with_existing_fail(tmp_path: Path) -> No
     from test_validators import mk_prd
     root = _git_repo(tmp_path)
     mk_prd(root)
-    rel = "product/prd/demo-prd.md"
+    rel = "product/facts/demo-facts.md"
     broken = (root / rel).read_text(encoding="utf-8").replace(
         "`DEMO-R-001` |", "`DEMO-R-999` |", 1)     # AC 回指不存在的规则 ⇒ 基线自带 FAIL
     (root / rel).write_text(broken, encoding="utf-8")
@@ -868,7 +868,7 @@ def test_run_validator_rejects_other_exit_codes(tmp_path: Path) -> None:
     """退出码 2 / 被信号杀（负值）都算「没跑成」，不得当成合法报告（评审 m6）。"""
     import _support.fact_writeback as fw
     root = tmp_path
-    (root / "validate_prd.py").write_text("print('x')\n", encoding="utf-8")
+    (root / "validate_facts.py").write_text("print('x')\n", encoding="utf-8")
     silent = root / "silent"
     silent.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
     silent.chmod(0o755)
@@ -876,7 +876,7 @@ def test_run_validator_rejects_other_exit_codes(tmp_path: Path) -> None:
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:
         with pytest.raises(RuntimeError) as ei:
-            fw._run_validator(root / "validate_prd.py", root)
+            fw._run_validator(root / "validate_facts.py", root)
     finally:
         if old is None:
             os.environ.pop("ATLAS_PYTHON", None)
@@ -901,7 +901,7 @@ def test_candidate_induced_crash_is_reported_as_candidate_issue(tmp_path: Path, 
 
     monkeypatch.setattr(fw, "_run_validator", flaky)
     new_fails, env_errs = fw._differential_validate(
-        root, {"product/prd/demo-prd.md": "# 候选\n"})
+        root, {"product/facts/demo-facts.md": "# 候选\n"})
     assert env_errs == [], env_errs
     assert new_fails and "候选内容" in new_fails[0], new_fails
 

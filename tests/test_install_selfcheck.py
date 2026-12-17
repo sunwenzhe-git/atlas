@@ -601,7 +601,7 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
 
         double = base / "double"
         double.mkdir()
-        (double / "product" / "prd").mkdir(parents=True)
+        (double / "product" / "facts").mkdir(parents=True)
         rc, out = first(double, "--assets-root", "docs")
         assert rc == 2, out
         assert not (double / "atlas.config.yaml").exists()

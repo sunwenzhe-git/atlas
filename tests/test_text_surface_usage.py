@@ -29,12 +29,12 @@ def _fixture(tmp_path: Path) -> Path:
 def wire(atlas_dest):
     c("共享契约", f"{atlas_dest}/shared/global-rules.md")
     c("门登记表", f"{atlas_dest}/shared/gates.md")
-    c("模板", f"{atlas_dest}/templates/prd/domain.md")
+    c("模板", f"{atlas_dest}/templates/facts/domain.md")
     c("非文本", f"{atlas_dest}/NOTICE")
 ''')
     _write(root / "shared/global-rules.md", "# 规则\n\n```text\nkey: value\n```\n")
     _write(root / "shared/gates.md", "# 门册\n\n散文\n")
-    _write(root / "templates/prd/domain.md", "# 模板\n")
+    _write(root / "templates/facts/domain.md", "# 模板\n")
     _write(root / "skills/demo/SKILL.md", "# 技能\n")
     _write(root / "AGENTS.md", "# 指针\n")
     _write(root / "NOTICE", "许可\n")
@@ -48,7 +48,7 @@ def test_manifest_covers_text_decls_and_skips_non_text(tmp_path):
     paths = [r["path"] for r in rows]
     assert "shared/global-rules.md" in paths
     assert "shared/gates.md" in paths
-    assert "templates/prd/domain.md" in paths
+    assert "templates/facts/domain.md" in paths
     assert "skills/demo/SKILL.md" in paths
     assert "AGENTS.md" in paths
     assert "NOTICE" not in paths
@@ -61,7 +61,7 @@ def test_inventory_bytes_match_disk_and_mirror_class(tmp_path):
     inv = {r["path"]: r for r in mod.build_inventory(root, mod.build_manifest(root))}
     for rel, row in inv.items():
         assert row["bytes"] == (root / rel).stat().st_size
-    assert inv["templates/prd/domain.md"]["class"] == "mirror"
+    assert inv["templates/facts/domain.md"]["class"] == "mirror"
     assert inv["shared/gates.md"]["class"] == "judgment"
 
 

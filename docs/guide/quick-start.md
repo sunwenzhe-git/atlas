@@ -39,7 +39,7 @@ atlas init --assets-root docs
 **四样主件**（atlas 与宿主执行器之间的全部耦合面）：
 
 1. **整包镜像**：把契约、环文档、校验器、模板、适配器整包复制到项目 `.atlas/`（日后所有规则与机器校验的唯一正本；skill 与文档都指回这里，不存第二份）；
-2. **下发专用 Skills 瘦桩**：按探测到的平台目录（`.agents/skills/`、`.claude/skills/`、`.codex/skills/`）各装一份轻量入口——`atlas-structure`、`atlas-prd`、`atlas-e2e`、`atlas-apply`、`atlas-grill`、`atlas-design-review`、`atlas-ablate`。桩本身不装规则，第一步就指回 `.atlas/`；
+2. **下发专用 Skills 瘦桩**：按探测到的平台目录（`.agents/skills/`、`.claude/skills/`、`.codex/skills/`）各装一份轻量入口——`atlas-structure`、`atlas-facts`、`atlas-e2e`、`atlas-apply`、`atlas-grill`、`atlas-design-review`、`atlas-ablate`。桩本身不装规则，第一步就指回 `.atlas/`；
 3. **建立执行层骨架**：`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`；并做项目接线（`AGENTS.md` 指针 / 测试配置 / `.gitignore` / pi 扩展，幂等）；
 4. **只读审查 Agent**：*（pi 宿主）*`.pi/` 下落地并登记 `/atlas` 控制台扩展（`/atlas status` 报**开户态**——「装配 ≠ 开户」，非 pi 项目不创建 `.pi/`），并下发 `atlas-reviewer` 只读审查者配置（工具集不含写文件与 bash）。结构事实刷新**无钩子**（D205 退役 `after_archive`）：收口后显式跑 `refresh_structure.py --chain`，finish 时没刷新就退回，拒收没刷新的收口。
 
@@ -122,7 +122,7 @@ Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
 ```
 无论哪种入口，Agent 都会扫描现有代码拓扑，建立应然资产起点（不瞎猜老业务用例，只登记基线），并在开户前与你核对画像草稿、把占位符换成真实路径。
 
-> ⚠️ **装配 ≠ 开户**：`atlas init` 只装配线束（`.atlas/`、资产根骨架（默认 `product/`）、AGENTS.md 指针）。**开户产物是 `<资产根>/prd/` 与 `.atlas/spec/structure/` 的内容**——两者为空就是尚未开户。所以「已经装过 atlas」不代表已接入：若 Agent 回你「已接入」或反问「是不是接过了」，直接敲 `/atlas-apply adopt`（开户按产物存在与否断点续跑）。
+> ⚠️ **装配 ≠ 开户**：`atlas init` 只装配线束（`.atlas/`、资产根骨架（默认 `product/`）、AGENTS.md 指针）。**开户产物是 `<资产根>/facts/`（旧仓 `prd/`） 与 `.atlas/spec/structure/` 的内容**——两者为空就是尚未开户。所以「已经装过 atlas」不代表已接入：若 Agent 回你「已接入」或反问「是不是接过了」，直接敲 `/atlas-apply adopt`（开户按产物存在与否断点续跑）。
 
 > 完整流程、为什么存量页面不会把门禁刷红、后端项目的补充配置，见 [存量项目接入指南 (adopt)](/guide/legacy-adoption)。
 
@@ -135,7 +135,7 @@ Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
 ```text
 “跑一下三环全量构建，建立应然基线”
 ```
-Agent 全量串行初始化 `structure → prd → e2e`。
+Agent 全量串行初始化 `structure → facts → e2e`。
 
 ### 场景 C：日常迭代提需求（100% 自动无感）
 你**无需手工拼装校验流程**，只需通过内置工作流创建任务（如 `atlas workflow plan --unit OPT-01 --requirement "优化配音列表"`）：
@@ -172,19 +172,19 @@ atlas solution check
 atlas solution lock --update
 ```
 
-- 父级 `init` 只建立 `atlas.solution.yaml`、首版锁（成员齐全且不在 detached HEAD 时）与父级 PRD 骨架；不迁移成员资产，`unified` 属 Phase 2。
+- 父级 `init` 只建立 `atlas.solution.yaml`、首版锁（成员齐全且不在 detached HEAD 时）与父级产品事实骨架；不迁移成员资产，`unified` 属 Phase 2。
 
 完整的玩法说明（职责矩阵 / 成员开户 / 第一条跨仓需求 walkthrough / 需求路由 / 日常锁维护）见 [多仓接入玩法](./solution.md)。
 - solution 根需先 `git init`（成员目录保持 untracked、不 ignore）；`atlas solution check` 在根非 git 时会 WARN。
 - 成员仓保持独立、untracked 且不被 ignore；solution 根只跟踪 Atlas 资产、清单与锁。
-- Phase 1 不搬移成员 PRD/结构/E2E，不做成员代码提交；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / 跨仓图谱等属 Phase 4 可选增强。
+- Phase 1 不搬移成员产品事实/结构/E2E，不做成员代码提交；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / 跨仓图谱等属 Phase 4 可选增强。
 - CI 门禁用 `atlas solution check --strict`：锁须随父仓提交，流水线按锁逐成员 clone + checkout 后再跑（命令样例见 `shared/solution.md` §5.1）。
 - ⚠️ 成员目录是 untracked：在 solution 根执行 `git clean -ffdx` 会删除整个成员工作区及未提交改动。
 - 契约正文见 `shared/solution.md`。
 
 跨仓需求派单（Phase 1 增量）：
 ```bash
-# 在 atlas.solution.yaml 写 requirements[]，并在 solution-prd.md 写 AC
+# 在 atlas.solution.yaml 写 requirements[]，并在 solution-facts.md 写 AC
 atlas solution task create --requirement REQ-001 --apply
 atlas solution task status --requirement REQ-001
 ```

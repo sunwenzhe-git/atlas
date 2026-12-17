@@ -55,12 +55,9 @@ def _cap(items: list[str], limit: int = 8) -> str:
 
 
 def collect_prd_acs(lay) -> set[str]:
-    prd_dir = lay.prd_dir
-    if not prd_dir.is_dir():
-        return set()
-    files = sorted(prd_dir.glob("*-prd.md"))
-    if (prd_dir / "prd.md").is_file():
-        files.insert(0, prd_dir / "prd.md")
+    files = lay.domain_facts()
+    if lay.facts_global.is_file():
+        files.insert(0, lay.facts_global)
     found: set[str] = set()
     for path in files:
         found |= set(AC_ID_RE.findall(path.read_text(encoding="utf-8")))

@@ -16,7 +16,7 @@
    apply 跨环编排(apply/reference.md)──────────┘
         │  影响面推导(语义透镜反查 impact_report)
         ▼
-   PRD 资产(product/prd/)──AC──► E2E 用例分片(product/e2e/cases/)
+   产品事实资产(product/facts/)──AC──► E2E 用例分片(product/e2e/cases/)
         │
         ▼
    生成器(gen_e2e_scripts.py)
@@ -39,7 +39,7 @@
 | 2 | 共享契约层 | 规则与执行期程序契约的单一落点(frontend-reuse 非门、非真相源) | `shared/`(9 份)、`templates/` | — |
 | 3 | 结构抽取适配器 | 从业务代码确定性抽取路由/API/模型/测试事实 | `adapters/`、`scripts/refresh_structure.py` | [adapters.md](adapters.md) |
 | 4 | 语义透镜 | 轻量业务说明反查辅助层(FRAS) + 影响面候选与对账 | `adapters/_graph.py` | [graph.md](graph.md) |
-| 5 | 三环资产引擎 | structure / prd / e2e 三环的环内规程契约 | `rings/*/reference.md`、`skills/atlas-*` | — |
+| 5 | 三环资产引擎 | structure / facts / e2e 三环的环内规程契约 | `rings/*/reference.md`、`skills/atlas-*` | — |
 | 6 | apply 跨环编排 | 唯一编排件:需求 → 资产增量的四模式 | `apply/reference.md` | [apply.md](apply.md) |
 | 7 | E2E 生成与控制台 | 用例分片 → Playwright 脚本 + 慢动作评审台 | `scripts/gen_e2e_scripts.py`、`scripts/e2e_console.py` | [e2egen.md](e2egen.md) |
 | 8 | 门禁与校验 | 〔数:校验器=21〕 校验器 + 编排器 + 门册 + 变异证明 | `scripts/atlas_check.py`、`validators/` | [gates.md](gates.md) |
@@ -55,8 +55,8 @@
 
 ### 1. CLI 与装配
 
-- `bin/atlas.js`(788 行):命令面 = `init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / defer / change / bug / solution / review / eval / e2e / console / report / apply / version`。`init` 直接调装配器(前置仅 Node.js + Python 3.10+);平台探测拆在 `bin/platform.js`(bash 只认 Git Bash 不回落 WSL 中继壳;Python 按平台探测 `py -3`/`python`/`python3` 并校验 3.10+)。
-- `install.py`(1058 行):装配单源(`install.sh` 80 行薄 wrapper)。把 `shared/ rings/ apply/ scripts/ templates/ adapters/ validators/ patches/ _support/` 等白名单目录拷入目标仓 `<target>/.atlas/`(RFC-20261114-01 起不含出厂测试目录,历史残留经 MANIFEST 基线闸清理),落 `.atlas/VERSION`(内容摘要戳)+ `.atlas/MANIFEST.json`(逐文件基线);`--update` 刷新、`--dry-run` 干跑零落盘;自带 〔数:自检声明=131〕 条 `c()` 自检声明。
+- `bin/atlas.js`(792 行):命令面 = `init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / defer / change / bug / solution / review / eval / e2e / console / report / apply / version`。`init` 直接调装配器(前置仅 Node.js + Python 3.10+);平台探测拆在 `bin/platform.js`(bash 只认 Git Bash 不回落 WSL 中继壳;Python 按平台探测 `py -3`/`python`/`python3` 并校验 3.10+)。
+- `install.py`(1059 行):装配单源(`install.sh` 80 行薄 wrapper)。把 `shared/ rings/ apply/ scripts/ templates/ adapters/ validators/ patches/ _support/` 等白名单目录拷入目标仓 `<target>/.atlas/`(RFC-20261114-01 起不含出厂测试目录,历史残留经 MANIFEST 基线闸清理),落 `.atlas/VERSION`(内容摘要戳)+ `.atlas/MANIFEST.json`(逐文件基线);`--update` 刷新、`--dry-run` 干跑零落盘;自带 〔数:自检声明=132〕 条 `c()` 自检声明。
 - `patches/`:`project-wiring`(AGENTS.md 指针 / after_finish hook / pytest 兜底 / `.gitignore` 追加 `.adapter-out/` / pi 扩展五触点)。锚点式版本化补丁,可重放;其余 3 族 workflow 补丁已随执行层退役删除。
 - 对账:`scripts/pkg_digest.py`(摘要算法单点)+ `scripts/backflow.py`(副本⇔源包三态回灌,SOURCE_ONLY 拒绝护栏)。
 
@@ -74,7 +74,7 @@
 
 ### 5. 三环资产引擎 `rings/`
 
-三份 `reference.md` 分别是 structure / prd / e2e 环的规程契约(环内逻辑的唯一正文);`skills/atlas-{structure,prd,e2e}` 是给 agent 的执行入口(skill 薄桩引用契约,不复制正文)。环产出:structure → `.atlas/spec/structure/`;prd → `product/prd/`(全局 prd.md + 域级 `<domain>-prd.md`);e2e → `product/e2e/e2e-index.md` + `cases/` 分片。原型环已退役(E1)。
+三份 `reference.md` 分别是 structure / facts / e2e 环的规程契约(环内逻辑的唯一正文);`skills/atlas-{structure,facts,e2e}` 是给 agent 的执行入口(skill 薄桩引用契约,不复制正文)。环产出:structure → `.atlas/spec/structure/`;facts → `product/facts/`(全局 facts.md + 域级 `<domain>-facts.md`);e2e → `product/e2e/e2e-index.md` + `cases/` 分片。原型环已退役(E1)。
 
 ### 6. apply 跨环编排 → [apply.md](apply.md)
 
@@ -110,12 +110,12 @@
 |---|---|---|
 | 校验器 | 〔数:校验器=21〕(`atlas_check.VALIDATORS`) | `scripts/atlas_check.py:15` |
 | 编排门行 | 〔数:编排门行=10〕 类(validators / 对齐测试 / 生成物 / 审查报告 / 执行串行 / 结构漂移 / 装配版本 / 写面残留 / 消融残留 / 仓库面治理 / 后置登记 + E2E 真跑) | `main()`(`scripts/atlas_check.py:1709`) |
-| 出厂测试文件 | 〔数:出厂测试文件=133〕 | `tests/` |
+| 出厂测试文件 | 〔数:出厂测试文件=134〕 | `tests/` |
 | skills | 〔数:skills=9〕 | `skills/` |
-| 环 | 〔数:环=3〕(structure / prd / e2e;原型环 E1 已退役) | `rings/` |
+| 环 | 〔数:环=3〕(structure / facts / e2e;原型环 E1 已退役) | `rings/` |
 | 共享契约 | 〔数:共享契约=9〕 份 | `shared/` |
 | 共享内核 | 〔数:共享内核=53〕 件 | `_support/` |
-| install.py 自检声明 | 〔数:自检声明=131〕 条 | `install.py` |
+| install.py 自检声明 | 〔数:自检声明=132〕 条 | `install.py` |
 | 最大单件 | `〔数:最大单件文件=scripts/gen_e2e_scripts.py〕` 〔数:最大单件行数=3616〕 行 | — |
 
 ## L1 铺设计划(2026-10-25 定稿)

@@ -52,7 +52,9 @@ def test_default_when_config_missing(tmp_path: Path) -> None:
     assert lay.assets_root == root / "product"
     assert lay.adr_dir == root / "product" / "adr"
     assert lay.stack_profile == root / "product" / "stack-profile.yaml"
-    assert lay.prd_dir == root / "product" / "prd"
+    assert lay.facts_dir == root / "product" / "facts"
+    assert lay.facts_global == root / "product" / "facts" / "facts.md"
+    assert not lay.facts_legacy
     assert lay.e2e_scripts_dir == root / "product" / "e2e" / "scripts"
     assert lay.print_value("adr") == "product/adr"
 
@@ -64,7 +66,7 @@ def test_assets_root_docs(tmp_path: Path) -> None:
     assert lay.assets_root == root / "docs"
     assert lay.adr_dir == root / "docs" / "adr"
     assert lay.stack_profile == root / "docs" / "stack-profile.yaml"
-    assert lay.prd_dir == root / "docs" / "prd"
+    assert lay.facts_dir == root / "docs" / "facts"
     assert lay.print_value("stack_profile") == "docs/stack-profile.yaml"
 
 
@@ -204,7 +206,7 @@ def test_warning_adr_double_root(tmp_path: Path) -> None:
 
 
 def test_warning_configured_root_missing(tmp_path: Path) -> None:
-    (tmp_path / "product" / "prd").mkdir(parents=True)
+    (tmp_path / "product" / "facts").mkdir(parents=True)
     write_config(tmp_path, make_config("docs"))
     codes = {w["code"] for w in load_layout(tmp_path).warnings()}
     assert "configured_root_missing" in codes
@@ -223,6 +225,49 @@ def test_warning_profile_path_drift(tmp_path: Path) -> None:
     write_config(tmp_path, make_config("docs"))
     codes = {w["code"] for w in load_layout(tmp_path).warnings()}
     assert "profile_path_drift" in codes
+
+
+def test_legacy_facts_dir_is_selected_for_existing_project(tmp_path: Path) -> None:
+    legacy = tmp_path / "product" / "prd"
+    legacy.mkdir(parents=True)
+    (legacy / "prd.md").write_text("# 全局\n", encoding="utf-8")
+    (legacy / "demo-prd.md").write_text("# 域\n", encoding="utf-8")
+    lay = load_layout(tmp_path)
+    assert lay.facts_dir == tmp_path.resolve() / "product" / "prd"
+    assert lay.facts_global.name == "prd.md"
+    assert lay.facts_suffix == "-prd.md"
+    assert lay.facts_legacy
+    assert [p.name for p in lay.domain_facts()] == ["demo-prd.md"]
+    assert "legacy_facts_dir" in {w["code"] for w in lay.warnings()}
+
+
+def test_new_facts_dir_wins_and_warns_on_dual_root(tmp_path: Path) -> None:
+    old = tmp_path / "product" / "prd"
+    old.mkdir(parents=True)
+    (old / "prd.md").write_text("# 旧\n", encoding="utf-8")
+    new = tmp_path / "product" / "facts"
+    new.mkdir()
+    (new / "facts.md").write_text("# 新\n", encoding="utf-8")
+    lay = load_layout(tmp_path)
+    assert lay.facts_dir == new
+    assert lay.facts_global.name == "facts.md"
+    assert any("双落点" in msg for msg in lay.facts_conflicts())
+
+
+def test_mixed_domain_suffix_is_a_conflict(tmp_path: Path) -> None:
+    facts = tmp_path / "product" / "facts"
+    facts.mkdir(parents=True)
+    (facts / "facts.md").write_text("# 新\n", encoding="utf-8")
+    (facts / "demo-prd.md").write_text("# 混用\n", encoding="utf-8")
+    lay = load_layout(tmp_path)
+    assert any("混用" in msg for msg in lay.facts_conflicts())
+
+
+def test_custom_assets_root_uses_facts(tmp_path: Path) -> None:
+    write_config(tmp_path, make_config("docs"))
+    lay = load_layout(tmp_path)
+    assert lay.print_value("facts") == "docs/facts"
+    assert lay.print_value("prd") == "docs/facts"
 
 
 def test_write_config_and_refuse_overwrite(tmp_path: Path) -> None:

@@ -84,7 +84,7 @@ def test_run_trace_aggregates_three_sources(tmp_path: Path) -> None:
         {"timestamp": "2026-12-15T10:00:00", "git_head": head, "git_dirty": False,
          "ok": False, "fast": True, "rc": 1, "unit": "TC-06",
          "trace_refs": ["RFC-20261215-03"],
-         "rows": [{"name": "validate_prd", "status": "FAIL", "duration_ms": 12}]},
+         "rows": [{"name": "validate_facts", "status": "FAIL", "duration_ms": 12}]},
         {"timestamp": "2026-12-15T11:00:00", "git_head": "0" * 40, "git_dirty": False,
          "ok": True, "fast": True, "rc": 0, "unit": None, "rows": []},
     ]

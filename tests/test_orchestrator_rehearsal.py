@@ -7,12 +7,12 @@ E2E 门按既有语义 SKIP（未就绪 ≠ 通过）。
 
 断言：
 1. 退出码 0；
-2. 具名校验器非 SKIP（白名单 = P0 实测钉死的 5 门；`validate_prd` 必须 ok）；
+2. 具名校验器非 SKIP（白名单 = P0 实测钉死的 5 门；`validate_facts` 必须 ok）；
 3. `E2E 真跑` 行必须出现，且只能是 ok 或带已知原因的 SKIP —— 整行缺失即失败；
 4. 打印 SKIP 计数：跳过不等于通过。
 
-变异钉 **M290**（编号属本文件）：删 `home-prd.md` 的「五、验收标准」整节 ⇒
-`validate_prd` 必红。正控 = `test_full_chain_green_on_minimal_adopter`，
+变异钉 **M290**（编号属本文件）：删 `home-facts.md` 的「五、验收标准」整节 ⇒
+`validate_facts` 必红。正控 = `test_full_chain_green_on_minimal_adopter`，
 负控 = `test_mutation_removing_acceptance_section_turns_prd_red`。
 
 前置：只在源包态运行（有 `install.sh`）；装配副本态如实 skip，不假装通过。
@@ -38,7 +38,7 @@ pytestmark = pytest.mark.skipif(
 
 # P0 实测（2026-12-04）：这五门在最小采纳仓上真实执行。
 GREEN_WHITELIST = {
-    "validate_prd": {"ok"},
+    "validate_facts": {"ok"},
     "validate_bug_ledger": {"ok", "WARN"},
     "validate_stack_profile": {"ok", "WARN"},
     "validate_e2e_index": {"ok", "WARN"},
@@ -115,10 +115,10 @@ def test_full_chain_green_on_minimal_adopter() -> None:
 
 
 def test_mutation_removing_acceptance_section_turns_prd_red() -> None:
-    """M290：删「五、验收标准」整节 ⇒ validate_prd 必红（负控）。"""
+    """M290：删「五、验收标准」整节 ⇒ validate_facts 必红（负控）。"""
     with tempfile.TemporaryDirectory() as td:
         root = _build(Path(td))
-        prd = root / "product" / "prd" / "home-prd.md"
+        prd = root / "product" / "facts" / "home-facts.md"
         text = prd.read_text(encoding="utf-8")
         cut = text.find("## 五、验收标准")
         assert cut > 0, "fixture 结构变了：未找到「五、验收标准」节"
@@ -127,5 +127,5 @@ def test_mutation_removing_acceptance_section_turns_prd_red() -> None:
         rc, out = _check(root)
         rows = _rows(out)
         assert rc != 0, f"删必填节后仍然全绿（演练面没咬住）\n{out[-2000:]}"
-        assert rows.get("validate_prd", ("", ""))[0] == "FAIL", \
-            f"validate_prd 未报红\n{out[-2000:]}"
+        assert rows.get("validate_facts", ("", ""))[0] == "FAIL", \
+            f"validate_facts 未报红\n{out[-2000:]}"

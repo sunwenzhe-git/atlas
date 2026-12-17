@@ -1,6 +1,6 @@
 # atlas 共享契约 — 独立审查
 
-> 「独立审查」这一机制的**骨架正文**：四类实例（PRD / E2E 用例 / 实现代码 / 设计决策）共同遵守。
+> 「独立审查」这一机制的**骨架正文**：四类实例（产品事实/ E2E 用例 / 实现代码 / 设计决策）共同遵守。
 > 正文只此一份；各实例按路径引用 `.atlas/shared/independent-review.md`，**不得复制骨架条款**。
 > 各实例**只声明自己的**四项：**审查维度** / **回退环取值** / **权威输入** / **fan-out 单位与阈值**。
 >
@@ -10,10 +10,10 @@
 
 | # | 实例 | 维度与阈值在哪 | fan-out 单位与阈值 | 回退环取值 | 权威输入（缺则**不得**给「通过」） | 门禁挂点 |
 |---|---|---|---|---|---|---|
-| ① | PRD（`atlas prd review`） | `rings/prd/reference.md` §8 | **不扇出**（单审查者：本实例的维度本身就是跨域一致性判据） | 生成阶段（诊断 / 定位对齐 / 范围冻结 / 逐域落地） | `.atlas/spec/structure/` 事实 + 范围冻结结论 | 交付用户 review 前的自检 |
-| ② | E2E 用例 | `rings/e2e/reference.md` §12 | 页面分片（复用 testid 双向校验的同一分区键）+ 超阈值（**20 条或 500 行**）按用例 ID 区间再切 + **一个全局审查者** | `prd` \| `e2e` | 域级 PRD 的 AC + 该页用例分片 testid 清单 | 阻断脚本生成 |
+| ① |产品事实（`atlas review`） | `rings/facts/reference.md` §8 | **不扇出**（单审查者：本实例的维度本身就是跨域一致性判据） | 生成阶段（诊断 / 定位对齐 / 范围冻结 / 逐域落地） | `.atlas/spec/structure/` 事实 + 范围冻结结论 | 交付用户 review 前的自检 |
+| ② | E2E 用例 | `rings/e2e/reference.md` §12 | 页面分片（复用 testid 双向校验的同一分区键）+ 超阈值（**20 条或 500 行**）按用例 ID 区间再切 + **一个全局审查者** | `facts` \| `e2e` | 域级产品事实的 AC + 该页用例分片 testid 清单 | 阻断脚本生成 |
 | ④ | 设计决策 | 本文件 §8 | 按 **frontier 轮次**（一轮问答一次） | 无资产回退（对象是决策本身） | 设计树 + 前沿问题 + 该轮推荐 | 低风险一致 ⇒ 自动通过；**`global-rules.md §7` 四条一律人工** |
-| ⑤ | 实现代码（CLI / 会话子代理独立审查；2026-09-29 接入并首跑；2026-11-20 issue #68 补 `session` 执行器） | 本文件 §10 | **不扇出**（单审查者：diff 即范围） | `implement` \| `prd` \| `e2e` | 需求卡 + 受影响域级 PRD 的 AC + 受影响用例分片（经 background 类机制注入，不喂整仓） | 收口完成门：有 `Critical` ⇒ 域不收口（与「E2E 全 green」并列，挂 `closeout.md` 步骤 10） |
+| ⑤ | 实现代码（CLI / 会话子代理独立审查；2026-09-29 接入并首跑；2026-11-20 issue #68 补 `session` 执行器） | 本文件 §10 | **不扇出**（单审查者：diff 即范围） | `implement` \| `facts` \| `e2e` | 需求卡 + 受影响域级产品事实的 AC + 受影响用例分片（经 background 类机制注入，不喂整仓） | 收口完成门：有 `Critical` ⇒ 域不收口（与「E2E 全 green」并列，挂 `closeout.md` 步骤 10） |
 
 - **报告落点**：`product/<环>/reviews/<日期>-<范围>/`（各环产物目录下的 `reviews/`，与 `C11①` 的人工缺口清单目录 `product/reviews/` **不同角色**，不得混用）。
 - **四处骨架同构**是本契约存在的理由：各写一遍 = 四份正文，必漂（`shared/single-source.md` §1）。
@@ -213,7 +213,7 @@ atlas-grill（提炼刺痛代价与致命冲突） → 用户拍板关键抉择
 
 - 有 `Critical` ⇒ **域不收口**（完成门侧，与「E2E 全 green」并列）。已接入（2026-09-29）：完成门与 `closeout.md` 步骤 10 已挂；**无可执行 CLI**（`impl_review` 未配置 / `llm` 为 null / 显式 `executor: session`）⇒ **会话执行器**：`atlas review` 产 `review-request.md` 派工包并以「待审」退出（**不是通过**），当前会话派 fresh-context 子代理产出 `cli.json` 后复跑，继续 scope manifest → 转换 → 校验 → 闭环；`finish` 仍只认 `review.json` PASS（issue #68）。
 - 修复**回流 执行层 Execute**，改完重跑（round +1）；**不走 CLI 自身的修复通道**（若有）。
-- finding 的回退环**默认 `implement`**；triage 判明「AC / 断言本身错」⇒ 改判 `prd` / `e2e` 并登记 backfill 队列（`apply/reference.md` §5.2「发现」入口之一）。
+- finding 的回退环**默认 `implement`**；triage 判明「AC / 断言本身错」⇒ 改判 `facts` / `e2e` 并登记 backfill 队列（`apply/reference.md` §5.2「发现」入口之一）。
 - **报告落点**：`product/reviews/<日期>-impl-review-<范围>/`（与 ④ 的 §8.4 同惯例；CLI 原始 JSON 留档为输入侧证据）。
 
 ### 10.4 审查焦点三问（2026-10-09 补，`3507 BP`，ATLAS-UPSTREAM #190）

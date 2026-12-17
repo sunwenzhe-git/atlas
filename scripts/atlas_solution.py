@@ -242,7 +242,7 @@ def build_parser(version: str | None = None) -> argparse.ArgumentParser:
     p_migrate.add_argument("--to", type=int, choices=[2], default=None,
                            help="目标清单 schema 版本（B-0 只支持 2）")
     p_migrate.add_argument("--definition-path", default=None,
-                           help="定义源路径（<assets_root>/prd/<名>-prd.md；"
+                           help="定义源路径（<assets_root>/facts/<名>-facts.md；旧仓 prd/<名>-prd.md；"
                                 "多份候选时必须指定）")
     p_migrate.add_argument("--check-members", action="store_true",
                            help="只读：逐成员打印卡片 git add -f 命令（active 与 archive）")
@@ -420,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("[WARN] 未生成首锁：请确认所有成员仓均已克隆、有提交且位于分支上，"
                       "再运行 atlas solution lock --update。")
             if not args.json:
-                for line in core.render_adopt_epilogue(name, adopted):
+                for line in core.render_adopt_epilogue(root, name, adopted):
                     print(line)
             return 0
 

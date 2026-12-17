@@ -40,8 +40,8 @@ def run(root: Path, *args: str, env: dict | None = None) -> subprocess.Completed
 
 
 def make_clean_project(root: Path) -> Path:
-    (root / "product" / "prd").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "prd" / "home-prd.md").write_text(
+    (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
+    (root / "product" / "facts" / "home-facts.md").write_text(
         "# 首页 PRD\n\n| AC ID | 验收断言 |\n|---|---|\n| AC-HOME-001 | 首页标题展示 |\n",
         encoding="utf-8"
     )
@@ -581,7 +581,7 @@ def _write_e2e_index(root: Path, row: str) -> None:
 def test_m330_plan_ac_match_is_token_exact(tmp_path: Path) -> None:
     """M330：plan 用子串匹配 AC ⇒ 本用例红（AC-HOME-011 不得带出 AC-HOME-01）。"""
     root = make_clean_project(tmp_path)
-    prd = root / "product" / "prd" / "home-prd.md"
+    prd = root / "product" / "facts" / "home-facts.md"
     prd.write_text(prd.read_text(encoding="utf-8")
                    + "| AC-HOME-01 | 邻号短 AC |\n| AC-HOME-011 | 邻号长 AC |\n",
                    encoding="utf-8")
@@ -1437,7 +1437,7 @@ def test_plan_tasks_file_is_requirement_doc_fail_closed(tmp_path: Path) -> None:
 
 def test_plan_tasks_file_acs_union_and_unclaimed_warn(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    (root / "product" / "prd" / "home-prd.md").write_text(
+    (root / "product" / "facts" / "home-facts.md").write_text(
         "# PRD\n| AC-HOME-001 | a |\n| AC-HOME-002 | b |\n", encoding="utf-8")
     tasks = write_tasks(root, "- [ ] 只认第一条 AC-HOME-001\n")
     p = run(root, "plan", "--unit", "T-94", "--requirement", "覆盖 AC-HOME-002 的上下文",
@@ -1996,12 +1996,12 @@ def test_finish_ambiguous_archive_does_not_issue_closeout(tmp_path: Path) -> Non
 
 def test_requirement_root_rejects_non_requirements_directory(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    rogue = root / "product" / "prd"
+    rogue = root / "product" / "facts"
     (rogue / "requirement.md").write_text("**状态**：已拆\n", encoding="utf-8")
     (rogue / "items.md").write_text(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | p1 | §1 | x |\n",
         encoding="utf-8")
-    _make_claim_card(root, "T-A", "product/prd", ["R-01"])
+    _make_claim_card(root, "T-A", "product/facts", ["R-01"])
     findings = requirement_root_findings(root)
     assert any("需求落点" in f and "非法" in f for f in findings)
 
@@ -3765,7 +3765,7 @@ def test_requirements_index_lifecycle(tmp_path: Path) -> None:
     warn2 = write_requirements_index(root)
     assert warn2 is not None and "symlink" in warn2
     assert outside.read_text(encoding="utf-8") == "t\n"
-    # __global__ 不得成为域节（合法性 WARN 由 validate_prd 追溯行负责）
+    # __global__ 不得成为域节（合法性 WARN 由 validate_facts 追溯行负责）
     idx.unlink()
     make_requirement_root(root, slug="r-g", status="已确认",
                           metadata={"affected_domains": "__global__"})

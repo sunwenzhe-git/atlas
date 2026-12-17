@@ -109,7 +109,7 @@ def test_init_federated_creates_manifest_and_skeleton(tmp_path: Path) -> None:
     assert [m["name"] for m in data["members"]] == ["web", "api"]
     assert (tmp_path / "atlas.config.yaml").is_file()
     assert (tmp_path / "product" / "stack-profile.yaml").is_file()
-    assert (tmp_path / "product" / "prd" / "solution-prd.md").is_file()
+    assert (tmp_path / "product" / "facts" / "solution-facts.md").is_file()
     assert not (tmp_path / ".atlas").exists()
 
 
@@ -159,7 +159,7 @@ def test_manifest_rejects_unified(tmp_path: Path) -> None:
     (tmp_path / "web").mkdir()
     (tmp_path / core.MANIFEST_NAME).write_text(
         "version: 2\nsolution: demo\nmode: unified\n"
-        "definition:\n  domain: solution\n  path: product/prd/solution-prd.md\n"
+        "definition:\n  domain: solution\n  path: product/facts/solution-facts.md\n"
         "acceptance_cutover: 2027-03-31\nmembers:\n"
         "  - name: web\n    path: web\n    assets: member\n",
         encoding="utf-8",
@@ -272,8 +272,8 @@ def test_installed_but_not_onboarded_member_gets_its_own_warning(tmp_path: Path)
                 if c["status"] == "WARN" and "已装线束·未开户" in c["detail"]]
 
     assert len(onboarding_warnings()) == 1, "装了线束但没开户 ⇒ 必须出声"
-    (member / "product" / "prd").mkdir()
-    (member / "product" / "prd" / "prd.md").write_text("# 全局 PRD\n", encoding="utf-8")
+    (member / "product" / "facts").mkdir()
+    (member / "product" / "facts" / "facts.md").write_text("# 全局 PRD\n", encoding="utf-8")
     (member / ".atlas" / "spec" / "structure").mkdir(parents=True)
     (member / ".atlas" / "spec" / "structure" / "_meta.json").write_text("{}", encoding="utf-8")
     assert onboarding_warnings() == [], "开户完成后该 WARN 必须消失"
@@ -309,14 +309,14 @@ def test_adopt_first_definition_then_replacement(tmp_path: Path, refresh_templat
     git(tmp_path, "init", "-q")
     make_repo(tmp_path / "web", {"atlas.config.yaml": "version: 1\n"})
     core.adopt_solution(tmp_path, "demo", assets_root="docs", install=False)
-    path = tmp_path / "docs/prd/solution-prd.md"
+    path = tmp_path / "docs/facts/solution-facts.md"
     initial = core.read_lock(tmp_path)
     day = initial["definition"]["prd_date"]
     if not refresh_template:
         # 存量 v2 首锁没有骨架指纹。
         initial["definition"].pop("skeleton_sha256")
         _write_lock_json(tmp_path, initial)
-    validate = [sys.executable, str(PKG_ROOT / "validators/validate_prd.py"), "--root", str(tmp_path)]
+    validate = [sys.executable, str(PKG_ROOT / "validators/validate_facts.py"), "--root", str(tmp_path)]
     res = subprocess.run(validate, capture_output=True, text=True)
     assert res.returncode == 0 and "WARN" in res.stdout and "骨架" in res.stdout, res.stdout
     commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME, "atlas.config.yaml", "docs")
@@ -324,7 +324,7 @@ def test_adopt_first_definition_then_replacement(tmp_path: Path, refresh_templat
     if refresh_template:
         assert run_cli(tmp_path, *args).returncode == 0
         commit_root(tmp_path, core.LOCK_NAME)
-        template = tmp_path / ".atlas/templates/prd/domain.md"
+        template = tmp_path / ".atlas/templates/facts/domain.md"
         template.parent.mkdir(parents=True)
         template.write_text("新版模板\n", encoding="utf-8")
         assert subprocess.run(validate, capture_output=True).returncode == 0
@@ -406,7 +406,7 @@ def test_existing_assets_root_is_honored(tmp_path: Path) -> None:
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")],
                        assets_root="product", install=False)
     assert (tmp_path / "docs" / "stack-profile.yaml").is_file()
-    assert (tmp_path / "docs" / "prd" / "prd.md").is_file()
+    assert (tmp_path / "docs" / "facts" / "facts.md").is_file()
     assert not (tmp_path / "product" / "stack-profile.yaml").exists()
 
 
@@ -420,7 +420,7 @@ def test_check_pass_positive(tmp_path: Path) -> None:
     (tmp_path / ".atlas").mkdir()
     # 首次填写沿用开户首锁与当天日期。
     day = core.read_lock(tmp_path)["definition"]["prd_date"]
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         first_definition(day), encoding="utf-8")
     # 干净样本包含已初始化的父仓 E2E 骨架（RFC-20261108-02：未初始化是 WARN）。
     e2e_kernel.init(tmp_path)
@@ -715,7 +715,7 @@ def make_ac_solution(tmp_path: Path, acs=("AC-DEMO-001",), prd: str | None = PRD
         tmp_path, "demo", [("web", "web", "frontend")], install=False,
         requirements=[dict(AC_REQ, acs=list(acs))],
     )
-    prd_path = tmp_path / "product" / "prd" / "solution-prd.md"
+    prd_path = tmp_path / "product" / "facts" / "solution-facts.md"
     if prd is None:
         prd_path.unlink()
     else:
@@ -747,7 +747,7 @@ def test_b_missing_prd_is_source_unavailable_not_dangling(tmp_path: Path) -> Non
     detail = "\n".join(c["detail"] for c in ac_fails(report))
     assert "AC 定义源不可用" in detail
     assert "AC 定义行缺失" not in detail
-    assert "product/prd/solution-prd.md" in detail
+    assert "product/facts/solution-facts.md" in detail
 
 
 def test_c_assets_root_mismatch_is_source_unavailable(tmp_path: Path) -> None:
@@ -759,7 +759,7 @@ def test_c_assets_root_mismatch_is_source_unavailable(tmp_path: Path) -> None:
     manifest = tmp_path / core.MANIFEST_NAME
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "path: product/prd/solution-prd.md",
+            "path: product/facts/solution-facts.md",
             "path: docs/prd/solution-prd.md"),
         encoding="utf-8")
     report = core.check_solution(tmp_path)
@@ -829,7 +829,7 @@ def test_r2_defined_acs_pass_default_and_strict(tmp_path: Path) -> None:
     (tmp_path / ".atlas").mkdir()
     # 首次填写沿用开户首锁与当天日期。
     day = core.read_lock(tmp_path)["definition"]["prd_date"]
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         first_definition(day), encoding="utf-8")
     e2e_kernel.init(tmp_path)
     core.write_lock(tmp_path, core.load_manifest(tmp_path))
@@ -859,7 +859,7 @@ def test_r4_skeleton_without_requirements_does_not_trigger(tmp_path: Path) -> No
                        install=False)
     report = core.check_solution(tmp_path)
     assert not ac_fails(report)
-    assert any(c["check"] == "solution-prd.md" and c["status"] == "WARN"
+    assert any(c["check"] == "solution-facts.md" and c["status"] == "WARN"
                for c in report["checks"])
 
 
@@ -895,7 +895,7 @@ def build_raw_solution(tmp_path: Path, req_text: str, members=("web",),
         make_repo(tmp_path / name)
     text = (
         "version: 2\nsolution: demo\nmode: federated\n"
-        "definition:\n  domain: solution\n  path: product/prd/solution-prd.md\n"
+        "definition:\n  domain: solution\n  path: product/facts/solution-facts.md\n"
         "acceptance_cutover: 2027-03-31\nmin_atlas: 0.4.0\nmembers:\n"
         + "".join(f"  - name: {n}\n    path: {n}\n    assets: member\n    kind: frontend\n"
                   for n in members)
@@ -903,7 +903,7 @@ def build_raw_solution(tmp_path: Path, req_text: str, members=("web",),
     )
     manifest = tmp_path / core.MANIFEST_NAME
     manifest.write_text(text, encoding="utf-8")
-    prd_path = tmp_path / "product" / "prd" / "solution-prd.md"
+    prd_path = tmp_path / "product" / "facts" / "solution-facts.md"
     prd_path.parent.mkdir(parents=True, exist_ok=True)
     if prd is None:
         prd_path.unlink(missing_ok=True)
@@ -1230,7 +1230,7 @@ solution: demo
 mode: federated
 definition:
   domain: solution
-  path: product/prd/solution-prd.md
+  path: product/facts/solution-facts.md
 acceptance_cutover: 2027-03-31
 min_atlas: 0.4.0
 
@@ -1265,7 +1265,7 @@ def test_b0_v2_manifest_roundtrip_keeps_definition_and_scalars(
     data = core.parse_manifest_text(V2_MANIFEST)
     assert data["unknown"] == []
     assert data["definition"] == {"domain": "solution",
-                                  "path": "product/prd/solution-prd.md"}
+                                  "path": "product/facts/solution-facts.md"}
     assert data["acceptance_cutover"] == "2027-03-31"
     assert data["min_atlas"] == "0.4.0"
 
@@ -1273,7 +1273,7 @@ def test_b0_v2_manifest_roundtrip_keeps_definition_and_scalars(
     (tmp_path / core.MANIFEST_NAME).write_text(V2_MANIFEST, encoding="utf-8")
     loaded = core.load_manifest(tmp_path)
     assert loaded["version"] == 2
-    assert loaded["definition"]["path"] == "product/prd/solution-prd.md"
+    assert loaded["definition"]["path"] == "product/facts/solution-facts.md"
 
 
 def test_b0_definition_null_normalizes_to_none_not_unknown() -> None:
@@ -1337,7 +1337,7 @@ def test_b0_migrate_fills_missing_only_and_is_idempotent(tmp_path: Path) -> None
     after = path.read_text(encoding="utf-8")
     assert re.search(r"^version: 2$", after, re.M)
     assert "domain: solution" in after
-    assert "path: product/prd/solution-prd.md" in after
+    assert "path: product/facts/solution-facts.md" in after
     assert "acceptance_cutover: 2027-03-31" in after
     assert "min_atlas: 0.4.0" in after
     # 已有行逐行保留：members 段与注释都不动
@@ -1357,7 +1357,7 @@ def test_b0_migrate_never_overwrites_existing_values(tmp_path: Path) -> None:
         path.read_text(encoding="utf-8").replace(
             "mode: federated\n",
             "mode: federated\nacceptance_cutover: 2099-01-01\n"
-            "definition:\n  domain: custom\n  path: product/prd/solution-prd.md\n"),
+            "definition:\n  domain: custom\n  path: product/facts/solution-facts.md\n"),
         encoding="utf-8")
     result = core.migrate_manifest(tmp_path)
     assert result["added"] == ["min_atlas"]
@@ -1377,8 +1377,8 @@ def test_b0_migrate_heals_v2_without_definition(
         "acceptance_cutover: 2027-03-31\nmin_atlas: 0.4.0\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n",
         encoding="utf-8")
-    (tmp_path / "product" / "prd").mkdir(parents=True)
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts").mkdir(parents=True)
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: solution\n---\n\n# solution\n", encoding="utf-8")
     result = core.migrate_manifest(tmp_path)
     assert result["added"] == ["definition", "prd_version", "prd_schema"]
@@ -1388,17 +1388,17 @@ def test_b0_migrate_heals_v2_without_definition(
 
 
 def test_b0_migrate_accepts_single_non_default_prd(tmp_path: Path) -> None:
-    """B 批 §4.1：单一非默认 `-prd.md` 自动探测通过（B-0 的 V-12 拒绝已放宽）。"""
+    """B 批 §4.1：单一非默认 `-facts.md` 自动探测通过（B-0 的 V-12 拒绝已放宽）。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
     write_v1_manifest(tmp_path)
-    prd_dir = tmp_path / "product" / "prd"
-    (prd_dir / "solution-prd.md").rename(prd_dir / "demo-prd.md")
+    prd_dir = tmp_path / "product" / "facts"
+    (prd_dir / "solution-facts.md").rename(prd_dir / "demo-facts.md")
     result = core.migrate_manifest(tmp_path)
     assert "definition" in result["added"]
     (tmp_path / ".atlas").mkdir(exist_ok=True)
     (tmp_path / ".atlas" / "VERSION").write_text("0.3.0\n", encoding="utf-8")
-    assert core.load_manifest(tmp_path)["definition"]["path"] == "product/prd/demo-prd.md"
+    assert core.load_manifest(tmp_path)["definition"]["path"] == "product/facts/demo-facts.md"
 
 
 def test_b0_migrate_rejects_missing_definition_path(tmp_path: Path) -> None:
@@ -1406,11 +1406,11 @@ def test_b0_migrate_rejects_missing_definition_path(tmp_path: Path) -> None:
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
     write_v1_manifest(tmp_path)
-    (tmp_path / "product" / "prd" / "solution-prd.md").unlink()
+    (tmp_path / "product" / "facts" / "solution-facts.md").unlink()
     path = tmp_path / core.MANIFEST_NAME
     before = path.read_bytes()
     with pytest.raises(core.SolutionError, match="不存在"):
-        core.migrate_manifest(tmp_path, definition_path="product/prd/solution-prd.md")
+        core.migrate_manifest(tmp_path, definition_path="product/facts/solution-facts.md")
     assert path.read_bytes() == before
     assert "definition:" not in path.read_text(encoding="utf-8")
 
@@ -1434,7 +1434,7 @@ def test_b0_migrate_replaces_definition_null_in_place(
     loaded = core.load_manifest(tmp_path)
     assert loaded["version"] == 2
     assert loaded["definition"] == {"domain": "solution",
-                                    "path": "product/prd/solution-prd.md"}
+                                    "path": "product/facts/solution-facts.md"}
 
 
 def test_b0_migrate_keeps_version_inline_comment(tmp_path: Path) -> None:
@@ -1452,17 +1452,17 @@ def test_b0_migrate_keeps_version_inline_comment(tmp_path: Path) -> None:
 
 
 def test_b0_migrate_lists_candidates_when_multiple_prd(tmp_path: Path) -> None:
-    """§5.2.7：多份 `*-prd.md` 且无 `--definition-path` ⇒ 拒绝并列出候选。"""
+    """§5.2.7：多份 `*-facts.md` 且无 `--definition-path` ⇒ 拒绝并列出候选。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
     write_v1_manifest(tmp_path)
-    prd_dir = tmp_path / "product" / "prd"
-    (prd_dir / "other-prd.md").write_text("---\ndomain: other\n---\n", encoding="utf-8")
+    prd_dir = tmp_path / "product" / "facts"
+    (prd_dir / "other-facts.md").write_text("---\ndomain: other\n---\n", encoding="utf-8")
     path = tmp_path / core.MANIFEST_NAME
     before = path.read_bytes()
-    with pytest.raises(core.SolutionError, match="多个域级 PRD") as exc:
+    with pytest.raises(core.SolutionError, match="多个域级产品事实") as exc:
         core.migrate_manifest(tmp_path)
-    assert "other-prd.md" in str(exc.value) and "solution-prd.md" in str(exc.value)
+    assert "other-facts.md" in str(exc.value) and "solution-facts.md" in str(exc.value)
     assert path.read_bytes() == before
 
 
@@ -1488,7 +1488,7 @@ def test_b0_v07_migrate_keeps_lock_bytes_and_dirty_prd_blocks_lock(tmp_path: Pat
 
     # 只提交清单与 PRD 后再 lock：不抛 SolutionError；v2 清单的首锁升到 schema_version 2
     # 并写入 definition（B 批起；B-0 期锁仍是 1）。
-    commit_root(tmp_path, core.MANIFEST_NAME, "product/prd/solution-prd.md")
+    commit_root(tmp_path, core.MANIFEST_NAME, "product/facts/solution-facts.md")
     res = run_cli(tmp_path, "--root", str(tmp_path), "lock", "--update", script=tool)
     assert res.returncode == 0, res.stdout + res.stderr
     written = json.loads(lock.read_text(encoding="utf-8"))
@@ -1784,11 +1784,11 @@ def test_b_v13_v16_init_040_writes_v2_with_commit_null_then_pending_warn(
     text = (tmp_path / core.MANIFEST_NAME).read_text(encoding="utf-8")
     assert re.search(r"^version: 2$", text, re.M)
     assert "definition:" in text
-    assert "path: product/prd/solution-prd.md" in text
+    assert "path: product/facts/solution-facts.md" in text
 
     lock = _lock_bytes(tmp_path)
     assert lock["schema_version"] == 2
-    assert lock["definition"]["path"] == "product/prd/solution-prd.md"
+    assert lock["definition"]["path"] == "product/facts/solution-facts.md"
     assert lock["definition"]["domain"] == "solution"
     assert lock["definition"]["commit"] is None
     assert lock["definition"]["sha256"]
@@ -2133,7 +2133,7 @@ def test_b_reader_gate_pre_030_rejects_v2(tmp_path: Path, monkeypatch) -> None:
     (root / "web").mkdir()
     (root / core.MANIFEST_NAME).write_text(
         "version: 2\nsolution: demo\nmode: federated\ndefinition:\n"
-        "  domain: demo\n  path: product/prd/solution-prd.md\nmembers:\n"
+        "  domain: demo\n  path: product/facts/solution-facts.md\nmembers:\n"
         "  - name: web\n    path: web\n    assets: member\n", encoding="utf-8")
     (root / core.CONFIG_NAME).write_text(
         "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
@@ -2152,7 +2152,7 @@ def test_b_reader_gate_unknown_accepts_both(tmp_path: Path, monkeypatch) -> None
         "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
     for version in (1, 2):
         extra = ("definition:\n  domain: demo\n"
-                 "  path: product/prd/solution-prd.md\n" if version == 2 else "")
+                 "  path: product/facts/solution-facts.md\n" if version == 2 else "")
         cutover = "acceptance_cutover: 2027-03-31\n" if version == 2 else ""
         (root / core.MANIFEST_NAME).write_text(
             f"version: {version}\nsolution: demo\nmode: federated\n{extra}{cutover}"
@@ -2173,7 +2173,7 @@ def test_b_reader_gate_prerelease_reads_v2(tmp_path: Path, monkeypatch) -> None:
         "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
     (root / core.MANIFEST_NAME).write_text(
         "version: 2\nsolution: demo\nmode: federated\n"
-        "definition:\n  domain: demo\n  path: product/prd/solution-prd.md\n"
+        "definition:\n  domain: demo\n  path: product/facts/solution-facts.md\n"
         "acceptance_cutover: 2027-03-31\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n",
         encoding="utf-8")
@@ -2323,7 +2323,7 @@ def test_b_migrate_leaves_disk_untouched_when_prd_not_utf8(
         tmp_path: Path, monkeypatch) -> None:
     """PRD 非 UTF-8 ⇒ 两份新内容都没落盘（旧实现会先改清单再 exit 2）。"""
     root = _v1_manifest_root(tmp_path, monkeypatch)
-    prd = root / "product" / "prd" / "solution-prd.md"
+    prd = root / "product" / "facts" / "solution-facts.md"
     prd.parent.mkdir(parents=True)
     prd.write_bytes("---\ndate: 2026-11-11\n---\n中文\n".encode("gb18030"))
     before_manifest = (root / core.MANIFEST_NAME).read_bytes()
@@ -2374,8 +2374,8 @@ def test_b_init_and_migrate_write_cutover(tmp_path: Path, monkeypatch) -> None:
     mig_dir = tmp_path / "mig"
     mig_dir.mkdir()
     v1 = _v1_manifest_root(mig_dir, monkeypatch)
-    (v1 / "product" / "prd").mkdir(parents=True)
-    (v1 / "product" / "prd" / "solution-prd.md").write_text(
+    (v1 / "product" / "facts").mkdir(parents=True)
+    (v1 / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n", encoding="utf-8")
     before = (v1 / core.MANIFEST_NAME).read_bytes()
     with pytest.raises(core.SolutionError, match="anchor-review"):
@@ -2432,8 +2432,8 @@ def test_b_anchor_review_is_persisted_by_init_and_migrate(
     mig = tmp_path / "mig"
     mig.mkdir()
     v1 = _v1_manifest_root(mig, monkeypatch)
-    (v1 / "product" / "prd").mkdir(parents=True)
-    (v1 / "product" / "prd" / "solution-prd.md").write_text(
+    (v1 / "product" / "facts").mkdir(parents=True)
+    (v1 / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n", encoding="utf-8")
     result = core.migrate_manifest(v1, cutover="2027-05-15",
                                    anchor_review="REVIEW-20261118-03")
@@ -2456,8 +2456,8 @@ def test_b_cutover_review_absent_when_not_given(
     mig = tmp_path / "mig"
     mig.mkdir()
     v1 = _v1_manifest_root(mig, monkeypatch)
-    (v1 / "product" / "prd").mkdir(parents=True)
-    (v1 / "product" / "prd" / "solution-prd.md").write_text(
+    (v1 / "product" / "facts").mkdir(parents=True)
+    (v1 / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n", encoding="utf-8")
     core.migrate_manifest(v1)
     assert "acceptance_cutover_review" not in (
@@ -2495,8 +2495,8 @@ def test_b_anchor_review_shape_is_enforced_on_write(
     mig = tmp_path / "mig"
     mig.mkdir()
     v1 = _v1_manifest_root(mig, monkeypatch)
-    (v1 / "product" / "prd").mkdir(parents=True)
-    (v1 / "product" / "prd" / "solution-prd.md").write_text(
+    (v1 / "product" / "facts").mkdir(parents=True)
+    (v1 / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n", encoding="utf-8")
     before = (v1 / core.MANIFEST_NAME).read_bytes()
     with pytest.raises(core.SolutionError, match="REVIEW-YYYYMMDD-NN"):
@@ -2620,7 +2620,7 @@ def test_b_downgrade_entry_uses_note_not_detail(tmp_path: Path) -> None:
     """`downgrades[]` 项字段是 `note`（不是 `detail`）。"""
     root = make_repo(tmp_path / "root")
     data = {"definition": {"domain": "solution",
-                           "path": "product/prd/solution-prd.md"}}
+                           "path": "product/facts/solution-facts.md"}}
     lock = {"schema_version": 2,
             "definition": {"commit": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}
     rows: list[dict] = []
@@ -2732,19 +2732,19 @@ _AUTH_PRD = ('---\ndomain: "auth"\ndate: "2026-11-12"\n---\n\n'
 
 
 def test_b_definition_path_accepts_single_non_default_prd(tmp_path: Path) -> None:
-    """B 批 §4.1：单份非默认名 `auth-prd.md` 可被自动探测并写进 definition。"""
+    """B 批 §4.1：单份非默认名 `auth-facts.md` 可被自动探测并写进 definition。"""
     root = make_repo(tmp_path / "root")
     make_repo(root / "web")
     core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
     write_v1_manifest(root)
-    (root / "product" / "prd" / "solution-prd.md").unlink()
-    (root / "product" / "prd" / "auth-prd.md").write_text(_AUTH_PRD, encoding="utf-8")
+    (root / "product" / "facts" / "solution-facts.md").unlink()
+    (root / "product" / "facts" / "auth-facts.md").write_text(_AUTH_PRD, encoding="utf-8")
 
     core.migrate_manifest(root, to=2)
     (root / ".atlas").mkdir(exist_ok=True)
     (root / ".atlas" / "VERSION").write_text("0.3.0\n", encoding="utf-8")
     data = core.load_manifest(root)
-    assert data["definition"]["path"] == "product/prd/auth-prd.md"
+    assert data["definition"]["path"] == "product/facts/auth-facts.md"
     assert data["definition"]["domain"] == "auth"
 
 
@@ -2754,25 +2754,25 @@ def test_b_definition_path_multiple_candidates_need_flag(tmp_path: Path) -> None
     make_repo(root / "web")
     core.init_solution(root, "demo", [("web", "web", "frontend")], install=False)
     write_v1_manifest(root)
-    (root / "product" / "prd" / "auth-prd.md").write_text(_AUTH_PRD, encoding="utf-8")
+    (root / "product" / "facts" / "auth-facts.md").write_text(_AUTH_PRD, encoding="utf-8")
     before = (root / core.MANIFEST_NAME).read_bytes()
 
     with pytest.raises(core.SolutionError) as exc:
         core.migrate_manifest(root, to=2)
     msg = str(exc.value)
-    assert "多个域级 PRD" in msg and "auth-prd.md" in msg
+    assert "多个域级产品事实" in msg and "auth-facts.md" in msg
     assert "--definition-path" in msg
     assert (root / core.MANIFEST_NAME).read_bytes() == before
 
-    core.migrate_manifest(root, to=2, definition_path="product/prd/auth-prd.md")
+    core.migrate_manifest(root, to=2, definition_path="product/facts/auth-facts.md")
     (root / ".atlas").mkdir(exist_ok=True)
     (root / ".atlas" / "VERSION").write_text("0.3.0\n", encoding="utf-8")
     assert core.load_manifest(root)["definition"]["path"] == \
-        "product/prd/auth-prd.md"
+        "product/facts/auth-facts.md"
 
 
 def test_b_definition_path_rejects_outside_prd_dir(tmp_path: Path) -> None:
-    """definition.path 必须落在 `<assets_root>/prd/` 且以 `-prd.md` 结尾。"""
+    """definition.path 必须落在 `<assets_root>/prd/` 且以 `-facts.md` 结尾。"""
     root = make_repo(tmp_path / "root")
     make_repo(root / "web")
     path = root / core.MANIFEST_NAME
@@ -2785,14 +2785,14 @@ def test_b_definition_path_rejects_outside_prd_dir(tmp_path: Path) -> None:
             "  - name: web\n    path: web\n    assets: member\n",
             encoding="utf-8")
 
-    for bad in ("product/auth-prd.md", "docs/auth-prd.md",
-                "product/prd/auth.md"):
+    for bad in ("product/auth-facts.md", "docs/auth-facts.md",
+                "product/facts/auth.md"):
         write_with(bad)
         with pytest.raises(core.SolutionError, match="definition_path_unsupported"):
             core.load_manifest(root)
 
     # `..` 在更早的相对路径层就被拒（不是 definition_path_unsupported）。
-    write_with("product/prd/../auth-prd.md")
+    write_with("product/facts/../auth-facts.md")
     with pytest.raises(core.SolutionError, match="拒绝绝对路径与"):
         core.load_manifest(root)
 
@@ -2847,8 +2847,8 @@ def test_b_migrate_review_conflict_refuses_and_same_value_not_rewritten(
     mig = tmp_path / "mig"
     mig.mkdir()
     v1 = _v1_manifest_root(mig, monkeypatch)
-    (v1 / "product" / "prd").mkdir(parents=True)
-    (v1 / "product" / "prd" / "solution-prd.md").write_text(
+    (v1 / "product" / "facts").mkdir(parents=True)
+    (v1 / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n", encoding="utf-8")
     path = v1 / core.MANIFEST_NAME
     path.write_text(path.read_text(encoding="utf-8")
@@ -2963,7 +2963,7 @@ def test_b_lock_writes_digests_and_freezes_waiver_baseline(
         lock["requirements_digest"]
 
     # 首次观察到非空可豁免集合 ⇒ null → 值（唯一合法写入点）。
-    waiver = tmp_path / "product" / "prd" / "ac-crosswalk-waivers.md"
+    waiver = tmp_path / "product" / "facts" / "ac-crosswalk-waivers.md"
     waiver.write_text(
         "| 需求 | owner | due | review |\n|---|---|---|---|\n"
         "| REQ-001 | @a | 2027-01-01 | REVIEW-20261111-01 |\n", encoding="utf-8")

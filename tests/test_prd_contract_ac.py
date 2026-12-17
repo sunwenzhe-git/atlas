@@ -15,7 +15,7 @@ if str(PKG_ROOT) not in sys.path:
 
 from _support import ac_crosswalk as ac  # noqa: E402
 
-REL = "product/prd/solution-prd.md"
+REL = "product/facts/solution-facts.md"
 
 CONTRACT_OK = """---
 domain: solution

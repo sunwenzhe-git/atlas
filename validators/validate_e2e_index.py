@@ -1156,7 +1156,7 @@ def validate(root: Path) -> Result:
     # 关联AC（RFC-20261111-03 §1.6：一格可持多值，逐 token 整串匹配，不整格 match）
     ac_bad = [g["用例ID"] for g in grid if not _ac_cell_ok(g["关联AC"])]
     res.add("关联AC 格式", "PASS" if not ac_bad else "FAIL", f"{ac_bad[:8]}")
-    prd_files = sorted(lay.prd_dir.glob("*-prd.md")) if lay.prd_dir.is_dir() else []
+    prd_files = lay.domain_facts()
     if not prd_files:
         res.add("关联AC 可达", "N/A", "门控态：无域级 PRD")
     else:
@@ -1175,13 +1175,13 @@ def validate(root: Path) -> Result:
         res.add("关联AC 可达", "PASS" if not unreachable else "FAIL", f"不可达={unreachable[:8]}")
 
     # AC 反向覆盖（追溯门，契约 §8.2；2026-10-04 补，`3509 §B186-2`）——追溯链末段
-    # 「AC → E2E 用例」此前无门（`validate_prd.py` 参数 4 只盖「规则 ↔ AC」）⇒ 已实现域能带
+    # 「AC → E2E 用例」此前无门（`validate_facts.py` 参数 4 只盖「规则 ↔ AC」）⇒ 已实现域能带
     # 零挂靠 AC 收口（2026-10-04 实测：AC 129 / 索引已关联 80 / 已实现域零挂靠 9，其中
     # voice-library 6 条在该域独立审查 PASS + 走查单落盘之后仍在）。
     # 分级沿用 §8.1 testid 门先例：域内页面**全** `已实现` ⇒ 严判；含 `实现中` / `未开始` ⇒
     # 该域不参与（用例尚未长出，不是缺口）。**豁免落点已定形（2026-10-12，`3509 §B201-3`）**：
     # 域级 PRD §五 的「不可验 AC 清单」登记当前 UI 无观测面的 AC，本门从零挂靠清单中减去它
-    # （落点 = PRD 侧，理由：可不可验是 AC 定义（应然）的属性；自洽门见 validate_prd.py）。
+    # （落点 = PRD 侧，理由：可不可验是 AC 定义（应然）的属性；自洽门见 validate_facts.py）。
     # 覆盖关系是**派生量**（真相源 = 主表 `关联AC` 列 + 域级 PRD §五 AC 定义行），不落第 4 张
     # 手工表（`single-source.md` §4：同一信息两处正文即漂移）。
     # 页面级覆盖就绪（issue #49）：`覆盖就绪` 列可选，显式 `是` 让「实现中」页也参与 AC 覆盖对账；
@@ -1227,7 +1227,7 @@ def validate(root: Path) -> Result:
         }
         # 不可验 AC 清单（豁免面，2026-10-12，`3509 §B201-3`）：只取小节内**表格行**的 AC
         # （至下一个标题止；说明散文里的 AC 提及不构成条目）；自洽（清单 ⊆ 本文档 AC 表）
-        # 由 validate_prd.py 参数 4 检——两门分工不重叠。
+        # 由 validate_facts.py 参数 4 检——两门分工不重叠。
         # 2026-11-15（RFC 座：E2E 漏检诊断 S2）：清单升级为四列
         # `AC ID | 为什么不可验 | 到期版本 | 补偿证据`；**无补偿证据 ⇒ 不豁免**（覆盖门按缺挂靠），
         # 补偿证据里的 `MANUAL-*` / 本地 `E2E-*` 必须可解析（跨仓 `*-track-*:` 前缀的引用只验非空）。

@@ -204,7 +204,7 @@ def test_orchestrator_has_no_framework_literals() -> None:
 
 
 def test_prd_rejects_unconfirmed_adopt_draft() -> None:
-    v = _load(PKG_ROOT / "validators" / "validate_prd.py", "validate_prd_adopt_test")
+    v = _load(PKG_ROOT / "validators" / "validate_facts.py", "validate_facts_adopt_test")
     assert v.adopt_draft_findings("## 五 AC\n| AC-1 | x |", "a.md") == []
     assert v.adopt_draft_findings(
         "source: adopt-draft\nconfirmed: false", "a.md")

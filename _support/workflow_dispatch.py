@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from _support.layout import load_layout
 from _support.workflow_plan import load_tasks, PlanError, atomic_write_json
 from _support.workflow_context import render_specs, select_specs
 from _support.recall import (
@@ -77,7 +78,7 @@ def assemble_curated_context(root: Path, task: dict,
         f"**任务编号**：`{t_id}`",
         f"**状态**：`in_progress`",
         "",
-        "## 1. 任务需求 (Task PRD)",
+        "## 1. 任务需求 (Task Card)",
     ]
 
     prd_file = t_dir / "prd.md"
@@ -104,10 +105,11 @@ def assemble_curated_context(root: Path, task: dict,
         "## 3. 受影响域架构透镜 (Domain Focus)",
     ])
     if domains:
+        lay = load_layout(root)
         for d in domains:
-            domain_prd = root / "product" / "prd" / f"{d}-prd.md"
-            if domain_prd.is_file():
-                lines.append(f"- 业务域 `{d}` PRD 索引：`{domain_prd.relative_to(root)}`")
+            domain_fact = lay.domain_fact(d)
+            if domain_fact.is_file():
+                lines.append(f"- 业务域 `{d}` 产品事实索引：`{domain_fact.relative_to(root)}`")
             else:
                 lines.append(f"- 业务域 `{d}`")
     else:

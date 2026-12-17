@@ -74,7 +74,7 @@ def test_template_declares_prd_version_and_schema() -> None:
 
     写 1 起手会让每个新仓在 `prd_schema: 2` 立即要求下天天一条 WARN（评审第 4 条）。
     """
-    text = (PKG_ROOT / "templates" / "prd" / "domain.md").read_text(encoding="utf-8")
+    text = (PKG_ROOT / "templates" / "facts" / "domain.md").read_text(encoding="utf-8")
     fm = core._front_matter_of(text)
     assert fm["prd_version"] == "1"
     assert fm["prd_schema"] == "2"
@@ -87,23 +87,23 @@ def test_template_declares_prd_version_and_schema() -> None:
 def test_prd_schema_2_requires_evidence_columns_immediately() -> None:
     """E-08：`prd_schema: 2` 缺两列 ⇒ 立即 FAIL，不享受 2027-06-30 缓冲。"""
     text = PRD_TEMPLATE.format(schema=2, columns=FOUR_COLUMNS)
-    rows = core.prd_schema_findings(text, "product/prd/demo-prd.md", date(2026, 11, 11))
+    rows = core.prd_schema_findings(text, "product/facts/demo-facts.md", date(2026, 11, 11))
     assert rows[0][0] == "FAIL", rows
     assert "evidence_columns_missing" in rows[0][1]
     assert "证据状态" in rows[0][1] and "证据指针" in rows[0][1]
 
     ok = PRD_TEMPLATE.format(schema=2, columns=SIX_COLUMNS)
-    assert core.prd_schema_findings(ok, "demo-prd.md", date(2026, 11, 11))[0][0] == "PASS"
+    assert core.prd_schema_findings(ok, "demo-facts.md", date(2026, 11, 11))[0][0] == "PASS"
 
 
 def test_prd_schema_1_buffers_until_deadline() -> None:
     """E-03：`prd_schema: 1` 缺列，2027-06-30（含）前 WARN，2027-07-01 起 FAIL。"""
     text = PRD_TEMPLATE.format(schema=1, columns=FOUR_COLUMNS)
-    last_day = core.prd_schema_findings(text, "demo-prd.md", date(2027, 6, 30))
+    last_day = core.prd_schema_findings(text, "demo-facts.md", date(2027, 6, 30))
     assert last_day[0][0] == "WARN"
     assert "evidence_deadline_approaching" in last_day[0][1]
 
-    after = core.prd_schema_findings(text, "demo-prd.md", date(2027, 7, 1))
+    after = core.prd_schema_findings(text, "demo-facts.md", date(2027, 7, 1))
     assert after[0][0] == "FAIL"
     assert "evidence_columns_missing" in after[0][1]
     assert "到期" in after[0][1]
@@ -112,21 +112,21 @@ def test_prd_schema_1_buffers_until_deadline() -> None:
 def test_prd_schema_missing_defaults_to_1() -> None:
     """未写 `prd_schema` 的存量 PRD 按 1 走缓冲，不直接 FAIL。"""
     text = PRD_TEMPLATE.format(schema=1, columns=FOUR_COLUMNS).replace("prd_schema: 1\n", "")
-    rows = core.prd_schema_findings(text, "demo-prd.md", date(2026, 11, 11))
+    rows = core.prd_schema_findings(text, "demo-facts.md", date(2026, 11, 11))
     assert rows[0][0] == "WARN" and "evidence_deadline_approaching" in rows[0][1]
 
 
 def test_prd_schema_higher_than_supported_fails() -> None:
     """D-29 的 B 批子集：高于工具支持档位 ⇒ `prd_schema_unsupported`。"""
     text = PRD_TEMPLATE.format(schema=3, columns=FOUR_COLUMNS)
-    rows = core.prd_schema_findings(text, "demo-prd.md", date(2026, 11, 11))
+    rows = core.prd_schema_findings(text, "demo-facts.md", date(2026, 11, 11))
     assert rows[0][0] == "FAIL" and "prd_schema_unsupported" in rows[0][1]
 
 
 def test_prd_without_assumptions_table_is_not_gated() -> None:
     """开户最小集 / 写「无」：没有证据行可挂，不判缺列（不制造假红）。"""
     text = "---\nprd_schema: 2\n---\n\n## 一、域概述\n\n无\n"
-    rows = core.prd_schema_findings(text, "demo-prd.md", date(2027, 7, 1))
+    rows = core.prd_schema_findings(text, "demo-facts.md", date(2027, 7, 1))
     assert rows[0][0] == "PASS", rows
     assert "未声明 Assumptions 表" in rows[0][1]
 
@@ -135,7 +135,7 @@ def test_migrate_backfills_prd_front_matter_without_overwriting(tmp_path: Path) 
     """§5.2 第 6 条：migrate 给 PRD 补 prd_version / prd_schema；已有值不动、幂等。"""
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    prd = tmp_path / "product" / "prd" / "solution-prd.md"
+    prd = tmp_path / "product" / "facts" / "solution-facts.md"
     text = prd.read_text(encoding="utf-8")
     prd.write_text(re.sub(r"^prd_(version|schema):.*\n", "", text, flags=re.M),
                    encoding="utf-8")
@@ -164,7 +164,7 @@ def test_init_040_writes_prd_fields_into_prd_and_lock(
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
 
-    prd = tmp_path / "product" / "prd" / "solution-prd.md"
+    prd = tmp_path / "product" / "facts" / "solution-facts.md"
     fm = core._prd_front_matter(prd)
     assert fm["prd_version"] == "1" and fm["prd_schema"] == "2"
 
@@ -185,7 +185,7 @@ def test_assumption_heading_accepts_chinese_synonyms() -> None:
     for heading in ("## Assumptions", "## 六、假设与默认值", "## 默认值登记"):
         text = (f"---\nprd_schema: 2\n---\n\n{heading}\n\n"
                 "| 假设内容 | 采用的默认值 |\n|---|---|\n| a | b |\n")
-        rows = core.prd_schema_findings(text, "demo-prd.md", date(2026, 11, 11))
+        rows = core.prd_schema_findings(text, "demo-facts.md", date(2026, 11, 11))
         assert rows[0][0] == "FAIL", (heading, rows)
         assert "evidence_columns_missing" in rows[0][1]
 
@@ -195,52 +195,52 @@ def test_prd_schema_too_low_judges_by_first_commit_date(
     """评审第 4 条：首次提交晚于 0.4.0 发布点却写 `prd_schema: 1` ⇒ FAIL。"""
     monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", "2026-01-01")
     root = make_repo(tmp_path / "repo")
-    (root / "product" / "prd").mkdir(parents=True)
-    prd = root / "product" / "prd" / "demo-prd.md"
+    (root / "product" / "facts").mkdir(parents=True)
+    prd = root / "product" / "facts" / "demo-facts.md"
     prd.write_text(PRD_TEMPLATE.format(schema=1, columns=FOUR_COLUMNS), encoding="utf-8")
     git(root, "add", "-A")
     git(root, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "prd")
 
-    detail = core.prd_schema_too_low(root, "product/prd/demo-prd.md",
+    detail = core.prd_schema_too_low(root, "product/facts/demo-facts.md",
                                      prd.read_text(encoding="utf-8"))
     assert detail and "prd_schema_too_low" in detail
 
     # 锚点晚于首提交 ⇒ 存量 PRD 走缓冲，不判 too_low。
     monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", "2099-01-01")
     assert core.prd_schema_too_low(
-        root, "product/prd/demo-prd.md", prd.read_text(encoding="utf-8")) is None
+        root, "product/facts/demo-facts.md", prd.read_text(encoding="utf-8")) is None
     # 未发布（None）⇒ 不判，不是 fail-open：发布前不存在「晚于发布点」的首提交。
     monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", None)
     assert core.prd_schema_too_low(
-        root, "product/prd/demo-prd.md", prd.read_text(encoding="utf-8")) is None
+        root, "product/facts/demo-facts.md", prd.read_text(encoding="utf-8")) is None
     # 写 2 的 PRD 永不吃这条。
     monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", "2026-01-01")
     text2 = PRD_TEMPLATE.format(schema=2, columns=SIX_COLUMNS)
-    assert core.prd_schema_too_low(root, "product/prd/demo-prd.md", text2) is None
+    assert core.prd_schema_too_low(root, "product/facts/demo-facts.md", text2) is None
 
 
-def test_validate_prd_reports_evidence_columns_row(tmp_path: Path) -> None:
-    """评审第 5 条：成员侧 `validate_prd` 复用单源谓词，缺列 ⇒ 独立行 FAIL。"""
+def test_validate_facts_reports_evidence_columns_row(tmp_path: Path) -> None:
+    """评审第 5 条：成员侧 `validate_facts` 复用单源谓词，缺列 ⇒ 独立行 FAIL。"""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "_vpr_evidence_test", PKG_ROOT / "validators" / "validate_prd.py")
+        "_vpr_evidence_test", PKG_ROOT / "validators" / "validate_facts.py")
     vpr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vpr)
 
-    prd_dir = tmp_path / "product" / "prd"
+    prd_dir = tmp_path / "product" / "facts"
     prd_dir.mkdir(parents=True)
-    (prd_dir / "prd.md").write_text(
+    (prd_dir / "facts.md").write_text(
         "---\ndoc: prd-global\nproduct: demo\nversion: 0.1.0\n"
         "date: \"2026-11-11\"\nstatus: draft\n---\n\n# demo\n", encoding="utf-8")
-    (prd_dir / "demo-prd.md").write_text(
+    (prd_dir / "demo-facts.md").write_text(
         PRD_TEMPLATE.format(schema=2, columns=FOUR_COLUMNS), encoding="utf-8")
 
     rows = [c for c in vpr.validate(tmp_path).checks if c["check"] == "PRD 证据列"]
     assert len(rows) == 1, vpr.validate(tmp_path).checks
     assert rows[0]["status"] == "FAIL"
     assert "evidence_columns_missing" in rows[0]["detail"]
-    assert "demo-prd.md" in rows[0]["detail"]
+    assert "demo-facts.md" in rows[0]["detail"]
 
 
 def test_assumption_table_detected_by_header_without_matching_heading() -> None:
@@ -254,7 +254,7 @@ def test_assumption_table_detected_by_header_without_matching_heading() -> None:
     header = core._assumption_table_header(text)
     assert header is not None
     assert "假设内容" in header
-    assert core.prd_schema_findings(text, "demo-prd.md", date(2026, 11, 11))[0][0] == "PASS"
+    assert core.prd_schema_findings(text, "demo-facts.md", date(2026, 11, 11))[0][0] == "PASS"
 
 
 def test_assumption_table_heading_fallback_still_works() -> None:
@@ -264,8 +264,8 @@ def test_assumption_table_heading_fallback_still_works() -> None:
     assert header is not None and "假设内容" in header
 
 
-def test_validate_prd_wires_prd_schema_too_low(tmp_path: Path, monkeypatch) -> None:
-    """成员侧 `validate_prd` 真的执行 `prd_schema_too_low`（按首次提交时间）。"""
+def test_validate_facts_wires_prd_schema_too_low(tmp_path: Path, monkeypatch) -> None:
+    """成员侧 `validate_facts` 真的执行 `prd_schema_too_low`（按首次提交时间）。"""
     import importlib
     import importlib.util
 
@@ -273,18 +273,18 @@ def test_validate_prd_wires_prd_schema_too_low(tmp_path: Path, monkeypatch) -> N
     monkeypatch.setattr(sol, "PRD_SCHEMA_2_FROM", "2000-01-01")
 
     root = make_repo(tmp_path / "repo")
-    prd_dir = root / "product" / "prd"
+    prd_dir = root / "product" / "facts"
     prd_dir.mkdir(parents=True)
-    (prd_dir / "prd.md").write_text(
+    (prd_dir / "facts.md").write_text(
         "---\ndoc: prd-global\nproduct: demo\nversion: 0.1.0\n"
         "date: \"2026-11-11\"\nstatus: draft\n---\n\n# demo\n", encoding="utf-8")
-    (prd_dir / "demo-prd.md").write_text(
+    (prd_dir / "demo-facts.md").write_text(
         PRD_TEMPLATE.format(schema=1, columns=SIX_COLUMNS), encoding="utf-8")
     git(root, "add", "-A")
     git(root, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "prd")
 
     spec = importlib.util.spec_from_file_location(
-        "_vpr_too_low_test", PKG_ROOT / "validators" / "validate_prd.py")
+        "_vpr_too_low_test", PKG_ROOT / "validators" / "validate_facts.py")
     vpr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vpr)
 
@@ -292,7 +292,7 @@ def test_validate_prd_wires_prd_schema_too_low(tmp_path: Path, monkeypatch) -> N
     assert len(rows) == 1, vpr.validate(root).checks
     assert rows[0]["status"] == "FAIL"
     assert "prd_schema_too_low" in rows[0]["detail"]
-    assert "demo-prd.md" in rows[0]["detail"]
+    assert "demo-facts.md" in rows[0]["detail"]
 
 
 # —— 2026-11-21 版本口径一致批（自进化 campaign T5 实测 W3 缩形；见 validators 内注释锚） ——
@@ -302,18 +302,18 @@ def _version_repo(tmp_path: Path, *, version: str, changelog_last: str,
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
-        "_vpr_ver_test", PKG_ROOT / "validators" / "validate_prd.py")
+        "_vpr_ver_test", PKG_ROOT / "validators" / "validate_facts.py")
     vpr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vpr)
 
-    prd_dir = tmp_path / "product" / "prd"
+    prd_dir = tmp_path / "product" / "facts"
     prd_dir.mkdir(parents=True)
-    (prd_dir / "prd.md").write_text(
+    (prd_dir / "facts.md").write_text(
         "---\ndoc: prd-global\nproduct: demo\nversion: 0.1.0\n"
         "date: \"2026-11-21\"\nstatus: draft\n---\n\n# demo\n", encoding="utf-8")
     rule_row = (f"| `HOME-R-001` | 页脚常驻显示「版本 {rule_literal} · 构建 2026-11-21」"
                 " | `FN-HOME-003` | 页面加载 | P2 | home |\n") if rule_literal else ""
-    (prd_dir / "home-prd.md").write_text(
+    (prd_dir / "home-facts.md").write_text(
         "---\ndoc: prd-domain\ndomain: home\nversion: " + version + "\n"
         "date: \"2026-11-21\"\nstatus: draft\n---\n\n"
         "## 四、业务规则（Rule Set）\n\n"
@@ -339,7 +339,7 @@ def test_version_consistency_warns_named_when_rule_literal_stale(tmp_path: Path)
                          rule_literal="0.1.3")
     assert rows[0]["status"] == "WARN"
     assert "版本字面量 0.1.3 ≠ frontmatter 0.1.4" in rows[0]["detail"]
-    assert "home-prd.md:" in rows[0]["detail"]
+    assert "home-facts.md:" in rows[0]["detail"]
 
 
 def test_version_consistency_passes_when_all_aligned(tmp_path: Path) -> None:

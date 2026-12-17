@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """`skills/atlas-e2e/SKILL.md` 术语消费口径的契约测试集。
 
-背景：`04d4bf1` 把术语落点从「域级 PRD」纠正为「全局 PRD §九」，但 e2e / apply
+背景：`04d4bf1` 把术语落点从「域级 PRD」纠正为「全局产品事实 §九」，但 e2e / apply
 两个消费环的「先读」区没有同步，直到事后评审 P1 才补齐。本文件把这条纠错钉住，
-防止再次回退成「域级 PRD §九」这种不存在的落点。
+防止再次回退成「域级产品事实 §九」这种不存在的落点。
 
 证明力边界：只做字面与位置匹配，证明措辞已落位且不易被悄悄改回，**不证明模型会遵守**。
 行为面证据见 `research/2026-12-04-onegate-skill-eval.md`（Tier B）。
@@ -25,7 +25,7 @@ E_TERM_CARRIER = "E_TERM_CARRIER"
 E_TERM_BAD_TARGET = "E_TERM_BAD_TARGET"
 E_TERM_POSITION = "E_TERM_POSITION"
 
-_MARKERS = ("全局 PRD §九", "域级 PRD 无术语表", "域内术语以域级正文的显式声明为准")
+_MARKERS = ("全局产品事实 §九", "域级产品事实无术语表", "域内术语以域级正文的显式声明为准")
 
 
 def _read_skill() -> str:
@@ -39,14 +39,14 @@ def _read_skill() -> str:
 
 def _violations(text: str) -> list[str]:
     bad: list[str] = []
-    if "全局 PRD §九" not in text:
+    if "全局产品事实 §九" not in text:
         bad.append(E_TERM_SOURCE)
-    if "域级 PRD 无术语表" not in text:
+    if "域级产品事实无术语表" not in text:
         bad.append(E_TERM_DOMAIN)
     if "域内术语以域级正文的显式声明为准" not in text:
         bad.append(E_TERM_CARRIER)
     # 旧错误口径：域级 PRD 并没有 §九 术语表章节，写它就是回退。
-    if "域级 PRD §九" in text:
+    if "域级产品事实 §九" in text:
         bad.append(E_TERM_BAD_TARGET)
 
     sec = text.find("## 先读")
@@ -71,12 +71,12 @@ def _relocate(text: str, needle: str, before: str) -> str:
 
 
 _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
-    (_drop("全局 PRD §九"), E_TERM_SOURCE),
-    (_drop("域级 PRD 无术语表"), E_TERM_DOMAIN),
+    (_drop("全局产品事实 §九"), E_TERM_SOURCE),
+    (_drop("域级产品事实无术语表"), E_TERM_DOMAIN),
     (_drop("域内术语以域级正文的显式声明为准"), E_TERM_CARRIER),
     (lambda t: t.replace("域内术语以域级正文的显式声明为准",
-                         "域内术语见域级 PRD §九", 1), E_TERM_BAD_TARGET),
-    (lambda t: _relocate(t, "全局 PRD §九", "## 边界"), E_TERM_POSITION),
+                         "域内术语见域级产品事实 §九", 1), E_TERM_BAD_TARGET),
+    (lambda t: _relocate(t, "全局产品事实 §九", "## 边界"), E_TERM_POSITION),
 ]
 
 

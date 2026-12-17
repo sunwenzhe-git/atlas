@@ -230,7 +230,7 @@ def test_cli_solution_check_dangling_ac_exits_1():
             "    cross_repo_e2e: none\n",
             encoding="utf-8",
         )
-        prd = root / "product" / "prd" / "solution-prd.md"
+        prd = root / "product" / "facts" / "solution-facts.md"
         prd.parent.mkdir(parents=True)
         prd.write_text(
             "# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"

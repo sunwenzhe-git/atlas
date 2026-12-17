@@ -1035,12 +1035,12 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
         if not (root / ".git").exists():
             raise FinishError("M3 写链要求 git 仓库，当前目录无 .git", cause="environment")
         try:
-            prd_file = load_layout(root).prd_dir / "prd.md"
+            prd_file = load_layout(root).facts_global
         except LayoutError as exc:
             raise FinishError(f"M3 写链布局配置不可读：{exc}", cause="environment") from exc
         meta_path = root / ".atlas" / "spec" / "structure" / "_meta.json"
         if not prd_file.is_file() or not meta_path.is_file():
-            raise FinishError("M3 写链前置不满足：须完整装配且具备 PRD 与结构基线 _meta.json", cause="environment")
+            raise FinishError("M3 写链前置不满足：须完整装配且具备产品事实与结构基线 _meta.json", cause="environment")
         if task.get("status") != "in_progress":
             raise FinishError(f"任务 {t_id} 状态须为 in_progress，当前 {task.get('status')!r}",
                               cause="state_transition")

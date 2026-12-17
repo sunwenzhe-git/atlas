@@ -69,6 +69,6 @@ def test_anchor2_data_construction_block_present() -> None:
 def test_anchor3_apply_default_declaration_block_prefix() -> None:
     text = APPLY_REF.read_text(encoding="utf-8")
     assert (
-        "**PRD AC 表第 4 列默认声明（apply 默认动作" in text
+        "**产品事实 AC 表第 4 列默认声明（apply 默认动作" in text
     ), "apply §5 第 4 列默认声明块缺失或结构前缀漂移（改动点③被删除）"
     assert "适用覆盖维度" in text, "第 4 列表头词「适用覆盖维度」在 apply §5 缺失"

@@ -104,7 +104,7 @@ def make_solution(root: Path, members=("a", "b"), requirements=None,
     ]
     core.init_solution(root, "demo", [(n, n, "fullstack") for n in members],
                        install=False, requirements=reqs)
-    prd = root / "product" / "prd" / "solution-prd.md"
+    prd = root / "product" / "facts" / "solution-facts.md"
     prd.write_text(
         "# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
         "| AC-SOLUTION-001 | Given / When / Then | SOLUTION-R-001 |\n",
@@ -282,8 +282,8 @@ def test_scope_hash_is_round_tripped(tmp_path: Path) -> None:
 
 def test_contract_ac_reference_skips_ac_missing(tmp_path: Path) -> None:
     """§1.5 ⑦：`AC-CONTRACT-*` 不进 `ac_missing`；只有契约 AC 引用时无需方案 PRD 定义行。"""
-    (tmp_path / "product" / "prd").mkdir(parents=True)
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts").mkdir(parents=True)
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         "| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
         "| `AC-SOLUTION-001` | Given | SOL-R-001 |\n", encoding="utf-8")
     data = {"requirements": [{"id": "REQ-001", "member": "web",

@@ -10,7 +10,7 @@ product: <产品名>
 
 # 项目来源形态（决定各环的默认形态；缺省 = greenfield）
 #   greenfield → atlas 从 0 建这个产品
-#   adopt      → 既有项目接入：PRD 走「增量起步」，开户只开最小集
+#   adopt      → 既有项目接入：产品事实走「增量起步」，开户只开最小集
 # 两种形态下 testid 口径相同（E1）：应然 = 用例分片、实然 = 前端源码。
 # 契约见 shared/stack-profile.md §2（安装后位于 .atlas/shared/stack-profile.md）。
 origin: greenfield   # greenfield | adopt

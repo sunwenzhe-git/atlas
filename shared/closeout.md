@@ -23,7 +23,7 @@
 | 域实现完成（E2E 真跑前即可） | **10**（实例 ⑤ 实现代码独立审查） |
 | 独立审查报告落盘（①②④⑤ 任一实例） | 1（含 `validate_review_report --dir <报告目录>`，2026-10-06 起） |
 | 影响面报告已产出（`.atlas/tasks/<ID>/impact.json` 存在）的收口 | 1（`atlas workflow finish` 入口自动跑唯一 `impact_reconcile`：predicted vs 实际 diff 双向差集 ⇒ WARN（B191-1，2026-10-07 起）；v2 报告绑定预测快照 `prediction_id`、actual 含 untracked、逐文件 known/cold/stale/invalid（RFC-20261127-03 P1，2026-11-30 起）；无实现前快照 ⇒ 显式 SKIP `prediction_missing`，不得用收口 diff 反推预测。**人侧只消费同摘要报告并处置 waiver，不重复执行**；手动 CLI 兼容） |
-| 需求变更/缺陷修复类任务 | **4（A 档）** → 1 → 7；verify 在评审前自动回推并暂存产物 → `change_backflow` 锚 → finish；finish 自动补跑后必须 reverify。无任务卡的重复/非缺陷/不修项走 `rings/prd/reference.md` §12.4 分诊关闭，不套本步骤 |
+| 需求变更/缺陷修复类任务 | **4（A 档）** → 1 → 7；verify 在评审前自动回推并暂存产物 → `change_backflow` 锚 → finish；finish 自动补跑后必须 reverify。无任务卡的重复/非缺陷/不修项走 `rings/facts/reference.md` §12.4 分诊关闭，不套本步骤 |
 | 实现类任务（feature / refactor，非 bug fix） | **4（B 档）** → 1 → 7（语义触发行，不自动派生；「实现类任务」= 落业务代码的 feature / refactor；bug fix 走上一行，纯文档 / 纯契约改动不算） |
 | 改动触及核心业务链路 / 权限 / CI / 依赖 / 契约 | **3**（变更风险定档与人工审批）→ 1 |
 | 域 / 里程碑收口且出现 ≥2 次同类纠偏（或用户点名复盘） | **11**（harness 复盘，按需） |
@@ -31,7 +31,7 @@
 | ADR 演进链出现 `adr_cycle_detected` WARN（validate_adr stdout 自带 F36 修复指令） | 1（含 ADR 终审：`superseded_by` 指向**移出环外**的有效编号或撤销现行非终态取代行；validate_adr 复跑复绿——WARN 是终审信号不是失败，`shared/gates.md` §2.1） |
 
 | 任一工作单元收尾 | 1（至少） → 13 |
-| 结构环产出 / 刷新**域级文件** | 1（含**域清单确认门对账**：`rings/structure/reference.md` §6 步 4——报告里点名的「未确认」候选域，要么已过用户过目，要么显式登记待确认；域 id 是全链路键，未过目的粒度在 PRD 定稿时会整批重排） |
+| 结构环产出 / 刷新**域级文件** | 1（含**域清单确认门对账**：`rings/structure/reference.md` §6 步 4——报告里点名的「未确认」候选域，要么已过用户过目，要么显式登记待确认；域 id 是全链路键，未过目的粒度在产品事实定稿时会整批重排） |
 
 **批次收口 changelog 规则**（`RFC-20261114-04` 阶段 0）：
 
@@ -102,7 +102,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
 6. **回归范围界定**：排查上下游调用方，明确受影响的关联页面与组件；
 7. **闭环证据留存**：修复后红测试转绿、附带真实执行日志或快照截图，在收口报告中明确指出「关闭依据在哪」。
 
-> 无任务卡的分诊关闭（重复 / 非缺陷 / 不修）不执行 A 档七检查点；按 `rings/prd/reference.md` §12.4 写结论与证据后直接关闭归档，禁止制造假任务卡凑流程。
+> 无任务卡的分诊关闭（重复 / 非缺陷 / 不修）不执行 A 档七检查点；按 `rings/facts/reference.md` §12.4 写结论与证据后直接关闭归档，禁止制造假任务卡凑流程。
 
 **B 档 — 实现类任务（feature / refactor，非 bug fix）**
 
@@ -132,19 +132,19 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
 **已落地为契约**（`shared/global-rules.md` §11 生命周期四态 + 退役三件套；`shared/single-source.md` §3 迁移史）⇒ 按契约执行（`§B115` 已闭环，2026-09-28）：
 
 1. **声明**：删除 / 失义 两档，逐项写明（无冻结档——退役即删，历史归 git）；
-2. **迁移与失义清单**：状态标签、输入链、门、校验器、模板、装配项、**以及该环承载的规则**（实例：`data-atlas-panel` 的宿主环消失后要求仍在 ⇒ 已归位到 E2E 环 §4.1；UI 文案纪律 ⇒ 归位到 PRD 环 §6）；
+2. **迁移与失义清单**：状态标签、输入链、门、校验器、模板、装配项、**以及该环承载的规则**（实例：`data-atlas-panel` 的宿主环消失后要求仍在 ⇒ 已归位到 E2E 环 §4.1；UI 文案纪律 ⇒ 归位到产品事实环 §6）；
 3. **传播义务**：回灌 + 副本重装完成前，退役不算结束（防复活属退役本体）。
 
 ### 步骤 9 — 域收口验收走查（2026-09-29 补，`3507 AQ` = B124 结论）
 
 - **何时**：该域 E2E 在真实应用全 green 之后、宣布域收口之前（触发表「域实现完成 + 该域 E2E 全 green」行）。
-- **动作**：用户按域级 PRD 功能清单逐条在真实应用上过一遍；符合性对照物与逐项三值判定、blocked（待验收）语义见 `rings/e2e/reference.md` §5.4 末。
+- **动作**：用户按域级产品事实功能清单逐条在真实应用上过一遍；符合性对照物与逐项三值判定、blocked（待验收）语义见 `rings/e2e/reference.md` §5.4 末。
 - **留痕（硬）**：结论落 `product/e2e/reviews/<日期>-acceptance-<域>/README.md`；②③ 未清零 ⇒ 域不收口。
 
 ### 步骤 10 — 实现代码独立审查（实例 ⑤，2026-09-29 接入）
 
 - **何时**：域实现落码后、域收口前（不依赖真栈，E2E 真跑前即可跑）。
-- **默认入口（一键，自动第 2–6 步）**：`atlas review --unit <需求ID> --from main --to <分支>` 自动执行下列第 2–6 步（`--dry-run` 预览命令与 N）；第 1 步的 background 默认由需求卡 / 受影响域 PRD / 用例目录指针生成，若该域有 `shared/independent-review.md` §10.5 的 `REVIEW-<域>.md` 指引，须用 `--background` 显式追加或人工核对。无 CLI / 会话执行器时首跑以「待审」exit 2 产出派工包，不是一次走全；手工分步只在排障或会话执行器替补时用，判据以本步骤为准。
+- **默认入口（一键，自动第 2–6 步）**：`atlas review --unit <需求ID> --from main --to <分支>` 自动执行下列第 2–6 步（`--dry-run` 预览命令与 N）；第 1 步的 background 默认由需求卡 / 受影响域产品事实/ 用例目录指针生成，若该域有 `shared/independent-review.md` §10.5 的 `REVIEW-<域>.md` 指引，须用 `--background` 显式追加或人工核对。无 CLI / 会话执行器时首跑以「待审」exit 2 产出派工包，不是一次走全；手工分步只在排障或会话执行器替补时用，判据以本步骤为准。
 - **与任务 `verify` 的关系（2026-12-12）**：`atlas workflow verify` 审 `HEAD..INDEX` 暂存面；本步审 `main..<分支>` 分支范围（`shared/independent-review.md` §10 的对象 = 一条需求的 diff）。两者范围不同，**任务 verify 不替代本步**；单任务域也照跑本步，不设自动复用。
 - **前置**：`product/stack-profile.yaml` 的 `impl_review` 有可执行 CLI（`cli` + `llm` 非空）⇒ CLI 执行器；否则（段未配置 / `llm` 为 null / 显式 `executor: session`）⇒ **会话执行器**（issue #68；契约依据 `shared/independent-review.md` §10）：`atlas review` 先产 `review-request.md` 派工包并以「待审」退出（**不是通过**），当前会话派 fresh-context 子代理产出 `<报告目录>/cli.json` 后复跑。
 - **手工分步（排障 / 会话执行器替补；判据与一键相同）**：
@@ -156,7 +156,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
   6. `python3 .atlas/scripts/review_closure.py --dir <报告目录> [--emit-skeleton <file>]`（D5 跨轮闭环 observer：prior open Critical/Major 未 carried/resolves ⇒ WARN；关闭按该指纹最后一次证据判，中间轮关过不必重贴；跨轮必须同 `--unit`，否则孤儿文件 WARN；v4 跨轮内容漂移（prior 实审文件变了且未纳入最新实审集）⇒ `scope_drift` WARN，`review_scope_drift` 签字齐全 ⇒ `scope_drift_accepted` 不告警；<2 轮 SKIP；不阻断；不替代步骤 5。待填声明用 `--emit-skeleton` 出骨架，填完经转换器 `--resolves` 落盘）。
 - **会话执行器替补（2026-11-20，issue #68）**：无 CLI 时第 2/3 步由派工包替代——`review-request.md` 给 fresh-context 子代理指针清单与 `cli.json` 骨架（含 `manifest.coverage.selected[]`，缺失须显式 `--expected-files`）；子代理只审不改，产物落 `<报告目录>/cli.json` 后复跑 `atlas review`/`atlas workflow verify`，第 4–6 步照旧。**待审 ≠ 通过**，`finish` 仍只认 `review.json` PASS。
 - **报告落点**：`product/reviews/<日期>-impl-review-<范围>/`（`cli.json` 留档为输入侧证据）。
-- **门禁**：有 `Critical` ⇒ 域不收口，修复回流 执行层 Execute、改完重跑（round +1）；`M < N` ⇒ 查静默跳过；finding 判明「AC / 断言本身错」⇒ 回退环改判 `prd` / `e2e` 入 backfill 队列。
+- **门禁**：有 `Critical` ⇒ 域不收口，修复回流 执行层 Execute、改完重跑（round +1）；`M < N` ⇒ 查静默跳过；finding 判明「AC / 断言本身错」⇒ 回退环改判 `facts` / `e2e` 入 backfill 队列。
 
 ### 步骤 11 — harness 复盘（按需，2026-10-12 补，`3507 BT`，ATLAS-UPSTREAM #201）
 

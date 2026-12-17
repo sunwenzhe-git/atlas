@@ -204,7 +204,7 @@ def test_guidance_ignores_angle_brackets_in_comments() -> None:
         rows = ac.Row()
         rows.add("validate_stack_profile", "ok", "PASS")
         rows.add("validate_structure", "SKIP", "未跑")
-        rows.add("validate_prd", "ok", "NA")
+        rows.add("validate_facts", "ok", "NA")
         rows.add("validate_e2e_index", "N/A", "未建")
         g_adopt = ac._onboarding_guidance(root, rows)
         assert g_adopt["stage"] == "profile_ready_light"
@@ -212,7 +212,7 @@ def test_guidance_ignores_angle_brackets_in_comments() -> None:
 
         rows_gf = ac.Row()
         rows_gf.add("validate_stack_profile", "ok", "PASS")
-        rows_gf.add("validate_prd", "FAIL", "缺 product/prd/prd.md")
+        rows_gf.add("validate_facts", "FAIL", "缺 product/facts/facts.md")
         g_gf = ac._onboarding_guidance(root, rows_gf)
         assert g_gf["stage"] == "profile_ready_light"
         assert "/atlas-apply all" in g_gf["next_step"]
@@ -230,15 +230,15 @@ def test_guidance_layout_error_and_active_states() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         (root / ".atlas" / "validators").mkdir(parents=True)
-        (root / "product" / "prd").mkdir(parents=True)
-        (root / "product" / "prd" / "prd.md").write_text("# Demo\n", encoding="utf-8")
+        (root / "product" / "facts").mkdir(parents=True)
+        (root / "product" / "facts" / "facts.md").write_text("# Demo\n", encoding="utf-8")
         (root / "product" / "stack-profile.yaml").write_text(
             "product: Demo\norigin: greenfield\napps:\n  - name: web\n    path: web\n    kind: frontend\n    role: landing\n",
             encoding="utf-8",
         )
         rows_ok = ac.Row()
         rows_ok.add("validate_stack_profile", "ok", "PASS")
-        rows_ok.add("validate_prd", "ok", "PASS")
+        rows_ok.add("validate_facts", "ok", "PASS")
         g_ok = ac._onboarding_guidance(root, rows_ok)
         assert g_ok["stage"] == "active"
 

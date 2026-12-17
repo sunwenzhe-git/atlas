@@ -25,7 +25,7 @@
   "layer1_shortlist": {
     "cost": [
       "validate_task_card",
-      "validate_e2e_index", "validate_prd", "validate_bug_ledger",
+      "validate_e2e_index", "validate_facts", "validate_bug_ledger",
       "validate_apply_record", "validate_testids", "validate_structure"
     ],
     "zero_trigger": [
@@ -77,7 +77,7 @@
       ]
     },
     {
-      "gate": "validate_prd",
+      "gate": "validate_facts",
       "expect": "FAIL",
       "exclusive": true,
       "construction": "域级 PRD frontmatter 删掉 status 字段（复制模板时漏填）。",

@@ -73,7 +73,7 @@ def init_v2(tmp_path: Path, monkeypatch) -> Path:
 
 
 def prd_path(root: Path) -> Path:
-    return root / "product" / "prd" / "solution-prd.md"
+    return root / "product" / "facts" / "solution-facts.md"
 
 
 def lock_json(root: Path) -> dict:
@@ -113,7 +113,7 @@ def test_command_contract_check_prints_definition_identity(
     row = check_row(core.check_solution(root), "定义源")
     assert row["status"] == "PASS"
     assert re.fullmatch(
-        r"product/prd/solution-prd\.md @v1 \d{4}-\d{2}-\d{2} [0-9a-f]{8}",
+        r"product/facts/solution-facts\.md @v1 \d{4}-\d{2}-\d{2} [0-9a-f]{8}",
         row["detail"]), row["detail"]
 
 
@@ -131,7 +131,7 @@ def test_command_contract_lock_update_prints_old_to_new_and_review(
                   "--anchor-review", "REVIEW-20260101-01")
     assert res.returncode == 0, res.stderr
     assert "definition.prd_version: 1 → 2" in res.stdout
-    assert "definition.path: product/prd/solution-prd.md" in res.stdout
+    assert "definition.path: product/facts/solution-facts.md" in res.stdout
     assert re.search(r"definition\.sha256: [0-9a-f]{8} → [0-9a-f]{8}", res.stdout)
     assert "[REVIEW] REVIEW-20260101-01" in res.stdout
 
@@ -144,8 +144,8 @@ def test_command_contract_lock_update_without_definition_change_has_no_review(
     res = run_cli(root, cli, "lock", "--update")
     assert res.returncode == 0, res.stderr
     assert "[REVIEW]" not in res.stdout
-    assert "definition.path: product/prd/solution-prd.md → " \
-           "product/prd/solution-prd.md" in res.stdout
+    assert "definition.path: product/facts/solution-facts.md → " \
+           "product/facts/solution-facts.md" in res.stdout
 
 
 # ---------------------------------------------------------------- ② 写侧拒绝
@@ -200,14 +200,14 @@ def test_write_side_d04_rejects_path_change_without_review(
         tmp_path: Path, monkeypatch) -> None:
     """D-04：路径变更无评审 ⇒ 拒绝；带 `--anchor-review` 则放行（正例）。"""
     root = init_v2(tmp_path, monkeypatch)
-    dst = root / "product" / "prd" / "demo-prd.md"
-    git(root, "mv", "product/prd/solution-prd.md", "product/prd/demo-prd.md")
+    dst = root / "product" / "facts" / "demo-facts.md"
+    git(root, "mv", "product/facts/solution-facts.md", "product/facts/demo-facts.md")
     data = core.load_manifest(root)
-    data["definition"] = {"domain": "solution", "path": "product/prd/demo-prd.md"}
+    data["definition"] = {"domain": "solution", "path": "product/facts/demo-facts.md"}
     with pytest.raises(core.SolutionError, match="必须带评审号"):
         core.write_lock(root, data)
     core.write_lock(root, data, anchor_review="REVIEW-20260101-02")
-    assert lock_json(root)["definition"]["path"] == "product/prd/demo-prd.md"
+    assert lock_json(root)["definition"]["path"] == "product/facts/demo-facts.md"
     assert dst.is_file()
 
 
@@ -300,7 +300,7 @@ def _custom_definition_root(tmp_path: Path) -> tuple[Path, dict]:
     root = tmp_path / "root"
     root.mkdir()
     make_repo(root / "web")
-    prd = root / "product" / "prd" / "demo-prd.md"
+    prd = root / "product" / "facts" / "demo-facts.md"
     prd.parent.mkdir(parents=True)
     prd.write_text(
         "---\n"
@@ -325,7 +325,7 @@ def _custom_definition_root(tmp_path: Path) -> tuple[Path, dict]:
         "mode": "federated",
         "members": [{"name": "web", "path": "web"}],
         "contracts": [],
-        "definition": {"domain": "demo", "path": "product/prd/demo-prd.md"},
+        "definition": {"domain": "demo", "path": "product/facts/demo-facts.md"},
         "requirements": [{
             "id": "REQ-001", "member": "web", "acs": ["AC-DEMO-001"],
             "task_slug": "web-task", "scope": "演示",
@@ -337,24 +337,24 @@ def _custom_definition_root(tmp_path: Path) -> tuple[Path, dict]:
 def test_readers_d20_ac_prd_uses_definition_path(tmp_path: Path) -> None:
     """D-20：`_ac_prd` / `_ac_defs` 读 `definition.path`；默认名回落仍绿（正例）。"""
     root, data = _custom_definition_root(tmp_path)
-    assert task._ac_prd(root, data, "product") == root / "product/prd/demo-prd.md"
+    assert task._ac_prd(root, data, "product") == root / "product/facts/demo-facts.md"
     assert task._ac_defs(root, data, "product") == {"AC-DEMO-001"}
     assert task.ac_source_status(root, data, "product")["state"] == "ok"
 
     fallback = dict(data)
     fallback["definition"] = None
-    (root / "product" / "prd" / "solution-prd.md").write_text(
+    (root / "product" / "facts" / "solution-facts.md").write_text(
         "| AC-SOLUTION-001 | 默认定义源 |\n", encoding="utf-8")
     assert task._ac_defs(root, fallback, "product") == {"AC-SOLUTION-001"}
 
 
 def test_readers_d15_pointer_uses_definition_path(tmp_path: Path) -> None:
-    """D-15：自定义路径下 `_pointer` 不得仍写 `solution-prd.md`。"""
+    """D-15：自定义路径下 `_pointer` 不得仍写 `solution-facts.md`。"""
     root, data = _custom_definition_root(tmp_path)
     pointer = task._pointer(root, root / "web", data, data["requirements"][0],
                             "product")
-    assert "parent_prd: ../product/prd/demo-prd.md" in pointer
-    assert "solution-prd.md" not in pointer
+    assert "parent_prd: ../product/facts/demo-facts.md" in pointer
+    assert "solution-facts.md" not in pointer
 
 
 def test_readers_d16_ac_coverage_uses_definition_path(tmp_path: Path) -> None:
@@ -371,7 +371,7 @@ def test_readers_d16_ac_coverage_uses_definition_path(tmp_path: Path) -> None:
 # ------------------------------------------------ 开户骨架豁免（RFC-20261214-02 R1/R2/R3）
 
 def _global_skeleton(root: Path) -> Path:
-    return root / "product" / "prd" / "prd.md"
+    return root / "product" / "facts" / "facts.md"
 
 
 def test_global_skeleton_exemption_is_independent_of_domain_skeleton(
@@ -493,3 +493,11 @@ def test_global_skeleton_exemption_uses_global_own_front_matter(
     assert domain_pending is False
     assert global_pending is True, (
         f"定义源日期={date} 时全局骨架豁免失效——date 取自定义源而非全局自身")
+
+
+def test_legacy_global_skeleton_forms_are_recognized() -> None:
+    """#103 兼容：改名前的全局骨架（产品需求文档 + solution-prd.md）仍算骨架。"""
+    name, day = "demo", "2026-12-01"
+    old = core._global_prd_skeleton_before_rename(name, day)
+    assert core._is_prd_skeleton_text(old, name, day)
+    assert not core._is_prd_skeleton_text(old.replace("产品需求文档（全局）", "已填真实内容"), name, day)

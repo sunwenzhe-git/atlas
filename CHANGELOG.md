@@ -4,6 +4,14 @@
 
 ---
 
+## [Unreleased]
+
+### 产品事实命名与旧仓显式迁移（#103，2026-12-17）
+
+- feat(facts): 产品事实落点由 `product/prd/` 改为 `product/facts/`（全局 `facts.md`、域级 `<domain>-facts.md`）；环、skill、模板、校验器同步更名为 `rings/facts`、`atlas-facts`、`templates/facts`、`validate_facts`。旧仓 `prd/` 与 `-prd.md` 保留兼容读取，`atlas_check` 给 `legacy_facts_dir` WARN；需求确认稿 `requirement.md`、任务卡 `prd.md` 与机器字段 `prd_version` / `prd_schema` 不变。
+- feat(migrate): 新增 `atlas migrate facts`（默认预览，`--apply` 才写入）：按资产根搬迁目录、改名全局/域级文件、更新现行引用；已收口需求的提交绑定快照与审查证据不重写，symlink / 目标冲突 / 混用后缀拒绝写入。
+- fix(facts): 产品事实新旧双落点冲突、混用文件名由布局解析与校验器显式报红；写回与 `check` 在读面/写面统一守卫，避免分裂真相源。
+
 ## [v0.5.0-beta.18] - 2026-12-16
 
 ### 判分面八缺陷修复批（RFC-20261216-01，2026-12-16）

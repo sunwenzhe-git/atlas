@@ -122,7 +122,7 @@ def write_review(root: Path, ring: str, dirname: str, status: str,
     # issue #48：生成门按报告 inputs/MANIFEST.json 核对本次分片 sha256。
     # 夹具报告必须带指针化输入清单，否则会被判 stale。
     manifest_files = []
-    for base in (root / "product" / "e2e" / "cases", root / "product" / "prd"):
+    for base in (root / "product" / "e2e" / "cases", root / "product" / "facts"):
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*.md")):

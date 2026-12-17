@@ -22,7 +22,7 @@
 | 取值 | 含义 | 各环默认 |
 |---|---|---|
 | `greenfield`（**缺省值**） | atlas 从 0 建这个产品 | testid 应然 = 用例分片、实然 = 前端源码（E1，与 adopt 同源） |
-| `adopt` | 既有项目接入（接手 / 维护既有实现） | testid 实然 = 真实 UI（与 greenfield 同源）；PRD 走「增量起步」 |
+| `adopt` | 既有项目接入（接手 / 维护既有实现） | testid 实然 = 真实 UI（与 greenfield 同源）；产品事实走「增量起步」 |
 
 - **缺省 = `greenfield`**：未声明时按既有行为处理（向后兼容，不会静默切形态），校验器记 **WARN** 提示补齐。
 - **只定默认，不剥夺能力**：`origin` 只定**默认形态**；`apply` 的三问门（`apply/reference.md` §3.1）按需求逐条决定拉起哪些环（E1：原型环已移除）。
@@ -89,7 +89,7 @@
 | `mode` | 否 | AC 对账门禁模式，枚举：`advisory`（**缺省** = 报告覆盖缺口与对账清单，不阻断）\| `enforce`（**AC 挂载**缺口硬阻断；**维度缺口恒 WARN**，不随 mode 升 FAIL） |
 | `ac_marker` | 否 | 由 extractor 解释的标记形态（可选）；具体语法见 `docs/guide/backend-test.md` |
 
-**维度声明（D153）**：PRD §五 第五列 `后端适用覆盖维度` ⇔ 归一化测试记录的 `dims`；具体标记语法由 extractor 定义（示例见 `docs/guide/backend-test.md`）。`dims` 只作用于单 AC marker，精确 C01-C14。后端门只对「有 `backend/fullstack` app + `backend_test` + 可解析 extractor + `test_dir`」的项目启用；缺维度 / 仅弱证据 / 零测试 / 未知 / 孤儿 ⇒ WARN；未注册 extractor ⇒ 未验证（advisory `WARN` / enforce `FAIL`）；外部命令失败 ⇒ `[EXTRACTOR]` FAIL。第 4 列仍归 E2E 门（D130），两列各查各的。`mode` **不覆盖维度**。多 backend app 不整门 N/A：`test_dir` 指向覆盖所有后端测试的统一根（建议 `.`），门按全局 AC 对账，app 级归属由 structure 事实/agent 表达。
+**维度声明（D153）**：产品事实 §五 第五列 `后端适用覆盖维度` ⇔ 归一化测试记录的 `dims`；具体标记语法由 extractor 定义（示例见 `docs/guide/backend-test.md`）。`dims` 只作用于单 AC marker，精确 C01-C14。后端门只对「有 `backend/fullstack` app + `backend_test` + 可解析 extractor + `test_dir`」的项目启用；缺维度 / 仅弱证据 / 零测试 / 未知 / 孤儿 ⇒ WARN；未注册 extractor ⇒ 未验证（advisory `WARN` / enforce `FAIL`）；外部命令失败 ⇒ `[EXTRACTOR]` FAIL。第 4 列仍归 E2E 门（D130），两列各查各的。`mode` **不覆盖维度**。多 backend app 不整门 N/A：`test_dir` 指向覆盖所有后端测试的统一根（建议 `.`），门按全局 AC 对账，app 级归属由 structure 事实/agent 表达。
 
 **`review` 字段的两条口径（写死）**：
 

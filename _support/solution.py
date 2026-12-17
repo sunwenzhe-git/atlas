@@ -23,7 +23,7 @@ CI 按锁还原由流水线自行 clone + checkout 承担（见 `shared/solution
   §2  reader     load_manifest / reader_version 三级回落 / semver / _assets_root / _valid_task_slug
   §3  git        _git* / _is_git / _head / member_state
   §4  契约锁     contract_states / 锁摘要工具
-  §5  definition read_lock / write_lock / definition 链与 PRD front matter
+  §5  definition read_lock / write_lock / definition 链与产品事实 front matter
   §6  init/adopt init_solution / adopt_solution / 安装骨架
   §7  status     status / 锁成员与 acceptance_cutover 检查
   §8  B-0        ⓪ 层错误类型 / path_at / 历史前缀纯函数
@@ -111,7 +111,7 @@ _SEMVER = _load_sibling("semver", "_atlas_semver")
 # AC ID 文法单源（`AC-V2-DP-01`：前缀可含连字符段，序号 2–3 位；`AC-SYNC-006` 等
 # 3 位旧号继续可用，4 位及以上仍非法）。`validate_manifest` 的 `requirements[].acs`
 # 与 D 批 crosswalk 解析共用本常量——同一文件内不得再写第二份正则副本；跨模块
-# （`ac_crosswalk` / `validate_prd` / `solution_e2e`）须同文法，改动一并同步。
+# （`ac_crosswalk` / `validate_facts` / `solution_e2e`）须同文法，改动一并同步。
 _AC_TOKEN_RE = re.compile(r"^AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}$")
 
 
@@ -542,19 +542,24 @@ def _manifest_version(raw, root: Path | None = None) -> int:
 
 
 def _definition_path(assets: str, raw) -> str:
-    """`definition.path` 校验：任意 `<assets_root>/prd/<名>-prd.md`（B 批 §4.1）。
+    """`definition.path` 校验：任意 `<assets_root>/facts/<名>-facts.md`（旧仓 `prd/<名>-prd.md`）。
 
     路径先走 `_safe_rel`（禁绝对 / `..` / 保留首段），再限目录与后缀；
-    不要求文件名是 `solution-prd.md`——域名级 PRD 可以叫 `auth-prd.md` 等。
+    不要求文件名是 `solution-facts.md`——域名级产品事实可以叫 `auth-facts.md` 等。
     """
-    prefix = f"{assets}/prd/"
+    prefix = f"{assets}/facts/"
+    legacy_prefix = f"{assets}/prd/"
     rel = _safe_rel(str(raw or "").strip(), "definition.path")
     rest = rel[len(prefix):] if rel.startswith(prefix) else ""
-    if (not rest or "/" in rest or not rest.endswith("-prd.md")
-            or rest == "-prd.md"):
+    legacy = rel[len(legacy_prefix):] if rel.startswith(legacy_prefix) else ""
+    ok = (bool(rest) and "/" not in rest and rest.endswith("-facts.md")
+          and rest != "-facts.md") or (
+          bool(legacy) and "/" not in legacy and legacy.endswith("-prd.md")
+          and legacy != "-prd.md")
+    if not ok:
         raise SolutionError(
             f"definition_path_unsupported: definition.path 必须是 "
-            f"{prefix}<名>-prd.md（当前: {rel}）")
+            f"{prefix}<名>-facts.md（旧仓 {legacy_prefix}<名>-prd.md；当前: {rel}）")
     return rel
 
 
@@ -868,12 +873,12 @@ def member_onboarding(member: Path) -> str:
     """成员开户三态（与 `extensions/pi.ts` 的 `Onboarding` 同口径）。
 
     `none` = 没装线束；`partial` = 装了线束但没开户；`done` = 已开户。
-    「开户」的标志 = 成员**自己的资产根**下有 `prd/prd.md` 与结构事实。
+    「开户」的标志 = 成员**自己的资产根**下有产品事实（`facts/facts.md`；旧仓 `prd/prd.md`）与结构事实。
     """
     if not _has_atlas_assets(member):
         return "none"
     root = _member_assets_root(member)
-    has_prd = (member / root / "prd" / "prd.md").is_file()
+    has_prd = _LAYOUT.facts_paths(member / root).global_file.is_file()
     has_structure = (member / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
     return "done" if has_prd and has_structure else "partial"
 
@@ -967,7 +972,7 @@ def _ignored_by_file(root: Path, rel: str) -> list[str]:
             if _pattern_matches(body, sub):
                 ignored = not neg
         if ignored:
-            reasons.append(str(path.relative_to(root)))
+            reasons.append(path.relative_to(root).as_posix())
     return reasons
 
 
@@ -1458,11 +1463,11 @@ def waiver_baseline_digest(requirement_ids) -> str:
 
 
 def _waiver_requirement_ids(root: Path) -> list[str]:
-    """读 `<assets_root>/prd/ac-crosswalk-waivers.md` 的「需求」列（缺席 ⇒ 空集）。
+    """读产品事实目录下 `ac-crosswalk-waivers.md` 的「需求」列（缺席 ⇒ 空集）。
 
     只做**写侧**取集合：格式 / owner / due 的判据归 D 批 crosswalk，不在此提前判。
     """
-    path = Path(root) / _assets_root(Path(root)) / "prd" / "ac-crosswalk-waivers.md"
+    path = _LAYOUT.facts_paths(Path(root) / _assets_root(Path(root))).dir / "ac-crosswalk-waivers.md"
     if not path.is_file():
         return []
     header_seen = False
@@ -1549,14 +1554,15 @@ def _matches_prd_skeleton(root: Path, name: str, fields: dict) -> bool:
     """旧锁没有骨架指纹时，按开户时的名称和日期复算。"""
     if fields.get("domain") != "solution" or fields.get("domain_code") != "SOLUTION":
         return False
-    text = _domain_prd_skeleton(root, name, fields.get("prd_date"))
-    return "[必填" in text and hashlib.sha256(text.encode()).hexdigest() == fields.get("sha256")
+    return any("[必填" in text and hashlib.sha256(text.encode()).hexdigest() == fields.get("sha256")
+               for text in _domain_prd_skeleton_variants(root, name, fields.get("prd_date")))
 
 
 def _locked_skeleton(root: Path, data: dict, lock: dict) -> bool:
     """只认默认落点的原始骨架；提交过骨架与发布过真实定义是两件事。"""
     old = lock.get("definition")
-    rel = f"{_assets_root(root)}/prd/solution-prd.md"
+    fp = _LAYOUT.facts_paths(Path(root) / _assets_root(Path(root)))
+    rel = fp.domain("solution").relative_to(root).as_posix()
     if (data.get("version") != 2 or lock.get("schema_version") != LOCK_SCHEMA_VERSION
             or data.get("definition") != {"domain": "solution", "path": rel}
             or not isinstance(old, dict) or old.get("path") != rel
@@ -1619,7 +1625,7 @@ def _matches_domain_skeleton(root: Path, path: Path, data: dict) -> bool:
     date = str(fm.get("date") or "").strip()
     if not name or not date or fm.get("domain") != "solution":
         return False
-    return text == _domain_prd_skeleton(root, name, date)
+    return any(text == skeleton for skeleton in _domain_prd_skeleton_variants(root, name, date))
 
 
 def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool, bool]:
@@ -1666,7 +1672,8 @@ def pending_prd_skeleton(root: Path, path: Path, global_text: str) -> tuple[bool
                 and _lock_never_existed(root)
                 and data.get("version") == 2
                 and (data.get("definition") or {}).get("path")
-                == f"{_assets_root(root)}/prd/solution-prd.md"
+                == str(_LAYOUT.facts_paths(Path(root) / _assets_root(root)).domain("solution")
+                       .relative_to(root).as_posix())
                 and _matches_domain_skeleton(root, path, data)):
             fm = _front_matter_of(path.read_text(encoding="utf-8", errors="replace"))
             return True, _global_prd_is_skeleton(
@@ -2160,27 +2167,29 @@ def _solution_profile(name: str, members: list[dict], assets_root: str) -> str:
 
 
 def _prd_skeletons(root: Path, name: str, assets_root: str) -> None:
-    prd_dir = root / assets_root / "prd"
-    prd_dir.mkdir(parents=True, exist_ok=True)
+    facts = _LAYOUT.facts_paths(root / assets_root)
+    facts.dir.mkdir(parents=True, exist_ok=True)
     (root / assets_root / "e2e" / "cases").mkdir(parents=True, exist_ok=True)
     (root / assets_root / "e2e" / "scripts").mkdir(parents=True, exist_ok=True)
     (root / assets_root / "reviews").mkdir(parents=True, exist_ok=True)
     today = datetime.now().strftime("%Y-%m-%d")
-    _write_if_missing(prd_dir / "prd.md", _global_prd_skeleton(name, today))
-    _write_if_missing(prd_dir / "solution-prd.md", _domain_prd_skeleton(root, name, today))
-    _write_if_missing(prd_dir / "README.md", """# PRD 追溯总表
+    domain_name = facts.domain("solution").name
+    _write_if_missing(facts.global_file, _global_prd_skeleton(name, today, domain_name))
+    _write_if_missing(facts.domain("solution"), _domain_prd_skeleton(root, name, today))
+    _write_if_missing(facts.readme, f"""# 产品事实追溯总表
 
 | 域 | 域级文件 | 模块 | 页面 | 功能数 | 规则数 | AC 数 |
 |---|---|---|---|---|---|---|
-| solution | solution-prd.md | — | — | 0 | 0 | 0 |
+| solution | {domain_name} | — | — | 0 | 0 | 0 |
 """)
 
 
-def _global_prd_skeleton(name: str, today: str) -> str:
-    """全局 PRD 骨架（**现行形态**：域 slug 带反引号）。
+def _global_prd_skeleton(name: str, today: str,
+                         domain_file: str = "solution-facts.md") -> str:
+    """全局产品事实骨架（**现行形态**：域 slug 带反引号）。
 
-    反引号是 `validate_prd.DOMAIN_SLUG` 认得出的形态（issue #86 / RFC-20261214-02 R2）。
-    改这一行必须与 `validate_prd` 的 `extra` 判据**同批落刀**：反引号会让 `solution` 被
+    反引号是 `validate_facts.DOMAIN_SLUG` 认得出的形态（issue #86 / RFC-20261214-02 R2）。
+    改这一行必须与 `validate_facts` 的 `extra` 判据**同批落刀**：反引号会让 `solution` 被
     识别成「已列」，而域级骨架此时已从磁盘域列表移除 ⇒ 不豁免就会报「清单多=['solution']」。
     """
     return f"""---
@@ -2191,7 +2200,7 @@ date: "{today}"
 status: draft
 ---
 
-# {name} — 产品需求文档（全局）
+# {name} — 产品事实（全局）
 
 范围形态：首建
 
@@ -2199,17 +2208,29 @@ status: draft
 
 | 域 slug | 中文名 | 一句话职责 | 域级文件 |
 |---|---|---|---|
-| `solution` | 跨仓需求 | 跨仓需求与验收 | `solution-prd.md` |
+| `solution` | 跨仓需求 | 跨仓需求与验收 | `{domain_file}` |
 """
 
 
 def _global_prd_skeleton_legacy(name: str, today: str) -> str:
-    """全局 PRD 骨架（**旧形态**：域 slug 不带反引号）。
+    """全局产品事实骨架（**旧形态**：域 slug 不带反引号）。
 
     beta.7 及更早版本生成的存量父仓里就是这个形态——它是真实内容，不认就等于升级即红。
     兼容期到 2027-06-30（`.atlas/deferred.json` 登记），到期连同本函数一起删除。
     """
     return _global_prd_skeleton(name, today).replace(
+        "| `solution` |", "| solution |", 1)
+
+
+def _global_prd_skeleton_before_rename(name: str, today: str) -> str:
+    """改名前的全局骨架（`产品需求文档（全局）` + `solution-prd.md`）。"""
+    return _global_prd_skeleton_legacy(name, today).replace(
+        "产品事实（全局）", "产品需求文档（全局）").replace(
+        "`solution-facts.md`", "`solution-prd.md`")
+
+
+def _global_prd_skeleton_before_rename_bare(name: str, today: str) -> str:
+    return _global_prd_skeleton_before_rename(name, today).replace(
         "| `solution` |", "| solution |", 1)
 
 
@@ -2244,7 +2265,9 @@ def _is_prd_skeleton_text(text: str, name: str, today: str) -> bool:
     norm = _normalize_prd_text(text)
     return any(norm == _normalize_prd_text(skeleton)
                for skeleton in (_global_prd_skeleton(name, today),
-                                _global_prd_skeleton_legacy(name, today)))
+                                _global_prd_skeleton_legacy(name, today),
+                                _global_prd_skeleton_before_rename(name, today),
+                                _global_prd_skeleton_before_rename_bare(name, today)))
 
 
 _FN_RE = re.compile(r"`?FN-[A-Z0-9-]+-\d+`?")
@@ -2257,10 +2280,7 @@ def _global_prd_is_skeleton(text: str, name: str, today: str) -> bool:
     return _is_prd_skeleton_text(text, name, today)
 
 
-def _domain_prd_skeleton(root: Path, name: str, today: str) -> str:
-    template = root / ".atlas" / "templates" / "prd" / "domain.md"
-    if not template.is_file():
-        template = Path(__file__).resolve().parents[1] / "templates" / "prd" / "domain.md"
+def _domain_prd_skeleton_from_template(template: Path, name: str, today: str) -> str:
     text = template.read_text(encoding="utf-8") if template.is_file() else ""
     text = text.replace('domain: "[必填：domain-slug，如 dubbing-config]"',
                         'domain: "solution"')
@@ -2269,6 +2289,26 @@ def _domain_prd_skeleton(root: Path, name: str, today: str) -> str:
     text = text.replace('domain_code: "[必填：ID 前缀，如 DUBBING-CONFIG，用于 FN-/R-/AC- 编号]"',
                         'domain_code: "SOLUTION"')
     return text.replace('date: "[必填：YYYY-MM-DD]"', f'date: "{today}"')
+
+
+def _domain_prd_skeleton_variants(root: Path, name: str, today: str) -> list[str]:
+    """新模板 + 改名前的存量模板（无 skeleton_sha256 的旧锁复算用）。"""
+    paths = [root / ".atlas" / "templates" / "facts" / "domain.md",
+             root / ".atlas" / "templates" / "facts" / "domain-legacy.template",
+             Path(__file__).resolve().parents[1] / "templates" / "facts" / "domain.md",
+             Path(__file__).resolve().parents[1] / "templates" / "facts" / "domain-legacy.template"]
+    out: list[str] = []
+    for path in paths:
+        if path.is_file():
+            out.append(_domain_prd_skeleton_from_template(path, name, today))
+    return out or [""]
+
+
+def _domain_prd_skeleton(root: Path, name: str, today: str) -> str:
+    template = root / ".atlas" / "templates" / "facts" / "domain.md"
+    if not template.is_file():
+        template = Path(__file__).resolve().parents[1] / "templates" / "facts" / "domain.md"
+    return _domain_prd_skeleton_from_template(template, name, today)
 
 
 def init_solution(root: Path, name: str, members: list[tuple],
@@ -2300,6 +2340,9 @@ def init_solution(root: Path, name: str, members: list[tuple],
     # atlas.config.yaml 是资产根的单一来源；已存在时不得用 CLI 默认值覆盖。
     effective_assets = validate_assets_root(
         root, _assets_root(root) if (root / CONFIG_NAME).is_file() else assets_root, lexical=False)
+    pre_conflicts = _LAYOUT.facts_paths(root / effective_assets).conflicts()
+    if pre_conflicts:
+        raise SolutionError("产品事实落点冲突：" + "；".join(pre_conflicts))
     definition = None
     min_atlas = None
     # v1 不写 acceptance_cutover（v18：缺省只给 migration_required WARN）；
@@ -2322,7 +2365,8 @@ def init_solution(root: Path, name: str, members: list[tuple],
         anchor_review = None
     else:
         # 路径由 init 固定（`_prd_skeletons` 会写出），不接受 --definition-path（D-14）。
-        rel = f"{effective_assets}/prd/solution-prd.md"
+        fp = _LAYOUT.facts_paths(root / effective_assets)
+        rel = fp.domain("solution").relative_to(root).as_posix()
         definition = {"domain": _prd_domain(root / rel) or "solution", "path": rel}
         # 写侧形态门先于任何落盘：坏 review 值与 v1 下 `--cutover` 同形（exit 2、零文件）。
         anchor_review = validate_anchor_review(anchor_review)
@@ -2369,15 +2413,16 @@ def init_solution(root: Path, name: str, members: list[tuple],
 
 
 def _single_prd_path(root: Path, assets_root: str) -> str:
-    prd_dir = Path(root) / assets_root / "prd"
-    cands = sorted(p.name for p in prd_dir.glob("*-prd.md")) if prd_dir.is_dir() else []
+    facts = _LAYOUT.facts_paths(Path(root) / assets_root)
+    cands = [p for p in facts.domains() if p.name != facts.global_file.name]
     if not cands:
-        raise SolutionError(f"未找到域级 PRD（{assets_root}/prd/*-prd.md）；无法补 definition")
+        raise SolutionError(
+            f"未找到域级产品事实（{assets_root}/{facts.dir.name}/*{facts.suffix}）；无法补 definition")
     if len(cands) > 1:
         raise SolutionError(
-            "发现多个域级 PRD，无法确定唯一源：" + "、".join(cands)
+            "发现多个域级产品事实，无法确定唯一源：" + "、".join(p.name for p in cands)
             + "；请用 --definition-path 指定其中一个")
-    return f"{assets_root}/prd/{cands[0]}"
+    return cands[0].relative_to(root).as_posix()
 
 
 def _prd_domain(path: Path) -> str:
@@ -2605,22 +2650,24 @@ def adopt_solution(root: Path, name: str, members: list[tuple[str, str, str]] | 
     return path, load_manifest(root)["members"]
 
 
-def render_adopt_epilogue(name: str, members: list[dict]) -> list[str]:
+def render_adopt_epilogue(root: Path, name: str, members: list[dict]) -> list[str]:
     """`adopt` / `init` 成功后的交尾（RFC-20261214-02 R6a / issue #86 缺陷 3）。
 
     与单仓 `atlas init` 的交尾同形：告诉人和 agent「谁持有什么、哪些提醒是预期的、
     下一步敲什么」。文案单源在 `shared/solution.md` §3，这里只渲染。
     """
+    fp = _LAYOUT.facts_paths(Path(root) / _assets_root(Path(root)))
+    definition_rel = fp.domain("solution").relative_to(root).as_posix()
     lines = [
         "",
         f"多仓玩法（solution「{name}」，Phase 1 = federated）：",
-        "  · 父仓持有：atlas.solution.yaml / 锁 / 父级 PRD（定义源 + 全局）/ 跨仓 E2E / 成员清单",
-        "  · 各成员持有：自己的 PRD、结构事实、E2E；成员目录保持 untracked",
+        "  · 父仓持有：atlas.solution.yaml / 锁 / 父级产品事实（定义源 + 全局）/ 跨仓 E2E / 成员清单",
+        "  · 各成员持有：自己的产品事实、结构事实、E2E；成员目录保持 untracked",
         "  · 预期提醒：「未装线束」= 成员还没跑 atlas init；"
         "「已装线束·未开户」= 装了但还没开户——两者都不是错误",
         "下一步：",
         "  1) 各成员仓：atlas init（已有 Atlas 资产的仓跳过），再对 Agent 说「接入 Atlas 工作流」完成开户",
-        "  2) 父仓：填写 <资产根>/prd/solution-prd.md（定义源）后运行 atlas solution lock --update",
+        f"  2) 父仓：填写 {definition_rel}（定义源）后运行 atlas solution lock --update",
         "  3) 父仓：atlas solution check 复查；成员 " + "、".join(
             str(m.get("name") or "") for m in members) + " 的提醒应逐条收敛",
         # 路径要给**可解析**的形态（评审 B-2 / A-7）：`docs/` 不进装配面，
@@ -3438,16 +3485,17 @@ class _SolutionPrdReader:
         self._members = {str(m.get("name")): str(m.get("path") or "")
                          for m in data.get("members") or []}
         self.waivers = _load_crosswalk_waivers(
-            root / self.assets_root / "prd" / CROSSWALK_WAIVERS_FILE)
+            _LAYOUT.facts_paths(root / self.assets_root).dir / CROSSWALK_WAIVERS_FILE)
 
     def paths(self, member: str) -> list[str]:
         base_rel = self._members.get(member)
         if not base_rel:
             return []
-        base = self.root / base_rel / self.assets_root / "prd"
+        base = self.root / base_rel
         if not base.is_dir():
             return []
-        return sorted(str(p.relative_to(self.root)) for p in base.glob("*-prd.md"))
+        return sorted(str(p.relative_to(self.root))
+                      for p in _LAYOUT.facts_paths(base / self.assets_root).domains())
 
     def exists(self, path: str) -> bool:
         return (self.root / path).is_file()
@@ -3536,7 +3584,8 @@ def _crosswalk_and_contract_checks(root: Path, data: dict) -> list[dict]:
             out.extend(f.as_dict()
                        for f in ac._contract_ac_findings(text, data, def_rel))
 
-    rel = f"{_assets_root(root)}/prd/{CROSSWALK_FILE}"
+    fp = _LAYOUT.facts_paths(root / _assets_root(root))
+    rel = (fp.dir.relative_to(root) / CROSSWALK_FILE).as_posix()
     path = root / rel
     requirements = data.get("requirements") or []
     # §2.1 迁移：**按需求判**——只有出现 `AC-SOLUTION-*` 引用的需求才需要 crosswalk；
@@ -3556,7 +3605,7 @@ def _crosswalk_and_contract_checks(root: Path, data: dict) -> list[dict]:
         out.append({"code": "crosswalk_unresolvable", "severity": "error",
                     "message": f"crosswalk_unresolvable: {rel} 缺失或不可读；"
                                "C-01…C-11 整表抑制。起点：按 "
-                               f"{_assets_root(root)}/ 下 .atlas/templates/prd/ac-crosswalk.md "
+                               f"{_assets_root(root)}/ 下 .atlas/templates/facts/ac-crosswalk.md "
                                "的表格形态在 " + str(Path(rel).parent) + "/ 下创建该文件",
                     "path": rel})
         if requirements:
@@ -3598,6 +3647,11 @@ def check_solution(root: Path, strict: bool = False,
     level = "FAIL" if strict else "WARN"
     add = lambda name, status, detail: results.append(
         {"check": name, "status": status, "detail": detail})
+    conflicts = _LAYOUT.facts_paths(root / _assets_root(root)).conflicts()
+    if conflicts:
+        add("产品事实落点", "FAIL", "；".join(conflicts))
+        errors.append({"code": "facts_layout_conflict", "message": "；".join(conflicts),
+                       "path": None})
 
     # §3.2 ⓪：当前锁优先，一红即短路（不读历史、后面五段全进 `not_run[]`）。
     lock, lock_fatal, lock_infos, chain_issue = _layer0_lock(root)
@@ -3838,19 +3892,20 @@ def check_solution(root: Path, strict: bool = False,
         if s.get("unknown"):
             add(prefix, "WARN", "成员未知键：" + "、".join(s["unknown"]))
 
-    # 定义源可以是任意 `<assets_root>/prd/<名>-prd.md`（B 批 §4.1）；只认清单里的 path。
+    # 定义源可以是任意产品事实域文件（B 批 §4.1）；只认清单里的 path。
+    fp = _LAYOUT.facts_paths(Path(root) / _assets_root(root))
     prd_rel = str((data.get("definition") or {}).get("path")
-                  or f"{_assets_root(root)}/prd/solution-prd.md")
+                  or fp.domain("solution").relative_to(root).as_posix())
     for rel in (".atlas", f"{_assets_root(root)}/stack-profile.yaml",
-                f"{_assets_root(root)}/prd/prd.md", prd_rel):
+                fp.global_file.relative_to(root).as_posix(), prd_rel):
         if not (root / rel).exists():
             add(f"solution 资产 {rel}", "WARN", "缺失")
     prd = root / prd_rel
     if prd.is_file() and "[必填" in prd.read_text(encoding="utf-8", errors="replace"):
-        add(Path(prd_rel).name, "WARN", "仍是模板骨架（含 [必填] 占位），需补齐完整域 PRD")
+        add(Path(prd_rel).name, "WARN", "仍是模板骨架（含 [必填] 占位），需补齐完整域产品事实")
     # 全局 PRD 仍是骨架也要出声（RFC-20261214-02 R1）：它是产品级需求源，域级填完
     # 之后最容易漏掉的一份。
-    global_prd = root / _assets_root(root) / "prd" / "prd.md"
+    global_prd = fp.global_file
     if global_prd.is_file():
         try:
             if _global_prd_is_skeleton(global_prd.read_text(encoding="utf-8", errors="replace"),
@@ -3859,7 +3914,7 @@ def check_solution(root: Path, strict: bool = False,
                                            global_prd.read_text(encoding="utf-8",
                                                                 errors="replace")
                                        ).get("date") or "")):
-                add("prd.md", "WARN", "全局 PRD 仍是开户骨架（只有 §五）；"
+                add(global_prd.name, "WARN", "全局产品事实仍是开户骨架（只有 §五）；"
                     "按模板写全一～十一章后按完整形态校验")
         except OSError:
             pass

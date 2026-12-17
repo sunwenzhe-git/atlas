@@ -21,6 +21,23 @@ import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+def _facts_paths(assets_root: Path):
+    """按文件路径加载布局内核，兼容源包 / 装配副本 / `-I` 隔离启动。"""
+    import importlib.util
+    import sys
+    key = "_atlas_solution_seal_layout"
+    mod = sys.modules.get(key)
+    if mod is None:
+        path = Path(__file__).with_name("layout.py")
+        spec = importlib.util.spec_from_file_location(key, path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"无法加载 {path}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[key] = mod
+        spec.loader.exec_module(mod)
+    return mod.facts_paths(assets_root)
+
+
 # ---------------------------------------------------------------- 常量
 
 SEAL_RE = re.compile(
@@ -206,8 +223,8 @@ def _member_prd_paths(root: Path, data: dict, assets_root: str) -> list[str]:
         base = Path(root) / str(member["path"])
         if not base.is_dir():
             continue
-        for path in sorted((base / assets_root / "prd").glob("*-prd.md")):
-            out.append(str(path.relative_to(root)))
+        for path in _facts_paths(base / assets_root).domains():
+            out.append(path.relative_to(root).as_posix())
     return out
 
 
@@ -228,9 +245,15 @@ def resolve_upstreams(root: Path, data: dict, assets_root: str) -> dict:
     prd_domain = _member_prd_paths(root, data, assets_root)
     if prd_domain:
         resolved["prd-domain"] = prd_domain
-    crosswalk = Path(assets_root) / "prd" / "ac-crosswalk.md"
+    fp = _facts_paths(root / assets_root)
+    crosswalk = fp.dir.relative_to(root) / "ac-crosswalk.md"
+    legacy_crosswalk = root / assets_root / "prd" / "ac-crosswalk.md"
     if (root / crosswalk).is_file():
-        resolved["ac-crosswalk"] = [str(crosswalk)]
+        resolved["ac-crosswalk"] = [crosswalk.as_posix()]
+    if legacy_crosswalk.is_file():
+        legacy_rel = legacy_crosswalk.relative_to(root).as_posix()
+        if legacy_rel not in resolved.get("ac-crosswalk", []):
+            resolved.setdefault("ac-crosswalk", []).append(legacy_rel)
     has_cases = any(req.get("case_ids") for req in data.get("requirements") or [])
     index = Path(assets_root) / "e2e" / "e2e-index.md"
     if has_cases and (root / index).is_file():
@@ -261,11 +284,22 @@ def _sha_for(root: Path, path: str) -> str | None:
 def _role_shapes(root: Path, data: dict, assets_root: str) -> dict[str, list[str]]:
     """role 的**规定路径形态**（文件不存在时也用于区分 `deleted` 与 `unresolved`）。"""
     definition = (data.get("definition") or {}).get("path") or ""
+    fp = _facts_paths(root / assets_root)
+    base = fp.dir.relative_to(root).as_posix()
+    domain_shapes = [f"*/{base}/*{fp.suffix}"]
+    global_shapes = [definition or f"{base}/*{fp.suffix}"]
+    cross_shapes = [f"{base}/ac-crosswalk.md"]
+    for alt in ("facts", "prd"):
+        alt_dir = (root / assets_root / alt).relative_to(root).as_posix()
+        if alt_dir not in (base,):
+            domain_shapes.append(f"*/{alt_dir}/*-{'facts' if alt == 'facts' else 'prd'}.md")
+            global_shapes.append(f"{alt_dir}/*-facts.md" if alt == "facts" else f"{alt_dir}/*-prd.md")
+            cross_shapes.append(f"{alt_dir}/ac-crosswalk.md")
     return {
         "manifest": ["atlas.solution.yaml"],
-        "prd-global": [definition or f"{assets_root}/prd/*-prd.md"],
-        "prd-domain": [f"*/{assets_root}/prd/*-prd.md"],
-        "ac-crosswalk": [f"{assets_root}/prd/ac-crosswalk.md"],
+        "prd-global": global_shapes,
+        "prd-domain": domain_shapes,
+        "ac-crosswalk": cross_shapes,
         "e2e-index": [f"{assets_root}/e2e/e2e-index.md"],
         "e2e-case": [f"{assets_root}/e2e/cases/*.md"],
         "stack-profile": [f"{assets_root}/stack-profile.yaml"],

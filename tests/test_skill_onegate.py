@@ -61,8 +61,8 @@ def _violations(text: str) -> list[str]:
     """返回契约违规码清单；空 = 通过。纯函数，便于在变异样本上复用。"""
     bad: list[str] = []
 
-    # 问题一：术语漂移 —— §1 起手须先做术语对齐，唯一落点=全局 PRD §九。
-    if "术语定稿唯一落点" not in text or "全局 PRD §九" not in text:
+    # 问题一：术语漂移 —— §1 起手须先做术语对齐，唯一落点=全局产品事实 §九。
+    if "术语定稿唯一落点" not in text or "全局产品事实 §九" not in text:
         bad.append(E_TERM_SOURCE)
     if "8–12" not in text:
         bad.append(E_TERM_QUANTITY)

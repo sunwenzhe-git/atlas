@@ -12,7 +12,7 @@
   `yaml_scalar`，不新造第二套方言。
 
 CLI：
-  python3 _support/layout.py --root <项目根> --print <assets_root|adr|prd|...>
+  python3 _support/layout.py --root <项目根> --print <assets_root|adr|facts|...>
   python3 _support/layout.py --root <项目根> --print-abs <key>
   python3 _support/layout.py --root <项目根> --validate
   python3 _support/layout.py --root <项目根> --validate-value <assets_root|adr> <值>
@@ -58,6 +58,113 @@ yaml_scalar = _SP.yaml_scalar
 parse_profile = _SP.parse_profile
 
 
+FACTS_DIRNAME = "facts"
+LEGACY_PRD_DIRNAME = "prd"
+FACTS_GLOBAL = "facts.md"
+LEGACY_PRD_GLOBAL = "prd.md"
+FACTS_SUFFIX = "-facts.md"
+LEGACY_PRD_SUFFIX = "-prd.md"
+FACTS_README = "README.md"
+
+
+def _fact_asset_names(path: Path) -> set[str]:
+    """目录内属于产品事实的文件名（README 只是索引，不单独算资产）。"""
+    if not path.is_dir():
+        return set()
+    names: set[str] = set()
+    try:
+        for item in path.iterdir():
+            name = item.name
+            if name in (FACTS_GLOBAL, LEGACY_PRD_GLOBAL):
+                names.add(name)
+            elif name.endswith(FACTS_SUFFIX) or name.endswith(LEGACY_PRD_SUFFIX):
+                names.add(name)
+    except OSError:
+        return set()
+    return names
+
+
+@dataclass(frozen=True)
+class FactsPaths:
+    """产品事实落点（`facts/`；旧仓兼容 `prd/`）。
+
+    `facts/` 是现行落点；只有旧 `prd/` 资产的仓继续按旧目录/旧后缀解析，直到显式迁移。
+    两个目录都有资产，或所选目录内混用 `-facts.md` / `-prd.md` 时，`conflicts()` 列出
+    冲突；写面必须拒绝写入（读面也必须可见，不能静默漏检）。
+    """
+
+    assets_root: Path
+    dir: Path
+    legacy: bool
+
+    @property
+    def global_file(self) -> Path:
+        return self.dir / (LEGACY_PRD_GLOBAL if self.legacy else FACTS_GLOBAL)
+
+    @property
+    def readme(self) -> Path:
+        return self.dir / FACTS_README
+
+    @property
+    def suffix(self) -> str:
+        return LEGACY_PRD_SUFFIX if self.legacy else FACTS_SUFFIX
+
+    @property
+    def domain_suffix(self) -> str:
+        return self.suffix
+
+    def domain(self, slug: str) -> Path:
+        return self.dir / f"{slug}{self.suffix}"
+
+    def domains(self) -> list[Path]:
+        if not self.dir.is_dir():
+            return []
+        return sorted(p for p in self.dir.glob(f"*{self.suffix}") if p.is_file())
+
+    def global_name(self) -> str:
+        return self.global_file.name
+
+    def conflicts(self) -> list[str]:
+        out: list[str] = []
+        new = self.assets_root / FACTS_DIRNAME
+        old = self.assets_root / LEGACY_PRD_DIRNAME
+        new_assets = _fact_asset_names(new)
+        old_assets = _fact_asset_names(old)
+        if new_assets and old_assets:
+            out.append(
+                f"产品事实双落点：{new.name}/ 与 {old.name}/ 同时有资产；"
+                "请保留一个（旧落点用 atlas migrate facts 预览/迁移）")
+        if self.dir.is_dir():
+            names = _fact_asset_names(self.dir)
+            if self.legacy:
+                mixed = sorted(n for n in names if n.endswith(FACTS_SUFFIX))
+            else:
+                mixed = sorted(n for n in names if n.endswith(LEGACY_PRD_SUFFIX))
+            if mixed:
+                out.append(
+                    f"产品事实目录 {self.dir.name}/ 混用新旧文件名：{'、'.join(mixed)}；"
+                    "请统一后缀后再运行写面/门禁")
+        return out
+
+
+def facts_paths(assets_root: Path) -> FactsPaths:
+    """按现场资产选择产品事实落点：新 `facts/` 优先；只有旧资产时沿用 `prd/`."""
+    assets_root = Path(assets_root)
+    new = assets_root / FACTS_DIRNAME
+    old = assets_root / LEGACY_PRD_DIRNAME
+    new_assets = _fact_asset_names(new)
+    old_assets = _fact_asset_names(old)
+    if new_assets:
+        return FactsPaths(assets_root=assets_root, dir=new, legacy=False)
+    if old_assets:
+        return FactsPaths(assets_root=assets_root, dir=old, legacy=True)
+    if new.exists():
+        return FactsPaths(assets_root=assets_root, dir=new, legacy=False)
+    if old.exists():
+        return FactsPaths(assets_root=assets_root, dir=old, legacy=True)
+    return FactsPaths(assets_root=assets_root, dir=new, legacy=False)
+
+
 @dataclass(frozen=True)
 class Layout:
     root: Path
@@ -76,16 +183,50 @@ class Layout:
         return self.assets_root / "design.md"
 
     @property
+    def facts(self) -> FactsPaths:
+        return facts_paths(self.assets_root)
+
+    @property
+    def facts_dir(self) -> Path:
+        return self.facts.dir
+
+    @property
+    def facts_readme(self) -> Path:
+        return self.facts.readme
+
+    @property
+    def facts_global(self) -> Path:
+        return self.facts.global_file
+
+    @property
+    def facts_suffix(self) -> str:
+        return self.facts.suffix
+
+    @property
+    def facts_legacy(self) -> bool:
+        return self.facts.legacy
+
+    def domain_fact(self, slug: str) -> Path:
+        return self.facts.domain(slug)
+
+    def domain_facts(self) -> list[Path]:
+        return self.facts.domains()
+
+    def facts_conflicts(self) -> list[str]:
+        return self.facts.conflicts()
+
+    # 兼容别名：旧调用面继续可用，语义已是「产品事实」。
+    @property
     def prd_dir(self) -> Path:
-        return self.assets_root / "prd"
+        return self.facts_dir
 
     @property
     def prd_readme(self) -> Path:
-        return self.prd_dir / "README.md"
+        return self.facts_readme
 
     @property
     def prd_global(self) -> Path:
-        return self.prd_dir / "prd.md"
+        return self.facts_global
 
     @property
     def e2e_dir(self) -> Path:
@@ -148,7 +289,8 @@ class Layout:
         mapping = {
             "assets_root": self.assets_root,
             "adr": self.adr_dir,
-            "prd": self.prd_dir,
+            "facts": self.facts_dir,
+            "prd": self.facts_dir,
             "e2e": self.e2e_dir,
             "design": self.design,
             "stack_profile": self.stack_profile,
@@ -216,6 +358,16 @@ class Layout:
                         f"{self._rel(self.stack_profile)} 的 e2e 三路径仍指向 product/，"
                         f"但配置资产根为 {self._rel(self.assets_root)}；疑似模板未渲染 / 路径漂移"),
                 })
+        facts = self.facts
+        if facts.legacy:
+            out.append({
+                "code": "legacy_facts_dir",
+                "detail": (
+                    f"检测到旧产品事实落点 {self._rel(facts.dir)}/；"
+                    "运行 `atlas migrate facts` 预览迁移（默认只读，--apply 才写入）"),
+            })
+        for conflict in facts.conflicts():
+            out.append({"code": "facts_layout_conflict", "detail": conflict})
         return out
 
 
@@ -384,7 +536,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path("."), help="项目根目录")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--print", dest="print_key", metavar="KEY",
-                       help="输出项目相对路径（assets_root / adr / prd / e2e / ...）")
+                       help="输出项目相对路径（assets_root / adr / facts / e2e / ...）")
     group.add_argument("--print-abs", dest="print_abs_key", metavar="KEY",
                        help="输出绝对路径")
     group.add_argument("--validate", action="store_true", help="校验配置；非法 exit 2")

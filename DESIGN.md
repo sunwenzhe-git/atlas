@@ -92,7 +92,7 @@ atlas **只收口约束层**——项目级应然资产、唯一事实源、三�
 | Harness 层 | 归属 | atlas 的作为 |
 |---|---|---|
 | 约束层（规则 + 索引） | **atlas** | 三环 + `apply` 的本职。五类约束中：任务目标 / 非目标 = PRD（`templates/prd/global.md` §六）；验收条件 = AC + 追溯链；事实源优先级沿用 **D45** 的修订版（E1：AC ＞ 用例分片应然清单 ＞ structure 参考基线）+ `global-rules.md §8`（取证 ≠ 应然）；禁止动作 = 各环已有成文禁令（`global-rules.md §5` 占位符禁令、E2E 反作弊 D53） |
-| 对抗验证（多角色分审 / 验收裁决） | 兼有 | atlas 收口**对自身产物**的审查（当前 = `atlas prd review`，`rings/prd/reference.md §8`）；**对实现代码**的审查归 执行层。E2E 是否补独立审查 → 实跑后按证据定 |
+| 对抗验证（多角色分审 / 验收裁决） | 兼有 | atlas 收口**对自身产物**的审查（当前 = `atlas review`，`rings/prd/reference.md §8`）；**对实现代码**的审查归 执行层。E2E 是否补独立审查 → 实跑后按证据定 |
 | 证据层（可视化 / 对账 / 复现） | 实现阶段归 执行层 | atlas 只保留确定性校验器（**数量与取证等级见 `shared/gates.md`**，不在本文件复述）与 E2E 状态机（`red → green`；`prototype-pass` = E0 历史终态）。HTML 可视化验证报告、**测试覆盖状态机跳转检测**、用例级复现命令 / 回归说明 → 延后（依赖 `3509 §B4`，`§C9`） |
 | 状态写入（目标复述 / 长任务可接续） | 实现阶段归 执行层 | apply 只记影响面清单与执行记录（`.atlas/tasks/<需求ID>/atlas-apply.md`）；agent 目标复述 / 长任务阶段持久化不属 atlas |
 | 边界对齐（风险分层门禁 / 回滚） | 兼有 | atlas 侧 = 用户确认门（`global-rules.md §7`）+ E2E 完成门（硬门 + `blocked` 显式例外）+ apply 覆盖门（D62）；CI Gate 分级与回滚机制兜底 → 延后（依赖 `3509 §B4`，`§C10`） |
@@ -189,7 +189,7 @@ atlas **只收口约束层**——项目级应然资产、唯一事实源、三�
 
 **质量机制**：零占位符（缺失只有三个出口：**建议默认值** / **Assumptions & Defaults** / **待决策登记表**——后者用于"产品方尚未决定"的结构性待定，每行须含 议题 / 现状取证 / 建议默认值 / 影响面 / 决策人）；**待决策表非空 ⇒ 只产出全局 PRD 与追溯总表，不产出域级 PRD**；**取证与应然必须分开表述**（现有实现里读到的是"参考基线"，不得写成结论）；需求四准则（完整 / 无歧义 / 一致 / 可测）；内容归属禁止重复（技术表结构唯一归 `.atlas/spec/structure/`）。
 
-**治理工件**：`atlas prd review` 独立审查（只审不改，改后全量复审）；`.atlas/validators/validate_prd.py` 确定性校验（5 参数 → PASS/WARN/FAIL + waste test 全 YES）。
+**治理工件**：`atlas review` 独立审查（只审不改，改后全量复审）；`.atlas/validators/validate_facts.py` 确定性校验（5 参数 → PASS/WARN/FAIL + waste test 全 YES）。
 
 ### 5.3 e2e（用例与索引）
 
@@ -417,7 +417,7 @@ adapters:
 
 默认在 atlas 各环与 `apply` 时跑；**可选**再加 git pre-commit 钩子做兜底。
 
-**实现状态**：〔数:校验器文件=21〕 个校验器（`validate_{structure,stack_profile,prd,testids,e2e_index,backend_abi_v2,adr,walkthrough,task_card,apply_record,adopt_facts,migration,incident,docs_governance,runtime_topology,contracts,deferred,receipt,calibration,bug_ledger,increment_lineage}.py`）+ `scripts/atlas_check.py`（门总览：校验器 / 出厂测试 / 真跑，**一门一行 `ok|FAIL|WARN|SKIP`**）。
+**实现状态**：〔数:校验器文件=22〕 个校验器（`validate_{structure,stack_profile,facts,prd,testids,e2e_index,backend_abi_v2,adr,walkthrough,task_card,apply_record,adopt_facts,migration,incident,docs_governance,runtime_topology,contracts,deferred,receipt,calibration,bug_ledger,increment_lineage}.py`）+ `scripts/atlas_check.py`（门总览：校验器 / 出厂测试 / 真跑，**一门一行 `ok|FAIL|WARN|SKIP`**）。
 
 **门总账与收口清单（2026-09-28 落地，`3509 §B112`/`§B114`）**：所有门登记在 `shared/gates.md`（含**对账平面 / 显式盲区 / 验证预算 / 假绿测试取证等级**三列）—— **不在表 = 不存在**；人侧收口步骤表 = `shared/closeout.md`（此前被多处定形引用却长期不存在）。`SKIP` 是**一等结论**（未就绪），不是通过。
 

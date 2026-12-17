@@ -4,7 +4,7 @@
 边界：
 - 只在成员仓 `.atlas/tasks/` 创建任务卡 / `solution.md` 指针 / curated context；
 - **不** start、**不** commit、**不**写代码/资产/PRD；
-- 不创建父级 `.atlas`；父级 AC 正文仍在 `solution-prd.md`。
+- 不创建父级 `.atlas`；父级 AC 正文仍在方案产品事实文件（`solution-facts.md`；旧仓 `solution-prd.md`）。
 
 任务卡原生写入（`_support/workflow_plan.write_task_card`），不再依赖宿主的
 `task.py`。契约正文见 `shared/solution.md`。
@@ -139,6 +139,22 @@ def _ensure_context(member: Path, task_dir: Path, rel: str) -> None:
             json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _facts_paths(assets_root: Path):
+    """按文件路径加载布局内核（真实 CLI 的 sys.path 只有 scripts/，不能包导入）。"""
+    import importlib.util
+    key = "_atlas_solution_task_layout"
+    mod = sys.modules.get(key)
+    if mod is None:
+        path = Path(__file__).with_name("layout.py")
+        spec = importlib.util.spec_from_file_location(key, path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"无法加载 {path}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[key] = mod
+        spec.loader.exec_module(mod)
+    return mod.facts_paths(assets_root)
+
+
 def _ac_prd(root: Path, data: dict, assets_root: str | None = None) -> Path:
     """AC 定义源：清单 `definition.path` 优先，v1 清单回落默认名。"""
     definition = data.get("definition") or {}
@@ -146,7 +162,10 @@ def _ac_prd(root: Path, data: dict, assets_root: str | None = None) -> Path:
     if rel:
         return Path(root) / rel
     assets_root = assets_root if assets_root is not None else _assets_root(root)
-    return Path(root) / assets_root / "prd" / "solution-prd.md"
+    try:
+        return _facts_paths(Path(root) / assets_root).domain("solution")
+    except (ImportError, OSError, RuntimeError):
+        return Path(root) / assets_root / "prd" / "solution-prd.md"
 
 
 def _ac_defs(root: Path, data: dict, assets_root: str | None = None) -> set[str]:
@@ -187,11 +206,11 @@ def ac_source_status(root: Path, data: dict, assets_root: str | None = None) -> 
         return {"state": "source_unavailable", "prd": str(prd), "findings": [
             _finding("ac_source_unavailable", "FAIL",
                      f"AC 定义源不可用：{prd} 缺失、零定义或路径不匹配；"
-                     "拒绝按悬空处理，请先修 PRD 或 assets_root"),
+                     "拒绝按悬空处理，请先修产品事实或 assets_root"),
         ]}
     findings = [
         _finding("ac_missing", "FAIL",
-                 f"{req['id']}/{req['member']}: AC 定义行缺失 {ac}（PRD={prd}）",
+                 f"{req['id']}/{req['member']}: AC 定义行缺失 {ac}（产品事实={prd}）",
                  req["id"], req["member"], ac)
         for req, ac in refs if ac not in defs
     ]

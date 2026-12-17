@@ -11,7 +11,7 @@
 用法：
     python3 .atlas/scripts/make_review_inputs.py --out <资产根>/e2e/reviews/<日期>-<主题>/inputs
 
-- 默认收录：`<资产根>/e2e/e2e-index.md`、`<资产根>/e2e/cases/*.md`、`<资产根>/prd/*.md`
+- 默认收录：`<资产根>/e2e/e2e-index.md`、`<资产根>/e2e/cases/*.md`、`<资产根>/facts/*.md`（旧仓 `prd/*.md`）
   （资产根默认 `product/`，由项目根 `atlas.config.yaml` 解析）；可用 `--include` 追加 glob、`--exclude` 排除。
 - 输出 `MANIFEST.json`（机器读）+ 一行摘要（人读）。
 - 纯标准库、框架无关。
@@ -60,7 +60,7 @@ def defaults_for(root: Path) -> tuple[str, ...]:
     return (
         index,
         f"{cases}/*.md",
-        f"{lay.print_value('prd')}/*.md",
+        f"{lay.print_value('facts')}/*.md",
     )
 
 

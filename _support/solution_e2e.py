@@ -351,7 +351,7 @@ def _ac_prd_path(root: Path, data: dict | None) -> Path:
     rel = str(definition.get("path") or "")
     if rel:
         return Path(root) / rel
-    return load_module("layout").load_layout(Path(root)).prd_dir / "solution-prd.md"
+    return load_module("layout").load_layout(Path(root)).domain_fact("solution")
 
 
 def _ac_coverage(root: Path | None, index: dict, data: dict | None = None) -> dict:

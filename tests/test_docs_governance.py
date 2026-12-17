@@ -393,7 +393,7 @@ def test_shadow_preserves_findings_off_is_unverified_rc2(tmp_path):
 
 
 @pytest.mark.parametrize("rel", [
-    "product/prd/prd.md",
+    "product/facts/prd.md",
     "product/e2e/index.md",
     ".atlas/spec/structure/global/runtime-topology.md",
     "product/adr/0001-choice.md",

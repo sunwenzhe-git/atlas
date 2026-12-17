@@ -70,7 +70,7 @@ def test_command_allowlist() -> None:
     ac = _load_check_module()
     assert ac.command_is_readonly("")
     assert ac.command_is_readonly("python3 -m pytest .atlas/tests -q")
-    assert ac.command_is_readonly("/opt/homebrew/bin/python3.12 validate_prd.py --root .")
+    assert ac.command_is_readonly("/opt/homebrew/bin/python3.12 validate_facts.py --root .")
     assert ac.command_is_readonly("npx playwright test")
     assert not ac.command_is_readonly("git apply x.diff")
     assert not ac.command_is_readonly("python3 gen.py --apply")

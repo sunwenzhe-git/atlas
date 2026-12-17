@@ -35,7 +35,7 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 口头报的历史缺陷若无父级需求条目（`atlas change --unit <落点slug> …` 报「落点不存在」时）：
 
 - **不建变更/缺陷落点**：台账必须锚定既有需求，无父级就不建台账。
-- **直填建卡**：`atlas workflow plan --unit <任务卡ID>`（无 `--requirement`），现象/期望/实际证据写进任务卡 PRD；走同一条独立审查 verify/finish 门，审查与收口一分不少。
+- **直填建卡**：`atlas workflow plan --unit <任务卡ID>`（无 `--requirement`），现象/期望/实际证据写进任务卡产品事实；走同一条独立审查 verify/finish 门，审查与收口一分不少。
 - 两个 `--unit` 记号不同：`atlas change` 的 `--unit` 是落点 slug，`atlas workflow plan` 的 `--unit` 是任务卡 ID，不要把 slug 直填成卡 ID。
 
 ## 查询与兼容
@@ -48,4 +48,4 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 
 - 类型、关联需求与状态以 `requirement.md` 为准；证据以对应报告（`work/` 或落点根）为准；审计元数据以 `record.json` 为准。
 - 语义冲突只报告，不替用户选边；精确改写必须来自签字决策文件。
-- 双落点规则与字段契约见 `.atlas/shared/single-source.md`、`.atlas/rings/prd/reference.md`、`.atlas/templates/bug/record.schema.json`。
+- 双落点规则与字段契约见 `.atlas/shared/single-source.md`、`.atlas/rings/facts/reference.md`、`.atlas/templates/bug/record.schema.json`。

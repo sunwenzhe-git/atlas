@@ -49,7 +49,7 @@ def make_parent(tmp_path: Path, requirements: list[dict]) -> None:
 
 
 def write_prd(tmp_path: Path, extra_prose: str = "") -> None:
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n\n"
         "| AC ID | 描述 |\n|---|---|\n| AC-SOLUTION-001 | 跨仓下单 |\n\n"
         + extra_prose,
@@ -208,7 +208,7 @@ def test_parent_reverse_view_requires_empty_cells(tmp_path: Path) -> None:
 def test_parent_multi_value_ac_counts_each_token(tmp_path: Path) -> None:
     """RFC-20261111-03 §1.6：父仓 `关联AC` 多值逐 token 可达，父仓挂靠统计同源拆分。"""
     make_parent(tmp_path, [req("REQ-001", "web", case_ids=["E2E-SOLUTION-001"])])
-    (tmp_path / "product" / "prd" / "solution-prd.md").write_text(
+    (tmp_path / "product" / "facts" / "solution-facts.md").write_text(
         "---\ndomain: \"solution\"\n---\n\n# solution\n\n"
         "| AC ID | 描述 |\n|---|---|\n"
         "| AC-SOLUTION-001 | 跨仓下单 |\n| AC-SOLUTION-002 | 跨仓退款 |\n",
@@ -249,7 +249,7 @@ def make_v2(root: Path) -> None:
     text = text.replace(
         "mode: federated\n",
         "mode: federated\ndefinition:\n  domain: solution\n"
-        "  path: product/prd/solution-prd.md\nacceptance_cutover: 2027-03-31\n", 1)
+        "  path: product/facts/solution-facts.md\nacceptance_cutover: 2027-03-31\n", 1)
     path.write_text(text, encoding="utf-8")
 
 

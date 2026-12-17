@@ -140,7 +140,7 @@ Atlas 会追加 `--root <项目根> --test-dir <扫描根> --json`，命令向 s
 | 场景 | advisory | enforce |
 |---|---|---|
 | 无 backend/fullstack app | `N/A` | `N/A` |
-| 无 PRD AC 且无测试输入 | `N/A` | `N/A` |
+| 无产品事实AC 且无测试输入 | `N/A` | `N/A` |
 | apps 缺失 / 未注册 extractor | `[UNVERIFIED]` WARN | `[UNVERIFIED]` FAIL |
 | 输出 schema 非法 / 命令失败 | `[EXTRACTOR]` FAIL | FAIL |
 | 解析失败 | `[PARSE]` WARN | `[PARSE]` FAIL |

@@ -178,7 +178,7 @@ def test_atlas_check_cli_lists_every_gate_once() -> None:
         code, out = run(["--root", ".", "--fast", "--json"], Path(td))
         names = [r["name"] for r in json.loads(out)["rows"]]
         assert len(names) == len(set(names)), names
-        for v in ("validate_e2e_index", "validate_testids", "validate_prd", "validate_structure",
+        for v in ("validate_e2e_index", "validate_testids", "validate_facts", "validate_structure",
                   "validate_stack_profile", "结构漂移"):
             assert names.count(v) == 1, names
 
@@ -1501,15 +1501,15 @@ def test_atlas_check_json_whole_na_row(tmp_path) -> None:
 
 
 def test_ac_gate_precondition_accepts_domain_only_prd_dir(tmp_path: Path) -> None:
-    """D163：AC 前置改为 PRD 目录，域级 `*-prd.md` 项目不再被 SKIP。"""
+    """D163：AC 前置改为 PRD 目录，域级 `*-facts.md` 项目不再被 SKIP。"""
     spec = importlib.util.spec_from_file_location("atlas_check_pre", CK)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    prd = tmp_path / "product" / "prd"
+    prd = tmp_path / "product" / "facts"
     prd.mkdir(parents=True)
-    (prd / "domain-prd.md").write_text("# 域 PRD\n", encoding="utf-8")
+    (prd / "domain-facts.md").write_text("# 域 PRD\n", encoding="utf-8")
     path, _reason = mod._gate_preconditions(tmp_path)["validate_backend_abi_v2"]
-    assert path == "product/prd", path
+    assert path == "product/facts", path
     assert (tmp_path / path).exists()
 
 

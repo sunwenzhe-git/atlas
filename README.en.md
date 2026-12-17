@@ -57,8 +57,8 @@ An agent can claim "done". Atlas answers the question with gates and exit codes.
 
 | Concept | What it means |
 |---|---|
-| **Contract / expected assets** | The repository keeps the intended state as first-class assets: a project-level PRD with acceptance criteria, extracted structural facts, and real end-to-end acceptance cases. |
-| **Rings** | The asset system is organized as rings: a structure baseline (what exists), a project-level PRD (what should be true), and acceptance cases (how "true" is proven). |
+| **Contract / expected assets** | The repository keeps the intended state as first-class assets: a project-level Product Facts with acceptance criteria, extracted structural facts, and real end-to-end acceptance cases. |
+| **Rings** | The asset system is organized as rings: a structure baseline (what exists), a project-level Product Facts (what should be true), and acceptance cases (how "true" is proven). |
 | **Gates** | Machine reconciliation between declared assets and actual code. A gate fails with a non-zero exit code; it cannot be talked out of a verdict. |
 | **Assembly vs. adoption** | `atlas init` only *assembles* the harness. *Adoption* is the act of producing the expected assets for a project. Assembly is not adoption. |
 | **Apply** | The single orchestration skill that compiles a requirement (or an existing codebase) into the project-level expected assets before implementation starts. |

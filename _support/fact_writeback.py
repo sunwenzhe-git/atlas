@@ -5,7 +5,7 @@
 严禁第四份 requirement.md 解析器）；表锚单源在 `_support.prd_tables`（待迁移债
 + 同口径钉）；校验走 subprocess（棘轮：`_support/` 不得 import validators）。
 
-硬边界：本模块是首个对 `product/prd/<slug>-prd.md` 的机器写面——写回只走
+硬边界：本模块是首个对产品事实（`<资产根>/facts/<slug>-facts.md`；旧仓 `prd/<slug>-prd.md`）的机器写面——写回只走
 delta 闭集；`__global__` 降范围（登记+解析，写回 skip 留人工）；缺陷 conditional
 不进机器车道；跨文件不做单事务（单域文件原子）。
 """
@@ -33,7 +33,7 @@ GLOBAL_KEY = "__global__"
 ATTEMPTS_FILE = "apply-attempts.jsonl"
 DOMAIN_HEADING_RE = re.compile(r"^#{1,6}\s+.*按域变更.*delta\s*$", re.M)
 DOMAIN_SUB_RE = re.compile(r"^#{2,6}\s+域：(?P<slug>[a-z0-9][a-z0-9-]+|__global__)\s*$", re.M)
-# 与 validate_prd 同口径（待迁移债）：id → 定位正则
+# 与 validate_facts 同口径（待迁移债）：id → 定位正则
 TARGET_ID_RES = {"FN": FN_ID_RE, "RULE": RULE_ID_RE, "AC": AC_ID_RE}
 
 
@@ -74,8 +74,17 @@ def _parse_domain_list(raw: str | None) -> list[str]:
     return [d.strip() for d in re.split(r"[、,，]", raw) if d.strip()]
 
 
+def _facts_dir(root: Path) -> Path:
+    return load_layout(root).facts_dir
+
+
+def _fact_path(root: Path, slug: str) -> Path:
+    return load_layout(root).domain_fact(slug)
+
+
+# 兼容别名：旧调用面继续可用，语义已是产品事实。
 def _prd_dir(root: Path) -> Path:
-    return load_layout(root).prd_dir
+    return _facts_dir(root)
 
 
 # ───────────────────────── D2：delta 解析（fail-closed）─────────────────────────
@@ -249,12 +258,15 @@ def build_snapshot_lines(root: Path, domains: list[str],
     lines: list[str] = ["**fact_snapshot**：如下"]
     findings: list[str] = []
     try:
-        prd_dir = _prd_dir(Path(root))
+        facts = load_layout(Path(root)).facts
     except LayoutError as exc:
         return [], [f"布局不可读：{exc}"]
-    targets: list[tuple[str, Path]] = [(s, prd_dir / f"{s}-prd.md") for s in domains]
+    conflicts = facts.conflicts()
+    if conflicts:
+        return [], conflicts
+    targets: list[tuple[str, Path]] = [(s, facts.domain(s)) for s in domains]
     if global_flag:
-        targets.append((GLOBAL_KEY, prd_dir / "prd.md"))
+        targets.append((GLOBAL_KEY, facts.global_file))
     for slug, path in targets:
         rel = path.relative_to(root).as_posix()
         if not path.is_file():
@@ -599,7 +611,7 @@ def _retire_closure_conflicts(lines: list[str], deltas: list[dict]) -> list[str]
 
 def _readme_count_row_lines(root: Path) -> tuple[Path, list[str]] | None:
     try:
-        readme = _prd_dir(Path(root)) / "README.md"
+        readme = load_layout(Path(root)).facts_readme
     except LayoutError:
         return None
     if not readme.is_file():
@@ -613,7 +625,7 @@ def _sync_readme_counts(readme_path: Path, lines: list[str], slug: str,
 
     counts 由调用面从**域候选文本**统计（初稿算 README 行——FN/R/AC 全零，
     测试咬出）。"""
-    pat = re.compile(rf"^\|\s*[^|]+\|\s*`?{re.escape(slug)}-prd\.md`?\s*\|")
+    pat = re.compile(rf"^\|\s*[^|]+\|\s*`?{re.escape(slug)}-(?:facts|prd)\.md`?\s*\|")
     for i, line in enumerate(lines):
         if pat.match(line):
             cells = split_row_cells(line)
@@ -646,21 +658,26 @@ def _expiry_conflicts(candidate_text: str, new_version: str) -> list[str]:
     return conflicts
 
 
-def _locate_prd_validator() -> Path | None:
+def _locate_facts_validator() -> Path | None:
     """校验器路径：按**本模块所在包**（源仓根 / `<项目根>/.atlas`）定位。
 
-    向上找第一个含 `validators/validate_prd.py` 的祖先——正常布局一步命中；软链的
-    `_support` 由 `resolve()` 处理；zipapp / 仅 `.pyc` 形态找不到 ⇒ None（调用方报环境错误）。
+    优先 `validate_facts.py`；旧装配副本仍可能只有 `validate_prd.py`，按兼容面读取。
     """
     for base in Path(__file__).resolve().parents:
-        cand = base / "validators" / "validate_prd.py"
-        if cand.is_file():
-            return cand
+        for name in ("validate_facts.py", "validate_prd.py"):
+            cand = base / "validators" / name
+            if cand.is_file():
+                return cand
     return None
 
 
+def _locate_prd_validator() -> Path | None:
+    """兼容别名（测试/旧调用面）。"""
+    return _locate_facts_validator()
+
+
 def _run_validator(validator: Path, root: Path) -> list[str]:
-    """跑一次 validate_prd 并返回 FAIL 行；跑不成 / 没真跑 ⇒ 抛 RuntimeError（转 env_errs）。
+    """跑一次产品事实校验器并返回 FAIL 行；跑不成 / 没真跑 ⇒ 抛 RuntimeError（转 env_errs）。
 
     单列成函数是给测试留的缝：打桩这一层就不必替换标准库的 `subprocess.run`。
     """
@@ -672,14 +689,14 @@ def _run_validator(validator: Path, root: Path) -> list[str]:
         # 解释器起不来 / 超时：与环境前置不满足同类，转 env_errs 而不是穿出去
         raise RuntimeError(f"差分校验校验器无法启动：{exc}") from exc
     if r.returncode not in (0, 1) or "Traceback (most recent call last)" in r.stderr:
-        # validate_prd 只以 0 / 1 退出；崩溃时输出里没有 FAIL 行，不拦就等于放行未校验的候选
+        # validate_facts 只以 0 / 1 退出；崩溃时输出里没有 FAIL 行，不拦就等于放行未校验的候选
         raise RuntimeError(
             f"差分校验校验器未能运行（exit {r.returncode}）："
             f"{(r.stderr.strip().splitlines() or ['(无输出)'])[-1]}")
     # 「解释器存在但空跑」（`ATLAS_PYTHON` 指向能执行、退出 0/1、无输出的东西）：
-    # 退出码合法不代表校验真跑过。要求输出带契约标记（首行 `validate_prd @ ` 且有总判定行），
+    # 退出码合法不代表校验真跑过。要求输出带契约标记（首行 `validate_facts @ ` 且有总判定行），
     # 否则同样按环境错误拦下——不拦就是静默放行未校验的候选。
-    if "validate_prd @ " not in r.stdout or not any(
+    if ("validate_facts @ " not in r.stdout and "validate_prd @ " not in r.stdout) or not any(
             ln.strip() in ("PASS", "FAIL", "WARN", "NA") for ln in r.stdout.splitlines()):
         raise RuntimeError(
             "差分校验校验器没有产出可识别的报告（解释器可能不是 Python 或空跑）："
@@ -688,16 +705,16 @@ def _run_validator(validator: Path, root: Path) -> list[str]:
 
 
 def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[str], list[str]]:
-    """差分归因校验：基线树物化 → 覆盖候选文件 → 两次 validate_prd，仅新增 FAIL 记红。
+    """差分归因校验：基线树物化 → 覆盖候选文件 → 两次产品事实校验，仅新增 FAIL 记红。
 
     返回 `(new_fails, env_errs)`：`new_fails` = 候选**新引入**的 FAIL 行（域内容问题）；
     `env_errs` = 校验器没跑成的原因（环境前置不满足，与域内容无关）。
     校验器按**本模块所在包**定位、用**当前解释器**启动：源仓包根 = 仓库根，装配后包根 =
     `<项目根>/.atlas`；项目根下有 `validators/` 的只有 Atlas 源仓自身，不能按项目根找。
     """
-    validator = _locate_prd_validator()
+    validator = _locate_facts_validator()
     if validator is None:
-        return [], ["差分校验校验器定位失败（本模块所在包内没有 validators/validate_prd.py）："
+        return [], ["差分校验校验器定位失败（本模块所在包内没有 validators/validate_facts.py）："
                     "若以单文件包 / 仅字节码形态安装，请改用目录安装后重试"]
     with tempfile.TemporaryDirectory(prefix="atlas-fw-diff-") as td:
         tmp = Path(td) / "tree"
@@ -752,6 +769,16 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     rel = _norm(root, req_root_rel)
     gate: dict = {"status": "skipped", "domains": {}, "report": [],
                   "written_files": [], "status_advanced": False, "findings": []}
+    try:
+        conflicts = load_layout(root).facts_conflicts()
+    except LayoutError as exc:
+        gate["skipped_reason"] = "facts_layout_conflict"
+        gate["findings"] = [f"布局不可读：{exc}"]
+        return gate
+    if conflicts:
+        gate["skipped_reason"] = "facts_layout_conflict"
+        gate["findings"] = conflicts
+        return gate
     req_dir = resolve_requirement_root(root, rel)
     if req_dir is None:
         gate["skipped_reason"] = "requirement_root_unresolvable"
@@ -842,7 +869,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                 "status": "skipped", "skipped_reason": "global_writeback_manual",
                 "written_files": []}
             continue
-        path = _prd_dir(root) / f"{slug}-prd.md"
+        path = _fact_path(root, slug)
         if not path.is_file():
             domain_results[slug] = {"status": "skipped",
                                     "skipped_reason": "domain_file_missing",
@@ -1126,6 +1153,12 @@ def render_preview(root: Path, req_root_rel: str) -> tuple[str, list[str]]:
     fields = read_requirement_fields(req_dir)
     affected = _parse_domain_list(fields.get("affected_domains"))
     global_flag = fields.get("affects_global_fact") == "是"
+    try:
+        conflicts = load_layout(root).facts_conflicts()
+    except LayoutError as exc:
+        return "", [f"布局不可读：{exc}"]
+    if conflicts:
+        return "", conflicts
     findings: list[str] = []
     if "affected_domains" not in fields or "fact_snapshot" not in fields:
         return "", ["变更包元数据不齐全（affected_domains/fact_snapshot）——预览不可用"]
@@ -1142,7 +1175,7 @@ def render_preview(root: Path, req_root_rel: str) -> tuple[str, list[str]]:
         "",
     ]
     for slug in sorted(set(affected)):
-        path = _prd_dir(root) / f"{slug}-prd.md"
+        path = _fact_path(root, slug)
         if not path.is_file():
             out.append(f"## 域：{slug}\n\n（域文件不存在——skipped: domain_file_missing）\n")
             continue
@@ -1189,13 +1222,13 @@ def fact_writeback_allowed_files(root: Path, req_root_rel: str) -> set[str]:
     global_flag = fields.get("affects_global_fact") == "是"
     out: set[str] = set()
     try:
-        prd_dir = _prd_dir(root)
-        base_rel = prd_dir.relative_to(root).as_posix()
+        facts = load_layout(root).facts
+        base_rel = facts.dir.relative_to(root).as_posix()
         for slug in affected:
-            out.add(f"{base_rel}/{slug}-prd.md")
+            out.add(f"{base_rel}/{slug}{facts.suffix}")
         out.add(f"{base_rel}/README.md")
         if global_flag:
-            out.add(f"{base_rel}/prd.md")
+            out.add(f"{base_rel}/{facts.global_name()}")
         out.add(f"{req_dir.relative_to(root).as_posix()}/requirement.md")
         out.add(f"{req_dir.relative_to(root).as_posix()}/{ATTEMPTS_FILE}")
     except (LayoutError, ValueError, OSError):

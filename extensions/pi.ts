@@ -531,7 +531,7 @@ const PYTHON = process.env.ATLAS_PYTHON || (process.platform === "win32" ? "pyth
  *
  * `atlas init` 只装配线束（`.atlas/` / 资产根骨架（默认 `product/`） / AGENTS.md 指针 / 测试配置）；
  * 「开户」另有产物，且只有该轮真产出才算数：
- *   * `<资产根>/prd/prd.md`                 —— 全局 PRD（`adopt` 最小必填集必产；默认 `product/prd/prd.md`）
+ *   * `<资产根>/facts/facts.md`             —— 全局产品事实（`adopt` 最小必填集必产；旧仓 `prd/prd.md` 兼容）
  *   * `.atlas/spec/structure/_meta.json` —— 域清单（`structure` 全量的机器视图）
  * 骨架期这两个文件都不存在（目录里只有 `.gitkeep`）⇒ **不能拿「目录非空」当信号**。
  * 「半开通」（只有其一）是常态：开户按产物存在与否**断点续跑**（`apply/reference.md` §1）。
@@ -540,7 +540,7 @@ type Onboarding = "none" | "partial" | "done";
 
 const ONBOARDING_LABEL: Record<Onboarding, string> = {
   none: "未开户（装配完成，尚无开户产物）",
-  partial: "开户进行中（PRD 与结构事实只有其一）",
+  partial: "开户进行中（产品事实与结构事实只有其一）",
   done: "已开户",
 };
 
@@ -551,7 +551,7 @@ interface AtlasProjectStatus {
   onboarding: Onboarding;
   version?: string;
   stackProfileRel: string;
-  prdRel: string;
+  factsRel: string;
   layoutNote?: string;
 }
 
@@ -572,8 +572,9 @@ function detectAtlasStatus(cwd: string): AtlasProjectStatus {
     ?? join(cwd, "product", "stack-profile.yaml");
   const stackProfileRel = layoutValue(cwd, "stack_profile", false)
     ?? "product/stack-profile.yaml";
-  const prdAbs = layoutValue(cwd, "prd", true) ?? join(cwd, "product", "prd");
-  const prdRel = layoutValue(cwd, "prd", false) ?? "product/prd";
+  const factsAbs = layoutValue(cwd, "facts", true) ?? join(cwd, "product", "facts");
+  const factsRelBase = layoutValue(cwd, "facts", false) ?? "product/facts";
+  const legacyFactsAbs = join(cwd, "product", "prd");
   const hasStackProfile = existsSync(stackProfileAbs);
   const hasStructure = existsSync(join(cwd, ".atlas", "spec", "structure", "_meta.json"));
   const layoutReady = !hasConfig || layoutValue(cwd, "assets_root", false) !== null;
@@ -581,13 +582,18 @@ function detectAtlasStatus(cwd: string): AtlasProjectStatus {
     ? "自定义布局未解析（Python 缺席 / 旧装配 / 配置非法），按默认 product 判定"
     : undefined;
 
-  // 开户产物 = 上面 Onboarding 注里点名的两个文件
-  const hasPrd = existsSync(join(prdAbs, "prd.md"));
+  // 开户产物 = 上面 Onboarding 注里点名的两个文件；旧仓 prd/ 与 prd.md 兼容。
+  const hasFactsNew = existsSync(join(factsAbs, "facts.md"));
+  const hasFactsCompat = existsSync(join(factsAbs, "prd.md"));
+  const hasFactsLegacy = existsSync(join(legacyFactsAbs, "prd.md"));
+  const hasFacts = hasFactsNew || hasFactsCompat || hasFactsLegacy;
+  const factsRel = hasFactsLegacy && !hasFactsNew && !hasFactsCompat
+    ? "product/prd" : factsRelBase;
   const hasStructureMeta = existsSync(
     join(cwd, ".atlas", "spec", "structure", "_meta.json"),
   );
   const onboarding: Onboarding =
-    hasPrd && hasStructureMeta ? "done" : hasPrd || hasStructureMeta ? "partial" : "none";
+    hasFacts && hasStructureMeta ? "done" : hasFacts || hasStructureMeta ? "partial" : "none";
 
   let version: string | undefined;
   const versionFile = join(cwd, ".atlas", "VERSION");
@@ -606,7 +612,7 @@ function detectAtlasStatus(cwd: string): AtlasProjectStatus {
     onboarding,
     version,
     stackProfileRel,
-    prdRel,
+    factsRel,
     layoutNote,
   };
 }
@@ -655,10 +661,10 @@ export default function (pi: ExtensionAPI) {
           } else if (status.onboarding !== "done") {
             lines.push(
               ``,
-              `提示: **装配 ≠ 开户** —— 开户产物 = ${status.prdRel}/prd.md 与 .atlas/spec/structure/_meta.json。`,
+              `提示: **装配 ≠ 开户** —— 开户产物 = ${status.factsRel}/facts.md（旧仓 prd.md） 与 .atlas/spec/structure/_meta.json。`,
               `      现在${ONBOARDING_LABEL[status.onboarding]}；用户说「把项目接入 Atlas 工作流」时`,
               `      直接唤起技能 \`/atlas-apply adopt\`（存量：只登记既有基线 + 开户最小集，`,
-              `      不重写老 PRD/用例）。开户按产物存在与否断点续跑，不吃掉已完成的部分。`,
+              `      不重写老产品事实/用例）。开户按产物存在与否断点续跑，不吃掉已完成的部分。`,
             );
           }
           ctx.ui.notify(lines.join("\n"), status.isAtlasProject ? "info" : "warning");
@@ -785,7 +791,7 @@ export default function (pi: ExtensionAPI) {
           if (isWritePlan) {
             if (status.onboarding !== "done") {
               ctx.ui.notify(
-                `Guarded Continuation P2 写链要求完整开户（当前：${ONBOARDING_LABEL[status.onboarding]}），先补齐 PRD 与 _meta.json`,
+                `Guarded Continuation P2 写链要求完整开户（当前：${ONBOARDING_LABEL[status.onboarding]}），先补齐产品事实与 _meta.json`,
                 "warning",
               );
               return;
@@ -1059,10 +1065,10 @@ export default function (pi: ExtensionAPI) {
         `\n\n# Atlas: 已装配但尚未开户（装配 ≠ 开户）\n` +
         `This project has the Atlas harness **assembled** but is **not onboarded** ` +
         `(onboarding state: ${status.onboarding}). Onboarding artifacts are ` +
-        `\`${status.prdRel}/prd.md\` and \`.atlas/spec/structure/_meta.json\` — both still missing.\n` +
+        `\`${status.factsRel}/facts.md（旧仓 prd.md）\` and \`.atlas/spec/structure/_meta.json\` — both still missing.\n` +
         `When the user asks to 「把项目接入 Atlas 工作流」/「接入 Atlas」, run the skill ` +
         `\`atlas-apply adopt\` (existing project: register the baseline + minimal PRD only; ` +
-        `do NOT rewrite old PRDs or invent legacy test cases). **Do not** conclude "already ` +
+        `do NOT rewrite old product facts or invent legacy test cases). **Do not** conclude "already ` +
         `onboarded" just because \`.atlas/\` or the asset root exist, and do not ask the user ` +
         `whether they already onboarded. Onboarding resumes by artifact presence.\n`;
       return { systemPrompt: prompt + onboardingNotice };

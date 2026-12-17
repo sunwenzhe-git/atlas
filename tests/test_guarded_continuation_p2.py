@@ -59,8 +59,8 @@ def _init_onboarded_repo(
     subprocess.run(["git", "-C", str(root), "config", "user.email", "t@example.com"], check=True)
     subprocess.run(["git", "-C", str(root), "config", "user.name", "Tester"], check=True)
 
-    (root / "product" / "prd").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "prd" / "prd.md").write_text("# PRD\n\n## AC-1\nok\n", encoding="utf-8")
+    (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
+    (root / "product" / "facts" / "facts.md").write_text("# PRD\n\n## AC-1\nok\n", encoding="utf-8")
     (root / "product" / "reviews" / f"2026-11-27-impl-review-{unit}").mkdir(parents=True, exist_ok=True)
 
     atlas = root / ".atlas"

@@ -23,7 +23,7 @@ def _load():
 
 card = _load()
 PASS_DATE = date(2026, 11, 12)
-SCHEMA_2_PRD = "product/prd/web-prd.md"
+SCHEMA_2_FACTS = "product/facts/web-facts.md"
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -53,7 +53,7 @@ def new_repo(tmp: Path, *, schema: int = 2, acceptance: str | None = None,
              confirmed: str = MINIMAL_CONFIRMED) -> Path:
     tmp.mkdir(parents=True, exist_ok=True)
     git(tmp, "init", "-q")
-    write(tmp, SCHEMA_2_PRD,
+    write(tmp, SCHEMA_2_FACTS,
           "---\nprd_schema: 2\n---\n\n## 五、AC\n\n"
           "| AC | 描述 |\n|---|---|\n| AC-SOLUTION-001 | a |\n")
     write(tmp, POINTER, "# 指针\n\n- acs: AC-SOLUTION-001,AC-SOLUTION-002\n")
@@ -229,7 +229,7 @@ def test_k_confirmed_columns_missing_schema2(tmp_path: Path) -> None:
 
 def test_k_confirmed_columns_missing_schema1_is_warn(tmp_path: Path) -> None:
     root = new_repo(tmp_path, confirmed="## 六、Confirmed\n\n无表。\n")
-    write(root, SCHEMA_2_PRD, "---\nprd_schema: 1\n---\n")
+    write(root, SCHEMA_2_FACTS, "---\nprd_schema: 1\n---\n")
     git(root, "add", "-A")
     git(root, "-c", "user.email=a@b", "-c", "user.name=a",
         "commit", "-qm", "schema1")
@@ -240,7 +240,7 @@ def test_k_confirmed_columns_missing_schema1_is_warn(tmp_path: Path) -> None:
 
 def test_k_confirmed_schema1_after_deadline_is_fail(tmp_path: Path) -> None:
     root = new_repo(tmp_path, confirmed="## 六、Confirmed\n\n无表。\n")
-    write(root, SCHEMA_2_PRD, "---\nprd_schema: 1\n---\n")
+    write(root, SCHEMA_2_FACTS, "---\nprd_schema: 1\n---\n")
     git(root, "add", "-A")
     git(root, "-c", "user.email=a@b", "-c", "user.name=a",
         "commit", "-qm", "schema1")
@@ -307,12 +307,12 @@ def test_delivery_gate_cli_exits_1_on_untracked_card(tmp_path: Path) -> None:
 
 # —— 2026-11-21 域级 AC 词形批（workflow plan 产物兼容；见 validators 内注释锚） ——
 
-DOMAIN_PRD = "product/prd/home-prd.md"
+DOMAIN_FACTS = "product/facts/home-facts.md"
 
 
 def _domain_repo(tmp: Path, *, acceptance: str) -> Path:
     root = new_repo(tmp, acceptance=acceptance)
-    write(root, DOMAIN_PRD,
+    write(root, DOMAIN_FACTS,
           "---\nprd_schema: 2\n---\n\n## 五、AC\n\n"
           "| AC | 描述 |\n|---|---|\n| AC-HOME-001 | 页脚版本标识 |\n")
     git(root, "add", "-A")

@@ -1,6 +1,6 @@
 ---
 name: atlas-reviewer
-description: Independent read-only reviewer for atlas 应然资产 (E2E 用例 / PRD / 原型) and atlas design decisions. 只审不改，输入不足时不猜测。
+description: Independent read-only reviewer for atlas 应然资产 (E2E 用例 / 产品事实/ 原型) and atlas design decisions. 只审不改，输入不足时不猜测。
 tools: read, grep, find, ls, contact_supervisor
 thinking: low
 systemPromptMode: replace

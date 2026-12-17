@@ -1,6 +1,6 @@
 """域级 PRD 表锚单源（RFC-20261128-01-B3 提案 §3）。
 
-fact_writeback 写回引擎的行定位锚在此单源化；`validators/validate_prd.py`
+fact_writeback 写回引擎的行定位锚在此单源化；`validators/validate_facts.py`
 现有内联锚记为**待迁移债**——本模块不得反向 import validators（`tests/
 test_shared_kernel.py` 棘轮：`_support/` 不得加载 validators，存量只减不增），
 漂移防线 = 每锚一条 fixture 双跑比对钉（`tests/test_fact_writeback.py` 同口径族）。
@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-# 与 validators/validate_prd.py 同口径的正则词表（待迁移债；同口径钉防漂移）。
+# 与 validators/validate_facts.py 同口径的正则词表（待迁移债；同口径钉防漂移）。
 FN_ID_RE = re.compile(r"FN-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+")
 RULE_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)*-R-\d+")
 _AC_CODE = r"[A-Z0-9]+(?:-[A-Z0-9]+)*"
@@ -117,7 +117,7 @@ def last_table_row(lines: list[str], lo: int, hi: int) -> int:
 
 
 def section_text(text: str, section_num: str) -> str:
-    """按节号取节文本（与 validate_prd.section_of 同口径：`## <num>、` 前缀）。"""
+    """按节号取节文本（与 validate_facts.section_of 同口径：`## <num>、` 前缀）。"""
     m = re.search(rf"^##\s*{re.escape(section_num)}[、\.].*?(?=^##\s|\Z)", text, re.M | re.S)
     return m.group(0) if m else ""
 

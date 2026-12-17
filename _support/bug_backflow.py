@@ -760,7 +760,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
 
 
 def run_validators(root: Path, *, include_structure: bool) -> list[dict]:
-    names = ["validate_prd", "validate_e2e_index", "validate_testids"]
+    names = ["validate_facts", "validate_e2e_index", "validate_testids"]
     if include_structure:
         names.append("validate_structure")
     results: list[dict] = []

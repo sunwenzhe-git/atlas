@@ -19,9 +19,9 @@
 | 事项 | 父仓（solution 根） | 成员仓 |
 |---|---|---|
 | `atlas.solution.yaml` / 锁 | 持有 | — |
-| 跨仓需求 PRD（定义源） | 持有 | — |
-| 全局 PRD（产品级） | 持有 | — |
-| 成员自己的域级 PRD | — | 持有 |
+| 跨仓需求确认稿（定义源） | 持有 | — |
+| 全局产品事实（产品级） | 持有 | — |
+| 成员自己的域级产品事实| — | 持有 |
 | 结构事实 / E2E 用例 | 只持跨仓 E2E | 持有本地 E2E |
 | 跑 `atlas check` | 父仓门禁 | 各仓门禁 |
 | 跑 `solution check` | 只读聚合 | — |
@@ -53,21 +53,21 @@ atlas solution check
 | 提醒 | 含义 | 怎么办 |
 |---|---|---|
 | `未装线束` | 该成员仓还没 `atlas init` | 在该成员仓跑 `atlas init` |
-| `已装线束·未开户` | 装了线束，但还没产出 PRD 与结构事实 | 在成员仓对 Agent 说「接入 Atlas 工作流」 |
+| `已装线束·未开户` | 装了线束，但还没产出产品事实与结构事实 | 在成员仓对 Agent 说「接入 Atlas 工作流」 |
 
-`atlas init` **不等于**开户——开户的标志是成员**自己的资产根**下有 `prd/prd.md` 与
+`atlas init` **不等于**开户——开户的标志是成员**自己的资产根**下有 `facts/facts.md` 与
 `.atlas/spec/structure/_meta.json`。只跑 `init` 会让第一条提醒消失，但成员里还是模板。
 
 ## 四、定义源首次填写（最容易踩的地方）
 
-父仓的 `product/prd/solution-prd.md` 是**定义源**，开户时工具会写一份带 `[必填]` 的骨架。
+父仓的 `product/facts/solution-facts.md` 是**定义源**，开户时工具会写一份带 `[必填]` 的骨架。
 
 **填写顺序**：
 
 1. 保留 `domain: solution`、`domain_code: SOLUTION`、`prd_version: 1` 不动；
 2. 写真实内容（功能清单 / 规则 / AC），**并把 §五-b 字段契约 AC 表补上**；
-3. 同步全局 `prd.md` 的 §五 域清单与 `prd/README.md` 追溯总表；
-4. `git add` 提交 PRD；
+3. 同步全局 `facts.md` 的 §五 域清单与 `facts/README.md` 追溯总表；
+4. `git add` 提交产品事实；
 5. `atlas solution lock --update`（首次填写**不需要** `--anchor-review`）；
 6. 提交锁文件。
 
@@ -76,40 +76,40 @@ atlas solution check
 
 ### 骨架期与填写后各是什么状态
 
-| 阶段 | `atlas check` 的 PRD 门 |
+| 阶段 | `atlas check` 的产品事实门 |
 |---|---|
 | 刚 adopt，什么都没填 | WARN「仍是开户骨架」，不红 |
 | 成员仓还没提交（没有首锁） | WARN，不红 |
-| 填了定义源，全局 PRD 还是骨架 | WARN「全局 prd.md 仍是开户骨架」，不红 |
-| 全局 PRD 也写了内容但缺章节 | **FAIL**（按完整形态校验） |
+| 填了定义源，全局产品事实还是骨架 | WARN「全局 facts.md（旧仓 prd.md）仍是开户骨架」，不红 |
+| 全局产品事实也写了内容但缺章节 | **FAIL**（按完整形态校验） |
 
 ## 五、第一条跨仓需求 walkthrough
 
 一条「web 提交编号 → api 返回记录名」的需求，从零走到成员任务卡落盘。
 **五样东西要手工备齐**，adopt 不生成也不提示：
 
-### ① 成员各自的域级 PRD 与 AC
+### ① 成员各自的域级产品事实与 AC
 
 ```bash
-# web/product/prd/web-prd.md 里要有 AC-WEB-001；api 同理要有 AC-API-001
+# web/product/facts/web-facts.md 里要有 AC-WEB-001；api 同理要有 AC-API-001
 ```
 
 ### ② 父仓的 crosswalk（方案 AC → 成员 AC 的映射）
 
 ```bash
-cp .atlas/templates/prd/ac-crosswalk.md product/prd/ac-crosswalk.md
+cp .atlas/templates/facts/ac-crosswalk.md product/facts/ac-crosswalk.md
 ```
 
 ```markdown
-| 方案AC | 成员 | 成员PRD | 成员域 | 成员AC | 依据 |
+| 方案AC | 成员 | 成员产品事实| 成员域 | 成员AC | 依据 |
 |---|---|---|---|---|---|
-| `AC-SOLUTION-001` | `web` | `product/prd/web-prd.md` | `WEB` | `AC-WEB-001` | 契约 AC-CONTRACT-001 |
-| `AC-SOLUTION-001` | `api` | `product/prd/api-prd.md` | `API` | `AC-API-001` | 契约 AC-CONTRACT-001 |
+| `AC-SOLUTION-001` | `web` | `product/facts/web-facts.md` | `WEB` | `AC-WEB-001` | 契约 AC-CONTRACT-001 |
+| `AC-SOLUTION-001` | `api` | `product/facts/api-facts.md` | `API` | `AC-API-001` | 契约 AC-CONTRACT-001 |
 ```
 
 ### ③ 定义源的 §五-b 字段契约 AC 表
 
-`prd_schema: 2` 且该域被引用时，缺这张表直接 FAIL。照 `.atlas/templates/prd/domain.md`
+`prd_schema: 2` 且该域被引用时，缺这张表直接 FAIL。照 `.atlas/templates/facts/domain.md`
 的「§五-b 字段契约 AC」小节补齐六列。
 
 ### ④ 跨仓 E2E 用例
@@ -166,7 +166,7 @@ atlas solution task create --requirement REQ-001 --apply
 
 ## 七、跨仓域怎么建模
 
-- 父仓的定义源**只有一份**（`solution-prd.md`，域 `solution`，AC 前缀 `AC-SOLUTION-`）。
+- 父仓的定义源**只有一份**（`solution-facts.md`，域 `solution`，AC 前缀 `AC-SOLUTION-`）。
 - 单仓业务能力 ⇒ 建在成员仓的域里，不进父仓。
 - 跨成员共享的能力 ⇒ 进父仓定义源；它的 AC 通过 crosswalk 映射到各成员的 AC。
 - **命名空间**：成员各自用自己的 `domain_code` 前缀（`WEB-` / `API-`），父仓统一 `SOLUTION-`，
@@ -192,7 +192,7 @@ atlas solution task create --requirement REQ-001 --apply
 - 这是**合法过渡态**，不是错误：`solution check` 会为每个成员常驻
   `未装线束` 提醒，属预期；
 - 但它不是 Phase 1 的目标形态，`unified`（父仓统持）要等 Phase 2；
-- 迁移方向：成员逐仓 `atlas init` + 开户 → 域资产下沉 → 父仓只留跨仓 PRD / E2E / 清单 / 锁。
+- 迁移方向：成员逐仓 `atlas init` + 开户 → 域资产下沉 → 父仓只留跨仓产品事实/ E2E / 清单 / 锁。
   **在第一条真实跨仓需求出现之前迁移成本最低**（此时成员资产量最小）。
 
 ## 十、常见报错与起点
@@ -202,8 +202,8 @@ atlas solution task create --requirement REQ-001 --apply
 | `未检测到带 Atlas 资产的成员仓` | 先在各成员仓 `atlas init`，再回父仓 adopt；或用 `--member name=path` |
 | `多成员需求必须声明 case_ids` | `solution e2e init` → 写跨仓用例 → 在 `requirements[]` 填 `case_ids` |
 | `有多行携带 case_ids（选择器歧义）` | 同一需求只在一行写 `case_ids` |
-| `crosswalk_unresolvable` | 按 `.atlas/templates/prd/ac-crosswalk.md` 在 `product/prd/` 下创建 |
-| `contract_ac_table_missing` | 照 `.atlas/templates/prd/domain.md` 的「§五-b」小节补六列表 |
+| `crosswalk_unresolvable` | 按 `.atlas/templates/facts/ac-crosswalk.md` 在 `product/facts/` 下创建 |
+| `contract_ac_table_missing` | 照 `.atlas/templates/facts/domain.md` 的「§五-b」小节补六列表 |
 | `prd_date_missing` | 定义源 front matter 补 `date: "YYYY-MM-DD"` |
 | `definition_source_missing` | 定义源文件被删了：`git checkout HEAD -- <路径>` 恢复 |
 | `ModuleNotFoundError: No module named '_support'` | 装配副本过期：`atlas update` 刷新后重试 |

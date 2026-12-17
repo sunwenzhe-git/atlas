@@ -49,7 +49,7 @@ from typing import Any
 
 SOLUTION_AC_RE = re.compile(r"^AC-SOLUTION-\d{3}$")
 # 成员 AC 文法：前缀可含连字符段（`AC-V2-DP-*`），序号 2–3 位（`AC-SYNC-006`）。
-# 与 `_support/solution.py::_AC_TOKEN_RE`、`validators/validate_prd.py::AC_RE`
+# 与 `_support/solution.py::_AC_TOKEN_RE`、`validators/validate_facts.py::AC_RE`
 # 同文法（一致性钉见 `tests/test_ac_crosswalk.py`）。
 _AC_CODE = r"[A-Z0-9]+(?:-[A-Z0-9]+)*"
 MEMBER_AC_RE = re.compile(rf"^AC-{_AC_CODE}-\d{{2,3}}$")
@@ -59,7 +59,8 @@ CONTRACT_AC_PREFIX = "AC-CONTRACT-"
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # 六列表头（顺序即契约，§1.2）
-COLUMNS = ("方案AC", "成员", "成员PRD", "成员域", "成员AC", "依据")
+COLUMNS = ("方案AC", "成员", "成员产品事实", "成员域", "成员AC", "依据")
+LEGACY_COLUMNS = ("方案AC", "成员", "成员PRD", "成员域", "成员AC", "依据")
 PARSE_ERROR_CODES = ("header_missing", "column_count", "ac_format",
                      "prd_path", "member_field_empty")
 # §五-b 契约 AC 表（固定六列，顺序即契约）
@@ -112,7 +113,7 @@ def _is_prd_path(raw: str) -> bool:
     parts = raw.split("/")
     if any(p in ("", ".", "..") for p in parts):
         return False
-    return raw.endswith("-prd.md")
+    return raw.endswith(("-facts.md", "-prd.md"))
 
 
 def parse_crosswalk(text: str) -> CrosswalkTable:
@@ -123,7 +124,7 @@ def parse_crosswalk(text: str) -> CrosswalkTable:
         if not line.strip().startswith("|"):
             continue
         cells = _cells(line)
-        if list(cells[:len(COLUMNS)]) != list(COLUMNS) or len(cells) != len(COLUMNS):
+        if list(cells) not in (list(COLUMNS), list(LEGACY_COLUMNS)):
             continue
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if not nxt.startswith("|") or not _is_separator(_cells(nxt)):
@@ -133,7 +134,7 @@ def parse_crosswalk(text: str) -> CrosswalkTable:
     if header_index is None:
         raise CrosswalkParseError(
             "header_missing", 0,
-            f"找不到含六列表头 {' | '.join(COLUMNS)} 的 crosswalk 表")
+            f"找不到含六列表头 {' | '.join(COLUMNS)}（旧表头 {' | '.join(LEGACY_COLUMNS)} 兼容）的 crosswalk 表")
 
     table = CrosswalkTable()
     for offset, raw_line in enumerate(lines[header_index + 2:], header_index + 3):
@@ -156,7 +157,7 @@ def parse_crosswalk(text: str) -> CrosswalkTable:
         if not member:
             raise CrosswalkParseError("member_field_empty", offset, "成员为空")
         if not prd:
-            raise CrosswalkParseError("member_field_empty", offset, "成员PRD 为空")
+            raise CrosswalkParseError("member_field_empty", offset, "成员产品事实 为空")
         if not member_domain:
             raise CrosswalkParseError("member_field_empty", offset, "成员域为空")
         if not member_ac:
@@ -168,7 +169,7 @@ def parse_crosswalk(text: str) -> CrosswalkTable:
         if not _is_prd_path(prd):
             raise CrosswalkParseError(
                 "prd_path", offset,
-                f"成员PRD 必须是成员仓内相对路径且以 -prd.md 结尾（得到 {prd!r}）")
+                f"成员产品事实必须是成员仓内相对路径且以 -facts.md / -prd.md 结尾（得到 {prd!r}）")
         table.rows.append(CrosswalkRow(
             solution_ac=solution_ac, member=member, prd=prd,
             member_domain=member_domain, member_ac=member_ac,
@@ -537,7 +538,7 @@ def _contract_ac_findings(text: str, manifest: dict, rel: str) -> list[Finding]:
             out.append(Finding(
                 "contract_ac_table_missing", "error",
                 f"contract_ac_table_missing: {rel} 的 prd_schema=2 且该域被引用，"
-                "但找不到 §五-b 契约 AC 表；起点：照 .atlas/templates/prd/domain.md "
+                "但找不到 §五-b 契约 AC 表；起点：照 .atlas/templates/facts/domain.md "
                 "的「§五-b 字段契约 AC」小节补齐六列表格", rel))
         return out
     header, rows = found

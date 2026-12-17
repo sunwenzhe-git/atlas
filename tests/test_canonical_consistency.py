@@ -92,13 +92,17 @@ def ring_refs() -> list[dict]:
 
 def check_ring_refs_self_marking() -> dict:
     rings = actual_rings()
+    # #103：产品事实环由 prd 改名为 facts；历史文本里的 rings/prd/ 是旧名（目录已不存在），
+    # 只在 facts 环存在时按「已改名」放行，不引入任意幽灵环豁免。
+    renamed = {"prd": "facts"} if "facts" in rings else {}
     refs = ring_refs()
     if not rings or not refs:
         return {"check": "环引用自明", "ok": False, "skip": False,
                 "detail": "未扫到环目录或环引用 —— 判据失效，fail-closed"}
     bad = [f"{r['file']}:{r['line']} → rings/{r['ring']}/（该行无退役标记）"
            for r in refs
-           if r["ring"] not in rings and not any(mk in r["text"] for mk in RETIRE_MARKS)]
+           if r["ring"] not in rings and r["ring"] not in renamed
+           and not any(mk in r["text"] for mk in RETIRE_MARKS)]
     return {"check": "环引用自明", "ok": not bad, "skip": False,
             "detail": ("；".join(bad[:5]) + "（引用已删环的行必须写明退役/历史）" if bad
                        else f"{len(refs)} 处环引用全部自明（现存环或带退役标记）")}
