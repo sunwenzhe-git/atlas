@@ -16,7 +16,11 @@
   * 已收口需求的提交绑定快照（`fact_snapshot`）被改写；
   * 已装 harness 文档（`.atlas/`）被引用扫描改写；
   * `product/prd/` 为 symlink 时未拦下，改名穿透写到项目根外；
-  * 旧目录内已有 `facts.md` 时改名目标冲突被静默跳过，产出混用目录。
+  * 旧目录内已有 `facts.md` 时改名目标冲突被静默跳过，产出混用目录；
+  * 多仓边界（#104）：嵌套 Git 仓（`.git` 目录 / worktree `.git` 文件）与
+    solution 成员仓不读取不改写；整目录搬迁遇嵌套仓 / 成员重叠拒绝写入；
+    crosswalk 成员路径随成员仓实际落点逐行同步（父仓已迁移后重跑可补同步）；
+    `atlas-reports` 历史归档与任意层级的 `.atlas` / `reviews` / `archive` 不改写。
 """
 from __future__ import annotations
 
@@ -237,6 +241,146 @@ def test_current_refs_outside_moved_tree_updated(tmp_path: Path) -> None:
     manifest_text = manifest.read_text(encoding="utf-8")
     assert "path: product/facts/solution-facts.md" in manifest_text
     assert (tmp_path / "product/facts/solution-facts.md").is_file()
+
+
+# ───────────────────────────── 多仓迁移边界 ─────────────────────────────
+
+@pytest.mark.parametrize("marker", ["directory", "gitfile", "manifest"])
+def test_parent_migration_stops_at_member_root(tmp_path: Path, marker: str,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    _legacy_project(tmp_path)
+    member = tmp_path / "apps/api"
+    _legacy_project(member)
+    if marker == "directory":
+        (member / ".git").mkdir()
+    elif marker == "gitfile":
+        _w(member, ".git", "gitdir: ../../.git/modules/api\n")
+    else:
+        _w(tmp_path, "atlas.solution.yaml", "version: 1\nsolution: demo\nmode: federated\n"
+           "members:\n  - name: api\n    path: apps/api\n    assets: member\n")
+    _w(member, "AGENTS.md", "见 product/prd/auth-prd.md\n")
+    _w(member, ".atlas/tasks/T1/prediction-snapshot.json", '["product/prd/prd.md"]')
+    sibling = _w(tmp_path, "apps/api-docs/index.md", "product/prd/prd.md")
+    before = _tree(member)
+    args = ["--root", str(tmp_path), "--json"]
+    assert fm.main(args) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert not any(Path(rel).is_relative_to("apps/api") for rel, _ in preview["refs"])
+    assert fm.main([*args, "--apply"]) == 0
+    assert json.loads(capsys.readouterr().out)["refs"] == preview["refs"]
+    assert _tree(member) == before
+    assert sibling.read_text(encoding="utf-8") == "product/facts/facts.md"
+
+
+@pytest.mark.parametrize("repo", ["product", "product/prd", "product/prd/reviews/other"])
+def test_refuse_moving_across_repo_boundary(tmp_path: Path, repo: str,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+    _legacy_project(tmp_path)
+    _w(tmp_path, f"{repo}/.git", "gitdir: elsewhere\n")
+    before = _tree(tmp_path)
+    assert fm.main(["--root", str(tmp_path), "--apply", "--json"]) == 2
+    assert "仓" in json.loads(capsys.readouterr().out)["error"]
+    assert _tree(tmp_path) == before
+
+
+# ───────────────────── solution 成员边界与 crosswalk 同步 ─────────────────────
+
+_SOLUTION_MANIFEST = (
+    "version: 1\nsolution: demo\nmode: federated\n"
+    "members:\n  - name: api\n    path: apps/api\n    assets: member\n"
+)
+_CROSSWALK_TABLE = (
+    "| 方案AC | 成员 | 成员产品事实 | 成员域 | 成员AC | 依据 |\n"
+    "|---|---|---|---|---|---|\n"
+    "| `AC-SOLUTION-001` | `api` | `product/prd/auth-prd.md` | `auth` | `AC-AUTH-001` | [契约] |\n"
+)
+
+
+def test_crosswalk_keeps_legacy_rows_until_member_migrates(tmp_path: Path) -> None:
+    """成员仓还在旧落点：crosswalk 成员行保持原路径，成员文件一个字节不动。"""
+    _legacy_project(tmp_path)
+    _w(tmp_path, "atlas.solution.yaml", _SOLUTION_MANIFEST)
+    member_file = _w(tmp_path, "apps/api/product/prd/auth-prd.md", "# auth\n")
+    _w(tmp_path, "product/prd/ac-crosswalk.md", _CROSSWALK_TABLE)
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    crosswalk = (tmp_path / "product/facts/ac-crosswalk.md").read_text(encoding="utf-8")
+    assert "product/prd/auth-prd.md" in crosswalk
+    assert member_file.read_text(encoding="utf-8") == "# auth\n"
+
+
+def test_crosswalk_syncs_rows_after_member_migration(tmp_path: Path) -> None:
+    """成员仓已迁到新落点：crosswalk 成员行随实际落点同步；已在新落点的行不动。"""
+    _legacy_project(tmp_path)
+    _w(tmp_path, "atlas.solution.yaml", _SOLUTION_MANIFEST)
+    _w(tmp_path, "apps/api/product/facts/auth-facts.md", "# auth\n")
+    _w(tmp_path, "product/prd/ac-crosswalk.md",
+       _CROSSWALK_TABLE +
+       "| `AC-SOLUTION-002` | `api` | `product/facts/billing-facts.md` | `billing` | `AC-PAY-001` | [契约] |\n")
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    crosswalk = (tmp_path / "product/facts/ac-crosswalk.md").read_text(encoding="utf-8")
+    assert "product/facts/auth-facts.md" in crosswalk
+    assert crosswalk.count("billing-facts.md") == 1
+
+
+def test_already_migrated_parent_resyncs_crosswalk(tmp_path: Path) -> None:
+    """父仓已迁移、成员仓后迁移：重跑本命令只补同步 crosswalk，且再跑幂等。"""
+    _legacy_project(tmp_path)
+    _w(tmp_path, "atlas.solution.yaml", _SOLUTION_MANIFEST)
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    _w(tmp_path, "apps/api/product/facts/auth-facts.md", "# auth\n")
+    crosswalk = _w(tmp_path, "product/facts/ac-crosswalk.md", _CROSSWALK_TABLE)
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    assert "product/facts/auth-facts.md" in crosswalk.read_text(encoding="utf-8")
+
+    settled = _tree(tmp_path)
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    assert _tree(tmp_path) == settled
+
+
+def test_crosswalk_without_manifest_keeps_generic_rewrite(tmp_path: Path) -> None:
+    """无 solution 清单：crosswalk 里的路径按本仓普通现行引用改写（沿用原口径）。"""
+    _legacy_project(tmp_path)
+    _w(tmp_path, "product/prd/ac-crosswalk.md", _CROSSWALK_TABLE)
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    crosswalk = (tmp_path / "product/facts/ac-crosswalk.md").read_text(encoding="utf-8")
+    assert "product/facts/auth-facts.md" in crosswalk
+
+
+def test_atlas_reports_history_not_rewritten(tmp_path: Path) -> None:
+    """`<assets>/atlas-reports/` 历史归档与 reviews / archive 同罪，不改写。"""
+    _legacy_project(tmp_path)
+    report = _w(tmp_path, "product/atlas-reports/2026-12-01-auth/README.md",
+                "审查对象：`product/prd/auth-prd.md`\n")
+    before = report.read_bytes()
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    assert report.read_bytes() == before
+
+
+def test_nested_atlas_dirs_skipped_at_any_depth(tmp_path: Path) -> None:
+    _legacy_project(tmp_path)
+    snap = _w(tmp_path, "vendor/pkg/.atlas/tasks/T9/prediction-snapshot.json",
+              '["product/prd/prd.md"]')
+    before = snap.read_bytes()
+
+    assert fm.main(["--root", str(tmp_path), "--apply"]) == 0
+    assert snap.read_bytes() == before
+
+
+def test_member_boundary_visible_in_kept(tmp_path: Path,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    _legacy_project(tmp_path)
+    _w(tmp_path, "atlas.solution.yaml", _SOLUTION_MANIFEST)
+    _w(tmp_path, "apps/api/product/prd/prd.md", "# api\n")
+
+    assert fm.main(["--root", str(tmp_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert any("成员仓 1 个" in line for line in payload["kept"])
+    assert any("ac-crosswalk" in line for line in payload["kept"])
 
 
 # ───────────────────────────── 边界回归 ─────────────────────────────
