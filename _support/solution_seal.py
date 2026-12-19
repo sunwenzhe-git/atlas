@@ -1596,7 +1596,9 @@ def head_seals(root: Path, roots: list[str]) -> list[str]:
         if not base.is_dir():
             continue
         for path in base.rglob("*.seal.json"):
-            rel = str(path.relative_to(root))
+            # Git 索引与封条路径契约统一用 POSIX 斜杠（`SEAL_RE` 只认 `/`）；Windows 的
+            # `str()` 会给出反斜杠，直接比对会静默漏掉全部封条。
+            rel = path.relative_to(root).as_posix()
             if is_seal_path(rel):
                 found.add(rel)
     return sorted(found)

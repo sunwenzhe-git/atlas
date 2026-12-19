@@ -1234,15 +1234,7 @@ def _worktree_drift(root: Path, scope_paths: list[str]) -> list[str]:
 
 def _staged_files(root: Path) -> list[str]:
     """暂存区改动清单（--no-renames：改名两侧都算改动，防丢旧路径的机制篇命中）。"""
-    try:
-        pr = subprocess.run(
-            ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"], cwd=str(root),
-            capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if pr.returncode != 0:
-        return []
-    return [item for item in pr.stdout.split("\0") if item]
+    return change_set.staged_files(root)
 
 
 def _with_unit(args: argparse.Namespace, unit: str, *, lock_held: bool | None = None) -> argparse.Namespace:

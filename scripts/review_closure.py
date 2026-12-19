@@ -46,7 +46,7 @@ if str(HERE.parent) not in sys.path:
 from _support.siblings import load_module  # noqa: E402
 
 review_policy = load_module("review_policy")
-from _support import review_scope_core as scope_core  # noqa: E402
+from _support import change_set, review_scope_core as scope_core  # noqa: E402
 
 # 闭集与取证面单源在 _support/review_policy.py（与转换器的 --resolves 共用同一判据）
 CLOSED = review_policy.RESOLVES_STATUSES
@@ -61,11 +61,21 @@ def die(msg: str) -> int:
 def load_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SystemExit(die(f"读 {path} 失败：{exc}"))
     if not isinstance(data, dict):
         raise SystemExit(die(f"{path} 顶层不是 JSON 对象"))
     return data
+
+
+def current_scope_hash(root: Path, rel: str, *, worktree: bool) -> str:
+    # commit/index 报告的摘要都是 Git blob。干净路径用当前索引作比较，
+    # 既能看到后续暂存/提交，也不会把 Git 的 checkout 换行当成内容漂移。
+    source = "worktree" if worktree else "index"
+    try:
+        return scope_core.entry_for(root, rel, hash_source=source)["sha256"]
+    except scope_core.ScopeError:
+        return scope_core.HASH_ABSENT
 
 
 def fingerprint(check: dict) -> str:
@@ -374,8 +384,11 @@ def run(report_dir: Path) -> tuple[str, dict]:
     scope_drift: list[dict] = []
     scope_drift_accepted: list[dict] = []
     scope_unavailable = False
-    root_path = Path(str(root.get("root") or "."))
+    root_path = Path(str(root["root"])) if root.get("root") else None
     latest_scope = root.get("review_scope") if isinstance(root.get("review_scope"), dict) else None
+    prior_scopes = [(rnd, data["review_scope"]) for rnd, _, data in prior_rounds
+                    if isinstance(data.get("review_scope"), dict)
+                    and isinstance(data["review_scope"].get("files"), list)]
     latest_files = {f.get("path"): f.get("sha256")
                     for f in (latest_scope or {}).get("files", []) if isinstance(f, dict)}
     drift = root.get("review_scope_drift") if isinstance(root.get("review_scope_drift"), dict) else None
@@ -383,42 +396,55 @@ def run(report_dir: Path) -> tuple[str, dict]:
         drift and review_policy.signed_str(drift, "accepted_by")
         and review_policy.signed_str(drift, "reason")
         and latest_scope and latest_scope.get("sha256") == drift.get("current_sha256"))
-    if latest_scope is not None and root_path.is_dir():
-        for rnd, _path, data in prior_rounds:
-            pscope = data.get("review_scope")
-            if not isinstance(pscope, dict) or not isinstance(pscope.get("files"), list):
-                continue
-            round_drift: list[dict] = []
+    latest_git_scope = (latest_scope or {}).get("hash_source") in ("index", "commit")
+    unstaged_paths: set[str] = set()
+    if prior_scopes:
+        if latest_scope is None:
+            warnings.append("最新轮无 review_scope，无法做跨轮内容封口比对（旧报告兼容）")
+            scope_unavailable = True
+        elif root_path is None or not root_path.is_dir():
+            warnings.append(f"报告工作树不可用：{root_path}，无法做跨轮内容封口比对")
+            scope_unavailable = True
+        elif latest_git_scope or any(scope.get("hash_source") in ("index", "commit")
+                                     for _, scope in prior_scopes):
+            try:
+                unstaged_paths = change_set.unstaged_content_paths(root_path)
+            except scope_core.ScopeError as exc:
+                warnings.append(f"无法做跨轮内容封口比对：{exc}")
+                scope_unavailable = True
+
+    if prior_scopes and not scope_unavailable and root_path is not None:
+        for rnd, pscope in prior_scopes:
+            prior_git_scope = pscope.get("hash_source") in ("index", "commit")
+            signed_round = accepted_drift and pscope.get("sha256") == drift.get("previous_sha256")
             for item in pscope["files"]:
                 if not isinstance(item, dict) or not isinstance(item.get("path"), str):
                     continue
                 rel, old = item["path"], item.get("sha256")
-                try:
-                    cur = scope_core.entry_for(root_path, rel)
-                except scope_core.ScopeError:
-                    cur = {"sha256": scope_core.HASH_ABSENT}
-                if cur.get("sha256") == old:
+                unstaged = rel in unstaged_paths
+                prior_worktree = unstaged or not prior_git_scope
+                current = current_scope_hash(root_path, rel, worktree=prior_worktree)
+                # 最新轮只审了 Git blob 时，需要单独对账真正的未暂存内容。
+                unstaged_after_review = unstaged and latest_git_scope and rel in latest_files
+                if current == old and not unstaged_after_review:
                     continue
-                # `review_scope_drift` 明确 reviewed=false：即便最新轮 manifest 覆盖了当前内容，
-                # 也不能当成「已复审」——它是用户确认放行，不是审过。
-                if latest_files.get(rel) == cur.get("sha256") and not accepted_drift:
+                latest_covers_current = False
+                if rel in latest_files and not unstaged_after_review:
+                    latest_worktree = unstaged or not latest_git_scope
+                    latest_current = current if latest_worktree == prior_worktree else current_scope_hash(
+                        root_path, rel, worktree=latest_worktree)
+                    latest_covers_current = latest_files[rel] == latest_current
+                if latest_covers_current and not accepted_drift:
                     continue  # 最新轮审了当前内容 ⇒ 已复审
-                round_drift.append({"round": rnd, "path": rel,
-                                    "prior_sha256": old, "current_sha256": cur.get("sha256")})
-            if not round_drift:
-                continue
-            if accepted_drift and pscope.get("sha256") == drift.get("previous_sha256"):
-                scope_drift_accepted.extend(round_drift)
-            else:
-                scope_drift.extend(round_drift)
-                for item in round_drift:
+
+                item = {"round": rnd, "path": rel, "prior_sha256": old, "current_sha256": current}
+                if latest_covers_current and signed_round:
+                    scope_drift_accepted.append(item)
+                else:
+                    scope_drift.append(item)
                     warnings.append(
                         f"r{item['round']} 的 `{item['path']}` 内容已变化且未纳入最新实审集"
                         "（未复审变化；重审或走 --accept-scope-drift）")
-    elif latest_scope is None and any(isinstance(d.get("review_scope"), dict)
-                                      for _, _, d in prior_rounds):
-        warnings.append("最新轮无 review_scope，无法做跨轮内容封口比对（旧报告兼容）")
-        scope_unavailable = True
 
     latest_checks = root.get("checks") if isinstance(root.get("checks"), list) else []
     latest_by_fp: dict[str, list[dict]] = {}

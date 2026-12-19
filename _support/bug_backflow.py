@@ -334,6 +334,22 @@ def staged_paths(root: Path) -> set[str]:
     return {p.decode("utf-8", errors="surrogateescape") for p in raw.split(b"\0") if p}
 
 
+def _index_worktree_state(root: Path, rel: str) -> str:
+    """比较 index 与工作树的 Git 对象 ID（防 Windows core.autocrlf 下 CRLF 误报）。"""
+    try:
+        index = subprocess.run(["git", "rev-parse", "--verify", "-q", f":{rel}"],
+                               cwd=str(root), capture_output=True, text=True, timeout=60)
+        if index.returncode != 0:
+            return "missing_index"
+        worktree = subprocess.run(["git", "hash-object", f"--path={rel}", "--", rel],
+                                  cwd=str(root), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return "error"
+    if worktree.returncode != 0:
+        return "error"
+    return "match" if index.stdout.strip() == worktree.stdout.strip() else "mismatch"
+
+
 def index_worktree_findings(root: Path, source: dict, artifact_paths: set[str]) -> list[str]:
     findings: list[str] = []
     for item in source.get("implementation_files", []):
@@ -342,27 +358,39 @@ def index_worktree_findings(root: Path, source: dict, artifact_paths: set[str]) 
             if (Path(root) / rel).exists() or (Path(root) / rel).is_symlink():
                 findings.append(f"删除路径仍在工作树：{rel}")
             continue
-        try:
-            index_bytes = _git_bytes(root, "show", f":{rel}")
-        except BackflowError:
-            findings.append(f"无法读取 index blob：{rel}")
-            continue
         path = Path(root) / rel
         if not path.is_file() or path.is_symlink():
             findings.append(f"实现路径不是普通工作树文件：{rel}")
             continue
-        if index_bytes != path.read_bytes():
+        state = _index_worktree_state(root, rel)
+        if state == "missing_index":
+            findings.append(f"无法读取 index blob：{rel}")
+        elif state == "mismatch":
             findings.append(f"index/worktree 不一致：{rel}")
+        elif state == "error":
+            try:
+                index_bytes = _git_bytes(root, "show", f":{rel}")
+            except BackflowError:
+                findings.append(f"无法读取 index blob：{rel}")
+                continue
+            if index_bytes != path.read_bytes():
+                findings.append(f"index/worktree 不一致：{rel}")
     for rel in sorted(artifact_paths):
         path = Path(root) / rel
         if not path.is_file() or path.is_symlink():
             findings.append(f"回推产物不是普通工作树文件：{rel}")
             continue
-        try:
-            if _git_bytes(root, "show", f":{rel}") != path.read_bytes():
-                findings.append(f"回推产物 index/worktree 不一致：{rel}")
-        except BackflowError:
+        state = _index_worktree_state(root, rel)
+        if state == "missing_index":
             findings.append(f"回推产物未暂存：{rel}")
+        elif state == "mismatch":
+            findings.append(f"回推产物 index/worktree 不一致：{rel}")
+        elif state == "error":
+            try:
+                if _git_bytes(root, "show", f":{rel}") != path.read_bytes():
+                    findings.append(f"回推产物 index/worktree 不一致：{rel}")
+            except BackflowError:
+                findings.append(f"回推产物未暂存：{rel}")
     return findings
 
 

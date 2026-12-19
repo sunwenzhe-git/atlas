@@ -90,6 +90,77 @@ def test_anchored_predicate_is_intersection(tmp_path):
     assert s["anchored"] == 1 and s["mismatch"] == 0
 
 
+@pytest.mark.parametrize("source", ["diff", "file"])
+@pytest.mark.parametrize("start,end,state,resolved", [
+    (3, 3, "anchored", [3, 3]),
+    (2, 2, "unresolved", None),
+    (1, 3, "unresolved", None),
+])
+def test_repeated_snippet_resolution(tmp_path, source, start, end, state, resolved):
+    (tmp_path / "src").mkdir()
+    path = tmp_path / "src" / "api.ts"
+    if source == "diff":
+        # 暂存区与工作树内容不同，L1 命中时沿用 diff 证据。
+        path.write_text("OTHER\nREPEAT\nOTHER\n")
+        diff = ("diff --git a/src/api.ts b/src/api.ts\n"
+                "+++ b/src/api.ts\n@@ -0,0 +1,3 @@\n+REPEAT\n+OTHER\n+REPEAT\n")
+    else:
+        path.write_text("REPEAT\nOTHER\nREPEAT\n")
+        diff = ""
+
+    stats = _stats([_comment(start=start, end=end, code="REPEAT")], tmp_path,
+                   diff_text=diff)
+    assert stats["comments"][0] == {"path": "src/api.ts", "state": state,
+                                    "reported": [start, end], "resolved": resolved}
+
+
+@pytest.mark.parametrize("hunk,worktree,start,end,state,resolved", [
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "REPEAT\nOTHER\nREPEAT\n", 3, 3,
+                 "anchored", [3, 3], id="outside-hunk"),
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "REPEAT\nOTHER\nREPEAT\n", 2, 3,
+                 "anchored", [3, 3], id="only-overlap-outside-hunk"),
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "REPEAT\nOTHER\nREPEAT\n", 2, 2,
+                 "unresolved", None, id="neither-match-overlaps"),
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "REPEAT\nOTHER\nREPEAT\n", 1, 3,
+                 "unresolved", None, id="both-matches-overlap"),
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "REPEAT\nREPEAT\n", 2, 2,
+                 "anchored", [2, 2], id="immediately-after-hunk"),
+    pytest.param("@@ -1 +1 @@\n-OLD\n+REPEAT\n", "OTHER\nREPEAT\n", 2, 2,
+                 "mismatch", [1, 1], id="worktree-moved-snippet"),
+    pytest.param("@@ -1 +1,2 @@\n-OLD\n+REPEAT\n+OTHER\n", "REPEAT\nREPEAT\n", 2, 2,
+                 "mismatch", [1, 1], id="hunk-contradicts-worktree"),
+])
+def test_repeated_snippet_outside_hunk(tmp_path, hunk, worktree, start, end, state, resolved):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "api.ts").write_text(worktree)
+    diff = "diff --git a/src/api.ts b/src/api.ts\n+++ b/src/api.ts\n" + hunk
+
+    stats = _stats([_comment(start=start, end=end, code="REPEAT")], tmp_path, diff_text=diff)
+    assert stats["comments"][0] == {"path": "src/api.ts", "state": state,
+                                    "reported": [start, end], "resolved": resolved}
+
+
+def test_staged_diff_preserves_utf8_excerpt(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "note.txt").write_bytes("中\n".encode("utf-8"))
+    subprocess.run(["git", "add", "note.txt"], cwd=tmp_path, check=True, capture_output=True)
+    stats = line_anchor.compute_stats(tmp_path, [_comment(path="note.txt", start=1, end=1, code="中")],
+                                      staged=True)
+    assert stats["grounding_ok"] and stats["anchored"] == 1
+
+
+def test_repeated_multiline_snippet_straddles_hunk(tmp_path):
+    (tmp_path / "note.txt").write_text("A\nB\nOTHER\nA\nB\n", encoding="utf-8")
+    diff = ("diff --git a/note.txt b/note.txt\n+++ b/note.txt\n"
+            "@@ -2 +2,4 @@\n-OLD\n+B\n+OTHER\n+A\n+B\n")
+    comments = [_comment(path="note.txt", start=1, end=2, code="A\nB"),
+                _comment(path="note.txt", start=3, end=3, code="A\nB")]
+    stats = _stats(comments, tmp_path, diff_text=diff)
+    assert [(c["state"], c["resolved"]) for c in stats["comments"]] == [
+        ("anchored", [1, 2]), ("unresolved", None),
+    ]
+
+
 # ---- 钉1 附加：no-field 变体 + executor 分轨（R1-M5/R-5） ----
 
 def test_no_field_and_executor_passthrough(tmp_path):

@@ -31,7 +31,8 @@ from scripts.atlas_workflow import _next_review_round  # noqa: E402
 
 def run(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), *args],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, encoding="utf-8", timeout=60,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
 
 def make_clean_project(root: Path) -> Path:
@@ -133,13 +134,15 @@ def test_review_latest_ordering_by_date_then_round(tmp_path: Path) -> None:
     assert "最近轮 2026-11-21 r1" in p.stdout
 
 
-def test_review_bad_json_shows_unknown(tmp_path: Path) -> None:
+@pytest.mark.parametrize("payload", [b"{broken", '{"detail":"审'.encode("utf-8")[:-1]])
+def test_review_bad_json_shows_unknown(tmp_path: Path, payload: bytes) -> None:
     root = make_clean_project(tmp_path)
     make_in_progress(root)
     add_review_round(root, "T-P1", "2026-11-22", 1, payload={"status": "PASS"})  # 缺 ok
     f = root / "product" / "reviews" / "2026-11-22-impl-review-T-P1" / "findings" / "T-P1.r2.json"
-    f.write_text("{broken", encoding="utf-8")
+    f.write_bytes(payload)
     p = run(root, "progress", "--unit", "T-P1")
+    assert p.returncode == 0, p.stderr
     assert "跨 1 日共 2 轮" in p.stdout
     assert "status=UNKNOWN" in p.stdout
 
@@ -320,7 +323,7 @@ def test_next_action_review_scope_staleness_and_paths_isolation(tmp_path: Path) 
     (root / "src" / "b").mkdir(parents=True)
     f_a = root / "src" / "a" / "x.py"
     f_b = root / "src" / "b" / "y.py"
-    f_a.write_text("v1\n", encoding="utf-8")
+    f_a.write_bytes(b"v1\n")
     f_b.write_text("v1\n", encoding="utf-8")
     _git(root, "add", "src/a/x.py")
 
@@ -434,9 +437,31 @@ def _both_entries(root: Path, unit: str) -> tuple[str, bool, str]:
     """两个入口各读一次实态：`(进度建议 stage, 正式检查 passed, 正式检查 cause)`。"""
     from _support.workflow_finish import check_task_review_passed
 
-    snap = json.loads(run(root, "--json", "progress", "--unit", unit).stdout)
+    result = run(root, "--json", "progress", "--unit", unit)
+    assert result.returncode == 0, result.stderr
+    snap = json.loads(result.stdout)
     passed, _reason, cause = check_task_review_passed(root, unit)
     return snap["next_step"]["stage"], passed, cause
+
+
+def test_workflow_git_paths_preserve_chinese_filename(tmp_path: Path) -> None:
+    from _support import change_set
+    from scripts.atlas_workflow import _staged_files
+
+    _git_repo(tmp_path)
+    rel = "文件.py"
+    (tmp_path / rel).write_text("content\n", encoding="utf-8")
+    _git(tmp_path, "add", "--", rel)
+
+    assert staged_files(tmp_path) == [rel]
+    assert _staged_files(tmp_path) == [rel]
+    assert change_set.staged_files(tmp_path) == [rel]
+    assert change_set.status_entries(tmp_path) == [("A ", rel)]
+
+    unit = "T-UNICODE"
+    make_in_progress(tmp_path, unit=unit, paths=[rel])
+    _formal_report(tmp_path, unit, [rel])
+    assert _both_entries(tmp_path, unit) == ("finish", True, "")
 
 
 def test_index_source_report_drift_matches_finish_seal(tmp_path: Path) -> None:
@@ -502,6 +527,9 @@ def test_progress_advice_and_finish_seal_agree_across_report_states(tmp_path: Pa
 
     # 报告半截
     report.write_text("{broken", encoding="utf-8")
+    assert _both_entries(root, unit) == ("verify", False, "review_artifact_incomplete")
+
+    report.write_bytes('{"detail":"审'.encode("utf-8")[:-1])
     assert _both_entries(root, unit) == ("verify", False, "review_artifact_incomplete")
 
     # 报告在但未过

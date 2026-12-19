@@ -106,16 +106,36 @@ def test_run_timeout_returns_partial_output() -> None:
     （进程被杀前 stdout 已被 communicate 持续排空），超时现场才可诊断。
     `run()` 为全线共用执行器，本钉随通用超时面常驻。
     """
-    spec = importlib.util.spec_from_file_location("atlas_check_timeout", CK)
-    ac = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ac)
-
-    # 先 flush 打印后长睡，超时杀掉时已打印内容必须可见
-    code, out = ac.run([sys.executable, "-c",
-                        "print('progress-marker', flush=True); import time; time.sleep(30)"],
-                       Path("."), timeout=2)
+    ac = _load_check()
+    stdout, stderr = "进度\n".encode(), "警告\n".encode()
+    script = (f"import sys, time; sys.stdout.buffer.write({stdout!r}); sys.stdout.flush(); "
+              f"sys.stderr.buffer.write({stderr!r}); sys.stderr.flush(); time.sleep(30)")
+    code, out = ac.run([sys.executable, "-c", script], Path("."), timeout=2)
     assert code == 124, (code, out)
-    assert "progress-marker" in out, out
+    assert "进度\n警告\n" in out, out
+
+
+def _run_with_raw_output(ac, cwd: Path, stdout: bytes, stderr: bytes, code: int) -> tuple[int, str]:
+    script = (f"import sys; sys.stdout.buffer.write({stdout!r}); "
+              f"sys.stderr.buffer.write({stderr!r}); raise SystemExit({code})")
+    return ac.run([sys.executable, "-c", script], cwd)
+
+
+def test_run_preserves_utf8_output_and_exit_code(tmp_path: Path) -> None:
+    ac = _load_check()
+    code, out = _run_with_raw_output(ac, tmp_path, "中文\r\n".encode(), "警告\r\n".encode(), 7)
+    assert (code, out) == (7, "中文\n警告\n")
+
+
+def test_run_preserves_locale_output_and_reports_undecodable_bytes(tmp_path: Path, monkeypatch) -> None:
+    import locale
+
+    ac = _load_check()
+    monkeypatch.setattr(locale, "getencoding", lambda: "cp936", raising=False)
+    code, out = _run_with_raw_output(ac, tmp_path, "中文\n".encode("cp936"), b"error: \xff\n", 9)
+    assert code == 9
+    assert out.startswith("中文\nerror: \\xff\n")
+    assert "无法解码" in out
 
 
 def test_atlas_check_fails_when_a_gate_fails() -> None:
@@ -461,7 +481,7 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
             f"  app_base_url: {_live_base()}\n", encoding="utf-8")
         captured: dict = {}
 
-        def fake_run(cmd, cwd, timeout=1800, shell=False):
+        def fake_run(cmd, cwd, timeout=1800, shell=False, env=None):
             captured["cmd"] = cmd
             captured["cwd"] = Path(cwd)
             return 1, "1 passed"
