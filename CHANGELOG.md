@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+### 会话审查派工绑定（issue #105，2026-12-19）
+
+- fix(review): 会话执行器（`impl_review.executor: session`）派工时把 (需求 ID, round, 候选内容) 登记到 `<报告目录>/review-dispatch.json`，复跑时三者全对齐才消费 `cli.json`——此前只判断 `cli.json` 是否存在，暂存内容改版后旧审查结论可直接给新版产出新一轮 PASS（`--round 2` 或 `atlas workflow verify` 的自动递增轮都会命中）。候选 = `--staged` 的暂存区改动（逐路径 mode 与 blob）或 `--from..--to` 解析后的提交对加范围内各文件的工作树内容摘要；不符或没有派工登记 ⇒ 旧产物归档 `cli.stale/` 并按当前候选重新派工（仍「待审」exit 2），本轮已转换过则指引递增 round。同一候选同一轮可断点续跑；审查产物目录内的暂存变化不计入候选。范围模式的 `--from/--to` 解析不了（非 git 仓 / 坏 ref）时在派工前即拒绝。
+
 ## [v0.5.0-beta.20] - 2026-12-17
 
 ### 产品事实迁移的仓库边界（issue #104，2026-12-17）

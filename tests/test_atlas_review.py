@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -85,11 +86,13 @@ def make_project(root: Path, *, llm: str | None = "fake-model", cli: str | None 
 
 
 def init_git(root: Path) -> None:
+    """基线提交 + 分支名固定 `main`（范围模式 `--from main` 的夹具前提）。"""
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.name=Atlas Test", "-c", "user.email=atlas-test@example.invalid",
                     "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.name=Atlas Test", "-c", "user.email=atlas-test@example.invalid",
                     "commit", "-qm", "baseline"], cwd=root, check=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=root, check=True)
 
 
 def run(root: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -161,6 +164,7 @@ SESSION_REVIEW = {
 def test_llm_missing_falls_back_to_session(tmp_path: Path) -> None:
     """llm 缺失不再 SKIP 空洞：回落会话执行器并产派工包（issue #68）。"""
     root = make_project(tmp_path, llm=None)
+    init_git(root)
     p = run(root, *BASE)
     assert p.returncode == 2, p.stdout + p.stderr
     assert "PENDING" in p.stdout and "会话执行器" in p.stdout
@@ -172,6 +176,7 @@ def test_llm_missing_falls_back_to_session(tmp_path: Path) -> None:
 def test_missing_impl_review_uses_session_executor(tmp_path: Path) -> None:
     """整段未配置 = 会话执行器，而不是 die / SKIP。"""
     root = make_project(tmp_path, impl_review=False)
+    init_git(root)
     p = run(root, *BASE)
     assert p.returncode == 2, p.stdout + p.stderr
     assert "PENDING" in p.stdout
@@ -187,6 +192,7 @@ def test_missing_impl_review_uses_session_executor(tmp_path: Path) -> None:
 
 def test_declared_session_executor_ignores_cli(tmp_path: Path) -> None:
     root = make_project(tmp_path, executor="session")
+    init_git(root)
     p = run(root, *BASE)
     assert p.returncode == 2, p.stdout + p.stderr
     assert "PENDING" in p.stdout
@@ -196,6 +202,7 @@ def test_declared_session_executor_ignores_cli(tmp_path: Path) -> None:
 def test_session_executor_completes_after_cli_json(tmp_path: Path) -> None:
     """子代理产出 cli.json 后复跑：走完转换/校验/闭环，finish 仍只认 PASS。"""
     root = make_project(tmp_path, impl_review=False)
+    init_git(root)
     p1 = run(root, *BASE)
     assert p1.returncode == 2, p1.stdout + p1.stderr
     d = report_dir(root)
@@ -210,6 +217,7 @@ def test_session_executor_completes_after_cli_json(tmp_path: Path) -> None:
 def test_session_executor_requires_n(tmp_path: Path) -> None:
     """缺 coverage.selected 且未给 --expected-files ⇒ 应审 N 不可得，拒绝产出。"""
     root = make_project(tmp_path, impl_review=False)
+    init_git(root)
     run(root, *BASE)
     d = report_dir(root)
     payload = dict(SESSION_REVIEW)
@@ -219,6 +227,185 @@ def test_session_executor_requires_n(tmp_path: Path) -> None:
     assert p.returncode == 2, p.stdout + p.stderr
     assert "coverage.selected" in p.stderr
     assert not (d / "review.json").exists()
+
+
+def stage(root: Path, rel: str, text: str) -> None:
+    """改文件并暂存（会话执行器夹具：暂存区 = 待审候选）。"""
+    (root / rel).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "add", rel], cwd=root, check=True)
+
+
+def commit(root: Path, msg: str) -> None:
+    subprocess.run(["git", "-c", "user.name=Atlas Test", "-c", "user.email=atlas-test@example.invalid",
+                    "commit", "-qm", msg], cwd=root, check=True)
+
+
+def test_session_restaged_content_requires_fresh_review(tmp_path: Path) -> None:
+    """M343：暂存内容改版后，上一版的 cli.json 不得给新版产出 PASS（issue #105）。
+
+    撤掉派工绑定校验（退回「cli.json 存在即消费」）⇒ 本用例红：round 2 直接拿
+    round 1 的结论给改版后的暂存内容盖章。
+    """
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    assert json.loads((d / "review.json").read_text(encoding="utf-8"))["round"] == 1
+
+    stage(root, "src/a.ts", "export const a = 3\n")  # 同路径改版并重新暂存
+    reviewed = (d / "cli.json").read_bytes()
+
+    p = run(root, "--unit", "U", "--staged", "--round", "2")
+
+    assert p.returncode == 2, p.stdout + p.stderr  # 待审，不是通过
+    assert "PENDING" in p.stdout and "src/a.ts" in p.stdout
+    assert not (d / "findings" / "U.r2.json").exists()
+    assert json.loads((d / "review.json").read_text(encoding="utf-8"))["round"] == 1
+    assert not (d / "cli.json").exists()
+    archived = list((d / "cli.stale").glob("*.json"))
+    assert len(archived) == 1 and archived[0].read_bytes() == reviewed  # 旧产物留档不丢
+
+
+def test_session_cli_json_without_dispatch_is_not_consumed(tmp_path: Path) -> None:
+    """没有派工登记的 cli.json 无法证明审的是哪一版 ⇒ 不消费，按当前候选重新派工。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    d = root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-U"
+    d.mkdir(parents=True)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "PENDING" in p.stdout and "派工登记" in p.stdout
+    assert not (d / "review.json").exists()
+    assert (d / "review-request.md").is_file()
+
+
+def test_session_resume_same_round_same_candidate(tmp_path: Path) -> None:
+    """同一候选同一轮断点续跑：上次消费中途被拒，补全产物后同轮复跑照常收口。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    partial = dict(SESSION_REVIEW)
+    partial["manifest"] = {"coverage": {"completed": [{"path": "src/a.ts"}]}}  # 缺 selected
+    (d / "cli.json").write_text(json.dumps(partial), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 0, p.stdout + p.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert review["status"] == "PASS" and review["round"] == 1
+    assert not (d / "cli.stale").exists()
+
+
+def test_session_newly_staged_file_requires_fresh_review(tmp_path: Path) -> None:
+    """派工后新暂存一个文件：候选已变（新文件未经审），旧产物不消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    run(root, "--unit", "U", "--staged", "--round", "1")
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    stage(root, "src/b.ts", "export const b = 1\n")
+
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "PENDING" in p.stdout and "新暂存：src/b.ts" in p.stdout
+    assert not (d / "review.json").exists()
+
+
+def test_session_restaged_same_round_directs_to_next_round(tmp_path: Path) -> None:
+    """同轮已转换过再改版：本轮不可重派（转换器拒绝覆盖同轮），直接指引递增 round。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    run(root, "--unit", "U", "--staged", "--round", "1")
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    stage(root, "src/a.ts", "export const a = 3\n")
+
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "--round 2" in p.stderr and "src/a.ts" in p.stderr
+    assert "PENDING" not in p.stdout  # 已转换过的轮次不重新派工（重派只会白烧一轮审查）
+    assert not (d / "cli.json").exists()
+    assert json.loads((d / "review.json").read_text(encoding="utf-8"))["round"] == 1
+
+
+def test_session_binding_ignores_staged_review_artifacts(tmp_path: Path) -> None:
+    """派工后把审查产物（派工包自身）`git add` 进暂存区：不算候选变化，产物照常消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    run(root, "--unit", "U", "--staged", "--round", "1")
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    subprocess.run(["git", "add", "product/reviews"], cwd=root, check=True)
+
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not (d / "cli.stale").exists()
+
+
+def test_session_range_binding_follows_commit_pair(tmp_path: Path) -> None:
+    """范围模式候选 = from..to 提交对：派工后 HEAD 前进 ⇒ 旧产物不消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    assert run(root, *BASE).returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    stage(root, "src/a.ts", "export const a = 2\n")
+    commit(root, "v2")
+
+    p = run(root, *BASE)
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "审查范围已变" in p.stdout and "PENDING" in p.stdout
+    assert not (d / "review.json").exists()
+
+
+def test_session_range_binding_covers_worktree_files(tmp_path: Path) -> None:
+    """范围模式的封口清单按工作树哈希：派工后改了范围内文件的工作树内容，旧产物同样不消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    commit(root, "v2")
+    rng = ("--unit", "U", "--from", "main", "--to", "feature")
+    assert run(root, *rng, "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    (root / "src" / "a.ts").write_text("export const a = 99\n", encoding="utf-8")  # 未提交的工作树改动
+
+    p = run(root, *rng, "--round", "1")
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "PENDING" in p.stdout and "内容已变：src/a.ts" in p.stdout
+    assert not (d / "review.json").exists()
+
+
+def test_session_range_unresolvable_ref_refuses_dispatch(tmp_path: Path) -> None:
+    """范围模式的 from/to 解析不了（坏 ref / 非 git 仓）⇒ 派工前即拒，不留派工产物。"""
+    root = make_project(tmp_path, impl_review=False)
+
+    p = run(root, "--unit", "U", "--from", "main", "--to", "HEAD")
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "候选指纹不可得" in p.stderr
+    assert not (root / "product" / "reviews").exists()
 
 
 def test_cli_override_wins(tmp_path: Path) -> None:

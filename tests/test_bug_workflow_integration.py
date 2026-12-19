@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -574,6 +575,30 @@ def test_cmd_verify_runs_change_backflow_before_review(tmp_path: Path, monkeypat
                               resolves=None, round=None, staged=True)
     assert workflow.cmd_verify(args, fixture.root) == 0
     assert reviewed and read_record(fixture.req_root)["backflow_status"] == "applied"
+
+
+def test_verify_session_binding_survives_backflow_restage(tmp_path: Path) -> None:
+    """issue #105：变更类任务连跑两次 verify（真实审查脚本，不打桩）——自动回推的暂存物
+    在两次之间字节稳定，不被派工绑定误判为候选变化，子代理产物照常消费。"""
+    fixture = _make_change_intake_fixture(tmp_path)
+    p1 = workflow_run(fixture.root, "verify", "--unit", UNIT)
+    assert p1.returncode == 2 and "PENDING" in p1.stdout, p1.stdout + p1.stderr
+    r_dir = fixture.root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-{UNIT}"
+    assert (r_dir / "review-dispatch.json").is_file()
+    (r_dir / "cli.json").write_text(json.dumps({
+        "status": "completed",
+        "summary": {"files_reviewed": 1, "comments": 0},
+        "comments": [], "warnings": [],
+        "manifest": {"coverage": {
+            "selected": [{"path": IMPL}], "completed": [{"path": IMPL}],
+            "failed": [], "waived": [], "reused": [],
+        }},
+    }), encoding="utf-8")
+
+    p2 = workflow_run(fixture.root, "verify", "--unit", UNIT)
+
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert not (r_dir / "cli.stale").exists()
 
 
 def test_m327_verify_seals_with_backflow_artifacts_and_rejects_extra(

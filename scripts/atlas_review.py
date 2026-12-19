@@ -10,6 +10,9 @@
 无可用 CLI（impl_review 未配置 / llm 为 null / executor: session）时走**会话执行器**
 （issue #68）：只产 `review-request.md` 派工包并以「待审」退出（exit 2，不是通过）；
 当前会话派 fresh-context 子代理写 `<报告目录>/cli.json` 后复跑，从 scope manifest 继续。
+派工时把 (unit, round, 候选内容) 登记到 `<报告目录>/review-dispatch.json`（issue #105）：
+子代理产物只对这一组有效，复跑时三者任一不符即不消费——旧产物归档 `cli.stale/` 后按
+当前候选重新派工；同一候选同一轮可断点续跑。
 
 用法：
 
@@ -26,6 +29,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -54,6 +58,9 @@ UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # 真 CLI flag 形态锁（测试与 shared/closeout.md 步骤 10 双向比对；改契约必须同步这里）
 PREVIEW_FLAGS = ("--preview", "--from", "--to")
 REVIEW_FLAGS = ("--audience", "--format", "--output", "--background-file", "--from", "--to")
+# 会话执行器派工登记与过期产物归档位（issue #105）
+DISPATCH_FILE = "review-dispatch.json"
+STALE_DIR = "cli.stale"
 
 
 def die(msg: str, code: int = 2) -> int:
@@ -279,6 +286,175 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
     return target
 
 
+class CandidateError(Exception):
+    """候选指纹不可得（非 git 仓 / 坏 ref / git 失败）；调用方按 exit 2 处理。"""
+
+
+def _git_bytes(root: Path, *argv: str) -> bytes:
+    """git 原始字节输出（不做换行翻译：二进制内容与 CRLF 平台都要逐字节稳定）。"""
+    try:
+        pr = subprocess.run(["git", "-C", str(root), *argv], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CandidateError(f"git {argv[0]} 无法执行：{exc}") from exc
+    if pr.returncode != 0:
+        why = (pr.stderr or b"").decode("utf-8", "replace").strip()
+        raise CandidateError(why or f"git {' '.join(argv)} exit={pr.returncode}")
+    return pr.stdout
+
+
+def _review_artifact_prefixes(root: Path) -> tuple[str, ...]:
+    """审查产物目录（报告目录 / E2E 验收留档）的项目根相对前缀；布局不可解析回退默认。"""
+    try:
+        lay = load_layout(root)
+        dirs = (lay.reviews_dir, lay.e2e_reviews_dir)
+        return tuple(d.relative_to(root).as_posix().rstrip("/") + "/" for d in dirs)
+    except (LayoutError, ValueError):
+        return ("product/reviews/", "product/e2e/reviews/")
+
+
+def _candidate_digest(base: str, head: str, files: list[dict]) -> str:
+    """候选摘要 = (base, head) 与路径序逐条规范化 JSON 的 sha256（登记内容即摘要输入，可人工复核）。"""
+    lines = [f"{base}\0{head}"] + [
+        json.dumps(f, sort_keys=True, ensure_ascii=True)
+        for f in sorted(files, key=lambda f: f["path"])]
+    return hashlib.sha256("\n".join(lines).encode("ascii")).hexdigest()
+
+
+def staged_candidate(root: Path) -> dict:
+    """暂存候选：`git diff --cached --raw` 每条改动的旧/新 mode、旧/新 blob、状态与路径。
+
+    同路径改版 / 增删暂存 / 仅改 mode / HEAD 侧版本变化，任一发生即不同。审查产物目录
+    不计入——派工包自身被 `git add` 不是候选变化（finish 封口门对同集路径同样不按内容封口）。
+    """
+    raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
+    records = [item for item in raw.split(b"\0") if item]
+    exempt = _review_artifact_prefixes(root)
+    files: list[dict] = []
+    for i in range(0, len(records) - 1, 2):
+        meta, path = records[i], records[i + 1]
+        fields = meta[1:].decode("ascii", "replace").split(" ")
+        if len(fields) != 5:
+            raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
+        rel = path.decode("utf-8", "replace").replace("\\", "/")
+        if rel.startswith(exempt):
+            continue
+        old_mode, new_mode, old_blob, new_blob, status = fields
+        files.append({"path": rel, "status": status, "mode": new_mode,
+                      "blob": new_blob, "base_blob": old_blob, "base_mode": old_mode})
+    return {"mode": "staged", "base": "HEAD", "head": "INDEX", "files": files,
+            "sha256": _candidate_digest("HEAD", "INDEX", files)}
+
+
+def range_candidate(root: Path, ref_from: str, ref_to: str) -> dict:
+    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要。
+
+    提交对钉住审的是哪段 diff；工作树摘要与范围模式的 v4 封口同源（清单按工作树哈希）——
+    子代理读的是当前文件，派工后工作树改过同样要重审。提交解析不了就不派工。
+    """
+    def _commit(ref: str) -> str:
+        try:
+            return _git_bytes(root, "rev-parse", "--verify",
+                              f"{ref}^{{commit}}").decode("ascii").strip()
+        except CandidateError as exc:
+            raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
+    base, head = _commit(ref_from), _commit(ref_to)
+    names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+    exempt = _review_artifact_prefixes(root)
+    paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
+                    for p in names.split(b"\0") if p})
+    entries, _skipped = change_set.digest(
+        root, [p for p in paths if not p.startswith(exempt)],
+        status_map={path: xy for xy, path in change_set.status_entries(root)})
+    files = [{"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+             for f in entries]
+    return {"mode": "range", "base": base, "head": head, "files": files,
+            "sha256": _candidate_digest(base, head, files)}
+
+
+def candidate_fingerprint(root: Path, args: argparse.Namespace) -> dict:
+    """本次审查的候选身份：`--staged` 取暂存区，否则取 `--from..--to` 提交对与工作树摘要。"""
+    if args.staged:
+        return staged_candidate(root)
+    return range_candidate(root, args.ref_from, args.ref_to)
+
+
+def write_dispatch(outdir: Path, unit: str, round_no: int, candidate: dict) -> Path:
+    """落派工登记：子代理产物只对这一组 (unit, round, 候选) 有效。"""
+    target = outdir / DISPATCH_FILE
+    scope_core.atomic_write_json(target, {
+        "schema_version": 1, "unit": unit, "round": round_no,
+        "dispatched_at": scope_core.now_iso(), "packet": "review-request.md",
+        "candidate": candidate})
+    return target
+
+
+def load_dispatch(outdir: Path) -> dict | None:
+    """读派工登记；缺失 / 不可解析 / 形状不合 ⇒ None（调用方按「未绑定」处理）。"""
+    try:
+        data = json.loads((outdir / DISPATCH_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    candidate = data.get("candidate") if isinstance(data, dict) else None
+    if (not isinstance(candidate, dict) or not isinstance(candidate.get("sha256"), str)
+            or not isinstance(data.get("unit"), str) or type(data.get("round")) is not int):
+        return None
+    return data
+
+
+def _candidate_drift(bound: dict, current: dict) -> str:
+    """候选不同的人读原因（逐路径点名，每类最多 5 个）。"""
+    key = lambda f: tuple(sorted((k, v) for k, v in f.items() if k != "path"))  # noqa: E731
+    before = {f["path"]: key(f) for f in bound.get("files") or []}
+    after = {f["path"]: key(f) for f in current.get("files") or []}
+    changed = {p for p in before.keys() & after.keys() if before[p] != after[p]}
+    added, removed = after.keys() - before.keys(), before.keys() - after.keys()
+    names = lambda paths: " ".join(sorted(paths)[:5]) + (f" 等 {len(paths)} 个" if len(paths) > 5 else "")  # noqa: E731
+    span = lambda c: f"{str(c.get('base'))[:12]}..{str(c.get('head'))[:12]}"  # noqa: E731
+    staged = bound.get("mode") == "staged"
+    parts = []
+    if (bound.get("base"), bound.get("head")) != (current.get("base"), current.get("head")):
+        parts.append(f"审查范围已变（派工 {span(bound)}，本次 {span(current)}）")
+    if changed:
+        parts.append("内容已变：" + names(changed))
+    if added:
+        parts.append(("新暂存：" if staged else "新增：") + names(added))
+    if removed:
+        parts.append(("已移出暂存区：" if staged else "已移除：") + names(removed))
+    return "候选内容已变化（" + "；".join(parts or ["候选摘要不一致"]) + "）"
+
+
+def binding_mismatch(binding: dict | None, unit: str, round_no: int,
+                     current: dict) -> str | None:
+    """派工登记 ⇔ 本次 (unit, round, 候选) 三对齐；返回不符原因，None = 可消费。"""
+    if binding is None:
+        return f"缺派工登记（{DISPATCH_FILE} 缺失或不可解析），无法证明它审的是哪一版内容"
+    bound = binding["candidate"]
+    parts: list[str] = []
+    if binding["unit"] != unit:
+        parts.append(f"任务不符（派工 {binding['unit']}）")
+    if binding["round"] != round_no:
+        parts.append(f"轮次不符（派工 round {binding['round']}）")
+    if bound.get("mode") != current["mode"]:
+        parts.append(f"模式不符（派工 {bound.get('mode')}）")
+    elif bound["sha256"] != current["sha256"]:
+        parts.append(_candidate_drift(bound, current))
+    return "；".join(parts) or None
+
+
+def archive_stale_cli(outdir: Path, unit: str, binding: dict | None) -> Path:
+    """过期 cli.json 归档到 `cli.stale/`，文件名带它所属的轮次与候选（留档不丢、不再原地待消费）。"""
+    if binding is not None:
+        tag = f"r{binding['round']}-{binding['candidate']['sha256'][:12]}"
+    else:
+        tag = f"unbound-{datetime.now():%Y%m%d-%H%M%S-%f}"
+    target = outdir / STALE_DIR / f"{unit}-{tag}.json"
+    if target.exists():  # 同名已存在（旧产物被手工放回）⇒ 不覆盖
+        target = target.with_name(f"{unit}-{tag}-{datetime.now():%Y%m%d%H%M%S%f}.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    (outdir / "cli.json").replace(target)
+    return target
+
+
 def _split_paths(value: str | None) -> list[str]:
     return sorted({p.strip().replace("\\", "/") for p in (value or "").split(",") if p.strip()})
 
@@ -495,6 +671,10 @@ def main() -> int:
             print(f"$ # 会话执行器：正式运行将生成 {outdir / 'review-request.md'}，"
                   f"等待会话子代理产出 {cli_json} 后复跑")
             return 0
+        try:
+            candidate = candidate_fingerprint(root, args)
+        except CandidateError as exc:
+            return die(f"候选指纹不可得，不派工：{exc}")  # 落盘前判，不留半截派工产物
         inputs_dir = run_inputs(root, outdir, args.inputs)
         bg = build_background(root, outdir, args.unit, args, inputs_dir)
         steps.append({"name": "background", "status": "ok", "detail": str(bg)})
@@ -503,27 +683,50 @@ def main() -> int:
                           "detail": str(inputs_dir / "MANIFEST.json")})
         else:
             steps.append({"name": "inputs", "status": "WARN", "detail": "未生成（或缺资产）"})
+        superseded: dict | None = None
+        if cli_json.is_file():
+            # 产物只对派工时的 (unit, round, 候选) 有效（issue #105）：任一不符即不消费，
+            # 否则旧结论会按当前内容重算清单，给未复审的新版本盖 PASS。
+            binding = load_dispatch(outdir)
+            stale = binding_mismatch(binding, args.unit, args.round, candidate)
+            if stale is None:
+                selected = _coverage_paths(cli_json, "selected")
+                expected = args.expected_files if args.expected_files is not None else len(selected)
+                if not expected:
+                    return die("会话审查缺 manifest.coverage.selected[]（应审 N 不可得）；"
+                               "请按派工包补全或显式传 --expected-files")
+                steps.append({"name": "session_review", "status": "ok", "detail": str(cli_json)})
+                info(f"session: 读取会话子代理产物 {cli_json}（应审 N = {expected}）")
+            else:
+                archived = archive_stale_cli(outdir, args.unit, binding)
+                converted = outdir / "findings" / f"{args.unit}.r{args.round}.json"
+                if converted.is_file():
+                    return die(f"round {args.round} 已完成审查并转换（{converted} 已存在），"
+                               f"同 (unit, round) 不得覆盖；本次与派工登记不符——{stale}；"
+                               f"旧 cli.json 已归档 {archived}；请以 --round {args.round + 1} 重新派工审查")
+                superseded = {"round": binding["round"] if binding else None,
+                              "candidate": binding["candidate"]["sha256"][:12] if binding else None,
+                              "archived": str(archived), "reason": stale}
+                info(f"INFO: 不消费旧 {cli_json.name}——{stale}；已归档 {archived}，"
+                     f"须按当前候选重新审查")
         if not cli_json.is_file():
             packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir)
+            write_dispatch(outdir, args.unit, args.round, candidate)
             steps.append({"name": "session_review", "status": "PENDING", "detail": str(packet)})
             rerun = f"atlas review --unit {args.unit}"
             rerun += " --staged" if args.staged else f" --from {args.ref_from} --to {args.ref_to}"
             rerun += f" --round {args.round}" if args.round != 1 else ""
             if args.json:
-                print(json.dumps({"unit": args.unit, "out": str(outdir), "steps": steps,
-                                  "status": "PENDING"}, ensure_ascii=False, indent=1))
+                pending = {"unit": args.unit, "out": str(outdir), "steps": steps,
+                           "status": "PENDING"}
+                if superseded:
+                    pending["superseded"] = superseded
+                print(json.dumps(pending, ensure_ascii=False, indent=1))
             else:
                 info(f"PENDING: 会话执行器待审（不是通过）—— 派工包 {packet}")
                 info(f"  1) 派 fresh-context 子代理按派工包审查，写 {cli_json}")
                 info(f"  2) 复跑 {rerun}（读取 cli.json 后继续转换/校验/收口）")
             return 2
-        selected = _coverage_paths(cli_json, "selected")
-        expected = args.expected_files if args.expected_files is not None else len(selected)
-        if not expected:
-            return die("会话审查缺 manifest.coverage.selected[]（应审 N 不可得）；"
-                       "请按派工包补全或显式传 --expected-files")
-        steps.append({"name": "session_review", "status": "ok", "detail": str(cli_json)})
-        info(f"session: 读取会话子代理产物 {cli_json}（应审 N = {expected}）")
 
     # 4) scope manifest（只覆盖实审集；不覆盖全工作区）
     reviewed = _coverage_paths(cli_json) if cli_json.is_file() else []
