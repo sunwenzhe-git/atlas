@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import shlex
+from _platform import rmtree_force
+from _support.win_compat import split_command
 import socket
 import subprocess
 import sys
@@ -331,10 +332,9 @@ def test_console_member_id_conflict_keeps_both_rows(tmp_path: Path) -> None:
 
 
 def test_console_member_missing_is_disclosed(tmp_path: Path) -> None:
-    import shutil
     make_parent(tmp_path, [req("REQ-001", "web", case_ids="E2E-SOLUTION-001")])
     parent_index(tmp_path, ["E2E-SOLUTION-001"])
-    shutil.rmtree(tmp_path / "api")
+    rmtree_force(tmp_path / "api")
 
     api = next(m for m in cons.member_snapshots(tmp_path)["members"] if m["name"] == "api")
     assert api["state"] == "missing"
@@ -343,10 +343,9 @@ def test_console_member_missing_is_disclosed(tmp_path: Path) -> None:
 
 
 def test_console_member_without_local_e2e_is_not_red(tmp_path: Path) -> None:
-    import shutil
     make_parent(tmp_path, [req("REQ-001", "web", case_ids="E2E-SOLUTION-001")])
     parent_index(tmp_path, ["E2E-SOLUTION-001"])
-    shutil.rmtree(tmp_path / "api" / "product" / "e2e")
+    rmtree_force(tmp_path / "api" / "product" / "e2e")
 
     api = next(m for m in cons.member_snapshots(tmp_path)["members"] if m["name"] == "api")
     assert api["state"] == "no_local_e2e"
@@ -385,7 +384,8 @@ def test_console_member_exposes_console_entry_and_command(tmp_path: Path) -> Non
     assert web["console_url"] == "http://127.0.0.1:4201/"
     assert api["console_url"] == "http://127.0.0.1:4202/"
     assert web["root"] == str((tmp_path / "web").resolve())
-    assert f"--root {web['root']}" in web["console_cmd"]
+    cmd_parts = split_command(web["console_cmd"])
+    assert "--root" in cmd_parts and cmd_parts[cmd_parts.index("--root") + 1] == web["root"]
     assert "--port 4201 --host 127.0.0.1" in web["console_cmd"]
     # 入口链接/命令是纯读字段：只读口径与拒绝原因不变。
     assert web["readonly"] is True
@@ -394,9 +394,10 @@ def test_console_member_exposes_console_entry_and_command(tmp_path: Path) -> Non
 
 def test_member_console_cmd_is_shell_copyable() -> None:
     """路径含空格/中文时按 shell 规则转义，粘进终端可原样执行。"""
-    cmd = cons.member_console_cmd(Path("/tmp/有 空格/member"), 4191)
-    assert shlex.split(cmd)[-6:] == [
-        "--root", "/tmp/有 空格/member", "--port", "4191", "--host", "127.0.0.1"]
+    target = Path("/tmp/有 空格/member")
+    cmd = cons.member_console_cmd(target, 4191)
+    assert split_command(cmd)[-6:] == [
+        "--root", str(target), "--port", "4191", "--host", "127.0.0.1"]
 
 
 def test_member_run_and_submit_guards_are_still_409(tmp_path: Path) -> None:

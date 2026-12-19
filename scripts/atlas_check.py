@@ -42,6 +42,7 @@ if str(Path(__file__).resolve().parent.parent) not in sys.path:
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support import deferred as deferred_ledger  # noqa: E402
+from _support.win_compat import ensure_utf8_stdio, split_command  # noqa: E402
 
 # node 运行器单源内核（二进制解析 / **可解析性判据** / 全局兜底修复；issue #24，`DESIGN.md` D101）。
 # 本文件此前与 `scripts/e2e_console.py` 各存一份解析实现（含 `_is_node_playwright` 两份拷贝）。
@@ -162,12 +163,12 @@ READONLY_COMMAND_HEADS = frozenset({"python", "pytest", "node", "npx", "bash", "
 
 def _command_head(cmd: str) -> str:
     try:
-        parts = shlex.split(cmd)
+        parts = split_command(cmd)
     except ValueError:
         return ""
     if not parts:
         return ""
-    head = Path(parts[0]).name.lower()
+    head = Path(parts[0].replace("\\", "/")).stem.lower()
     return "python" if head.startswith("python") else head
 
 
@@ -1833,4 +1834,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    ensure_utf8_stdio()
     sys.exit(main())

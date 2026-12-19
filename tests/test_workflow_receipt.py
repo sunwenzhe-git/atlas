@@ -53,6 +53,7 @@ def fixture(root: Path) -> str:
     write(root, "src/app.txt", "base\n")
     write(root, "README.md", "unchanged base file\n")
     git(root, "init", "-q")
+    git(root, "config", "core.autocrlf", "false")
     git(root, "config", "user.email", "receipt@example.test")
     git(root, "config", "user.name", "Receipt Test")
     git(root, "add", ".")
@@ -160,7 +161,7 @@ def test_fresh_checkout_rebuilds_tree_with_temporary_index_and_preserves_real_in
     base = fixture(tmp_path)
     receipt = make_receipt(tmp_path, base)
     fresh = tmp_path / "fresh"
-    subprocess.run(["git", "clone", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
+    subprocess.run(["git", "clone", "-c", "core.autocrlf=false", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
     write(fresh, RECEIPT_REL, json.dumps(receipt))
     shutil.copytree(tmp_path / ".atlas/runs/workflow-receipt", fresh / ".atlas/runs/workflow-receipt")
     before_index = hashlib.sha256((fresh / ".git/index").read_bytes()).hexdigest()
@@ -589,7 +590,7 @@ def test_classification_receipt_requires_enforce_decision_and_replays_evidence(t
     assert tampered["verdict"] == "FAIL" and tampered["rc"] == 1, tampered
     receipt = make_receipt(tmp_path, base, **options)
     fresh = tmp_path / "fresh"
-    subprocess.run(["git", "clone", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
+    subprocess.run(["git", "clone", "-c", "core.autocrlf=false", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
     write(fresh, RECEIPT_REL, json.dumps(receipt))
     shutil.copytree(tmp_path / ".atlas/runs/workflow-receipt", fresh / ".atlas/runs/workflow-receipt")
     result = verify_receipt(fresh, mode="enforce")
@@ -613,7 +614,7 @@ def test_fresh_receipt_replays_in_scope_topology_validator(tmp_path):
     result = _verify_receipt(tmp_path, mode="enforce")
     assert result["verdict"] == "PASS", json.dumps(result, ensure_ascii=False)
     fresh = tmp_path / "fresh"
-    subprocess.run(["git", "clone", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
+    subprocess.run(["git", "clone", "-c", "core.autocrlf=false", "-q", str(tmp_path), str(fresh)], check=True, timeout=30)
     write(fresh, RECEIPT_REL, json.dumps(receipt))
     shutil.copytree(tmp_path / ".atlas/runs/workflow-receipt", fresh / ".atlas/runs/workflow-receipt")
     result = _verify_receipt(fresh, mode="enforce")

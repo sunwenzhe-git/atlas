@@ -58,10 +58,11 @@ def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q")
+    _git(root, "config", "core.autocrlf", "false")
     _git(root, "config", "user.email", "a@b.c")
     _git(root, "config", "user.name", "t")
-    (root / "a.txt").write_text("old\n", encoding="utf-8")
-    (root / "b.txt").write_text("bee\n", encoding="utf-8")
+    (root / "a.txt").write_bytes(b"old\n")
+    (root / "b.txt").write_bytes(b"bee\n")
     _git(root, "add", ".")
     _git(root, "commit", "-qm", "init")
     return root
@@ -69,7 +70,7 @@ def _repo(tmp_path: Path) -> Path:
 
 def _patch(tmp_path: Path, body: str, name: str = "p.patch") -> Path:
     path = tmp_path / name
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body, encoding="utf-8", newline="\n")
     return path
 
 

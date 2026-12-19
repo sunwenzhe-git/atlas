@@ -3494,7 +3494,7 @@ class _SolutionPrdReader:
         base = self.root / base_rel
         if not base.is_dir():
             return []
-        return sorted(str(p.relative_to(self.root))
+        return sorted(p.relative_to(self.root).as_posix()
                       for p in _LAYOUT.facts_paths(base / self.assets_root).domains())
 
     def exists(self, path: str) -> bool:

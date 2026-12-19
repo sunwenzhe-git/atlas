@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import os
+import shutil
+import stat
+import subprocess
 import sys
 from collections.abc import Iterable
+from pathlib import Path
 
 import pytest
 
@@ -85,3 +89,61 @@ def platform_skip(
         raise ValueError("runtime_guard 的 expected_on 必须为四环境全集")
     should_skip = (env_label() in envs) if condition is None else bool(condition)
     return pytest.mark.skipif(should_skip, reason=reason)
+
+
+def rmtree_force(path: Path) -> None:
+    """Remove a directory tree on any OS, clearing read-only bits (e.g. Windows .git/objects)."""
+    target = Path(path)
+    if not target.exists() and not target.is_symlink():
+        return
+
+    def _onexc(func, p, exc_info):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            func(p)
+        except OSError:
+            pass
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(target, onexc=_onexc)
+    else:
+        shutil.rmtree(target, onerror=lambda f, p, ei: _onexc(f, p, ei))
+
+
+def disable_git_autocrlf(root: Path) -> None:
+    """Force core.autocrlf=false inside a temporary test git repository."""
+    subprocess.run(["git", "-C", str(root), "config", "core.autocrlf", "false"],
+                   check=True, capture_output=True)
+
+
+def write_py_cli_shim(directory: Path, stem: str, script_text: str) -> Path:
+    """Write a cross-platform Python CLI entrypoint (.cmd shim on Windows, executable .py on POSIX)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    body_py = script_text if script_text.startswith("#!") else ("#!/usr/bin/env python3\n" + script_text)
+    py_path = directory / f"{stem}.py"
+    py_path.write_bytes(body_py.encode("utf-8"))
+    if os.name == "nt":
+        cmd_path = directory / f"{stem}.cmd"
+        body = f'@echo off\r\n"{sys.executable}" "%~dp0{stem}.py" %*\r\n'
+        cmd_path.write_bytes(body.encode("utf-8"))
+        return cmd_path
+    py_path.chmod(0o755)
+    return py_path
+
+
+def make_dir_link(dst: Path, target: Path) -> tuple[bool, str]:
+    """Create a directory symlink (POSIX) or NTFS junction fallback (Windows)."""
+    try:
+        dst.symlink_to(target, target_is_directory=True)
+        return True, ""
+    except OSError as exc:
+        if os.name != "nt":
+            return False, str(exc)
+        comspec = os.environ.get("COMSPEC") or "cmd.exe"
+        res = subprocess.run(
+            [comspec, "/c", "mklink", "/J", str(dst), str(target)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if res.returncode == 0:
+            return True, ""
+        return False, (res.stderr or res.stdout or str(exc)).strip()

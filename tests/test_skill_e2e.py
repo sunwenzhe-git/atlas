@@ -15,9 +15,17 @@ from pathlib import Path
 
 import pytest
 
+from _platform import VALID_ENV_LABELS, platform_skip
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 SKILL = PKG_ROOT / "skills" / "atlas-e2e" / "SKILL.md"
 ASSEMBLED = (PKG_ROOT / "VERSION").is_file() or (PKG_ROOT / "MANIFEST.json").is_file()
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="装配副本态：被审对象只在源包",
+    condition=bool(ASSEMBLED and not SKILL.is_file()),
+)
 
 E_TERM_SOURCE = "E_TERM_SOURCE"
 E_TERM_DOMAIN = "E_TERM_DOMAIN"
@@ -29,11 +37,9 @@ _MARKERS = ("全局产品事实 §九", "域级产品事实无术语表", "域�
 
 
 def _read_skill() -> str:
-    """源包态缺件 fail-closed；仅装配副本态 skip。"""
+    """源包态缺件 fail-closed；仅装配副本态由模块 pytestmark skip。"""
     if SKILL.is_file():
         return SKILL.read_text(encoding="utf-8")
-    if ASSEMBLED:
-        pytest.skip("装配副本态：被审对象只在源包")
     pytest.fail("源包态缺 skills/atlas-e2e/SKILL.md —— 判据失效，fail-closed")
 
 

@@ -20,6 +20,9 @@ from pathlib import Path
 
 import pytest
 
+from _platform import VALID_ENV_LABELS, platform_skip
+from _support.win_compat import subprocess_target
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -34,23 +37,30 @@ pd = load("pkg_digest", "scripts/pkg_digest.py")
 bf = load("backflow", "scripts/backflow.py")
 
 
-def _install_pkg_dirs() -> set[str]:
+def _install_pkg_dirs() -> set[str] | None:
     install_py = PKG_ROOT / "install.py"
     if not install_py.is_file():
-        import pytest
-        pytest.skip("包内无 install.py（副本态）——同步钉要求源包态执行")
+        return None
     m = re.search(r"pkg_dirs = \[(.*?)\]", install_py.read_text(encoding="utf-8"), re.S)
     assert m, "install.py 的 pkg_dirs 清单没找到"
     return set(re.findall(r'"([^"]+)"', m.group(1)))
 
 
+@platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="包内无 install.py（副本态）——同步钉要求源包态执行",
+    condition=not (PKG_ROOT / "install.py").is_file(),
+)
 def test_rfc20261114_01_factory_tests_absent_from_all_four_tables() -> None:
     """四表同批守恒：`tests` 不得出现在装配拷贝 / 摘要口径 / npm 分发 / 回灌清单任一表。
 
     变异：任一表加回 `"tests"` ⇒ 本钉红（四表同批的 M 系列钉——单表回流即劈叉）。
     """
+    pkg_dirs = _install_pkg_dirs()
+    assert pkg_dirs is not None
     tables = {
-        "install.py pkg_dirs": _install_pkg_dirs(),
+        "install.py pkg_dirs": pkg_dirs,
         "pkg_digest.ASSEMBLY_COVER_DIRS": set(pd.ASSEMBLY_COVER_DIRS),
         "package.json.files": set(json.loads(
             (PKG_ROOT / "package.json").read_text(encoding="utf-8")).get("files") or []),
@@ -94,8 +104,8 @@ def test_cleanup_factory_tests_pure_factory_residual_removed(tmp_path) -> None:
 
 def test_npm_pack_excludes_python_bytecode() -> None:
     result = subprocess.run(
-        ["npm", "pack", "--dry-run", "--json"], cwd=PKG_ROOT,
-        capture_output=True, text=True, timeout=120,
+        subprocess_target("npm", ["pack", "--dry-run", "--json"]), cwd=PKG_ROOT,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
     )
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
@@ -183,7 +193,7 @@ def test_legacy_manifest_without_package_json_key_is_one_time_added_detail(tmp_p
     """
     src = tmp_path / "src"
     (src / "scripts").mkdir(parents=True)
-    (src / "scripts" / "a.py").write_text("a\n", encoding="utf-8")
+    (src / "scripts" / "a.py").write_bytes(b"a\n")
     proj = tmp_path / "proj"
     (proj / ".atlas").mkdir(parents=True)
 
@@ -202,7 +212,7 @@ def test_legacy_manifest_without_package_json_key_is_one_time_added_detail(tmp_p
     before = manifest_file.read_bytes()
 
     # 新实际：源包多出 package.json
-    (src / "package.json").write_text('{"version": "1.0.0"}\n', encoding="utf-8")
+    (src / "package.json").write_bytes(b'{"version": "1.0.0"}\n')
 
     ck = load("atlas_check", "scripts/atlas_check.py")
     rows = ck.Row()

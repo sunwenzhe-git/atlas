@@ -3961,9 +3961,12 @@ def test_teardown_repo_root_is_module_location_not_cwd() -> None:
             "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
             "await td();\n", encoding="utf-8")
         args_file = root / "args.txt"
-        fake = root / "fake-python.sh"
-        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args_file}'\n", encoding="utf-8")
-        fake.chmod(0o755)
+        from _platform import write_py_cli_shim
+        fake = write_py_cli_shim(
+            root, "fake-python",
+            "import sys\nfrom pathlib import Path\n"
+            f"Path({str(args_file)!r}).write_text('\\n'.join(sys.argv[1:]) + '\\n', encoding='utf-8')\n",
+        )
         env = {k: v for k, v in os.environ.items()
                if k not in ("ATLAS_RUN_DIR", "ATLAS_EVIDENCE_DIR")}
         env["ATLAS_PYTHON"] = str(fake)
@@ -3998,9 +4001,12 @@ def test_teardown_defaults_outside_and_reroutes_repo_env_but_keeps_injection() -
             "const td = (await import('./atlas-evidence-teardown.mjs')).default;\n"
             "await td();\n", encoding="utf-8")
         args_file = root / "args.txt"
-        fake = root / "fake-python.sh"
-        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{args_file}'\n", encoding="utf-8")
-        fake.chmod(0o755)
+        from _platform import write_py_cli_shim
+        fake = write_py_cli_shim(
+            root, "fake-python",
+            "import sys\nfrom pathlib import Path\n"
+            f"Path({str(args_file)!r}).write_text('\\n'.join(sys.argv[1:]) + '\\n', encoding='utf-8')\n",
+        )
         base = f"/tmp/atlas-e2e/{root.name}"
 
         def invoke(**extra: str) -> str:
@@ -4118,14 +4124,13 @@ def test_teardown_warns_last_stderr_line_on_child_exit_one() -> None:
         make(root)
         assert run(root, "--apply").returncode == 0
         scripts = root / "product" / "e2e" / "scripts"
-        fake = root / "fake-python-exit-one.sh"
-        fake.write_text(
-            "#!/bin/sh\n"
-            "echo 'archive: began' 1>&2\n"
-            "echo 'FAKE-PY-BOOM: last stderr line' 1>&2\n"
-            "exit 1\n",
-            encoding="utf-8")
-        fake.chmod(0o755)
+        from _platform import write_py_cli_shim
+        fake = write_py_cli_shim(
+            root, "fake-python-exit-one",
+            "import sys\n"
+            "sys.stderr.write('archive: began\\nFAKE-PY-BOOM: last stderr line\\n')\n"
+            "sys.exit(1)\n",
+        )
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
@@ -4156,9 +4161,8 @@ def test_teardown_timeout_bounds_hanging_python_and_stays_zero() -> None:
         make(root)
         assert run(root, "--apply").returncode == 0
         scripts = root / "product" / "e2e" / "scripts"
-        fake = root / "fake-python-hang.sh"
-        fake.write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
-        fake.chmod(0o755)
+        from _platform import write_py_cli_shim
+        fake = write_py_cli_shim(root, "fake-python-hang", "import time\ntime.sleep(5)\n")
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
@@ -4194,9 +4198,12 @@ def test_teardown_illegal_timeout_falls_back_and_still_archives(raw: str) -> Non
         assert run(root, "--apply").returncode == 0
         scripts = root / "product" / "e2e" / "scripts"
         marker = root / "archived-marker.txt"
-        fake = root / "fake-python-ok.sh"
-        fake.write_text(f"#!/bin/sh\nprintf 'archived\\n' > '{marker}'\nexit 0\n", encoding="utf-8")
-        fake.chmod(0o755)
+        from _platform import write_py_cli_shim
+        fake = write_py_cli_shim(
+            root, "fake-python-ok",
+            "from pathlib import Path\n"
+            f"Path({str(marker)!r}).write_text('archived\\n', encoding='utf-8', newline='\\n')\n",
+        )
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(

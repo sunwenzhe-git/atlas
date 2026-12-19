@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import shlex
 import shutil
@@ -81,17 +82,9 @@ os.close(fd)
     )
 
 
-def _make_dir_link(link: Path, target: Path) -> None:
-    if os.name == "nt":
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            pytest.skip(f"cannot create junction: {result.stderr or result.stdout}")
-    else:
-        link.symlink_to(target, target_is_directory=True)
+def _make_dir_link(link: Path, target: Path) -> tuple[bool, str]:
+    from _platform import make_dir_link
+    return make_dir_link(link, target)
 
 
 def test_pid_exists_does_not_kill_child() -> None:
@@ -125,7 +118,9 @@ def test_nonblocking_lock_conflicts_across_processes(tmp_path: Path) -> None:
         child.wait(timeout=5)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows CRT retry limit is Windows-specific")
+from _platform import platform_skip
+
+@platform_skip(expected_on=["ubuntu-posix", "macos"], kind="platform_exclusive", reason="Windows CRT retry limit is Windows-specific")
 def test_windows_blocking_lock_waits_past_crt_limit(tmp_path: Path) -> None:
     lock_path = tmp_path / "write.lock"
     ready = tmp_path / "ready"
@@ -149,7 +144,9 @@ def test_link_guard_rejects_linked_ancestor(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     link = tmp_path / "link"
-    _make_dir_link(link, outside)
+    ok_link, link_err = _make_dir_link(link, outside)
+    if not ok_link:
+        pytest.skip(f"cannot create junction: {link_err}")
     with pytest.raises(UnsafePathError):
         assert_no_link_components(tmp_path, link / "evil")
     with pytest.raises(gc.PlanError):
@@ -164,7 +161,9 @@ def test_explicit_link_root_is_allowed_when_target_stays_inside(tmp_path: Path) 
     real = tmp_path / "real"
     real.mkdir()
     root_link = tmp_path / "root-link"
-    _make_dir_link(root_link, real)
+    ok_link, link_err = _make_dir_link(root_link, real)
+    if not ok_link:
+        pytest.skip(f"cannot create junction: {link_err}")
     gc.write_exclusive(root_link / "ok.json", "{}\n", root=root_link)
     assert (real / "ok.json").is_file()
 
@@ -186,7 +185,7 @@ def test_hashed_writes_keep_lf_bytes(tmp_path: Path) -> None:
     assert b"\r\n" not in (run / "wal.jsonl").read_bytes()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shlex compatibility")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX shlex compatibility")
 def test_posix_argv_split_matches_shlex() -> None:
     commands = [
         r'python "C:\path with spaces\a.py" --flag',
@@ -197,7 +196,7 @@ def test_posix_argv_split_matches_shlex() -> None:
         assert split_command(command) == shlex.split(command)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX shell fixture")
 def test_probe_replaces_invalid_utf8(tmp_path: Path) -> None:
     node = tmp_path / "node"
     node.write_text("#!/bin/sh\nprintf '\\377\\376'\nexit 1\n", encoding="utf-8")
@@ -213,20 +212,22 @@ def test_installer_probe_is_fail_closed() -> None:
     assert "[Ww]indows[Aa]pps" in install
 
 
-@pytest.mark.skipif(os.name == "nt", reason="install.sh runs on the Git Bash track")
+@platform_skip(expected_on=["windows-native"], kind="platform_exclusive", reason="install.sh runs on the Git Bash track")
 def test_installer_probes_real_python() -> None:
+    from _support.win_compat import bash_executable
+    bash = bash_executable()
     install = PKG_ROOT / "install.sh"
     env = dict(os.environ, ATLAS_PYTHON=sys.executable)
-    help_run = subprocess.run(["bash", str(install), "--help"], capture_output=True,
+    help_run = subprocess.run([bash, str(install), "--help"], capture_output=True,
                               text=True, encoding="utf-8", errors="replace", env=env)
     assert help_run.returncode == 0, help_run.stdout + help_run.stderr
     bad_env = dict(env, ATLAS_PYTHON="/bin/false")
-    bad_run = subprocess.run(["bash", str(install), "--help"], capture_output=True,
+    bad_run = subprocess.run([bash, str(install), "--help"], capture_output=True,
                              text=True, encoding="utf-8", errors="replace", env=bad_env)
     assert bad_run.returncode == 2
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX shell fixture")
 def test_installer_auto_probe_uses_python_fallback(tmp_path: Path) -> None:
     bash = shutil.which("bash")
     assert bash
@@ -258,7 +259,7 @@ def _fail_stub(path: Path) -> None:
     path.chmod(0o755)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX shell fixture")
 def test_installer_auto_probe_uses_versioned_python_fallback(tmp_path: Path) -> None:
     bash = shutil.which("bash")
     assert bash
@@ -273,7 +274,7 @@ def test_installer_auto_probe_uses_versioned_python_fallback(tmp_path: Path) -> 
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX shell fixture")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX shell fixture")
 def test_installer_auto_probe_fails_when_all_candidates_fail(tmp_path: Path) -> None:
     bash = shutil.which("bash")
     assert bash
@@ -298,7 +299,7 @@ def test_gitattributes_force_expected_line_endings() -> None:
     assert "tool.ps1: eol: crlf" in checked.stdout, checked.stdout
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows batch shim")
+@platform_skip(expected_on=["ubuntu-posix", "macos"], kind="platform_exclusive", reason="Windows batch shim")
 def test_windows_cmd_shim_executes_without_shell(tmp_path: Path) -> None:
     shim = tmp_path / "playwright.cmd"
     shim.write_bytes(b"@echo off\r\necho shim-ok\r\n")
@@ -308,7 +309,7 @@ def test_windows_cmd_shim_executes_without_shell(tmp_path: Path) -> None:
     assert "shim-ok" in result.stdout
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows native argv grammar")
+@platform_skip(expected_on=["ubuntu-posix", "macos"], kind="platform_exclusive", reason="Windows native argv grammar")
 def test_windows_argv_split_preserves_paths_and_quotes() -> None:
     assert split_command(r'"C:\Program Files\Python\python.exe" "D:\tmp\a.py" --flag') == [
         r"C:\Program Files\Python\python.exe",
@@ -353,7 +354,7 @@ def test_cli_honours_atlas_python_override() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 node 跑 CLI")
-@pytest.mark.skipif(os.name == "nt", reason="POSIX 路径 /bin/false")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX 路径 /bin/false")
 def test_cli_rejects_unusable_atlas_python_without_falling_back() -> None:
     """R5 证伪条件：`ATLAS_PYTHON` 不可用 ⇒ 退出码 2 且点名变量，**不回退**到别的解释器。"""
     res = _run_cli({"ATLAS_PYTHON": "/bin/false"})
@@ -407,7 +408,7 @@ def test_bug_backflow_index_worktree_handles_autocrlf_and_divergence(tmp_path: P
     assert "回推产物未暂存：product/requirements/bug-1/extra.md" in findings
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows Node CLI resolution")
+@platform_skip(expected_on=["ubuntu-posix", "macos"], kind="platform_exclusive", reason="Windows Node CLI resolution")
 def test_pw_runner_windows_cli_js_and_spaces(tmp_path: Path) -> None:
     root = tmp_path / "Project Harness" / "repo"
     nm_dir = root / "node_modules"
@@ -444,3 +445,67 @@ def test_pw_runner_windows_cli_js_and_spaces(tmp_path: Path) -> None:
         "login.spec.ts",
     ]
     assert env["NODE_PATH"] == str(resolved_nm)
+
+
+def test_bash_executable_disable_git_bash_switch(monkeypatch) -> None:
+    monkeypatch.setattr(wc, "os", SimpleNamespace(name="posix", environ={"ATLAS_DISABLE_GIT_BASH": "1"}))
+    monkeypatch.setattr(wc.shutil, "which", lambda name: "/usr/bin/bash")
+    assert bash_executable() == "/usr/bin/bash"
+
+    monkeypatch.setattr(
+        wc, "os",
+        SimpleNamespace(name="nt", environ={"ATLAS_DISABLE_GIT_BASH": "1", "MSYSTEM": "MINGW64"}),
+    )
+    with pytest.raises(OSError, match="ATLAS_DISABLE_GIT_BASH"):
+        bash_executable()
+
+
+def test_executable_argv_and_comspec_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(wc, "os", SimpleNamespace(name="posix", environ={}))
+    assert wc.executable_argv("/tmp/tool.cmd", ["--a", "1"]) == ["/tmp/tool.cmd", "--a", "1"]
+
+    monkeypatch.setattr(wc, "os", SimpleNamespace(name="nt", environ={"COMSPEC": r"C:\Win\cmd.exe"}))
+    assert wc.executable_argv(r"C:\app\tool.exe", ["--ok"]) == [r"C:\app\tool.exe", "--ok"]
+    assert wc.executable_argv(r"C:\中文 dir\tool.cmd", ["--msg", "a&b|c>d"]) == [
+        r"C:\Win\cmd.exe", "/c", r"C:\中文 dir\tool.cmd", "--msg", "a&b|c>d"
+    ]
+    monkeypatch.setattr(wc, "os", SimpleNamespace(name="nt", environ={}))
+    assert wc.executable_argv(r"C:\app\tool.bat", ["x"]) == ["cmd.exe", "/c", r"C:\app\tool.bat", "x"]
+
+
+@platform_skip(expected_on=["ubuntu-posix", "macos"], kind="platform_exclusive", reason="Windows .cmd shim special-char execution")
+def test_windows_cmd_shim_special_chars_spaces_and_chinese(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+    shim_dir = tmp_path / "中文 空格&目录"
+    shim = write_py_cli_shim(
+        shim_dir,
+        "tool_shim",
+        "import json, sys\nprint(json.dumps(sys.argv[1:], ensure_ascii=False))\n",
+    )
+    target = wc.subprocess_target(shim, ["--msg", "a&b|c>d", "中文 空格"])
+    res = subprocess.run(target, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert json.loads(res.stdout) == ["--msg", "a&b|c>d", "中文 空格"]
+
+
+def test_env_label_inference_and_validation(monkeypatch) -> None:
+    import _platform
+    for valid in _platform.VALID_ENV_LABELS:
+        monkeypatch.setenv("ATLAS_TEST_ENV", valid)
+        assert _platform.env_label() == valid
+    monkeypatch.setenv("ATLAS_TEST_ENV", "bogus-env")
+    with pytest.raises(ValueError, match="ATLAS_TEST_ENV"):
+        _platform.env_label()
+    monkeypatch.delenv("ATLAS_TEST_ENV", raising=False)
+    monkeypatch.setattr(_platform.sys, "platform", "linux")
+    monkeypatch.setattr(_platform.os, "name", "posix")
+    assert _platform.env_label() == "ubuntu-posix"
+    monkeypatch.setattr(_platform.sys, "platform", "darwin")
+    assert _platform.env_label() == "macos"
+    monkeypatch.setattr(_platform.sys, "platform", "win32")
+    monkeypatch.setattr(_platform.os, "name", "nt")
+    monkeypatch.setenv("MSYSTEM", "MINGW64")
+    monkeypatch.delenv("ATLAS_DISABLE_GIT_BASH", raising=False)
+    assert _platform.env_label() == "windows-git-bash"
+    monkeypatch.setenv("ATLAS_DISABLE_GIT_BASH", "1")
+    assert _platform.env_label() == "windows-native"

@@ -266,7 +266,8 @@ def test_random_hash_is_not_objective_no_impact_evidence(tmp_path):
 
 def test_commit_no_impact_evidence_must_touch_and_match_sources(tmp_path):
     fixture(tmp_path)
-    for args in (("init", "-q"), ("config", "user.email", "docs@example.test"),
+    for args in (("init", "-q"), ("config", "core.autocrlf", "false"),
+                 ("config", "user.email", "docs@example.test"),
                  ("config", "user.name", "Docs Test"), ("add", "."), ("commit", "-qm", "base")):
         subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
     baseline(tmp_path)

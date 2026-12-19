@@ -24,7 +24,8 @@ from typing import Any
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-from _support import backend_abi_v2 as abi  # noqa: E402
+from _support import backend_abi_v2 as abi
+from _support.win_compat import is_any_absolute  # noqa: E402
 from _support.win_compat import split_command  # noqa: E402
 
 TIMEOUT_SECONDS = 120
@@ -71,7 +72,7 @@ def _relative_path(root: Path, value: Any) -> Path | None:
     if not isinstance(value, str) or not value.strip():
         return None
     path = Path(value)
-    if path.is_absolute() or ".." in path.parts or "\\" in value:
+    if is_any_absolute(value) or path.is_absolute() or ".." in path.parts or "\\" in value:
         return None
     return root / path
 

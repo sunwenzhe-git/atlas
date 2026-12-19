@@ -35,9 +35,11 @@ from pathlib import Path
 
 import pytest
 
+from _platform import VALID_ENV_LABELS, is_windows, make_dir_link, platform_skip
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 ASSETS = PKG_ROOT / "tests" / "fixtures" / "verify_playground"
-INSTALL = PKG_ROOT / "install.sh"
+INSTALL = PKG_ROOT / "install.py"
 VERIFY = PKG_ROOT / "scripts" / "atlas_verify.py"
 
 
@@ -125,26 +127,18 @@ def playground():
         nm_src = PKG_ROOT / "node_modules"
         nm_dst = root / "node_modules"
         if (nm_src / "@playwright" / "test").exists() and not nm_dst.exists():
-            if os.name == "nt":
-                jres = subprocess.run(
-                    ["cmd", "/c", "mklink", "/J", str(nm_dst), str(nm_src)],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                )
-                if jres.returncode != 0:
-                    raise RuntimeError(
-                        f"无法为 verify_playground 创建 node_modules junction：{jres.stderr or jres.stdout}"
-                    )
-            else:
-                nm_dst.symlink_to(nm_src, target_is_directory=True)
+            ok_link, err_link = make_dir_link(nm_dst, nm_src)
+            if not ok_link:
+                raise RuntimeError(f"无法为 verify_playground 创建 node_modules 链接：{err_link}")
             profile_text = profile_text.replace(
                 "  scripts_dir: product/e2e/scripts\n",
                 "  scripts_dir: product/e2e/scripts\n  node_modules: node_modules\n",
             )
         profile = root / "product" / "stack-profile.yaml"
-        profile.write_text(profile_text, encoding="utf-8")
+        profile.write_text(profile_text, encoding="utf-8", newline="\n")
 
-        r = subprocess.run(["bash", str(INSTALL), "--target", str(root), "--force"],
-                           capture_output=True, text=True, timeout=300)
+        r = subprocess.run([sys.executable, str(INSTALL), "--target", str(root), "--force"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         assert r.returncode == 0, r.stderr[-800:]
         assert (root / ".atlas" / "scripts" / "atlas_verify.py").is_file()
 
@@ -163,7 +157,7 @@ def playground():
             yield root
         finally:
             srv.shutdown()
-            if os.name == "nt" and nm_dst.exists():
+            if is_windows() and nm_dst.exists():
                 subprocess.run(["cmd", "/c", "rmdir", str(nm_dst)], capture_output=True)
 
 
@@ -204,15 +198,26 @@ def _archive(root: Path) -> Path | None:
 # 真跑前置(D124 两件事):Playwright 模块可解析 + 浏览器就位,任一不满足 ⇒ skip 并写明缺什么。
 _PW_SKIP_REASON = _pw_skip_reason()
 pytestmark = [
-    pytest.mark.skipif(
-        not (PKG_ROOT / "install.sh").is_file(),
-        reason="装配副本态(无 install.sh)= 采纳仓内,真跑回归只在源包态运行"),
-    pytest.mark.skipif(
-        _PW_SKIP_REASON is not None,
-        reason=_PW_SKIP_REASON or "Playwright 模块与浏览器均已就位"),
+    platform_skip(
+        expected_on=VALID_ENV_LABELS,
+        kind="runtime_guard",
+        reason="装配副本态(无 install.py)= 采纳仓内,真跑回归只在源包态运行",
+        condition=not INSTALL.is_file(),
+    ),
+    platform_skip(
+        expected_on=VALID_ENV_LABELS,
+        kind="runtime_guard",
+        reason=_PW_SKIP_REASON or "Playwright 模块与浏览器均已就位",
+        condition=_PW_SKIP_REASON is not None,
+    ),
 ]
 
-@pytest.mark.skipif(not ASSETS.is_dir(), reason="固化资产缺失")
+@platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="固化资产缺失",
+    condition=not ASSETS.is_dir(),
+)
 def test_playground_full_green_batch_and_short_circuit(playground) -> None:
     """真跑级咬合①②(D150 实录同款):全链绿批(pre 真跑/run=atlas_check 真跑/report 留档)
     + 短路复跑(real_run 0)。"""

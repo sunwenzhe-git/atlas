@@ -107,6 +107,7 @@
 | `llm` | 否 | 审查模型标识；`null` / 缺失 ⇒ 未显式声明 `executor: cli` 时回落 `session`；显式 `cli` 时以执行器默认模型运行（WARN）。CLI 执行器与审查模型解耦，契约不写死具体模型。 |
 
 - `atlas review` 执行器判定：`--cli` 显式覆盖 ⇒ `cli`；否则按 `executor` 声明；未声明时 `cli` + `llm` 齐备 ⇒ `cli`，其余 ⇒ `session`。显式 `executor: cli` 但 `llm` 缺失 ⇒ 以 CLI 默认模型运行（WARN，不再 `SKIP`）。
+- `impl_review.cli` 固定为**单一可执行入口路径**（不扩展为命令串；Windows 下 `.cmd` / `.bat` 包装器由运行期统一经 `COMSPEC /c` 调用）；`atlas review` 的 `--check-cmd` 与 `--fix-cmd` 属「平台 shell 字符串」契约（分别按宿主 POSIX sh / Windows cmd 语义执行，不承诺跨平台 shell 语法等价）。
 - `session` 模式：`atlas review` 只产 `review-request.md` 派工包（`cli.json` 骨架含 `manifest.coverage.selected[]`），以「待审」退出（exit 2，**不是通过**）；子代理产物落 `<报告目录>/cli.json` 后复跑即走完转换/校验。
 - 字段值暂不参与 `validate_stack_profile` 的枚举门（目前无稳定词表）；`executor` 的 `cli|session` 由 `atlas review` 运行时校验。
 

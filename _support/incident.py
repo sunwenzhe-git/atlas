@@ -17,15 +17,15 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
+import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from _support.governance_io import GovernancePathError, atomic_write_bytes, load_json, safe_path
 from _support.governance_schema import load_schema, validate
 from _support.layout import LayoutError, load_layout
-from _support.win_compat import lock_exclusive, unlock
+from _support.win_compat import lock_exclusive, unlock, join_command
 
 MODULE = "incident"
 MODES = ("shadow", "enforce", "off")
@@ -113,7 +113,7 @@ def with_repair_commands(result: dict, root: str | Path, incident_id: str | None
     """Attach copyable repair/check commands to findings without changing verdicts."""
     root = Path(root).absolute()
     cli = Path(__file__).resolve().parent.parent / "scripts" / "atlas_incident.py"
-    prefix = f"python3 {shlex.quote(str(cli))} --root {shlex.quote(str(root))}"
+    prefix = join_command([sys.executable, str(cli), "--root", str(root)])
     target = f" {incident_id}" if incident_id else ""
     for finding in result.get("findings") or []:
         if finding.get("cause") == _STATE_CAUSE and "逾期" in finding["message"]:

@@ -13,9 +13,17 @@ from pathlib import Path
 
 import pytest
 
+from _platform import VALID_ENV_LABELS, platform_skip
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 SKILL = PKG_ROOT / "skills" / "atlas-ablate" / "SKILL.md"
 ASSEMBLED = (PKG_ROOT / "VERSION").is_file() or (PKG_ROOT / "MANIFEST.json").is_file()
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="装配副本态：被审对象只在源包",
+    condition=bool(ASSEMBLED and not SKILL.is_file()),
+)
 
 E_G0 = "E_G0_CONSUMER"
 E_G1 = "E_G1_EVIDENCE"
@@ -38,8 +46,6 @@ _BLIND_MARK = "盲评包与判词核对走 `scripts/blind_arms.py`，规则见 r
 def _read_skill() -> str:
     if SKILL.is_file():
         return SKILL.read_text(encoding="utf-8")
-    if ASSEMBLED:
-        pytest.skip("装配副本态：被审对象只在源包")
     pytest.fail("源包态缺 skills/atlas-ablate/SKILL.md —— 判据失效，fail-closed")
 
 

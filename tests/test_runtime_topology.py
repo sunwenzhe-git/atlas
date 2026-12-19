@@ -556,7 +556,7 @@ def test_projection_failure_after_pointer_switch_restores_last_known_good(tmp_pa
 
     def fail_render(path, data):
         nonlocal failed
-        if ".atlas/spec/structure/global" in str(path) and not failed:
+        if ".atlas/spec/structure/global" in Path(path).as_posix() and not failed:
             failed = True
             raise OSError("injected projection failure")
         return original(path, data)

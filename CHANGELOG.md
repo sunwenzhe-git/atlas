@@ -7,6 +7,7 @@
 ## [Unreleased]
 
 - fix(review): 跨轮审查按内容来源识别真实漂移，报告工作树不可用时给出告警，重复代码优先核实报告行区间。截断 UTF-8 报告按产物不完整处理，Windows 保留 Git 中文路径与检查进程诊断（#107）。
+- feat(ci,win): 完成三平台四轨（Ubuntu POSIX / macOS / Windows Git Bash / Windows Native PowerShell）兼容性治理与 CI 全矩阵门禁：`tests.yml` 新增 `macos-15` 轨、`workflow_dispatch` 参数校验（`pytest_dispatch.py`）、Playwright 最新稳定版解析链闭合与 `ATLAS_DISABLE_GIT_BASH` Git Bash 隔离；`release.py` 升级为 `dispatch_nonce` 关联全量 run、四环境 full-suite artifact/junit 下载校验、按 `(workflow_path, event)` 校验 push 最新 run 及打 tag 前远端 tip 复检；完成产品 POSIX 调用点与 Windows `.cmd`/UTF-8/原子追加日志/`newline="\n"` 修复，补齐 `tests/platform_skips.json` 双层跳过审计、`tests/test_platform_skips.py` 与四环境核心全流程测试 `tests/test_cross_platform_smoke.py`。
 
 ## [v0.5.0-beta.21] - 2026-12-19
 

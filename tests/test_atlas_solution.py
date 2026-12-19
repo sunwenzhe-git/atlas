@@ -61,8 +61,9 @@ _DEFAULT_REPO_TEMPLATE: Path | None = None
 
 def _build_default_repo_template(path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
+    git(path, "config", "core.autocrlf", "false")
     target = path / "app.txt"
-    target.write_text("app\n", encoding="utf-8")
+    target.write_text("app\n", encoding="utf-8", newline="\n")
     git(path, "add", "-A")
     git(path, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init")
     return path
@@ -85,10 +86,11 @@ def make_repo(path: Path, files: dict[str, str] | None = None) -> Path:
                         dirs_exist_ok=True, symlinks=True)
         return path
     subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
+    git(path, "config", "core.autocrlf", "false")
     for rel, text in files.items():
         target = path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_text(text, encoding="utf-8", newline="\n")
     git(path, "add", "-A")
     git(path, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "init")
     return path
@@ -902,7 +904,7 @@ def build_raw_solution(tmp_path: Path, req_text: str, members=("web",),
         + "contracts: []\nrequirements:\n" + req_text
     )
     manifest = tmp_path / core.MANIFEST_NAME
-    manifest.write_text(text, encoding="utf-8")
+    manifest.write_text(text, encoding="utf-8", newline="\n")
     prd_path = tmp_path / "product" / "facts" / "solution-facts.md"
     prd_path.parent.mkdir(parents=True, exist_ok=True)
     if prd is None:
@@ -1024,7 +1026,7 @@ def test_f_fix_acs_preserves_other_bytes_and_comment(tmp_path: Path) -> None:
 def test_f2_fix_acs_preserves_crlf_line_endings(tmp_path: Path) -> None:
     """F 的 CRLF 变体：行尾保字节必须连 `\\r\\n` 一起保留，不得混入裸 LF。"""
     manifest = build_raw_solution(tmp_path, REQ_RAW)
-    manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
+    manifest.write_bytes(manifest.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     before = manifest.read_bytes()
     crlf_before = before.count(b"\r\n")
     assert crlf_before > 0
@@ -1555,7 +1557,8 @@ def test_b0_u09_lenient_allows_lock_only_clone_and_rejects_seal(tmp_path: Path) 
 
     make_repo(tmp_path / "web")
     core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
-    shutil.rmtree(tmp_path / "web")
+    from _platform import rmtree_force
+    rmtree_force(tmp_path / "web")
 
     res = run_cli(tmp_path, "--root", str(tmp_path), "check", "--lenient", "--json")
     assert res.returncode == 0, res.stdout + res.stderr

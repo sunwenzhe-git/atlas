@@ -361,7 +361,7 @@ def register_fact_snapshot(root: Path, req_root: Path, *,
     if check_only:
         return {"status": "check", "findings": [], "diff": diff}
     tmp = doc.with_name(doc.name + ".tmp")
-    tmp.write_text(updated, encoding="utf-8")
+    tmp.write_text(updated, encoding="utf-8", newline="\n")
     os.replace(tmp, doc)
     _git_add(root, [doc.relative_to(root).as_posix()])
     return {"status": "registered", "findings": [], "diff": diff}
@@ -737,7 +737,7 @@ def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[st
         for rel, content in written.items():
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            target.write_text(content, encoding="utf-8", newline="\n")
         try:
             after = run()
         except RuntimeError as exc:
@@ -989,7 +989,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         for rel, content in written.items():
             target = root / rel
             tmp = target.with_name(target.name + ".fw-tmp")
-            tmp.write_text(content, encoding="utf-8")
+            tmp.write_text(content, encoding="utf-8", newline="\n")
             os.replace(tmp, target)
             applied_files.append(rel)
         _git_add(root, applied_files)
@@ -997,7 +997,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     if req_text_current is not None:
         doc = req_dir / "requirement.md"
         tmp = doc.with_name(doc.name + ".fw-tmp")
-        tmp.write_text(req_text_current, encoding="utf-8")
+        tmp.write_text(req_text_current, encoding="utf-8", newline="\n")
         os.replace(tmp, doc)
         _git_add(root, [doc.relative_to(root).as_posix()])
     # attempt 记账
@@ -1037,7 +1037,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         advanced = _advance_status_line(text)
         if advanced:
             tmp = doc.with_name(doc.name + ".fw-tmp")
-            tmp.write_text(advanced, encoding="utf-8")
+            tmp.write_text(advanced, encoding="utf-8", newline="\n")
             os.replace(tmp, doc)
             _git_add(root, [doc.relative_to(root).as_posix()])
             status_advanced = True

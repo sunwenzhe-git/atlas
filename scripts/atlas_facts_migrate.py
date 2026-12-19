@@ -289,7 +289,7 @@ def _plan(root: Path) -> dict:
                 sync = _scan_crosswalk_sync(root, member_roots, assets_rel)
                 if sync:
                     return {"state": "ready", "assets_root": assets_rel, "renames": [],
-                            "refs": [(str(p.relative_to(root)), c) for p, c in sync],
+                            "refs": [(p.relative_to(root).as_posix(), c) for p, c in sync],
                             "kept": _kept_notes(root, member_roots, old, assets_rel)}
             return {"state": "already", "assets_root": assets_rel, "renames": [],
                     "refs": [], "kept": []}
@@ -313,7 +313,7 @@ def _plan(root: Path) -> dict:
             target = new / (path.name[: -len(LEGACY_PRD_SUFFIX)] + FACTS_SUFFIX)
             if target.exists():
                 raise MigrationError(
-                    f"改名目标已存在：{target.relative_to(root)}；请先人工合并")
+                    f"改名目标已存在：{target.relative_to(root).as_posix()}；请先人工合并")
             renames.append((path, target))
     member_roots = _member_roots(root)
     _check_move_boundary(root, old, new,
@@ -322,9 +322,9 @@ def _plan(root: Path) -> dict:
     return {
         "state": "ready",
         "assets_root": assets_rel,
-        "renames": [(str(a.relative_to(root)), str(b.relative_to(root)))
+        "renames": [(a.relative_to(root).as_posix(), b.relative_to(root).as_posix())
                     for a, b in renames],
-        "refs": [(str(p.relative_to(root)), changes) for p, changes in refs],
+        "refs": [(p.relative_to(root).as_posix(), changes) for p, changes in refs],
         "kept": _kept_notes(root, member_roots, old, assets_rel),
     }
 
@@ -345,7 +345,7 @@ def _apply(root: Path, plan: dict) -> None:
             for item in sorted(old.iterdir()):
                 dest = new / item.name
                 if dest.exists():
-                    raise MigrationError(f"迁移冲突：{dest.relative_to(root)} 已存在")
+                    raise MigrationError(f"迁移冲突：{dest.relative_to(root).as_posix()} 已存在")
                 shutil.move(str(item), str(dest))
         # 目录已迁移；按计划改顶层文件名（reviews/ 内不改）。
         for rel_src, rel_dst in plan["renames"]:
@@ -356,7 +356,7 @@ def _apply(root: Path, plan: dict) -> None:
             if src == dst or not src.is_file():
                 continue
             if dst.exists():
-                raise MigrationError(f"迁移冲突：{dst.relative_to(root)} 已存在")
+                raise MigrationError(f"迁移冲突：{dst.relative_to(root).as_posix()} 已存在")
             src.replace(dst)
         # 复查：renames 的目标必须存在。
         missing = [rel_dst for _rel_src, rel_dst in plan["renames"]

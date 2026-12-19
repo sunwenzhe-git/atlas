@@ -27,14 +27,17 @@ from _support import workflow_finish  # noqa: E402
 
 def _install_project(root: Path) -> None:
     proc = subprocess.run(
-        ["bash", str(PKG_ROOT / "install.sh"), "--target", str(root), "--force"],
+        [sys.executable, str(PKG_ROOT / "install.py"), "--target", str(root), "--force"],
         cwd=str(PKG_ROOT),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     subprocess.run(["git", "init", "-q"], cwd=str(root), check=True)
+    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.email", "holdout@example.com"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.name", "holdout"], cwd=str(root), check=True)
 

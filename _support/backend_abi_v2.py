@@ -24,8 +24,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 from _support.ac_coverage import AC_REF_RE, DIM_IDS, parse_dim_token  # noqa: E402
-from _support.governance_schema import load_schema  # noqa: E402
-from _support.governance_schema import validate as validate_schema  # noqa: E402
+from _support.governance_schema import load_schema, validate as validate_schema  # noqa: E402
+from _support.win_compat import is_any_absolute  # noqa: E402
 
 SCHEMA_VERSION = 2
 DIM_ID_SET = frozenset(DIM_IDS)
@@ -142,7 +142,7 @@ def _cap(items: list[str], limit: int = 8) -> str:
 
 def _is_relative_posix(path: str) -> bool:
     p = Path(path)
-    return not p.is_absolute() and ".." not in p.parts and "\\" not in path
+    return not is_any_absolute(path) and not p.is_absolute() and ".." not in p.parts and "\\" not in path
 
 
 # --------------------------------------------------------------------------- #

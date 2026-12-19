@@ -3,10 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from _platform import is_windows
+from _support.win_compat import split_command
 
 TASKS = {
     task["task_id"]: task
@@ -16,16 +21,30 @@ TASKS = {
 }
 
 
+def _oracle_argv(cmd: str) -> list[str]:
+    m = re.match(r"^python3\s+-\s+<<'PY'\n([\s\S]*)\nPY\s*$", cmd)
+    if m:
+        return [sys.executable, "-c", m.group(1)]
+    parts = split_command(cmd)
+    if parts and parts[0] == "python3":
+        return [sys.executable, *parts[1:]]
+    return parts
+
+
 def run_oracle(tmp_path: Path, task_id: str, files: dict[str, str]) -> subprocess.CompletedProcess:
     for name, content in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
+    cmd = TASKS[task_id]["test_command"]
+    argv = _oracle_argv(cmd) if is_windows() else ["bash", "-lc", cmd]
     return subprocess.run(
-        ["bash", "-lc", TASKS[task_id]["test_command"]],
+        argv,
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=20,
     )
 

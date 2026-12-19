@@ -73,9 +73,14 @@ FROZEN_BASELINE = {                          # (案数上界, 最近日期, verd
     # 2026-12-15：issue #86 逐条处置回执落库（结案记录，带日期）⇒ 上界 14→15、最近日期 11-11→12-15。
 }
 
-pytestmark = pytest.mark.skipif(
-    not FAMILIES.is_file() or not BUGS.is_file(),
-    reason="duty-review/ 不随包分发（副本态）：口径 B 的载体不在场 —— 不是通过")
+from _platform import VALID_ENV_LABELS, platform_skip
+
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="duty-review/ 不随包分发（副本态）：口径 B 的载体不在场 —— 不是通过",
+    condition=not FAMILIES.is_file() or not BUGS.is_file(),
+)
 
 
 def _load():

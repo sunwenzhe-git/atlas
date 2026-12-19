@@ -106,6 +106,21 @@ def test_pack_only_changes_and_untracked_and_ignored(tmp_path: Path) -> None:
     assert any(f.endswith("notes.md") for f in files)
     assert not any(f.endswith("secret.log") for f in files), "被忽略文件不得入包"
     assert not any(f.endswith("README.md") for f in files), "未改动文件不得入包"
+
+
+from _platform import platform_skip
+
+
+@platform_skip(
+    expected_on=["windows-git-bash", "windows-native"],
+    kind="platform_exclusive",
+    reason="Windows NTFS 无 POSIX 0600 文件模式位",
+)
+def test_pack_sets_posix_private_mode(tmp_path: Path) -> None:
+    _, base, work1, work2 = _two_arms(tmp_path)
+    (work1 / "src" / "app.py").write_text("v2\n", encoding="utf-8")
+    out, mapping = tmp_path / "pkg", tmp_path / "evidence" / "map.json"
+    assert _pack(work1, work2, base, out, mapping) == 0
     assert (mapping.stat().st_mode & 0o777) == 0o600
 
 

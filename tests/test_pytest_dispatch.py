@@ -160,6 +160,19 @@ def test_validate_inputs_handles_full_suite_mutex_and_sha40(tmp_path: Path) -> N
     )
     assert ok["full_suite"] is True
 
+    push_ok = pd.validate_inputs(
+        {
+            "GITHUB_EVENT_NAME": "push",
+            "INPUT_WINDOWS_TRACK": "",
+            "INPUT_FULL_SUITE": "",
+            "INPUT_WINDOWS_PYTEST": "",
+            "INPUT_MACOS_PYTEST": "",
+            "INPUT_POSIX_PYTEST": "",
+        },
+        repo,
+    )
+    assert push_ok["full_suite"] is False
+
 
 def test_normal_mode_fails_closed_without_complete_manifest(tmp_path: Path) -> None:
     repo = _mk_mini_repo(tmp_path, with_manifest=False)

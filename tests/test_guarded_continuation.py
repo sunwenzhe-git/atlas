@@ -597,8 +597,44 @@ _P1_SHOW_LINE = """  '2|show|'*'|||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
 
 def _freeze_p1_git(base: Path, template: str) -> Path:
     """把只读 git 包装器模板冻进临时 bin 目录，返回该目录。"""
+    from _platform import is_windows, write_py_cli_shim
     bin_dir = base / "bin"
     bin_dir.mkdir(parents=True)
+    if is_windows():
+        allow_show = _P1_SHOW_LINE.strip() in template
+        py_wrapper = (
+            "import hashlib, json, os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "gc_log = os.environ.get('ATLAS_GC_LOG', '')\n"
+            "argv_sha = hashlib.sha256((' '.join(args) + '\\n').encode('utf-8')).hexdigest()\n"
+            "def deny():\n"
+            "    if gc_log:\n"
+            "        with open(gc_log, 'a', encoding='utf-8') as f:\n"
+            "            f.write(json.dumps({'argv_sha256': argv_sha, 'rc': 126}) + '\\n')\n"
+            "    sys.stderr.write(f'atlas-readonly-git: template not allowlisted: {\" \".join(args)}\\n')\n"
+            "    sys.exit(126)\n"
+            "for a in args:\n"
+            "    if a in ('-c', '--config-env', '-C', '--exec-path', '--output', '--ext-diff', '--textconv'):\n"
+            "        deny()\n"
+            "    if ';' in a or '|' in a:\n"
+            "        deny()\n"
+            f"allow_show = {allow_show!r}\n"
+            "ok = (\n"
+            "    args == ['diff', '--cached', '--name-only', '--diff-filter=ACDMRT', '-z']\n"
+            "    or args == ['rev-parse', '--verify', 'HEAD']\n"
+            "    or (allow_show and len(args) == 2 and args[0] == 'show' and args[1] and not args[1].startswith('-'))\n"
+            ")\n"
+            "if not ok:\n"
+            "    deny()\n"
+            "real_git = os.environ.get('ATLAS_GC_REAL_GIT') or 'git'\n"
+            "res = subprocess.run([real_git, *args])\n"
+            "if gc_log:\n"
+            "    with open(gc_log, 'a', encoding='utf-8') as f:\n"
+            "        f.write(json.dumps({'argv_sha256': argv_sha, 'rc': res.returncode}) + '\\n')\n"
+            "sys.exit(res.returncode)\n"
+        )
+        write_py_cli_shim(bin_dir, "git", py_wrapper)
+        return bin_dir
     wrapper = bin_dir / "git"
     wrapper.write_text(template, encoding="utf-8")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -636,7 +672,8 @@ def _index_reviewed_repo(base: Path) -> tuple[Path, Path]:
 def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> None:
     """M347：progress 的索引内容判断在只读 git 白名单包装器下真跑——只用白名单模板、零拒绝；
     探针新增白名单外 git 子进程 ⇒ 本钉红。shasum 缺席 ⇒ 显式 skip。"""
-    if not shutil.which("shasum"):
+    from _platform import is_windows
+    if not is_windows() and not shutil.which("shasum"):
         pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
     root, impl = _index_reviewed_repo(tmp_path / "repo")
     bin_dir = _freeze_p1_git(tmp_path / "frozen", _WRAPPER_TPL)
@@ -657,7 +694,8 @@ def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> Non
 
 def test_progress_falls_back_to_path_level_when_show_is_not_allowlisted(tmp_path) -> None:
     """白名单未含 `show <SPEC>` 的旧只读包装器：探针读不到索引 blob ⇒ 退回路径级判断，不崩不空转。"""
-    if not shutil.which("shasum"):
+    from _platform import is_windows
+    if not is_windows() and not shutil.which("shasum"):
         pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
     legacy_wrapper = "".join(line for line in _WRAPPER_TPL.splitlines(keepends=True)
                              if _P1_SHOW_LINE not in line)

@@ -39,7 +39,18 @@ def _mk_pw_module(nm: Path, version: str = "9.9.9") -> Path:
                     "main": "index.js", "exports": "./index.js"}),
         encoding="utf-8")
     (pkg / "index.js").write_text("module.exports = {};\n", encoding="utf-8")
+    (pkg / "cli.js").write_text("console.log('1 passed');\nprocess.exit(0);\n", encoding="utf-8")
     return pkg
+
+
+def _mk_pw_bin(bin_dir: Path, *, cmd_name: str = "playwright") -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    pw = bin_dir / cmd_name
+    pw.write_text("#!/bin/sh\necho '1 passed'\nexit 0\n", encoding="utf-8")
+    pw.chmod(0o755)
+    pw_cmd = bin_dir / f"{cmd_name}.cmd"
+    pw_cmd.write_bytes(b"@echo off\r\necho 1 passed\r\nexit /b 0\r\n")
+    return pw
 CASE_BAD = """
 ## E2E-HOME-001 首页
 
@@ -217,7 +228,7 @@ def test_check_e2e_skips_when_app_base_url_empty_followed_by_key() -> None:
     """
     mod = _load_check()
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -242,7 +253,7 @@ def test_check_e2e_skips_when_target_unreachable() -> None:
     """
     mod = _load_check()
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("test('boom', async () => { expect(1).toBe(2); });\n", encoding="utf-8")
@@ -265,7 +276,7 @@ def test_check_e2e_reachable_target_is_not_skipped(monkeypatch) -> None:
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("test('ok', async () => {});\n", encoding="utf-8")
@@ -296,7 +307,7 @@ def test_check_e2e_fails_loudly_when_node_playwright_missing(monkeypatch) -> Non
     monkeypatch.delenv("NODE_PATH", raising=False)
     monkeypatch.setattr(mod.subprocess, "run", lambda *args, **kwargs: type("Proc", (), {"returncode": 1, "stdout": "", "stderr": ""})())
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -323,7 +334,7 @@ def test_check_e2e_fails_loud_when_browser_missing(monkeypatch) -> None:
                         lambda *a, **k: (False, "chromium 浏览器未安装：/no/such/Chrome"
                                                "（npx playwright install chromium）"))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("test('ok', async () => {});\n", encoding="utf-8")
@@ -352,7 +363,7 @@ def test_check_e2e_node_modules_anchored_to_root(monkeypatch) -> None:
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -385,17 +396,16 @@ def test_check_e2e_global_playwright_detected(monkeypatch) -> None:
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
         (scripts / "playwright.config.ts").write_text("// dummy config", encoding="utf-8")
 
         # 伪造全局 Playwright 可执行文件与全局 node_modules
-        fake_bin = root / "fake-bin" / "playwright"
-        fake_bin.parent.mkdir(parents=True)
-        fake_bin.write_text("#!/bin/sh\necho '1 passed'\n", encoding="utf-8")
-        fake_bin.chmod(0o755)
+        _mk_pw_bin(root / "fake-bin")
+        from _platform import is_windows
+        fake_bin = root / "fake-bin" / ("playwright.cmd" if is_windows() else "playwright")
 
         fake_global_nm = root / "fake-global-nm"
         # issue #24：判据是「可解析」⇒ 夹具必须给**真包**（空目录在真探针下 = 解析不到）
@@ -465,7 +475,7 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -505,7 +515,7 @@ def test_check_e2e_module_unresolvable_fails_loudly(monkeypatch) -> None:
     """
     mod = _load_check()
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -514,6 +524,9 @@ def test_check_e2e_module_unresolvable_fails_loudly(monkeypatch) -> None:
         pw.parent.mkdir(parents=True)
         pw.write_text("#!/bin/sh\necho '1 passed'\n", encoding="utf-8")
         pw.chmod(0o755)
+        cli_js = root / "node_modules" / "@playwright" / "test" / "cli.js"
+        cli_js.parent.mkdir(parents=True, exist_ok=True)
+        cli_js.write_text("console.log('1 passed');\n", encoding="utf-8")
         monkeypatch.setattr(mod.shutil, "which", lambda cmd: None)
         monkeypatch.delenv("NODE_PATH", raising=False)
         monkeypatch.setattr(mod.subprocess, "run",
@@ -548,7 +561,7 @@ def test_check_e2e_strips_inline_comments_from_profile_scalars(monkeypatch) -> N
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -579,7 +592,7 @@ def test_check_e2e_still_runs_a_real_reset_command(monkeypatch) -> None:
     # D124：本钉主题不是浏览器判据 —— 给 probe_browser 旁路假件（浏览器就绪另钉）
     monkeypatch.setattr(mod.pw_runner, "probe_browser", lambda *a, **k: (True, ""))
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -608,7 +621,7 @@ def test_check_e2e_ignores_python_playwright_without_node_module(monkeypatch) ->
     """F19 加固：当系统命中 Python Playwright CLI 时，若无 Node 全局模块，不得采信该 global_pw。"""
     mod = _load_check()
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "login.spec.ts").write_text("// dummy\n", encoding="utf-8")
@@ -1437,7 +1450,7 @@ def test_serial_execution_gate_bites_on_parallel_config() -> None:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         cfg = scripts / "playwright.config.ts"

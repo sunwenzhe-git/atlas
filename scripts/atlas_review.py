@@ -42,6 +42,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.win_compat import subprocess_target  # noqa: E402
 from _support import change_set  # noqa: E402
 from _support import review_scope_core as scope_core  # noqa: E402
 from _support.siblings import load_module  # noqa: E402
@@ -140,8 +141,9 @@ def parse_preview_n(output: str) -> int | None:
 
 
 def _run(argv: list[str], root: Path, *, capture: bool = False):
-    return subprocess.run([str(x) for x in argv], cwd=str(root), capture_output=capture,
-                          text=True)
+    cmd = subprocess_target(argv[0], argv[1:])
+    return subprocess.run(cmd, cwd=str(root), capture_output=capture,
+                          text=True, encoding="utf-8", errors="replace")
 
 
 def _show(pr, *, capture: bool) -> None:
@@ -587,7 +589,8 @@ def main() -> int:
         else:
             info(f"toolchain: 运行检查 {args.check_cmd}")
             pr_chk = subprocess.run(args.check_cmd, shell=True, cwd=str(root),
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace")
             _show(pr_chk, capture=True)
             chk_ok = pr_chk.returncode == 0
             steps.append({
@@ -598,7 +601,9 @@ def main() -> int:
             if not chk_ok:
                 if args.auto_fix and args.fix_cmd:
                     info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
-                    subprocess.run(args.fix_cmd, shell=True, cwd=str(root), capture_output=True)
+                    subprocess.run(args.fix_cmd, shell=True, cwd=str(root),
+                                   capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace")
                 else:
                     print(f"WARN: 确定性检查失败（exit={pr_chk.returncode}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)

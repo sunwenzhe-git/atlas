@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -107,9 +108,10 @@ def report(d: dict) -> str:
 _PYTEST_TIMEOUT = 900
 
 
-def _stat_of(p: Path) -> tuple[int, int]:
+def _stat_of(p: Path) -> tuple[int, int, str]:
     st = p.stat()
-    return (st.st_mtime_ns, st.st_size)
+    digest = hashlib.sha256(p.read_bytes()).hexdigest()
+    return (st.st_mtime_ns, st.st_size, digest)
 
 
 def drift_check(copy_root: Path, rels: list[str],

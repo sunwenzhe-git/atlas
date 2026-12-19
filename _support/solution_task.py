@@ -203,14 +203,16 @@ def ac_source_status(root: Path, data: dict, assets_root: str | None = None) -> 
     if not refs:
         return {"state": "ok", "prd": str(prd), "findings": []}
     if not defs:
+        prd_posix = prd.as_posix()
         return {"state": "source_unavailable", "prd": str(prd), "findings": [
             _finding("ac_source_unavailable", "FAIL",
-                     f"AC 定义源不可用：{prd} 缺失、零定义或路径不匹配；"
+                     f"AC 定义源不可用：{prd_posix} 缺失、零定义或路径不匹配；"
                      "拒绝按悬空处理，请先修产品事实或 assets_root"),
         ]}
+    prd_posix = prd.as_posix()
     findings = [
         _finding("ac_missing", "FAIL",
-                 f"{req['id']}/{req['member']}: AC 定义行缺失 {ac}（产品事实={prd}）",
+                 f"{req['id']}/{req['member']}: AC 定义行缺失 {ac}（产品事实={prd_posix}）",
                  req["id"], req["member"], ac)
         for req, ac in refs if ac not in defs
     ]
@@ -259,8 +261,8 @@ def task_findings(root: Path, data: dict, requirement: str | None = None) -> lis
 
 def _pointer(root: Path, member: Path, data: dict, req: dict, assets_root: str) -> str:
     member_name = req["member"]
-    manifest = os.path.relpath(Path(root) / "atlas.solution.yaml", member)
-    prd = os.path.relpath(_ac_prd(root, data, assets_root), member)
+    manifest = Path(os.path.relpath(Path(root) / "atlas.solution.yaml", member)).as_posix()
+    prd = Path(os.path.relpath(_ac_prd(root, data, assets_root), member)).as_posix()
     contracts = [
         c["id"] for c in data.get("contracts") or []
         if c.get("producer") == member_name or c.get("consumer") == member_name

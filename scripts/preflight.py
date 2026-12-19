@@ -45,6 +45,20 @@ ASSEMBLY_TESTS = (
     "tests/test_cli_commands.py",
     "tests/test_project_wiring.py",
     "tests/test_orchestrator_rehearsal.py",
+    "tests/test_release_gate.py",
+    "tests/test_pytest_dispatch.py",
+    "tests/test_platform_skips.py",
+    "tests/test_cross_platform_smoke.py",
+)
+
+EXPLICIT_TEST_MAPPINGS: dict[str, tuple[str, ...]] = {
+    "tests/ci_smoke.list": ("tests/test_pytest_dispatch.py",),
+    "tests/platform_skips.json": ("tests/test_platform_skips.py", "tests/test_pytest_dispatch.py"),
+    "tests/fixtures/fake_review_cli.py": ("tests/test_cross_platform_smoke.py",),
+}
+EXPLICIT_PREFIX_MAPPINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tests/fixtures/platform_collected/", ("tests/test_platform_skips.py",)),
+    ("tests/fixtures/cross_platform_core/", ("tests/test_cross_platform_smoke.py",)),
 )
 
 LEDGER_FILES = {"DESIGN.md", "scripts/atlas_check.py"}
@@ -63,7 +77,8 @@ class PreflightError(RuntimeError):
 
 def _git(root: Path, *args: str) -> list[str]:
     r = subprocess.run(["git", "-C", str(root), *args],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise PreflightError(
             f"git {' '.join(args)} 失败：{(r.stderr or r.stdout).strip()}\n"
@@ -112,6 +127,15 @@ def select(root: Path, changed: list[str]) -> tuple[dict[str, list[str]], list[s
                 and Path(rel).name.startswith("test_")
                 and (root / rel).is_file()):
             hits = [rel]
+        elif rel in EXPLICIT_TEST_MAPPINGS:
+            hits = _existing(root, EXPLICIT_TEST_MAPPINGS[rel])
+        elif any(rel.startswith(pref) for pref, _ in EXPLICIT_PREFIX_MAPPINGS):
+            mapped = [t for pref, ts in EXPLICIT_PREFIX_MAPPINGS if rel.startswith(pref) for t in ts]
+            hits = _existing(root, tuple(mapped))
+        elif rel == "tests/_platform.py":
+            base_hits = _existing(root, ("tests/test_platform_skips.py",))
+            rev_hits = [name for name, text in test_texts.items() if "_platform" in text]
+            hits = sorted(set(base_hits) | set(rev_hits))
         elif rel in LEDGER_FILES or rel.startswith(LEDGER_PREFIXES):
             hits = _existing(root, LEDGER_TESTS)
             # 复盘 R4 + M329：validators 的专测常只以路径或 `validators.<stem>`

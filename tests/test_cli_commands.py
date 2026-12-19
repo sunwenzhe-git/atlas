@@ -10,14 +10,18 @@ import tempfile
 from pathlib import Path
 import pytest
 
+from _platform import VALID_ENV_LABELS, platform_skip
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 ATLAS_BIN = PKG_ROOT / "bin" / "atlas.js"
 PLATFORM_JS = PKG_ROOT / "bin" / "platform.js"
 INSTALL_SH = PKG_ROOT / "install.sh"
 
-pytestmark = pytest.mark.skipif(
-    not ATLAS_BIN.is_file() or not INSTALL_SH.is_file(),
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
     reason="副本态（.atlas/）不包含 bin/ 与 install.sh，仅在源包测试",
+    condition=not ATLAS_BIN.is_file() or not INSTALL_SH.is_file(),
 )
 
 
@@ -113,7 +117,7 @@ def _run_with_fake_npm(script: Path, bindir: Path) -> subprocess.CompletedProces
                           cwd=script.parent.parent, capture_output=True, text=True, env=env)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="posix 全局布局；Windows 布局单列")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="posix 全局布局；Windows 布局单列")
 def test_cli_upgrade_installs_into_running_prefix_on_mismatch(tmp_path: Path):
     root, prefix = _make_fake_install(tmp_path)
     log = tmp_path / "npm.log"
@@ -129,7 +133,7 @@ def test_cli_upgrade_installs_into_running_prefix_on_mismatch(tmp_path: Path):
     assert "sudo npm" not in res.stdout + res.stderr
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="posix 全局布局；Windows 布局单列")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="posix 全局布局；Windows 布局单列")
 def test_cli_upgrade_single_install_when_prefix_matches(tmp_path: Path):
     root, prefix = _make_fake_install(tmp_path)
     log = tmp_path / "npm.log"
@@ -142,7 +146,7 @@ def test_cli_upgrade_single_install_when_prefix_matches(tmp_path: Path):
     assert "两份安装" not in res.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="posix 权限语义；Windows 另行覆盖")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="posix 权限语义；Windows 另行覆盖")
 def test_cli_upgrade_refuses_unwritable_prefix_without_sudo(tmp_path: Path):
     root, _ = _make_fake_install(tmp_path)
     log = tmp_path / "npm.log"
@@ -169,8 +173,11 @@ def test_cli_update_fails_on_uninitialized_project():
         assert "目标项目尚未装配 Atlas" in res.stderr or "目标项目尚未装配 Atlas" in res.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32",
-                    reason="直接给 bash 传 Windows 临时路径（反斜杠/盘符）；CLI 轨已有路径归一化，Windows 用 CLI 用例覆盖")
+@platform_skip(
+    expected_on=["windows-git-bash", "windows-native"],
+    kind="platform_exclusive",
+    reason="直接给 bash 传 Windows 临时路径（反斜杠/盘符）；CLI 轨已有路径归一化，Windows 用 CLI 用例覆盖",
+)
 def test_install_sh_update_fails_on_uninitialized_project():
     with tempfile.TemporaryDirectory() as tmpdir:
         res = run_cmd(["bash", str(INSTALL_SH), "--update", "--target", tmpdir])
@@ -178,8 +185,11 @@ def test_install_sh_update_fails_on_uninitialized_project():
         assert "目标项目尚未装配 atlas" in res.stdout or "目标项目尚未装配 atlas" in res.stderr
 
 
-@pytest.mark.skipif(sys.platform == "win32",
-                    reason="直接给 bash 传 Windows 临时路径；Windows 用 CLI 用例覆盖")
+@platform_skip(
+    expected_on=["windows-git-bash", "windows-native"],
+    kind="platform_exclusive",
+    reason="直接给 bash 传 Windows 临时路径；Windows 用 CLI 用例覆盖",
+)
 def test_install_sh_update_preserves_runs_dir():
     with tempfile.TemporaryDirectory() as tmpdir:
         tmppath = Path(tmpdir)
@@ -289,10 +299,34 @@ def test_bash_candidates_are_git_bash_only():
     assert probe == {"count": 2, "allGit": True, "hasWslRelay": False}
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows 宿主上可能真装了 Git Bash")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="Windows 宿主上可能真装了 Git Bash")
 def test_resolve_bash_never_falls_back_to_system_bash():
     # 拿不到 Git Bash 时必须返回 null（调用侧 fail-closed），不能回落到系统 bash。
     assert node_json("p.resolveBash('win32')") is None
+
+
+def test_atlas_disable_git_bash_switch_dynamic():
+    probe = node_json(
+        "(() => {"
+        "  const dis = {ATLAS_DISABLE_GIT_BASH: '1', MSYSTEM: 'MINGW64', ProgramFiles: 'C:/Program Files'};"
+        "  return {"
+        "    winResolve: p.resolveBash('win32', dis),"
+        "    winCands: p.bashCandidates('win32', dis),"
+        "    posixResolve: p.resolveBash('linux', dis),"
+        "    posixCands: p.bashCandidates('linux', dis),"
+        "    darwinResolve: p.resolveBash('darwin', dis),"
+        "    msysResolve: p.resolveBash('win32', {MSYSTEM: 'MINGW64'}),"
+        "  };"
+        "})()"
+    )
+    assert probe == {
+        "winResolve": None,
+        "winCands": [],
+        "posixResolve": "bash",
+        "posixCands": ["bash"],
+        "darwinResolve": "bash",
+        "msysResolve": "bash",
+    }
 
 
 def test_python_candidates_are_platform_ordered():
@@ -348,7 +382,7 @@ def _node_bin() -> str:
     return node
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX 版本化命令名探测")
 def test_resolve_python_falls_back_to_versioned_command(tmp_path: Path):
     """默认 python3/python 失效时，降序实测 python3.15…3.10 的版本化命令名。"""
     bindir = _isolated_bin(tmp_path)
@@ -367,7 +401,7 @@ def test_resolve_python_falls_back_to_versioned_command(tmp_path: Path):
     assert py["version"]["minor"] >= 10
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX 版本化命令名探测")
 def test_cli_uses_versioned_python_fallback(tmp_path: Path):
     bindir = _isolated_bin(tmp_path)
     for name in ("python3", "python"):
@@ -379,7 +413,7 @@ def test_cli_uses_versioned_python_fallback(tmp_path: Path):
     assert "add" in res.stdout and "scan" in res.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 版本化命令名探测")
+@platform_skip(expected_on=["windows-git-bash", "windows-native"], kind="platform_exclusive", reason="POSIX 版本化命令名探测")
 def test_cli_python_missing_hint_lists_versioned_candidates(tmp_path: Path):
     bindir = _isolated_bin(tmp_path)
     for name in ("python3", "python", "py", "python3.15", "python3.14", "python3.13",

@@ -186,7 +186,7 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
         req_root, ref_state, ref_candidates = resolve_requirement_argument(root, raw_req)
         if ref_state == "ambiguous":
             return die("需求落点引用有歧义（多个候选）："
-                       + "、".join(str(c) for c in ref_candidates)
+                       + "、".join(c.as_posix() for c in ref_candidates)
                        + "（请改传完整路径）")
         if req_root is not None:
             if "/" not in str(raw_req) and "\\" not in str(raw_req):
@@ -1028,7 +1028,7 @@ def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
     req_root, ref_state, candidates = resolve_requirement_argument(root, args.requirement)
     if ref_state == "ambiguous":
         return die("需求落点引用有歧义（多个候选）："
-                   + "、".join(str(c) for c in candidates) + "（请改传完整路径）")
+                   + "、".join(c.as_posix() for c in candidates) + "（请改传完整路径）")
     if req_root is None or resolve_requirement_root(root, req_root) is None:
         return die(f"需求落点引用无法解析：{args.requirement}")
     result = register_fact_snapshot(root, req_root, force=bool(args.force),
@@ -1055,7 +1055,7 @@ def cmd_preview(args: argparse.Namespace, root: Path) -> int:
     req_root, ref_state, candidates = resolve_requirement_argument(root, args.requirement)
     if ref_state == "ambiguous":
         return die("需求落点引用有歧义（多个候选）："
-                   + "、".join(str(c) for c in candidates) + "（请改传完整路径）")
+                   + "、".join(c.as_posix() for c in candidates) + "（请改传完整路径）")
     if req_root is None or resolve_requirement_root(root, req_root) is None:
         return die(f"需求落点引用无法解析：{args.requirement}")
     text, findings = render_preview(root, req_root)
@@ -1422,4 +1422,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from _support.win_compat import ensure_utf8_stdio
+    ensure_utf8_stdio()
     sys.exit(main())

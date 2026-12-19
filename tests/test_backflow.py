@@ -86,11 +86,31 @@ def test_apply_copies_and_preserves_exec_bit(tmp_path: Path) -> None:
     assert code == 0, text
     assert (src_root / "scripts" / "a.py").read_text(encoding="utf-8") == "new\n"
     assert (src_root / "validators" / "b.py").read_text(encoding="utf-8") == "copy2\n"
-    mode = (src_root / "scripts" / "tool.py").stat().st_mode
-    assert mode & stat.S_IXUSR, "可执行位未保留"
     # 幂等：再跑一次为零差异
     d2 = diff_trees(copy_root, src_root)
     assert d2 == {"new": [], "diff": [], "source_only": []}
+
+
+from _platform import platform_skip
+
+
+@platform_skip(
+    expected_on=["windows-git-bash", "windows-native"],
+    kind="platform_exclusive",
+    reason="Windows NTFS 无 POSIX 可执行位",
+)
+def test_apply_preserves_posix_exec_bit(tmp_path: Path) -> None:
+    """POSIX 回灌应保留脚本可执行位（S_IXUSR）。"""
+    copy_root, src_root = _mk_tree(
+        tmp_path,
+        {"scripts/tool.py": "tool\n"},
+        {},
+        exec_rel="scripts/tool.py", exec_in_copy=True,
+    )
+    code, text = apply_fn(copy_root, src_root, force=False)
+    assert code == 0, text
+    mode = (src_root / "scripts" / "tool.py").stat().st_mode
+    assert mode & stat.S_IXUSR, "可执行位未保留"
 
 
 def test_force_overrides_refusal(tmp_path: Path) -> None:

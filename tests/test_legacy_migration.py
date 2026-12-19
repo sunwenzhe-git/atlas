@@ -844,15 +844,18 @@ def test_atlas_check_shadow_stale_is_warn_not_hard_fail(tmp_path):
 
 
 def test_node_cli_has_migrate_help_and_preserves_rc(tmp_path):
+    from _support.win_compat import join_command
     fixture(tmp_path, STALE_DOC)
+    env = dict(os.environ, ATLAS_PYTHON=sys.executable)
     help_result = subprocess.run(["node", str(PKG_ROOT / "bin/atlas.js"), "--help"],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, env=env)
     assert help_result.returncode == 0 and "migrate" in help_result.stdout
     command = run_tests(tmp_path)
     result = subprocess.run(
         ["node", str(PKG_ROOT / "bin/atlas.js"), "migrate", "--root", str(tmp_path),
-         "--test-command", " ".join(command), "--mode", "enforce", "--json"],
-        capture_output=True, text=True, timeout=120,
+         "--test-command", join_command(command), "--mode", "enforce", "--json"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=120, env=env,
     )
     assert result.returncode == 1, result.stdout + result.stderr
     assert json.loads(result.stdout)["verdict"] == "STALE"

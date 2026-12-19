@@ -10,6 +10,8 @@ tests/test_semantic_contracts.py
 tests/test_guarded_continuation_p2.py
 tests/test_release_gate.py
 tests/test_pytest_dispatch.py
+tests/test_platform_skips.py
+tests/test_cross_platform_smoke.py
 tests/test_preflight.py
 tests/test_run_parallel.py
 tests/test_canonical_consistency.py
