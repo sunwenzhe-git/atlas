@@ -61,6 +61,21 @@ def _pw_skip_reason() -> str | None:
     except Exception as exc:  # 连支持模块都加载不了时，不许打断 collection
         return (f"Playwright 支持模块不可加载（{exc.__class__.__name__}: {exc}）"
                 "——真跑级测试如实跳过，不算通过")
+    probe_root = PKG_ROOT if (PKG_ROOT / "node_modules").is_dir() else None
+    if probe_root is not None:
+        try:
+            ok, why = pw.probe(probe_root)
+            if not ok:
+                return (f"缺少 Playwright 依赖（probe: {why}）"
+                        "——真跑级测试如实跳过，不算通过")
+            browser_ok, why = pw.probe_browser(probe_root)
+            if not browser_ok:
+                return (f"缺少 Playwright 浏览器（probe_browser: {why}）"
+                        "——真跑级测试如实跳过，不算通过")
+        except Exception as exc:
+            return (f"Playwright 探测失败（{exc.__class__.__name__}: {exc}）"
+                    "——真跑级测试如实跳过，不算通过")
+        return None
     with tempfile.TemporaryDirectory() as td:
         d = Path(td) / "probe-scripts"
         d.mkdir(parents=True, exist_ok=True)
@@ -102,10 +117,31 @@ def playground():
         root = Path(td) / "playground"
         shutil.copytree(ASSETS, root)
         port = _free_port()
+        profile_text = (
+            (ASSETS / "product" / "stack-profile.yaml.tpl")
+            .read_text(encoding="utf-8")
+            .replace("{PORT}", str(port))
+        )
+        nm_src = PKG_ROOT / "node_modules"
+        nm_dst = root / "node_modules"
+        if (nm_src / "@playwright" / "test").exists() and not nm_dst.exists():
+            if os.name == "nt":
+                jres = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(nm_dst), str(nm_src)],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                if jres.returncode != 0:
+                    raise RuntimeError(
+                        f"无法为 verify_playground 创建 node_modules junction：{jres.stderr or jres.stdout}"
+                    )
+            else:
+                nm_dst.symlink_to(nm_src, target_is_directory=True)
+            profile_text = profile_text.replace(
+                "  scripts_dir: product/e2e/scripts\n",
+                "  scripts_dir: product/e2e/scripts\n  node_modules: node_modules\n",
+            )
         profile = root / "product" / "stack-profile.yaml"
-        profile.write_text(
-            (ASSETS / "product" / "stack-profile.yaml.tpl").read_text(encoding="utf-8")
-            .replace("{PORT}", str(port)), encoding="utf-8")
+        profile.write_text(profile_text, encoding="utf-8")
 
         r = subprocess.run(["bash", str(INSTALL), "--target", str(root), "--force"],
                            capture_output=True, text=True, timeout=300)
@@ -127,6 +163,8 @@ def playground():
             yield root
         finally:
             srv.shutdown()
+            if os.name == "nt" and nm_dst.exists():
+                subprocess.run(["cmd", "/c", "rmdir", str(nm_dst)], capture_output=True)
 
 
 def _clean_batches(root: Path) -> None:

@@ -76,6 +76,7 @@ CI_POLL_TIMEOUT_SEC = 900
 # test_release_gate 解析该文件交叉校验，改名时提交即红）。
 REQUIRED_CI_JOBS = (
     "POSIX batch preflight",
+    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )

@@ -164,6 +164,7 @@ def test_non_release_head_is_out_of_scope(tmp_path) -> None:
 
 REQUIRED_JOBS = (
     "POSIX batch preflight",
+    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )
@@ -182,7 +183,8 @@ def test_m328_ci_gate_requires_all_jobs_and_deploy_red_blocks() -> None:
     assert state == "waiting" and "POSIX batch preflight" in detail
     # 必需 job 被 skipped ⇒ bad（跳过不是通过）
     runs = [_run(name) for name in REQUIRED_JOBS]
-    runs[1]["conclusion"] = "skipped"
+    by_name = {r["name"]: r for r in runs}
+    by_name["Windows smoke (Git Bash / CLI)"]["conclusion"] = "skipped"
     state, detail = verdict(runs)
     assert state == "bad" and "Windows smoke" in detail
     # 三个必需全绿 + Deploy 红 ⇒ 仍必须拦

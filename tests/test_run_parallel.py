@@ -48,6 +48,7 @@ def test_discover_finds_nested_and_suffix_tests_and_ignores_allowlist(tmp_path: 
         "tests/nested/beta_test.py": "def test_b():\n    assert True\n",
         "tests/test_suite_hygiene.py": "# standalone\n",
         "tests/refresh_count_anchors.py": "# helper\n",
+        "tests/_platform.py": "# helper\n",
         "tests/fixtures/bad_helper.py": "raise RuntimeError('should not collect')\n",
     })
     discovered = rp.discover_test_files(tmp_path)

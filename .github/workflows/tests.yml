@@ -1,10 +1,56 @@
 name: Tests
+run-name: "tests-${{ inputs.dispatch_nonce || github.run_id }}"
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      windows_track:
+        description: "Which Windows job(s) execute windows_pytest"
+        type: choice
+        options:
+          - native
+          - git-bash
+          - both
+        default: native
+      windows_pytest:
+        description: "Pytest target/flags for Windows job(s)"
+        type: string
+        default: ""
+      macos_pytest:
+        description: "Pytest target/flags for macOS job"
+        type: string
+        default: ""
+      posix_pytest:
+        description: "Pytest target/flags for POSIX job"
+        type: string
+        default: ""
+      full_suite:
+        description: "Run full pytest suite across all 4 jobs"
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+      expected_head_sha:
+        description: "Optional 40-char SHA to checkout and verify"
+        type: string
+        default: ""
+      dispatch_nonce:
+        description: "Unique nonce for release run correlation"
+        type: string
+        default: ""
+      baseline_mode:
+        description: "normal (skip audit enforced) or raw (maintainer baseline capture)"
+        type: choice
+        options:
+          - normal
+          - raw
+        default: normal
 
 permissions:
   contents: read
@@ -12,11 +58,16 @@ permissions:
 jobs:
   posix:
     name: POSIX batch preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      ATLAS_TEST_ENV: ubuntu-posix
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # 批次基线（github.event.before / PR base.sha）必须在本地存在
+          ref: ${{ inputs.expected_head_sha != '' && inputs.expected_head_sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -29,10 +80,109 @@ jobs:
       - name: Install pytest
         run: python -m pip install --upgrade pytest
 
-      # 出厂全量门禁仍以本地 `python3 -m pytest tests/` 为准（含 Playwright/真跑面）。
-      # 这里跑的是与本地同一条批次入口 `scripts/preflight.py`：按本批改动文件挑测试，
-      # 不另写一套判据；Windows 两个 job 继续跑固定 CLI/wiring 基线作为平台对照。
+      - name: Record HEAD SHA and verify expected SHA
+        id: meta
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=${RUNNER_TEMP}/ms-playwright" >> "$GITHUB_ENV"
+          head_sha="$(git rev-parse HEAD)"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          exp="${{ inputs.expected_head_sha }}"
+          if [ -n "$exp" ]; then
+            exp_lc="$(printf '%s' "$exp" | tr '[:upper:]' '[:lower:]')"
+            if [ "$head_sha" != "$exp_lc" ]; then
+              echo "HEAD mismatch: $head_sha != $exp_lc" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Validate dispatch inputs
+        if: inputs.baseline_mode != 'raw'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
+          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
+          INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          INPUT_DISPATCH_NONCE: ${{ inputs.dispatch_nonce }}
+          INPUT_BASELINE_MODE: ${{ inputs.baseline_mode }}
+        run: python .github/scripts/pytest_dispatch.py --validate-inputs --check-head
+
+      - name: Install Playwright latest stable
+        id: pw_install
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@latest
+          pw_ver="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          echo "pw_ver=$pw_ver" >> "$GITHUB_OUTPUT"
+          test -e node_modules/.bin/playwright
+          test -f node_modules/@playwright/test/cli.js
+
+      - name: Cache Playwright browsers
+        id: pw_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: pw-${{ runner.os }}-${{ steps.pw_install.outputs.pw_ver }}
+
+      - name: Install Chromium browser
+        run: |
+          if [ "${{ steps.pw_cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install chromium
+          fi
+          npx playwright install-deps chromium
+
+      - name: Verify Playwright readiness and playground skip reason
+        if: inputs.baseline_mode != 'raw'
+        run: |
+          python - <<'PY'
+          import importlib.util, tempfile
+          from pathlib import Path
+          root = Path(".").resolve()
+          spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
+          pg = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pg)
+          reason = pg._pw_skip_reason()
+          assert reason is None, f"Expected _pw_skip_reason() is None, got: {reason}"
+          pw = pg._load_pw_runner()
+          with tempfile.TemporaryDirectory() as td:
+              proj = Path(td) / "proj"
+              scripts_dir = proj / "product" / "e2e" / "scripts"
+              scripts_dir.mkdir(parents=True)
+              (proj / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
+              ok, why = pw.probe(scripts_dir)
+              assert ok, f"pw.probe failed: {why}"
+              bok, bwhy = pw.probe_browser(scripts_dir)
+              assert bok, f"pw.probe_browser failed: {bwhy}"
+          print("Playwright readiness verified")
+          PY
+
+      # --- Raw baseline capture mode ---
+      - name: Raw collect-only baseline
+        if: inputs.baseline_mode == 'raw'
+        continue-on-error: true
+        run: python -m pytest tests/ --collect-only -q > "${RUNNER_TEMP}/collected.txt" 2>&1
+
+      - name: Raw full pytest baseline
+        if: inputs.baseline_mode == 'raw' && always()
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -q --junitxml="${RUNNER_TEMP}/junit.xml" | tee "${RUNNER_TEMP}/pytest-raw.log"
+
+      - name: Upload raw baseline artifact
+        if: inputs.baseline_mode == 'raw' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-ubuntu-posix-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/collected.txt
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/pytest-raw.log
+          if-no-files-found: warn
+
+      # --- Normal PR / push mode ---
       - name: Resolve batch base
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: |
           base="${{ github.event.before }}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -42,27 +192,72 @@ jobs:
             ""|0000000000000000000000000000000000000000) base="HEAD~1" ;;
           esac
           echo "PREFLIGHT_BASE=$base" >> "$GITHUB_ENV"
-          # 干净树没有工作树改动：后置登记扫描必须显式给合并基点，否则 diff 为空 ⇒ 假绿。
           merge_base="$(git merge-base "$base" HEAD || echo "$base")"
           echo "ATLAS_DEFER_DIFF_BASE=$merge_base" >> "$GITHUB_ENV"
 
       - name: Deferral registration gate (PR range)
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: python3 scripts/atlas_defer.py scan --diff-base "$ATLAS_DEFER_DIFF_BASE"
 
       - name: Batch preflight (same entry as local)
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: python3 scripts/preflight.py --base "$PREFLIGHT_BASE"
 
-  windows:
-    name: Windows smoke (Git Bash / CLI)
-    runs-on: windows-latest
+      - name: Run PR smoke list
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          python .github/scripts/pytest_dispatch.py --smoke-list tests/ci_smoke.list
+          python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env ubuntu-posix --job "POSIX batch preflight"
+
+      - name: Run dispatched posix_pytest
+        if: inputs.baseline_mode != 'raw' && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.posix_pytest != ''
+        env:
+          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
+        run: python .github/scripts/pytest_dispatch.py --run --mode selected --expr-env INPUT_POSIX_PYTEST --env ubuntu-posix --job "POSIX batch preflight"
+
+      - name: Upload selected POSIX artifact
+        if: inputs.baseline_mode != 'raw' && always() && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.posix_pytest != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-posix-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/selected-ok-*.json
+          if-no-files-found: warn
+
+      # --- Normal full-suite mode ---
+      - name: Run full pytest suite
+        if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --run --mode full --env ubuntu-posix --job "POSIX batch preflight"
+
+      - name: Verify full-suite marker and junit
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --check-marker --mode full
+
+      - name: Upload full-suite POSIX artifact
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-posix-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/full-suite-ok-*.json
+          if-no-files-found: warn
+
+  macos:
+    name: macOS (core smoke / platform-neutral)
+    runs-on: macos-14
+    timeout-minutes: 90
     env:
-      # node 输出 UTF-8；Windows 的 Python 默认 cp1252 解码测试子进程输出会崩/乱码
+      ATLAS_TEST_ENV: macos
       PYTHONUTF8: "1"
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.expected_head_sha != '' && inputs.expected_head_sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -75,56 +270,163 @@ jobs:
       - name: Install pytest
         run: python -m pip install --upgrade pytest
 
-      # python.org 的 Windows Python 只提供 python.exe；install.sh 薄 wrapper 用
-      # `python3`，配一个别名让 Git Bash 轨的测试可解析。Windows 原生轨走
-      # install.py（不经过 wrapper），不需要这个别名。
-      - name: Provide python3 alias (Git Bash wrapper)
-        shell: pwsh
+      - name: Record runner info and verify expected SHA
+        id: meta
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP "py3"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item (Get-Command python).Source (Join-Path $dir "python3.exe")
-          Add-Content -Path $env:GITHUB_PATH -Value $dir
-          # Windows Python 子进程默认先命中 System32 的 WSL bash.exe；显式前置 Git Bash。
-          Add-Content -Path $env:GITHUB_PATH -Value (Split-Path (Get-Command git).Source)
+          echo "PLAYWRIGHT_BROWSERS_PATH=${RUNNER_TEMP}/ms-playwright" >> "$GITHUB_ENV"
+          uname -a
+          head_sha="$(git rev-parse HEAD)"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          exp="${{ inputs.expected_head_sha }}"
+          if [ -n "$exp" ]; then
+            exp_lc="$(printf '%s' "$exp" | tr '[:upper:]' '[:lower:]')"
+            if [ "$head_sha" != "$exp_lc" ]; then
+              echo "HEAD mismatch: $head_sha != $exp_lc" >&2
+              exit 1
+            fi
+          fi
 
-      - name: Platform probes (Git Bash found, Python 3.10+ resolved)
+      - name: Validate dispatch inputs
+        if: inputs.baseline_mode != 'raw'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
+          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
+          INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          INPUT_DISPATCH_NONCE: ${{ inputs.dispatch_nonce }}
+          INPUT_BASELINE_MODE: ${{ inputs.baseline_mode }}
+        run: python .github/scripts/pytest_dispatch.py --validate-inputs --check-head
+
+      - name: Install Playwright latest stable
+        id: pw_install
         run: |
-          node -e "
-            const p = require('./bin/platform.js');
-            const bash = p.resolveBash();
-            if (!bash) { console.error('Git Bash not found'); process.exit(1); }
-            console.log('bash =', bash);
-          "
+          npm install --no-save --no-package-lock @playwright/test@latest
+          pw_ver="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          echo "pw_ver=$pw_ver" >> "$GITHUB_OUTPUT"
+          test -e node_modules/.bin/playwright
+          test -f node_modules/@playwright/test/cli.js
 
-      - name: CLI exit-code smoke
+      - name: Cache Playwright browsers
+        id: pw_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: pw-${{ runner.os }}-${{ steps.pw_install.outputs.pw_ver }}
+
+      - name: Install Chromium browser
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Verify Playwright readiness and playground skip reason
+        if: inputs.baseline_mode != 'raw'
         run: |
-          node bin/atlas.js version
-          node bin/atlas.js --help > /dev/null
-          node bin/atlas.js upgrade --dry-run | grep -q "atlas-project-harness@latest"
-          # GitHub 的 bash 带 `-eo pipefail`：非零命令会先中断步骤，必须先捕获 rc 再断言
-          rc=0; node bin/atlas.js apply > /dev/null 2>&1 || rc=$?; test "$rc" -eq 2
-          rc=0; node bin/atlas.js nonexistent-cmd > /dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+          python - <<'PY'
+          import importlib.util, tempfile
+          from pathlib import Path
+          root = Path(".").resolve()
+          spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
+          pg = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pg)
+          reason = pg._pw_skip_reason()
+          assert reason is None, f"Expected _pw_skip_reason() is None, got: {reason}"
+          pw = pg._load_pw_runner()
+          with tempfile.TemporaryDirectory() as td:
+              proj = Path(td) / "proj"
+              scripts_dir = proj / "product" / "e2e" / "scripts"
+              scripts_dir.mkdir(parents=True)
+              (proj / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
+              ok, why = pw.probe(scripts_dir)
+              assert ok, f"pw.probe failed: {why}"
+              bok, bwhy = pw.probe_browser(scripts_dir)
+              assert bok, f"pw.probe_browser failed: {bwhy}"
+          print("Playwright readiness verified")
+          PY
 
-      - name: Run CLI and wiring tests
-        run: python -m pytest tests/test_cli_commands.py tests/test_project_wiring.py -q -k "not update_dry_run_on_initialized"
+      # --- Raw baseline capture mode ---
+      - name: Raw collect-only baseline
+        if: inputs.baseline_mode == 'raw'
+        continue-on-error: true
+        run: python -m pytest tests/ --collect-only -q > "${RUNNER_TEMP}/collected.txt" 2>&1
 
-      - name: Windows portability and archive contracts
-        run: python -m pytest tests/test_windows_portability.py tests/test_atlas_verify.py tests/test_ablation.py tests/test_install_selfcheck.py tests/test_incident.py tests/test_semantic_contracts.py tests/test_guarded_continuation_p2.py -q
+      - name: Raw full pytest baseline
+        if: inputs.baseline_mode == 'raw' && always()
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -q --junitxml="${RUNNER_TEMP}/junit.xml" | tee "${RUNNER_TEMP}/pytest-raw.log"
 
-      - name: Installer via Git Bash (gating)
-        run: python -m pytest tests/test_cli_commands.py -q -k "update_dry_run_on_initialized"
+      - name: Upload raw baseline artifact
+        if: inputs.baseline_mode == 'raw' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-macos-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/collected.txt
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/pytest-raw.log
+          if-no-files-found: warn
 
-  windows-native:
-    name: Windows native (PowerShell, no bash)
-    runs-on: windows-latest
+      # --- Normal PR / push mode ---
+      - name: Run PR smoke list
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          python .github/scripts/pytest_dispatch.py --smoke-list tests/ci_smoke.list
+          python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env macos --job "macOS (core smoke / platform-neutral)"
+
+      - name: Run dispatched macos_pytest
+        if: inputs.baseline_mode != 'raw' && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.macos_pytest != ''
+        env:
+          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
+        run: python .github/scripts/pytest_dispatch.py --run --mode selected --expr-env INPUT_MACOS_PYTEST --env macos --job "macOS (core smoke / platform-neutral)"
+
+      - name: Upload selected macOS artifact
+        if: inputs.baseline_mode != 'raw' && always() && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.macos_pytest != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-macos-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/selected-ok-*.json
+          if-no-files-found: warn
+
+      # --- Normal full-suite mode ---
+      - name: Run full pytest suite
+        if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --run --mode full --env macos --job "macOS (core smoke / platform-neutral)"
+
+      - name: Verify full-suite marker and junit
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --check-marker --mode full
+
+      - name: Upload full-suite macOS artifact
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-macos-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/full-suite-ok-*.json
+          if-no-files-found: warn
+
+  windows:
+    name: Windows smoke (Git Bash / CLI)
+    runs-on: windows-2022
+    timeout-minutes: 90
     env:
+      ATLAS_TEST_ENV: windows-git-bash
       PYTHONUTF8: "1"
     defaults:
       run:
-        shell: pwsh
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.expected_head_sha != '' && inputs.expected_head_sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -135,27 +437,378 @@ jobs:
           node-version: "20"
 
       - name: Install pytest
-        run: python -m pip install pytest
+        run: python -m pip install --upgrade pytest
 
-      - name: Windows native portability contracts
-        run: python -m pytest tests/test_windows_portability.py -q
+      - name: Provide python3 alias (Git Bash wrapper)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "py3"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item (Get-Command python).Source (Join-Path $dir "python3.exe")
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
+          Add-Content -Path $env:GITHUB_PATH -Value (Split-Path (Get-Command git).Source)
 
-      - name: Bare PowerShell init → check → update (dry-run stays zero-write)
+      - name: Record HEAD SHA and verify expected SHA
+        id: meta
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$(cygpath -w "${RUNNER_TEMP}")\\ms-playwright" >> "$GITHUB_ENV"
+          head_sha="$(git rev-parse HEAD)"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          exp="${{ inputs.expected_head_sha }}"
+          if [ -n "$exp" ]; then
+            exp_lc="$(printf '%s' "$exp" | tr '[:upper:]' '[:lower:]')"
+            if [ "$head_sha" != "$exp_lc" ]; then
+              echo "HEAD mismatch: $head_sha != $exp_lc" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Validate dispatch inputs
+        if: inputs.baseline_mode != 'raw'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
+          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
+          INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          INPUT_DISPATCH_NONCE: ${{ inputs.dispatch_nonce }}
+          INPUT_BASELINE_MODE: ${{ inputs.baseline_mode }}
+        run: python .github/scripts/pytest_dispatch.py --validate-inputs --check-head
+
+      - name: Install Playwright latest stable
+        id: pw_install
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@latest
+          pw_ver="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          echo "pw_ver=$pw_ver" >> "$GITHUB_OUTPUT"
+          test -e node_modules/.bin/playwright
+          test -f node_modules/@playwright/test/cli.js
+
+      - name: Cache Playwright browsers
+        id: pw_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: pw-${{ runner.os }}-${{ steps.pw_install.outputs.pw_ver }}
+
+      - name: Install Chromium browser
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Verify Playwright readiness and playground skip reason
+        if: inputs.baseline_mode != 'raw'
+        run: |
+          python - <<'PY'
+          import importlib.util, subprocess, tempfile
+          from pathlib import Path
+          root = Path(".").resolve()
+          spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
+          pg = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pg)
+          reason = pg._pw_skip_reason()
+          assert reason is None, f"Expected _pw_skip_reason() is None, got: {reason}"
+          pw = pg._load_pw_runner()
+          with tempfile.TemporaryDirectory() as td:
+              proj = Path(td) / "proj"
+              scripts_dir = proj / "product" / "e2e" / "scripts"
+              scripts_dir.mkdir(parents=True)
+              nm_dst = proj / "node_modules"
+              jres = subprocess.run(["cmd", "/c", "mklink", "/J", str(nm_dst), str(root / "node_modules")], capture_output=True, text=True)
+              assert jres.returncode == 0, jres.stderr + jres.stdout
+              try:
+                  ok, why = pw.probe(scripts_dir)
+                  assert ok, f"pw.probe failed: {why}"
+                  bok, bwhy = pw.probe_browser(scripts_dir)
+                  assert bok, f"pw.probe_browser failed: {bwhy}"
+              finally:
+                  subprocess.run(["cmd", "/c", "rmdir", str(nm_dst)], capture_output=True)
+          print("Playwright readiness verified")
+          PY
+
+      # --- Raw baseline capture mode ---
+      - name: Raw collect-only baseline
+        if: inputs.baseline_mode == 'raw'
+        continue-on-error: true
+        run: python -m pytest tests/ --collect-only -q > "${RUNNER_TEMP}/collected.txt" 2>&1
+
+      - name: Raw full pytest baseline
+        if: inputs.baseline_mode == 'raw' && always()
+        run: |
+          set -o pipefail
+          python -m pytest tests/ -q --junitxml="${RUNNER_TEMP}/junit.xml" | tee "${RUNNER_TEMP}/pytest-raw.log"
+
+      - name: Upload raw baseline artifact
+        if: inputs.baseline_mode == 'raw' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-windows-git-bash-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/collected.txt
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/pytest-raw.log
+          if-no-files-found: warn
+
+      # --- Normal PR / push mode ---
+      - name: Platform probes (Git Bash found, Python 3.10+ resolved)
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          node -e "
+            const p = require('./bin/platform.js');
+            const bash = p.resolveBash();
+            if (!bash) { console.error('Git Bash not found'); process.exit(1); }
+            console.log('bash =', bash);
+          "
+
+      - name: CLI exit-code smoke
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          node bin/atlas.js version
+          node bin/atlas.js --help > /dev/null
+          node bin/atlas.js upgrade --dry-run | grep -q "atlas-project-harness@latest"
+          rc=0; node bin/atlas.js apply > /dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+          rc=0; node bin/atlas.js nonexistent-cmd > /dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+
+      - name: Run PR smoke list and Git Bash installer gating
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          python .github/scripts/pytest_dispatch.py --smoke-list tests/ci_smoke.list
+          python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env windows-git-bash --job "Windows smoke (Git Bash / CLI)"
+
+      - name: Run dispatched windows_pytest (Git Bash)
+        if: inputs.baseline_mode != 'raw' && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.windows_pytest != '' && (inputs.windows_track == 'git-bash' || inputs.windows_track == 'both')
+        env:
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+        run: python .github/scripts/pytest_dispatch.py --run --mode selected --expr-env INPUT_WINDOWS_PYTEST --env windows-git-bash --job "Windows smoke (Git Bash / CLI)"
+
+      - name: Upload selected Windows Git Bash artifact
+        if: inputs.baseline_mode != 'raw' && always() && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.windows_pytest != '' && (inputs.windows_track == 'git-bash' || inputs.windows_track == 'both')
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-windows-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/selected-ok-*.json
+          if-no-files-found: warn
+
+      # --- Normal full-suite mode ---
+      - name: Run full pytest suite
+        if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --run --mode full --env windows-git-bash --job "Windows smoke (Git Bash / CLI)"
+
+      - name: Verify full-suite marker and junit
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: python .github/scripts/pytest_dispatch.py --check-marker --mode full
+
+      - name: Upload full-suite Windows Git Bash artifact
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-windows-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/full-suite-ok-*.json
+          if-no-files-found: warn
+
+  windows-native:
+    name: Windows native (PowerShell, no bash)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      ATLAS_TEST_ENV: windows-native
+      ATLAS_DISABLE_GIT_BASH: "1"
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.expected_head_sha != '' && inputs.expected_head_sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pytest
+
+      - name: Isolate PATH from Git Bash (keep Git/cmd)
+        run: |
+          $parts = $env:PATH -split ';' | Where-Object {
+            $_ -and
+            $_ -notmatch '(?i)\\Git\\(bin|usr\\bin|mingw64\\bin|mingw64\\usr\\bin)(\\|$)' -and
+            $_ -notmatch '(?i)\\WindowsApps(\\|$)'
+          }
+          $cleanPath = ($parts -join ';')
+          $env:PATH = $cleanPath
+          Add-Content -Path $env:GITHUB_ENV -Value "PATH=$cleanPath"
+          git --exec-path
+          if ($LASTEXITCODE -ne 0) { throw "git --exec-path failed" }
+          git status --short
+          if ($LASTEXITCODE -ne 0) { throw "git status failed" }
+
+      - name: Record HEAD SHA and verify expected SHA
+        id: meta
+        run: |
+          $pwPath = Join-Path $env:RUNNER_TEMP "ms-playwright"
+          Add-Content -Path $env:GITHUB_ENV -Value "PLAYWRIGHT_BROWSERS_PATH=$pwPath"
+          $headSha = (git rev-parse HEAD).Trim()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "head_sha=$headSha"
+          $exp = "${{ inputs.expected_head_sha }}".Trim().ToLower()
+          if ($exp -and ($headSha.ToLower() -ne $exp)) {
+            throw "HEAD mismatch: $headSha != $exp"
+          }
+
+      - name: Validate dispatch inputs
+        if: inputs.baseline_mode != 'raw'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
+          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
+          INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          INPUT_DISPATCH_NONCE: ${{ inputs.dispatch_nonce }}
+          INPUT_BASELINE_MODE: ${{ inputs.baseline_mode }}
+        run: python .github/scripts/pytest_dispatch.py --validate-inputs --check-head
+
+      - name: Probe Git Bash isolation (ATLAS_DISABLE_GIT_BASH=1)
+        if: inputs.baseline_mode != 'raw'
+        run: |
+          Write-Host "where.exe bash (informational only):"
+          where.exe bash 2>&1 | Out-String | Write-Host
+          node -e "
+            const p = require('./bin/platform.js');
+            const b = p.resolveBash('win32', process.env);
+            if (b !== null) { console.error('Expected resolveBash null under ATLAS_DISABLE_GIT_BASH=1, got:', b); process.exit(1); }
+            const c = p.bashCandidates('win32', process.env);
+            if (c.length !== 0) { console.error('Expected bashCandidates empty, got:', c); process.exit(1); }
+          "
+          if ($LASTEXITCODE -ne 0) { throw "Node Git Bash isolation probe failed" }
+          @'
+          from _support.win_compat import bash_executable
+          try:
+              res = bash_executable()
+          except OSError:
+              print("Python bash_executable raised OSError as expected")
+          else:
+              raise SystemExit(f"Expected bash_executable() to raise OSError, got: {res}")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Python Git Bash isolation probe failed" }
+
+      - name: Install Playwright latest stable
+        id: pw_install
+        run: |
+          npm install --no-save --no-package-lock @playwright/test@latest
+          if ($LASTEXITCODE -ne 0) { throw "npm install @playwright/test failed" }
+          $pwVer = (node -p "require('./node_modules/@playwright/test/package.json').version").Trim()
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "pw_ver=$pwVer"
+          if (-not (Test-Path "node_modules/@playwright/test/cli.js")) { throw "cli.js missing" }
+
+      - name: Cache Playwright browsers
+        id: pw_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: pw-${{ runner.os }}-${{ steps.pw_install.outputs.pw_ver }}
+
+      - name: Install Chromium browser
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: |
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw "npx playwright install chromium failed" }
+
+      - name: Verify Playwright readiness and playground skip reason
+        if: inputs.baseline_mode != 'raw'
+        run: |
+          @'
+          import importlib.util, subprocess, tempfile
+          from pathlib import Path
+          root = Path(".").resolve()
+          spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
+          pg = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(pg)
+          reason = pg._pw_skip_reason()
+          assert reason is None, f"Expected _pw_skip_reason() is None, got: {reason}"
+          pw = pg._load_pw_runner()
+          with tempfile.TemporaryDirectory() as td:
+              proj = Path(td) / "proj"
+              scripts_dir = proj / "product" / "e2e" / "scripts"
+              scripts_dir.mkdir(parents=True)
+              nm_dst = proj / "node_modules"
+              jres = subprocess.run(["cmd", "/c", "mklink", "/J", str(nm_dst), str(root / "node_modules")], capture_output=True, text=True)
+              assert jres.returncode == 0, jres.stderr + jres.stdout
+              try:
+                  ok, why = pw.probe(scripts_dir)
+                  assert ok, f"pw.probe failed: {why}"
+                  bok, bwhy = pw.probe_browser(scripts_dir)
+                  assert bok, f"pw.probe_browser failed: {bwhy}"
+              finally:
+                  subprocess.run(["cmd", "/c", "rmdir", str(nm_dst)], capture_output=True)
+          print("Playwright readiness verified")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Playwright readiness check failed" }
+
+      # --- Raw baseline capture mode ---
+      - name: Raw collect-only baseline
+        if: inputs.baseline_mode == 'raw'
+        continue-on-error: true
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "collected.txt"
+          python -m pytest tests/ --collect-only -q 2>&1 | Out-File -FilePath $out -Encoding utf8
+
+      - name: Raw full pytest baseline
+        if: inputs.baseline_mode == 'raw' && always()
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $junit = Join-Path $env:RUNNER_TEMP "junit.xml"
+          $log = Join-Path $env:RUNNER_TEMP "pytest-raw.log"
+          python -m pytest tests/ -q --junitxml="$junit" 2>&1 | Tee-Object -FilePath $log
+          $rc = $LASTEXITCODE
+          exit $rc
+
+      - name: Upload raw baseline artifact
+        if: inputs.baseline_mode == 'raw' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-windows-native-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/collected.txt
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/pytest-raw.log
+          if-no-files-found: warn
+
+      # --- Normal PR / push mode ---
+      - name: Run PR smoke list
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
+        run: |
+          python .github/scripts/pytest_dispatch.py --smoke-list tests/ci_smoke.list
+          if ($LASTEXITCODE -ne 0) { throw "smoke-list check failed" }
+          python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env windows-native --job "Windows native (PowerShell, no bash)"
+          if ($LASTEXITCODE -ne 0) { throw "smoke run failed" }
+
+      - name: Bare PowerShell init -> check -> update (dry-run stays zero-write)
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: |
           $repo = (Get-Location).Path
           $nodeExe = (Get-Command node).Source
           $tmp = Join-Path $env:RUNNER_TEMP ("atlas-native-" + [guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          Write-Host "::group::init"
           & $nodeExe "$repo\bin\atlas.js" init --target $tmp --assets-root docs
           if ($LASTEXITCODE -ne 0) { throw "init failed: $LASTEXITCODE" }
           if (-not (Test-Path (Join-Path $tmp ".atlas\VERSION"))) { throw "VERSION missing" }
           if (-not (Test-Path (Join-Path $tmp ".atlas\MANIFEST.json"))) { throw "MANIFEST missing" }
-          Write-Host "::endgroup::"
 
-          # 全新脚手架 = 占位符 stack-profile + 无 PRD ⇒ check --fast 按设计 exit 1
-          # （README「占位符替换前 FAIL 属预期」）。这里钉住 fail-closed，而不是假装绿。
-          Write-Host "::group::check --fast (expect fail-closed exit 1)"
           Push-Location $tmp
           try {
             $out = & $nodeExe "$repo\bin\atlas.js" check --fast 2>&1 | Out-String
@@ -171,10 +824,10 @@ jobs:
             if ($before -ne $after) { throw "dry-run modified .atlas/VERSION" }
           } finally {
             Pop-Location
-            Write-Host "::endgroup::"
           }
 
       - name: GBK console encoding does not crash the installer
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: |
           $repo = (Get-Location).Path
           $tmp = Join-Path $env:RUNNER_TEMP ("atlas-gbk-" + [guid]::NewGuid().ToString("N"))
@@ -190,6 +843,7 @@ jobs:
           }
 
       - name: Python resolver checks (real interpreter + version gate)
+        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: |
           $repo = (Get-Location).Path
           $repoForNode = $repo -replace '\\', '/'
@@ -198,3 +852,45 @@ jobs:
           & $nodeExe -e $code $repoForNode
           if ($LASTEXITCODE -ne 0) { throw "python resolver checks failed" }
 
+      - name: Run dispatched windows_pytest (native)
+        if: inputs.baseline_mode != 'raw' && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.windows_pytest != '' && (inputs.windows_track == 'native' || inputs.windows_track == 'both')
+        env:
+          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
+        run: |
+          python .github/scripts/pytest_dispatch.py --run --mode selected --expr-env INPUT_WINDOWS_PYTEST --env windows-native --job "Windows native (PowerShell, no bash)"
+          if ($LASTEXITCODE -ne 0) { throw "selected native pytest failed" }
+
+      - name: Upload selected Windows native artifact
+        if: inputs.baseline_mode != 'raw' && always() && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.windows_pytest != '' && (inputs.windows_track == 'native' || inputs.windows_track == 'both')
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-windows-native-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/selected-ok-*.json
+          if-no-files-found: warn
+
+      # --- Normal full-suite mode ---
+      - name: Run full pytest suite
+        if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: |
+          python .github/scripts/pytest_dispatch.py --run --mode full --env windows-native --job "Windows native (PowerShell, no bash)"
+          if ($LASTEXITCODE -ne 0) { throw "full pytest failed" }
+
+      - name: Verify full-suite marker and junit
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        run: |
+          python .github/scripts/pytest_dispatch.py --check-marker --mode full
+          if ($LASTEXITCODE -ne 0) { throw "marker check failed" }
+
+      - name: Upload full-suite Windows native artifact
+        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-windows-native-${{ steps.meta.outputs.head_sha }}
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/skip-audit.json
+            ${{ runner.temp }}/full-suite-ok-*.json
+          if-no-files-found: warn

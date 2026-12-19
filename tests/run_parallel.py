@@ -28,6 +28,7 @@ NON_TEST_ALLOWLIST = frozenset({
     "tests/test_suite_hygiene.py",
     "tests/refresh_count_anchors.py",
     "tests/run_parallel.py",
+    "tests/_platform.py",
 })
 
 IGNORED_DIRS = frozenset({"__pycache__", "fixtures", "ablation_corpus"})
