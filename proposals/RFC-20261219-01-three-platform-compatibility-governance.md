@@ -110,7 +110,7 @@
 | Job 名（`name:` 逐字） | 平台（固定 runner） | 每次 PR | 定期 / 手动 / 发版前全量 | 发版必需 |
 |---|---|---|---|---|
 | `POSIX batch preflight` | Ubuntu（固定标签如 `ubuntu-22.04`） | ✅ 增量预检（现有）+ PR smoke 清单 | ✅ 全量（`schedule` / 手动 / `release.py` 触发） | ✅ |
-| `macOS (core smoke / platform-neutral)`（新增） | macOS（固定标签如 `macos-14`，实施时记录架构） | ✅ 固定 smoke 清单 | ✅ 全量 `pytest tests/`（`schedule` / 手动 / `release.py` 触发） | ✅ |
+| `macOS (core smoke / platform-neutral)`（新增） | macOS（固定标签如 `macos-15`，实施时记录架构） | ✅ 固定 smoke 清单 | ✅ 全量 `pytest tests/`（`schedule` / 手动 / `release.py` 触发） | ✅ |
 | `Windows smoke (Git Bash / CLI)` | `windows-2022` | ✅ 现有 smoke + PR smoke 清单 | ✅ 全量（`schedule` / 手动 / `release.py` 触发） | ✅ |
 | `Windows native (PowerShell, no bash)` | `windows-2022` | ✅ 现有 smoke + PR smoke 清单（无 Git Bash 依赖） | ✅ 全量 `pytest tests/`（`schedule` / 手动 / `release.py` 触发） | ✅ |
 

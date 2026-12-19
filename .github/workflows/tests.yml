@@ -248,7 +248,7 @@ jobs:
 
   macos:
     name: macOS (core smoke / platform-neutral)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       ATLAS_TEST_ENV: macos
