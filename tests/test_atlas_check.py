@@ -1563,10 +1563,12 @@ def _ablation_state(root: Path, state: Path, *, status: str = "active",
     id_dir = root_dir / "t1"
     (id_dir / "before").mkdir(parents=True, exist_ok=True)
 
+    file_mode = oct((root / "x.txt").stat().st_mode & 0o777)
+
     def entry(text: str) -> dict:
         data = text.encode("utf-8")
         return {"type": "file", "sha256": hashlib.sha256(data).hexdigest(),
-                "size": len(data), "mode": "0o644"}
+                "size": len(data), "mode": file_mode}
 
     (id_dir / "before" / "x.txt").write_text("before", encoding="utf-8")
     before = {"schema_version": 1, "entries": {"x.txt": entry("before")}}

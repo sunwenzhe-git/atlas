@@ -682,9 +682,12 @@ def _run_validator(validator: Path, root: Path) -> list[str]:
     单列成函数是给测试留的缝：打桩这一层就不必替换标准库的 `subprocess.run`。
     """
     try:
-        r = subprocess.run([os.environ.get("ATLAS_PYTHON") or sys.executable,
-                            str(validator), "--root", str(root)], cwd=str(root),
-                           capture_output=True, text=True, timeout=120)
+        from _support.win_compat import subprocess_target  # noqa: PLC0415 — Windows .cmd shim 包装
+        cli = os.environ.get("ATLAS_PYTHON") or sys.executable
+        cmd = subprocess_target(cli, [str(validator), "--root", str(root)])
+        r = subprocess.run(cmd, cwd=str(root),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         # 解释器起不来 / 超时：与环境前置不满足同类，转 env_errs 而不是穿出去
         raise RuntimeError(f"差分校验校验器无法启动：{exc}") from exc

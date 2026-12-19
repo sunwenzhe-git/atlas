@@ -30,6 +30,11 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.layout import LayoutError, load_layout  # noqa: E402
 
 
+def _is_abs_pattern(value: str) -> bool:
+    """POSIX `/...` 与 Windows `C:\\...` 两种绝对形态都认（Windows 的 Path 不认 `/...`）。"""
+    return value.startswith("/") or (len(value) > 1 and value[1] == ":") or Path(value).is_absolute()
+
+
 def defaults_for(root: Path) -> tuple[str, ...]:
     """默认收录：索引 + 用例分片 + 域级 PRD。
 
@@ -55,7 +60,7 @@ def defaults_for(root: Path) -> tuple[str, ...]:
         p = Path(value)
         if ".." in p.parts:
             raise LayoutError(f"{label} 不得包含 `..`：{value}")
-        if p.is_absolute() and not p.resolve().is_relative_to(root_resolved):
+        if _is_abs_pattern(value) and not p.resolve().is_relative_to(root_resolved):
             raise LayoutError(f"{label} 必须在项目根内：{value}")
     return (
         index,
@@ -77,7 +82,7 @@ def collect(root: Path, patterns: list[str]) -> list[dict]:
     seen: list[Path] = []
     for pat in patterns:
         p = Path(pat)
-        if p.is_absolute():
+        if _is_abs_pattern(pat):
             p = p.resolve()
             if any(c in p.name for c in "*?["):
                 seen.extend(sorted(p.parent.glob(p.name)))

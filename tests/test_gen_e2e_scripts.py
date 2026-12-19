@@ -4161,8 +4161,14 @@ def test_teardown_timeout_bounds_hanging_python_and_stays_zero() -> None:
         make(root)
         assert run(root, "--apply").returncode == 0
         scripts = root / "product" / "e2e" / "scripts"
-        from _platform import write_py_cli_shim
-        fake = write_py_cli_shim(root, "fake-python-hang", "import time\ntime.sleep(5)\n")
+        from _platform import is_windows, write_py_cli_shim
+        if is_windows():
+            # Windows 的 .cmd shim 经 ComSpec 包装是孙进程，杀孙进程可能拖到超时之后；
+            # 用 .cmd 自身的批处理自旋让挂死留在被直接终止的 cmd 进程内。
+            fake = root / "fake-python-hang.cmd"
+            fake.write_bytes(b"@echo off\r\n:spin\r\ngoto spin\r\n")
+        else:
+            fake = write_py_cli_shim(root, "fake-python-hang", "import time\ntime.sleep(5)\n")
         (scripts / "atlas-evidence-teardown.mjs").write_text(
             (scripts / "atlas-evidence-teardown.ts").read_text(encoding="utf-8"), encoding="utf-8")
         (scripts / "teardown-driver.mjs").write_text(
@@ -4286,7 +4292,7 @@ def test_root_gitignore_rule_conflict_warns_without_write() -> None:
 
 def test_root_gitignore_readonly_warns_without_write() -> None:
     """P11 钉 3：只读 ⇒ WARN、不写；归档照常（长期 dirty 警告见 RFC §4.6）。"""
-    if os.geteuid() == 0:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         pytest.skip("root 下只读位不生效")
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

@@ -21,14 +21,18 @@ TASKS = {
 }
 
 
-def _oracle_argv(cmd: str) -> list[str]:
+def _oracle_argv(cmd: str) -> tuple[list[str], str | None]:
+    """把 POSIX heredoc 命令拆成跨平台 argv + 可选 stdin（Windows 无 bash 时用）。"""
     m = re.match(r"^python3\s+-\s+<<'PY'\n([\s\S]*)\nPY\s*$", cmd)
     if m:
-        return [sys.executable, "-c", m.group(1)]
+        return [sys.executable, "-c", m.group(1)], None
+    m = re.match(r"^node\s+--input-type=module\s+<<'JS'\n([\s\S]*)\nJS\s*$", cmd)
+    if m:
+        return ["node", "--input-type=module", "-"], m.group(1)
     parts = split_command(cmd)
     if parts and parts[0] == "python3":
-        return [sys.executable, *parts[1:]]
-    return parts
+        return [sys.executable, *parts[1:]], None
+    return parts, None
 
 
 def run_oracle(tmp_path: Path, task_id: str, files: dict[str, str]) -> subprocess.CompletedProcess:
@@ -37,9 +41,13 @@ def run_oracle(tmp_path: Path, task_id: str, files: dict[str, str]) -> subproces
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8", newline="\n")
     cmd = TASKS[task_id]["test_command"]
-    argv = _oracle_argv(cmd) if is_windows() else ["bash", "-lc", cmd]
+    if is_windows():
+        argv, stdin_text = _oracle_argv(cmd)
+    else:
+        argv, stdin_text = ["bash", "-lc", cmd], None
     return subprocess.run(
         argv,
+        input=stdin_text,
         cwd=tmp_path,
         capture_output=True,
         text=True,

@@ -673,8 +673,8 @@ def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> Non
     """M347：progress 的索引内容判断在只读 git 白名单包装器下真跑——只用白名单模板、零拒绝；
     探针新增白名单外 git 子进程 ⇒ 本钉红。shasum 缺席 ⇒ 显式 skip。"""
     from _platform import is_windows
-    if not is_windows() and not shutil.which("shasum"):
-        pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
+    if is_windows() or not shutil.which("shasum"):
+        pytest.skip("无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用 ⇒ 只读 git 包装器不可冻结，跳过")
     root, impl = _index_reviewed_repo(tmp_path / "repo")
     bin_dir = _freeze_p1_git(tmp_path / "frozen", _WRAPPER_TPL)
 
@@ -695,8 +695,8 @@ def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> Non
 def test_progress_falls_back_to_path_level_when_show_is_not_allowlisted(tmp_path) -> None:
     """白名单未含 `show <SPEC>` 的旧只读包装器：探针读不到索引 blob ⇒ 退回路径级判断，不崩不空转。"""
     from _platform import is_windows
-    if not is_windows() and not shutil.which("shasum"):
-        pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
+    if is_windows() or not shutil.which("shasum"):
+        pytest.skip("无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用 ⇒ 只读 git 包装器不可冻结，跳过")
     legacy_wrapper = "".join(line for line in _WRAPPER_TPL.splitlines(keepends=True)
                              if _P1_SHOW_LINE not in line)
     assert legacy_wrapper != _WRAPPER_TPL

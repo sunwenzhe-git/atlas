@@ -1430,7 +1430,7 @@ def test_testids_fail_detail_includes_repair_hint() -> None:
         assert "home-missing-btn" in detail
         assert "源码补 data-testid" in detail
         assert "在分片补 testid 声明" not in detail
-        assert "｜修复:" in detail and "复跑: python3" in detail and "--fast" in detail
+        assert "｜修复:" in detail and "复跑:" in detail and "scripts/atlas_check.py --fast" in detail
         assert "item" not in detail
 
 

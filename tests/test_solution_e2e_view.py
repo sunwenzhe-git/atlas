@@ -228,8 +228,7 @@ def test_member_review_state_recomputed_at_member_root_h5(tmp_path: Path) -> Non
 def test_missing_member_blocks_dependent_parent_case(tmp_path: Path) -> None:
     make_parent(tmp_path, [req("REQ-001", "web", case_ids="E2E-SOLUTION-001,E2E-SOLUTION-002")])
     parent_index(tmp_path, ["E2E-SOLUTION-001", "E2E-SOLUTION-002"])
-    import shutil
-    shutil.rmtree(tmp_path / "api")
+    rmtree_force(tmp_path / "api")
 
     result = view(tmp_path)
     members = {m["name"]: m for m in result["members"]}

@@ -802,9 +802,8 @@ def test_differential_validate_rejects_silent_interpreter(tmp_path: Path) -> Non
     root = _git_repo(tmp_path)
     _make_domain(root)
     _commit_all(root)
-    silent = tmp_path / "silent-python"
-    silent.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    silent.chmod(0o755)
+    from _platform import write_py_cli_shim
+    silent = write_py_cli_shim(tmp_path, "silent-python", "raise SystemExit(0)\n")
     old = os.environ.get("ATLAS_PYTHON")
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:
@@ -871,9 +870,8 @@ def test_run_validator_rejects_other_exit_codes(tmp_path: Path) -> None:
     import _support.fact_writeback as fw
     root = tmp_path
     (root / "validate_facts.py").write_text("print('x')\n", encoding="utf-8")
-    silent = root / "silent"
-    silent.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
-    silent.chmod(0o755)
+    from _platform import write_py_cli_shim
+    silent = write_py_cli_shim(root, "silent", "raise SystemExit(2)\n")
     old = os.environ.get("ATLAS_PYTHON")
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:

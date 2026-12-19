@@ -126,12 +126,19 @@ def _snapshot_fras(root: Path, head: str, task_dir: Path) -> list[dict]:
         if rc != 0 or not blob_line.strip():
             continue
         blob = blob_line.split()[2]
-        rc, content = _git(root, "show", f"{head}:{rel}")
-        if rc != 0:
+        # 用原始字节落盘：文本模式在 Windows 会把 LF 译成 CRLF，快照字节与 git blob 哈希不符
+        try:
+            shown = subprocess.run(
+                ["git", "-c", "core.quotePath=false", "show", f"{head}:{rel}"],
+                cwd=str(root), capture_output=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if shown.returncode != 0:
             continue
         dest = task_dir / FRAS_SNAPSHOT_DIR / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding="utf-8")
+        dest.write_bytes(shown.stdout)
         rc, last = _git(root, "log", "-1", "--format=%H:%ct", head, "--", rel)
         last = last.strip() if rc == 0 else ""
         entries.append({
