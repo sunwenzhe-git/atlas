@@ -136,9 +136,10 @@ jobs:
         if: inputs.baseline_mode != 'raw'
         run: |
           python - <<'PY'
-          import importlib.util, tempfile
+          import importlib.util, sys, tempfile
           from pathlib import Path
           root = Path(".").resolve()
+          sys.path.insert(0, str(root / "tests"))
           spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
           pg = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(pg)
@@ -324,9 +325,10 @@ jobs:
         if: inputs.baseline_mode != 'raw'
         run: |
           python - <<'PY'
-          import importlib.util, tempfile
+          import importlib.util, sys, tempfile
           from pathlib import Path
           root = Path(".").resolve()
+          sys.path.insert(0, str(root / "tests"))
           spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
           pg = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(pg)
@@ -501,9 +503,10 @@ jobs:
         if: inputs.baseline_mode != 'raw'
         run: |
           python - <<'PY'
-          import importlib.util, subprocess, tempfile
+          import importlib.util, subprocess, sys, tempfile
           from pathlib import Path
           root = Path(".").resolve()
+          sys.path.insert(0, str(root / "tests"))
           spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
           pg = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(pg)
@@ -732,9 +735,10 @@ jobs:
         if: inputs.baseline_mode != 'raw'
         run: |
           @'
-          import importlib.util, subprocess, tempfile
+          import importlib.util, subprocess, sys, tempfile
           from pathlib import Path
           root = Path(".").resolve()
+          sys.path.insert(0, str(root / "tests"))
           spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
           pg = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(pg)

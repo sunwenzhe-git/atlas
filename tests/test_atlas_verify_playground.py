@@ -35,6 +35,10 @@ from pathlib import Path
 
 import pytest
 
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
 from _platform import VALID_ENV_LABELS, is_windows, make_dir_link, platform_skip
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
