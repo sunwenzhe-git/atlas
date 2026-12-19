@@ -3335,10 +3335,12 @@ def main() -> int:
     # 仓外（T7 dogfood 实测：仓根起跑 ⇒ /Users/.atlas）。ESM 仓没有 __dirname（D123）。
     teardown_imports = (
         "import { execFileSync } from 'node:child_process';\n"
+        "import { realpathSync } from 'node:fs';\n"
         "import { basename, dirname, resolve } from 'node:path';\n"
         "import { fileURLToPath } from 'node:url';\n\n"
         if esm_project else
         "import { execFileSync } from 'node:child_process';\n"
+        "import { realpathSync } from 'node:fs';\n"
         "import { basename, resolve } from 'node:path';\n\n"
     )
     here_ts = ("dirname(fileURLToPath(import.meta.url))" if esm_project else "__dirname")
@@ -3359,15 +3361,19 @@ def main() -> int:
         "    // D194（2026-11-12）：run / evidence 一律落仓库外。控制台注入的 per-run 目录原样保留；\n"
         "    // 未注入 ⇒ `/tmp/atlas-e2e/<repo>/…`（绝不再回退仓内 `.atlas-run` / `.atlas-evidence`）；\n"
         "    // 注入值解析后仍指向仓内 ⇒ 强制改道并告警。两值回写 env，与 config 归一化结果一致。\n"
+        "    // Windows 8.3 短路径（RUNNER~1）与长路径混用：仓内比较前统一取真实路径\n"
+        "    const canon = (p) => { try { return realpathSync.native ? realpathSync.native(p) : realpathSync(p); } catch { return p; } };\n"
+        "    const realRoot = canon(repoRoot);\n"
         "    const outside = (raw, fallback, envName) => {\n"
         "      if (!raw) return fallback;\n"
         "      const abs = resolve(raw);\n"
-        "      const inside = abs === repoRoot || abs.startsWith(repoRoot + '/') || abs.startsWith(repoRoot + '\\\\');\n"
+        "      const realAbs = canon(abs);\n"
+        "      const inside = realAbs === realRoot || realAbs.startsWith(realRoot + '/') || realAbs.startsWith(realRoot + '\\\\');\n"
         "      if (inside) {\n"
         "        process.stderr.write(`[atlas] ${envName} 指向仓内(${abs})，改用仓库外 ${fallback}\\n`);\n"
         "        return fallback;\n"
         "      }\n"
-        "      return abs;\n"
+        "      return raw;\n"
         "    };\n"
         "    const base = `/tmp/atlas-e2e/${basename(repoRoot)}`;\n"
         "    const runDir = outside(process.env.ATLAS_RUN_DIR, `${base}/current`, 'ATLAS_RUN_DIR');\n"

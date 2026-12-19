@@ -3939,7 +3939,7 @@ def test_teardown_honors_run_and_evidence_dir_env() -> None:
         assert "${base}/current" in ts and "${base}/evidence" in ts
         assert "resolve(here, '.atlas-run')" not in ts, "不得再回退仓内运行目录"
         assert "resolve(repoRoot, '.atlas-evidence')" not in ts, "不得再回退仓内证据目录"
-        assert "Abs.startsWith" not in ts and "abs.startsWith(repoRoot + '/')" in ts
+        assert "realAbs.startsWith(realRoot + '/')" in ts
         assert "process.env.ATLAS_EVIDENCE_DIR = evidenceDir;" in ts
         assert "process.cwd()" not in ts, "仓根基准不得依赖执行 cwd"
 
@@ -3974,7 +3974,7 @@ def test_teardown_repo_root_is_module_location_not_cwd() -> None:
                            cwd=str(root), capture_output=True, text=True, timeout=120, env=env)
         assert p.returncode == 0, (p.stdout[-400:], p.stderr[-400:])
         args = args_file.read_text(encoding="utf-8").splitlines()
-        assert args[args.index("--root") + 1] == str(root.resolve()), args
+        assert Path(args[args.index("--root") + 1]).resolve() == root.resolve(), args
         assert args[args.index("--run-dir") + 1].startswith(f"/tmp/atlas-e2e/{root.name}/"), args
 
 
