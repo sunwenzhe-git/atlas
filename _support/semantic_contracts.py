@@ -265,6 +265,7 @@ def _project_adapters(root: Path, base: dict, head: dict, testid_extractor=None,
         changed_paths = {item for item in (committed_paths + staged_paths).split("\0") if item}
         changed_paths = {path for path in changed_paths if not path.startswith("contracts/")
                          and path != ".atlas/runs/workflow-review-origin.json"
+                         and not path.startswith(".atlas/runs/workflow-review-origin/")
                          and not path.startswith(".atlas/runs/workflow-receipt/")}
     except SemanticError:
         raise SemanticError("semantic diff 不可判定，拒绝生成 observed")

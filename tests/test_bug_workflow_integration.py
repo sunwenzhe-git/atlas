@@ -36,6 +36,7 @@ from _support.workflow_finish import (
     FinishError, check_task_review_passed, finish_task, review_allowed_extras,
 )
 from _support.workflow_plan import lineage_status, load_tasks
+from _support.workflow_progress import progress_snapshot
 from scripts import atlas_workflow as workflow
 from scripts.atlas_review import seal_bug_anchor
 from test_atlas_workflow import (
@@ -617,7 +618,7 @@ def test_m327_verify_seals_with_backflow_artifacts_and_rejects_extra(
     args = argparse.Namespace(unit=UNIT, dry_run=False, json=True, check_cmd=None,
                               resolves=None, round=None, staged=True)
     assert workflow.cmd_verify(args, fixture.root) == 0
-    assert (fixture.root / ".atlas/runs/workflow-review-origin.json").is_file()
+    assert (fixture.root / ".atlas/runs/workflow-review-origin" / f"{UNIT}.json").is_file()
 
 
 def test_verify_whitelist_excludes_extra_staged_file(tmp_path: Path) -> None:
@@ -632,6 +633,25 @@ def test_verify_whitelist_excludes_extra_staged_file(tmp_path: Path) -> None:
         fixture.root, UNIT, bug_artifacts=extras or None)
     assert not passed and cause == "scope_stale"
     assert "src/extra.py" in reason or "extra.py" in reason
+
+
+def test_progress_advice_matches_seal_when_backflow_artifacts_are_staged(tmp_path: Path) -> None:
+    """回推产物在暂存面（封口门白名单放行）时，进度建议须与封口门同判为 `finish`，
+    不得把人导回 verify 空转；白名单外的额外路径两边都拦。"""
+    fixture = _make_bug_fixture(tmp_path)
+    _write_review(fixture)  # review_scope 只含 IMPL，回推产物在暂存面
+    (fixture.root / ".atlas" / "tasks" / UNIT / "dispatch.md").write_text("# dispatch\n", encoding="utf-8")
+    extras = review_allowed_extras(fixture.root, fixture.task)
+    assert check_task_review_passed(fixture.root, UNIT, bug_artifacts=extras or None)[0]
+    snap = progress_snapshot(fixture.root, UNIT)
+    assert (snap["next_step"]["stage"], snap["next_step"]["command"]) == (
+        "finish", f"atlas workflow finish --unit {UNIT}")
+
+    (fixture.root / "src/extra.py").write_text("print('extra')\n", encoding="utf-8")
+    git(fixture.root, "add", "--", "src/extra.py")
+    assert check_task_review_passed(
+        fixture.root, UNIT, bug_artifacts=extras or None)[2] == "scope_stale"
+    assert progress_snapshot(fixture.root, UNIT)["next_step"]["stage"] == "verify"
 
 
 def test_verify_pending_backflow_is_uncharged(tmp_path: Path, monkeypatch,

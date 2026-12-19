@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import os
@@ -407,6 +408,7 @@ a1=${1:-}; a2=${2:-}; a3=${3:-}; a4=${4:-}; a5=${5:-}
 case "$#|$a1|$a2|$a3|$a4|$a5" in
   '5|diff|--cached|--name-only|--diff-filter=ACDMRT|-z') : ;;
   '3|rev-parse|--verify|HEAD||') : ;;
+  '2|show|'*'|||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
   *) deny "$@" ;;
 esac
 REAL_GIT="${ATLAS_GC_REAL_GIT:-/usr/bin/git}"
@@ -585,3 +587,89 @@ def test_gc_bun_fake_host_full_loop() -> None:
         assert data["final_state"] == "SUCCEEDED", (tag, data)
         assert data["certificate"] is True, (tag, data)
         assert data["unlocked_after_audit"] is True, (tag, "审计终态后必须解锁")
+
+
+# ─────────────── P1 只读 git 闭包实测：progress 的索引内容判断（白名单 = 实测闭包） ───────────────
+
+_P1_SHOW_LINE = """  '2|show|'*'|||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
+"""
+
+
+def _freeze_p1_git(base: Path, template: str) -> Path:
+    """把只读 git 包装器模板冻进临时 bin 目录，返回该目录。"""
+    bin_dir = base / "bin"
+    bin_dir.mkdir(parents=True)
+    wrapper = bin_dir / "git"
+    wrapper.write_text(template, encoding="utf-8")
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return bin_dir
+
+
+def _progress_under_p1(root: Path, unit: str, bin_dir: Path) -> tuple[dict, list[dict]]:
+    """在只读 git 包装器下真跑 `progress --json`，返回 `(快照, 包装器记录的 git 调用)`。"""
+    log = bin_dir.parent / "gc.log"
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+               ATLAS_GC_LOG=str(log), ATLAS_GC_REAL_GIT=shutil.which("git") or "/usr/bin/git")
+    pr = subprocess.run([sys.executable, "-B", str(PKG_ROOT / "scripts" / "atlas_workflow.py"),
+                         "progress", "--unit", unit, "--json", "--root", str(root)],
+                        capture_output=True, text=True, timeout=120, env=env)
+    assert pr.returncode == 0, pr.stdout + pr.stderr
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return json.loads(pr.stdout), calls
+
+
+def _index_reviewed_repo(base: Path) -> tuple[Path, Path]:
+    """已派工卡 + 暂存实现 + 与暂存内容一致的索引来源 PASS 报告；返回 `(项目根, 实审文件)`。"""
+    from test_workflow_progress import _formal_report, _git_repo, make_clean_project, make_in_progress
+
+    root = make_clean_project(base)
+    _git_repo(root)
+    make_in_progress(root, unit="T-P1IX", paths=["src/a/**"])
+    impl = root / "src" / "a" / "x.py"
+    impl.parent.mkdir(parents=True)
+    impl.write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/a/x.py"], cwd=root, check=True, capture_output=True)
+    _formal_report(root, "T-P1IX", ["src/a/x.py"])
+    return root, impl
+
+
+def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> None:
+    """M347：progress 的索引内容判断在只读 git 白名单包装器下真跑——只用白名单模板、零拒绝；
+    探针新增白名单外 git 子进程 ⇒ 本钉红。shasum 缺席 ⇒ 显式 skip。"""
+    if not shutil.which("shasum"):
+        pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
+    root, impl = _index_reviewed_repo(tmp_path / "repo")
+    bin_dir = _freeze_p1_git(tmp_path / "frozen", _WRAPPER_TPL)
+
+    snap, calls = _progress_under_p1(root, "T-P1IX", bin_dir)
+    assert snap["next_step"]["stage"] == "finish"
+    assert [c for c in calls if c["rc"] == 126] == [], calls
+    used = {c["argv_sha256"] for c in calls}
+    assert hashlib.sha256(b"show :src/a/x.py\n").hexdigest() in used  # 索引 blob 走白名单内的 show <SPEC>
+    assert hashlib.sha256(b"diff --cached --name-only --diff-filter=ACDMRT -z\n").hexdigest() in used
+
+    impl.write_text("v2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/a/x.py"], cwd=root, check=True, capture_output=True)
+    snap, calls = _progress_under_p1(root, "T-P1IX", bin_dir)
+    assert snap["next_step"]["stage"] == "verify"
+    assert [c for c in calls if c["rc"] == 126] == [], calls
+
+
+def test_progress_falls_back_to_path_level_when_show_is_not_allowlisted(tmp_path) -> None:
+    """白名单未含 `show <SPEC>` 的旧只读包装器：探针读不到索引 blob ⇒ 退回路径级判断，不崩不空转。"""
+    if not shutil.which("shasum"):
+        pytest.skip("无 shasum ⇒ 只读 git 包装器不可冻结，跳过")
+    legacy_wrapper = "".join(line for line in _WRAPPER_TPL.splitlines(keepends=True)
+                             if _P1_SHOW_LINE not in line)
+    assert legacy_wrapper != _WRAPPER_TPL
+    root, impl = _index_reviewed_repo(tmp_path / "repo")
+    bin_dir = _freeze_p1_git(tmp_path / "frozen", legacy_wrapper)
+
+    snap, calls = _progress_under_p1(root, "T-P1IX", bin_dir)
+    assert snap["next_step"]["stage"] == "finish"  # 路径级：实审文件仍在暂存面
+    assert [c for c in calls if c["rc"] == 126], "旧包装器应拒掉 show"
+
+    impl.write_text("v2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/a/x.py"], cwd=root, check=True, capture_output=True)
+    snap, _calls = _progress_under_p1(root, "T-P1IX", bin_dir)
+    assert snap["next_step"]["stage"] == "finish"  # 读不到内容 ⇒ 仍是路径级结论

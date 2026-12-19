@@ -792,7 +792,9 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         passed, review_dir, review_cause = check_task_review_passed(
             root, args.unit, bug_artifacts=extras or None)
         if not passed:
-            return die(review_dir, exit_code_for(review_cause))
+            # 复核失败与子进程失败同轨记账（cause 归词表判扣不扣），不留下无痕的退出码
+            record_attempt(tasks_root, args.unit, cmd="verify", cause=review_cause)
+            return _verify_paused(args, args.unit, review_cause, review_dir)
         has_head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root,
                                   capture_output=True, timeout=15).returncode == 0
         if has_head:

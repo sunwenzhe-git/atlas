@@ -826,6 +826,40 @@ def test_finish_receipt_enforce_keeps_origin_tree_and_immediate_verify_green(tmp
     assert checked["verdict"] == "PASS", checked
 
 
+def test_finish_enforce_uses_own_unit_origin_after_another_unit_verified(tmp_path):
+    """两张卡先后 verify（来源标记先后落盘）后，先收口的那张在 receipt enforce 下仍能过；
+    先收口的卡也不得动到另一张卡的来源标记。"""
+    from _support import review_scope_core
+    from _support.workflow_receipt import create_workflow_origin, validate_workflow_origin
+
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    _commit_all(root, "base")
+    _plan_and_dispatch(root, "T-ORG-A")
+    _plan_and_dispatch(root, "T-ORG-B")
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src/a.ts").write_text("export const a = 1\n")
+    subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    scope = review_scope_core.build_manifest(root, ["src/a.ts"], hash_source="index")
+    review_paths = {}
+    for unit in ("T-ORG-A", "T-ORG-B"):
+        review = root / f"product/reviews/2026-11-25-impl-review-{unit}/review.json"
+        review.parent.mkdir(parents=True)
+        review.write_text(json.dumps({"status": "PASS", "ok": True, "unit": unit,
+                                      "review_scope": {"sha256": scope["scope_sha256"]}}))
+        review_paths[unit] = review.relative_to(root).as_posix()
+        create_workflow_origin(root, unit, review_paths[unit])
+    config = root / ".atlas/config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('receipt_mode: "enforce"\n')
+
+    first = run(root, "finish", "--unit", "T-ORG-A")
+    assert first.returncode == 0, first.stdout + first.stderr
+    validate_workflow_origin(root, "T-ORG-B", review_paths["T-ORG-B"])
+    second = run(root, "finish", "--unit", "T-ORG-B")
+    assert second.returncode == 0, second.stdout + second.stderr
+
+
 def test_finish_receipt_off_blocks_without_completing_or_archiving(tmp_path):
     root = make_clean_project(tmp_path)
     _plan_and_dispatch(root, "T-OFF")
@@ -3319,6 +3353,37 @@ def test_verify_json_pause_reason_on_budget(tmp_path, monkeypatch, capsys) -> No
     payload = json.loads(capsys.readouterr().out)
     assert payload == {"unit": "T-B4", "status": "paused",
                        "paused_reason": "budget_exceeded"}
+
+
+def test_verify_recheck_failure_is_charged_once_with_paused_reason(tmp_path, monkeypatch,
+                                                                   capsys) -> None:
+    """M348：verify 复核失败（审查子进程 rc=0、review.json=WARN）须按 cause 记账一次并输出
+    paused_reason；摘除复核失败分支的记账或 paused JSON ⇒ 本钉红。"""
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    _plan_and_dispatch(root, "T-B5")
+    _staged_impl(root)
+    review = root / "product/reviews" / f"{date.today().isoformat()}-impl-review-T-B5"
+    review.mkdir(parents=True)
+    (review / "review.json").write_text(
+        json.dumps({"status": "WARN", "ok": True, "unit": "T-B5"}), encoding="utf-8")
+    mod = _wf_mod()
+    real_run = subprocess.run
+    fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
+        else real_run(argv, *a, **k))
+    ns = argparse.Namespace(unit="T-B5", dry_run=False, json=True, check_cmd=None,
+                            resolves=None, round=None, staged=True)
+    assert mod.cmd_verify(ns, root) == EXIT_GATE_FAIL
+    payload = json.loads(capsys.readouterr().out or "{}")
+    assert payload == {"unit": "T-B5", "status": "paused",
+                       "paused_reason": "review_not_passed"}
+    rows, bad = load_attempts(root / ".atlas" / "tasks", "T-B5")
+    assert bad == 0
+    assert [(r["cmd"], r["cause"], r["charged"]) for r in rows] == [
+        ("verify", "review_not_passed", True)]
 
 
 def test_exit_code_allocation_closed() -> None:

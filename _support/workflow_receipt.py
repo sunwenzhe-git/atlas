@@ -5,6 +5,10 @@ a temporary GIT_INDEX_FILE and the reconstructed write-tree is compared with
 the recorded tree. Review provenance (workflow versus direct review) and force
 are trusted workflow inputs; this module cannot distinguish a forged but
 schema-valid review report without that wiring context.
+
+The workflow verify origin is kept per unit under `ORIGIN_DIR_REL` so that
+verifying one unit never invalidates another unit's marker. A receipt binds its
+own origin at `ORIGIN_REL` when it is built; that slot is not shared by verify.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ RECEIPT_REL = ".atlas/runs/workflow-receipt.json"
 PATCH_REL = ".atlas/runs/workflow-receipt/staged.patch"
 REVIEW_ARTIFACT_REL = ".atlas/runs/workflow-receipt/review.json"
 ORIGIN_REL = ".atlas/runs/workflow-review-origin.json"
+ORIGIN_DIR_REL = ".atlas/runs/workflow-review-origin"
 CLASSIFICATION_RESULT_REL = ".atlas/runs/workflow-classification.json"
 CALIBRATION_SOURCES = {
     "ledger": ".atlas/runs/governance-calibration.json",
@@ -197,7 +202,8 @@ def _review_summary(root: Path, rel: str) -> dict:
         # 旧报告无 files（或大文件无法逐字节复算）：保留原整体摘要路径。
         staged = [path for path in _git(root, "diff", "--cached", "--name-only",
                                         "--diff-filter=ACDMRT", "-z").split("\0")
-                  if path and not path.startswith("product/reviews/") and path != ORIGIN_REL]
+                  if path and not path.startswith("product/reviews/")
+                  and not path.startswith(ORIGIN_DIR_REL + "/") and path != ORIGIN_REL]
         if scope.get("sha256") != _staged_scope_digest(root, staged):
             raise ReceiptError("review_scope 与当前暂存内容不符")
     return {"path": rel, "artifact_path": REVIEW_ARTIFACT_REL, "sha256": _sha(raw),
@@ -229,6 +235,13 @@ def _calibration_payload(root: Path) -> tuple[dict, dict[str, bytes], dict[str, 
     return evidence, payload, generation_files
 
 
+def origin_record_rel(unit: str) -> str:
+    """verify 来源标记的任务级落点（项目相对路径）；任务标识只接受文件名安全字符。"""
+    if not re.fullmatch(review_scope_core.UNIT_RE_STR, unit):
+        raise ReceiptError("任务标识含文件名不安全字符，不能落 workflow verify 来源标记")
+    return f"{ORIGIN_DIR_REL}/{unit}.json"
+
+
 def create_workflow_origin(root: str | Path, unit: str, review_path: str) -> dict:
     root = Path(root).absolute()
     review = _review_summary(root, review_path)
@@ -238,17 +251,29 @@ def create_workflow_origin(root: str | Path, unit: str, review_path: str) -> dic
         "base": _git(root, "rev-parse", "HEAD"),
         "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
-    atomic_write_json(safe_path(root, ORIGIN_REL), origin)
+    atomic_write_json(safe_path(root, origin_record_rel(unit)), origin)
     return origin
+
+
+def _origin_record_path(root: Path, unit: str) -> Path | None:
+    """任务自己的来源标记；没有时回看 `ORIGIN_REL`（升级前落的记录，同一套校验）。"""
+    own = safe_path(root, origin_record_rel(unit))
+    if own.is_file():
+        return own
+    legacy = safe_path(root, ORIGIN_REL)
+    return legacy if legacy.is_file() else None
 
 
 def validate_workflow_origin(root: str | Path, unit: str, review_path: str) -> None:
     root = Path(root).absolute()
     review = _review_summary(root, review_path)
-    path = safe_path(root, ORIGIN_REL)
-    if not path.is_file() or path.is_symlink():
+    path = _origin_record_path(root, unit)
+    if path is None or path.is_symlink():
         raise ReceiptError("缺 workflow verify 来源标记；直跑 review 不构成完成凭据")
-    origin = load_json(path)
+    try:
+        origin = load_json(path)
+    except (OSError, ValueError) as exc:
+        raise ReceiptError(f"workflow verify 来源标记不可读：{path.relative_to(root).as_posix()}: {exc}") from exc
     if not isinstance(origin, dict) or origin.get("schema_version") != 1 \
             or origin.get("unit") != unit or origin.get("review_path") != review_path \
             or origin.get("review_sha256") != review["sha256"] \

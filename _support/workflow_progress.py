@@ -10,7 +10,12 @@
 - 轮号按日重置：跨日轮次不连续，计数必须按「跨 N 日共 M 轮」分段（Minor-4）；
 - git 不可用与暂存为空分开呈现（复用 `staged_files` 的 `None`/`[]` 语义，Minor-6）；
 - 命中 = 路径级存在性（`hit_path` 同 dispatch 口径），**非内容级证据**——AC 级结论
-  只认 verify 与 review.json（Minor-10 盲区注记）。
+  只认 verify 与 review.json（Minor-10 盲区注记）；
+- 下一步建议与正式检查同判：报告完整性走 `review_report_state`（逐轮 findings 只是
+  历史，不构成报告），PASS 之后按封口门 `_scope_matches` 的判据比索引内容。
+
+只读 git 白名单：本模块只发 `staged_files` 的暂存清单与 `git show <SPEC>`（读索引 /
+HEAD blob），闭包实测见 `tests/test_guarded_continuation.py`。
 
 纯标准库。
 """
@@ -18,12 +23,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
+import subprocess
 from pathlib import Path
 from typing import Callable
 
+from _support import review_scope_core as scope_core
 from _support.workflow_context import hit_path
-from _support.workflow_finish import REVIEW_DIR_PREFIX_RE, scan_review_rounds, staged_files
+from _support.workflow_finish import (
+    REVIEW_PREFIXES, declared_review_extras, review_report_passed, review_report_state,
+    scan_review_rounds, staged_files,
+)
 from _support.workflow_plan import load_tasks
 from _support.workflow_verify import MATRIX_COLUMNS, first_table
 
@@ -92,66 +101,136 @@ def _latest_review(rounds: list[tuple[str, int, Path]]) -> dict | None:
             "ok": data.get("ok")}
 
 
-def _latest_review_report(root: Path, unit: str) -> dict | None:
-    """只读读取最新审查报告：优先最新 `<date>-impl-review-<unit>/review.json`，无则回退 findings 轮次。"""
-    reviews_dir = root / "product" / "reviews"
-    if reviews_dir.is_dir():
-        pat = re.compile(REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$")
-        candidates = sorted(p for p in reviews_dir.iterdir() if p.is_dir() and pat.match(p.name))
-        if candidates:
-            review_file = candidates[-1] / "review.json"
-            if review_file.is_file():
-                try:
-                    data = json.loads(review_file.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    return {"status": "UNKNOWN", "ok": None, "scope": None, "source": "review.json"}
-                if isinstance(data, dict):
-                    return {
-                        "status": str(data.get("status") or "UNKNOWN").strip().upper(),
-                        "ok": data.get("ok"),
-                        "scope": data.get("review_scope") if isinstance(data.get("review_scope"), dict) else None,
-                        "source": "review.json",
-                    }
-    rounds = scan_review_rounds(root, unit)
-    rv = _latest_review(rounds)
-    if rv is None:
+class _GitChannelDenied(Exception):
+    """只读 git 包装器拒绝了 `show <SPEC>`（白名单未含该模板）。"""
+
+
+_WRAPPER_DENIAL_RC = 126  # 只读 git 包装器对白名单外模板的退出码（tests/test_guarded_continuation.py）
+
+
+def _blob_digest(root: Path, spec: str) -> str | None:
+    """`git show <SPEC>` 的内容摘要；对象不存在或 git 不可用 ⇒ None。
+
+    spec 取自报告数据：以 `-` 开头的一律不读（不得被当成 git 选项）。"""
+    if spec.startswith("-"):
         return None
-    return {"status": rv.get("status", "UNKNOWN"), "ok": rv.get("ok"), "scope": None, "source": "findings"}
+    try:
+        pr = subprocess.run(["git", "show", spec], cwd=str(root), capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if pr.returncode == _WRAPPER_DENIAL_RC:
+        raise _GitChannelDenied
+    return hashlib.sha256(pr.stdout).hexdigest() if pr.returncode == 0 else None
 
 
-def _review_scope_stale(root: Path, scope: dict | None, staged: list[str] | None) -> bool:
-    """纯文件级只读新鲜度核对（不触发白名单外 git 子进程）。"""
-    if not isinstance(scope, dict) or not staged:
-        return False
+def _worktree_digest(root: Path, rel: str) -> str | None:
+    """工作树文件的内容摘要（口径同 `entry_for`：大文件退化为 size_mtime）；缺失、非法或不可读 ⇒ None。"""
+    try:
+        return scope_core.entry_for(root, rel, None)["sha256"]
+    except (scope_core.ScopeError, OSError):
+        return None
+
+
+def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
+                 allowed_extra: set[str]) -> tuple[bool, str]:
+    """内容封口的只读判断：与封口门 `_scope_matches` 同判据、同结论。
+
+    索引 / 指定提交的 blob 走 `git show <SPEC>`，工作树走文件读，不触发白名单外 git
+    子进程。只读包装器未放行 `show` 时读不到 blob，相关文件退回路径级判断（探针不
+    空转）；其余读不到内容的情况与封口门同样 fail-closed。返回 `(已漂移, 人读原因)`，
+    原因文案与封口门逐字一致。工作树源报告在 autocrlf 仓对未暂存实审文件偏保守
+    （按字节比 HEAD blob，不走 git 的换行归一），见门册 C-17 盲区列。
+    """
+    if not isinstance(scope, dict) or not scope.get("sha256"):
+        if allowed_extra:
+            return True, "缺陷 finish 要求带 sha256 的 v4 review_scope"
+        return False, ""  # 旧报告兼容：无内容锚，无法比对
+    if staged is None:
+        return True, "无法读取暂存区，不能确认审查内容未被替换（请在 git 仓库内重跑 verify）"
     files = scope.get("files") or []
     if not isinstance(files, list) or not files:
-        return False
-    recorded = {f.get("path"): f.get("sha256", "") for f in files if isinstance(f, dict) and f.get("path")}
-    if not recorded:
-        return False
-    review_prefixes = ("product/reviews/", "product/e2e/reviews/")
-    for p in staged:
-        if p not in recorded and not p.startswith(review_prefixes):
-            return True
-    if scope.get("hash_source", "worktree") == "worktree":
-        for p in set(recorded) & set(staged):
-            fp = root / p
-            if not fp.is_file():
-                return True
+        return True, ("审查后暂存区内容已变化（review_scope 摘要不一致；旧报告无逐文件锚，"
+                      "无法自动分类）：实审文件内容已变 ⇒ 须重新审查（fresh review）后重跑 "
+                      "verify；实审文件未变 ⇒ 通常是审查产物误入暂存面，unstage 后重跑 finish")
+    hash_source = scope.get("hash_source", "worktree")
+    head_ref = scope.get("head")
+    channel_denied = False
+
+    def _reviewed_digest(rel: str) -> str | None:
+        if hash_source == "worktree":
+            return _worktree_digest(root, rel)
+        try:
+            return _blob_digest(root, f":{rel}" if hash_source == "index" else f"{head_ref}:{rel}")
+        except _GitChannelDenied:
+            nonlocal channel_denied
+            channel_denied = True
+            return None
+
+    recorded = {f.get("path"): f.get("sha256", "") for f in files
+                if isinstance(f, dict) and f.get("path")}
+    staged_set = set(staged)
+    extra = sorted(staged_set - set(recorded))
+    missing = sorted(set(recorded) - staged_set)
+    changed: list[str] = []
+    for p in sorted(set(recorded) & staged_set):
+        current = _reviewed_digest(p)
+        if current is None:
+            if recorded[p] == scope_core.HASH_ABSENT:
+                continue  # 记录为删除、现在也读不到 ⇒ 一致
+            if channel_denied:
+                continue  # 包装器未放行 ⇒ 该文件退回路径级判断
+            changed.append(p)  # 暂存了却读不到内容 ⇒ 与封口门同样按已变处理
+            continue
+        if current != recorded[p]:
+            changed.append(p)
+    extra_review = [q for q in extra if q.startswith(REVIEW_PREFIXES)]
+    extra_other = [q for q in extra if not q.startswith(REVIEW_PREFIXES) and q not in allowed_extra]
+    # 未进暂存面的实审文件：tracked 且与 HEAD 无差异的文件 `git add` 不产生条目——其内容仍
+    # 等于实审记录才算满足；读不到（未 tracked / 已取消暂存）即「未暂存」。
+    still_missing = []
+    for p in missing:
+        current = _reviewed_digest(p)
+        if current is None or channel_denied:
+            if not channel_denied:
+                still_missing.append(p)
+            continue
+        if hash_source == "worktree":
             try:
-                digest = hashlib.sha256(fp.read_bytes()).hexdigest()
-            except OSError:
-                return True
-            if digest != recorded[p]:
-                return True
-    return False
-
-
-def _review_is_ready_for_finish(rv: dict | None) -> bool:
-    """严格对齐 check_task_review_passed：必须 status == PASS 且 ok is not False。"""
-    if not isinstance(rv, dict):
-        return False
-    return str(rv.get("status") or "").strip().upper() == "PASS" and rv.get("ok") is not False
+                head = _blob_digest(root, f"HEAD:{p}")
+            except _GitChannelDenied:
+                channel_denied = True
+                continue
+            if head is None or head != current:
+                still_missing.append(p)  # 未 tracked，或工作树已偏离 HEAD
+                continue
+        if current != recorded[p]:
+            changed.append(p)
+    parts = []
+    if extra_review:
+        parts.append("审查产物不得进暂存面：`git restore --staged "
+                     + " ".join(extra_review)
+                     + "` 后重跑 finish（实审文件未变时重跑 verify 无效）")
+    if extra_other:
+        parts.append("暂存面多出实审集之外的非审查产物路径：" + " ".join(extra_other)
+                     + "（纳入实审需重新审查）")
+    if still_missing:
+        parts.append("实审文件未暂存：" + " ".join(still_missing) + "；暂存后重跑 verify")
+    if changed:
+        parts.append("实审文件内容已变（" + " ".join(changed)
+                     + "）：须重新审查（fresh review）后重跑 verify")
+    if not parts:
+        if staged_set != set(recorded) or channel_denied:
+            return False, ""  # 差额只有合法产物 / 吸收的实审文件，或包装器未放行的降级
+        # 与封口门的整体摘要快速路径同判：路径集与内容逐项一致时，报告自洽即未漂移
+        entries = {}
+        for f in files:
+            if isinstance(f, dict) and f.get("path"):
+                entries[f["path"]] = {"path": f["path"], "sha256": f.get("sha256", ""),
+                                      "hash_mode": f.get("hash_mode", scope_core.HASH_SHA256)}
+        if scope_core.scope_digest(list(entries.values())) == scope.get("sha256"):
+            return False, ""
+        parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重跑 verify")
+    return True, "；".join(parts)
 
 
 def task_next_action(
@@ -159,7 +238,6 @@ def task_next_action(
     task: dict,
     *,
     completed_ids: set[str] | None = None,
-    latest_review: dict | None = None,
     has_dispatch: bool | None = None,
     staged: list[str] | None = None,
     staged_loader: Callable[[], list[str] | None] | None = None,
@@ -213,20 +291,24 @@ def task_next_action(
             return staged
         return staged_files(root)
 
-    rv = latest_review if latest_review is not None else _latest_review_report(root, uid)
-    if _review_is_ready_for_finish(rv):
-        cur_staged = _get_staged() if rv and rv.get("scope") else None
-        if not _review_scope_stale(root, rv.get("scope") if rv else None, cur_staged):
-            return {
-                "stage": "finish",
-                "command": f"atlas workflow finish --unit {uid}",
-                "summary": "最新审查已 PASS，若无新增未审改动可执行 finish 收口",
-            }
-        return {
-            "stage": "verify",
-            "command": f"atlas workflow verify --unit {uid}",
-            "summary": "审查后暂存区已有新改动，请重跑 verify 独立审查",
-        }
+    verify = {"stage": "verify", "command": f"atlas workflow verify --unit {uid}"}
+    # 正式报告：完整性与通过判据和 finish / verify 复核共用同一读面；PASS 之后按封口门
+    # 判据比索引内容——进度建议与正式检查对同一实态给出同一个结论。
+    report, reason, cause = review_report_state(root, uid)
+    if report is not None:
+        passed, reason = review_report_passed(report)
+        if passed:
+            drift, why = _scope_drift(root, report.get("review_scope"), _get_staged(),
+                                      declared_review_extras(root, task))
+            if not drift:
+                return {
+                    "stage": "finish",
+                    "command": f"atlas workflow finish --unit {uid}",
+                    "summary": "最新审查已 PASS，若无新增未审改动可执行 finish 收口",
+                }
+            return {**verify, "summary": "审查已 PASS 但封口门不放行：" + why}
+        return {**verify,
+                "summary": f"最近审查状态为 {report.get('status')}，请处置 findings 并暂存后重跑 verify"}
 
     cur_staged = _get_staged()
     paths = [str(p).strip() for p in (task.get("paths") or []) if str(p).strip()]
@@ -239,18 +321,10 @@ def task_next_action(
     else:
         has_relevant_staged = False
 
-    if rv is not None and str(rv.get("status") or "").strip().upper() in ("WARN", "FAIL"):
-        return {
-            "stage": "verify",
-            "command": f"atlas workflow verify --unit {uid}",
-            "summary": f"最近审查状态为 {rv.get('status')}，请处置 findings 并暂存后重跑 verify",
-        }
     if has_relevant_staged:
-        return {
-            "stage": "verify",
-            "command": f"atlas workflow verify --unit {uid}",
-            "summary": "已检测到暂存区改动，可运行独立审查与测试验证",
-        }
+        if cause != "no_review_report":  # 报告半截 / 不可读：正式检查同样不认这份报告
+            return {**verify, "summary": f"正式审查报告不可用：{reason}——请重跑 verify"}
+        return {**verify, "summary": "已检测到暂存区改动，可运行独立审查与测试验证"}
     if cur_staged and paths:
         return {
             "stage": "implement",
@@ -319,12 +393,10 @@ def progress_snapshot(root: Path, unit: str) -> dict:
                    "rounds": len(rounds), "latest": latest_rv},
         "matrix": _classify_matrix(task_dir),
     }
-    report_rv = _latest_review_report(root, unit)
     snap["next_step"] = task_next_action(
         root,
         target,
         completed_ids=completed_ids,
-        latest_review=report_rv,
         has_dispatch=has_dispatch,
         staged=cur_staged,
     )

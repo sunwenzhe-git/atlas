@@ -10,6 +10,14 @@
 
 - fix(review): 会话执行器（`impl_review.executor: session`）派工时把 (需求 ID, round, 候选内容) 登记到 `<报告目录>/review-dispatch.json`，复跑时三者全对齐才消费 `cli.json`——此前只判断 `cli.json` 是否存在，暂存内容改版后旧审查结论可直接给新版产出新一轮 PASS（`--round 2` 或 `atlas workflow verify` 的自动递增轮都会命中）。候选 = `--staged` 的暂存区改动（逐路径 mode 与 blob）或 `--from..--to` 解析后的提交对加范围内各文件的工作树内容摘要；不符或没有派工登记 ⇒ 旧产物归档 `cli.stale/` 并按当前候选重新派工（仍「待审」exit 2），本轮已转换过则指引递增 round。同一候选同一轮可断点续跑；审查产物目录内的暂存变化不计入候选。范围模式的 `--from/--to` 解析不了（非 git 仓 / 坏 ref）时在派工前即拒绝。
 
+### workflow 状态与正式检查一致性（issue #106，2026-12-19）
+
+- fix(workflow): `atlas workflow verify` 在审查子进程返回 0 之后的复核失败（如 review.json 为 WARN）按 cause 记入 `attempts.jsonl`——`review_not_passed` / `scope_stale` 扣预算，报告缺失 / 半截不扣；`--json` 输出 `paused_reason`。该路径此前只返回退出码 1，不留痕不计数（M348）。
+- fix(workflow): `atlas workflow progress` / `status` 的下一步建议与正式检查同判：报告完整性与通过判据共用 finish / verify 复核的读面，逐轮 `findings/*.rN.json` 只作历史展示——只有 findings 显示 PASS 而未生成 review.json 时不再建议 `finish`（M345）。
+- fix(workflow): 进度探针按封口门同判据比对索引内容（`atlas review --staged` 产出的 `hash_source: index` 报告此前不比内容）：同一路径改成新内容并重新暂存、多出非审查路径、实审文件被取消暂存 ⇒ 回 `verify`；回推登记产物等合法产物不再把缺陷 / 变更卡导回 `verify` 空转（M344）。两处只偏保守（多导一次 `verify`、不误判 `finish`）的登记边界见门册 C-17 盲区列。
+- fix(workflow): verify 来源标记按任务落 `.atlas/runs/workflow-review-origin/<任务ID>.json`——多卡并行时先 verify 的卡不再被后 verify 的卡顶掉来源标记，receipt enforce 模式下各卡按自己的标记收口；升级前落在单文件槽的标记对同一任务仍有效（M346）。
+- note(workflow): 进度 / 状态探针的只读 git 白名单新增实测模板 `git show <SPEC>`（读索引与 HEAD blob）；白名单未放行该模板的只读包装器下，探针退回路径级判断（M347）。
+
 ## [v0.5.0-beta.20] - 2026-12-17
 
 ### 产品事实迁移的仓库边界（issue #104，2026-12-17）

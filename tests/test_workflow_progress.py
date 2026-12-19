@@ -332,16 +332,20 @@ def test_next_action_review_scope_staleness_and_paths_isolation(tmp_path: Path) 
     assert json.loads(p_b.stdout)["next_step"]["stage"] == "implement"
 
     import hashlib
+    from _support import review_scope_core
+
     sha_v1 = hashlib.sha256(b"v1\n").hexdigest()
     rdir = root / "product" / "reviews" / "2026-12-07-impl-review-T-A"
     rdir.mkdir(parents=True)
+    files = [{"path": "src/a/x.py", "sha256": sha_v1, "hash_mode": "sha256"}]
     (rdir / "review.json").write_text(
         json.dumps({
             "status": "PASS",
             "ok": True,
             "review_scope": {
                 "hash_source": "worktree",
-                "files": [{"path": "src/a/x.py", "sha256": sha_v1}],
+                "sha256": review_scope_core.scope_digest(files),
+                "files": files,
             },
         }, ensure_ascii=False),
         encoding="utf-8",
@@ -393,3 +397,155 @@ def test_next_action_blocked_todo_residual_dispatch_archive_and_planning(tmp_pat
     run(root, "status")
     run(root, "--json", "status")
     assert ledger_snapshot(root / ".atlas" / "tasks") == before
+
+
+# ---------- 进度建议 ⇔ 正式检查同判（逐轮记录只作历史；索引内容按封口门口径） ----------
+
+def _git_repo(root: Path) -> None:
+    """带基线提交的 git 仓（索引来源报告要与 HEAD 比对）。"""
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    (root / "README.md").write_text("base\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+
+
+def _formal_report(root: Path, unit: str, paths: list[str], *, status: str = "PASS",
+                   with_scope: bool = True) -> Path:
+    """造一份正式报告，形态同 `cli_review_convert` v4 产出（`atlas review --staged` ⇒ hash_source=index）。"""
+    from _support import review_scope_core
+
+    data: dict = {"schema_version": 4, "ok": status != "FAIL", "status": status, "unit": unit}
+    if with_scope:
+        scope = review_scope_core.build_manifest(root, paths, base="HEAD", head="INDEX",
+                                                 hash_source="index")
+        data["review_scope"] = {"manifest": "scope-manifest.json", "sha256": scope["scope_sha256"],
+                                "hash_source": "index", "base": "HEAD", "head": "INDEX",
+                                "files": scope["files"]}
+    rdir = root / "product" / "reviews" / f"2026-12-19-impl-review-{unit}"
+    rdir.mkdir(parents=True, exist_ok=True)
+    report = rdir / "review.json"
+    report.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
+def _both_entries(root: Path, unit: str) -> tuple[str, bool, str]:
+    """两个入口各读一次实态：`(进度建议 stage, 正式检查 passed, 正式检查 cause)`。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    snap = json.loads(run(root, "--json", "progress", "--unit", unit).stdout)
+    passed, _reason, cause = check_task_review_passed(root, unit)
+    return snap["next_step"]["stage"], passed, cause
+
+
+def test_index_source_report_drift_matches_finish_seal(tmp_path: Path) -> None:
+    """M344：索引来源报告的同一路径改成新内容并重新暂存 ⇒ 进度建议回 `verify`（与 finish
+    封口门同判）；摘除索引内容比对 ⇒ 本钉红。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    make_in_progress(root, unit="T-IX", paths=["src/a/**"])
+    f = root / "src" / "a" / "x.py"
+    f.parent.mkdir(parents=True)
+    f.write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    _formal_report(root, "T-IX", ["src/a/x.py"])
+
+    assert _both_entries(root, "T-IX") == ("finish", True, "")
+    f.write_text("v2\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    assert _both_entries(root, "T-IX") == ("verify", False, "scope_stale")
+    st = json.loads(run(root, "--json", "status", "--unit", "T-IX").stdout)["tasks"][0]
+    assert st["next_action"]["stage"] == "verify"
+
+
+def test_findings_only_pass_is_history_not_a_finish_ticket(tmp_path: Path) -> None:
+    """M345：只有逐轮 findings 显示 PASS、未生成 review.json ⇒ 进度不得导 `finish`（与正式检查
+    `no_review_report` 同判）；恢复「回退读 findings 判 finish」⇒ 本钉红。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    make_in_progress(root, unit="T-FD")
+    (root / "app.py").write_text("x\n", encoding="utf-8")
+    _git(root, "add", "app.py")
+    add_review_round(root, "T-FD", "2026-12-19", 1)  # 只有逐轮记录，没有 review.json
+
+    snap = json.loads(run(root, "--json", "progress", "--unit", "T-FD").stdout)
+    assert snap["next_step"]["stage"] == "verify"
+    assert snap["stages"]["review"]["latest"]["status"] == "PASS"  # 逐轮记录仍用于展示历史
+    assert _both_entries(root, "T-FD") == ("verify", False, "no_review_report")
+
+
+def test_progress_advice_and_finish_seal_agree_across_report_states(tmp_path: Path) -> None:
+    """逐态对拍：除登记盲区（未暂存工作树微调）外，进度建议与正式检查结论必须一致。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    make_in_progress(root, unit="T-AG")
+    f = root / "src" / "a" / "x.py"
+    f.parent.mkdir(parents=True)
+    f.write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    unit = "T-AG"
+
+    # 无任何报告：两边都不到 finish
+    assert _both_entries(root, unit) == ("verify", False, "no_review_report")
+
+    report = _formal_report(root, unit, ["src/a/x.py"])
+    assert _both_entries(root, unit) == ("finish", True, "")
+
+    # 暂存面多出实审集之外的非审查路径 ⇒ 封口红，进度不得再说 finish
+    other = root / "src" / "other.py"
+    other.write_text("o\n", encoding="utf-8")
+    _git(root, "add", "src/other.py")
+    assert _both_entries(root, unit) == ("verify", False, "scope_stale")
+    _git(root, "rm", "-q", "--cached", "src/other.py")
+    assert _both_entries(root, unit) == ("finish", True, "")
+
+    # 报告半截
+    report.write_text("{broken", encoding="utf-8")
+    assert _both_entries(root, unit) == ("verify", False, "review_artifact_incomplete")
+
+    # 报告在但未过
+    _formal_report(root, unit, ["src/a/x.py"], status="WARN")
+    assert _both_entries(root, unit) == ("verify", False, "review_not_passed")
+
+    # 旧报告（无内容锚）：两边都放行
+    _formal_report(root, unit, [], with_scope=False)
+    assert _both_entries(root, unit) == ("finish", True, "")
+
+    # 实审文件被取消暂存（工作树仍是改后内容）⇒ 封口红
+    _formal_report(root, unit, ["src/a/x.py"])
+    _git(root, "rm", "-q", "--cached", "src/a/x.py")
+    assert _both_entries(root, unit) == ("verify", False, "scope_stale")
+
+    # 实审集含 tracked 且未改的上下文文件 ⇒ 不进暂存面也放行
+    _git(root, "add", "src/a/x.py")
+    _formal_report(root, unit, ["src/a/x.py", "README.md"])
+    assert _both_entries(root, unit) == ("finish", True, "")
+
+
+def test_duplicated_scope_entries_keep_progress_and_seal_in_agreement(tmp_path: Path) -> None:
+    """报告 `files[]` 出现重复条目时封口门按整体摘要放行；进度不得因此把未变的暂存面判成漂移。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    make_in_progress(root, unit="T-DUP")
+    f = root / "src" / "a" / "x.py"
+    f.parent.mkdir(parents=True)
+    f.write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    report = _formal_report(root, "T-DUP", ["src/a/x.py"])
+    data = json.loads(report.read_text(encoding="utf-8"))
+    data["review_scope"]["files"] = data["review_scope"]["files"] * 2
+    report.write_text(json.dumps(data), encoding="utf-8")
+
+    assert _both_entries(root, "T-DUP") == ("finish", True, "")
+
+
+def test_blob_digest_never_passes_report_data_as_git_option(tmp_path: Path) -> None:
+    """报告数据拼进 `git show <SPEC>` 时不得被当成 git 选项：以 `-` 开头的 spec 不读、不执行。"""
+    from _support.workflow_progress import _blob_digest
+
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    assert _blob_digest(root, "--output=x") is None
+    assert _blob_digest(root, "-p") is None
+    assert not (root / "x").exists()  # 守卫卸除时 `git show --output=x` 会在仓根落出文件 x

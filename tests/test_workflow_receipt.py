@@ -399,6 +399,111 @@ def test_missing_workflow_origin_in_rebuilt_tree_blocks_handwritten_pass(tmp_pat
     assert any("来源标记" in item["message"] for item in result["findings"])
 
 
+def _unit_review(root: Path, unit: str) -> str:
+    """给某张卡写一份与当前暂存内容一致的 PASS 报告，返回相对路径。"""
+    from _support.workflow_receipt import _staged_scope_digest
+    staged = [path for path in git(root, "diff", "--cached", "--name-only",
+                                   "--diff-filter=ACDMR").splitlines()
+              if not path.startswith("product/reviews/")]
+    rel = f"product/reviews/2026-11-25-impl-review-{unit}/review.json"
+    write(root, rel, json.dumps({"status": "PASS", "ok": True, "unit": unit,
+                                 "review_scope": {"sha256": _staged_scope_digest(root, staged)}}))
+    return rel
+
+
+def test_workflow_origin_is_isolated_per_unit(tmp_path):
+    """M346：verify 来源标记按任务隔离——后写 B 的标记不得使 A 的标记失效；改回全仓单文件槽 ⇒ 本钉红。"""
+    from _support.workflow_receipt import ORIGIN_REL, create_workflow_origin, validate_workflow_origin
+
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    review_a = _unit_review(tmp_path, "01")
+    review_b = _unit_review(tmp_path, "02")
+
+    create_workflow_origin(tmp_path, "01", review_a)
+    validate_workflow_origin(tmp_path, "01", review_a)
+    create_workflow_origin(tmp_path, "02", review_b)
+    validate_workflow_origin(tmp_path, "01", review_a)
+    validate_workflow_origin(tmp_path, "02", review_b)
+    # 版本与审查内容匹配要求不变：报告字节变了（scope 不变），对应标记即失效
+    rewritten = json.loads((tmp_path / review_b).read_text())
+    rewritten["note"] = "rewritten"
+    write(tmp_path, review_b, json.dumps(rewritten))
+    with pytest.raises(ReceiptError, match="来源标记与当前"):
+        validate_workflow_origin(tmp_path, "02", review_b)
+    validate_workflow_origin(tmp_path, "01", review_a)
+    # 标记文件本身坏了 ⇒ 明确拒绝（不抛裸异常）
+    (tmp_path / ".atlas/runs/workflow-review-origin/01.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ReceiptError, match="来源标记不可读"):
+        validate_workflow_origin(tmp_path, "01", review_a)
+    # verify 来源标记不占 tree 绑定槽（该槽只在 receipt 构建时写入），也不进暂存面
+    assert not (tmp_path / ORIGIN_REL).exists()
+    assert git(tmp_path, "ls-files", "--", ".atlas/runs/") == ""
+
+
+def test_workflow_origin_accepts_legacy_single_slot_only_for_same_unit(tmp_path):
+    """升级兼容：旧版落在全仓单文件槽的来源标记，对同一任务仍然有效，不得被别的任务借用。"""
+    from _support.workflow_receipt import ORIGIN_REL, create_workflow_origin, validate_workflow_origin
+
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    review_a = _unit_review(tmp_path, "01")
+    review_b = _unit_review(tmp_path, "02")
+    legacy = {"schema_version": 1, "unit": "01", "review_path": review_a,
+              "review_sha256": hashlib.sha256((tmp_path / review_a).read_bytes()).hexdigest(),
+              "review_scope_sha256": "0" * 64, "base": git(tmp_path, "rev-parse", "HEAD"),
+              "generated_at": "2026-11-25T00:00:00Z"}
+    write(tmp_path, ORIGIN_REL, json.dumps(legacy))
+    with pytest.raises(ReceiptError, match="来源标记与当前"):
+        validate_workflow_origin(tmp_path, "01", review_a)  # scope 摘要不符 ⇒ 槽内记录不可信
+    legacy["review_scope_sha256"] = json.loads(
+        (tmp_path / review_a).read_text())["review_scope"]["sha256"]
+    write(tmp_path, ORIGIN_REL, json.dumps(legacy))
+    validate_workflow_origin(tmp_path, "01", review_a)
+    with pytest.raises(ReceiptError, match="来源标记与当前"):
+        validate_workflow_origin(tmp_path, "02", review_b)
+    # 任务自己的标记一旦落盘即优先，不再读旧槽
+    create_workflow_origin(tmp_path, "02", review_b)
+    validate_workflow_origin(tmp_path, "02", review_b)
+
+
+def test_workflow_origin_rejects_unsafe_unit_for_record_path(tmp_path):
+    """任务标识只接受文件名安全字符：含路径分隔符 / `..` / 前导点的标识不得被拼进落点路径。"""
+    from _support.workflow_receipt import create_workflow_origin, origin_record_rel
+
+    for bad in ("../01", "a/b", "a\\b", ".hidden", "", "a" * 65):
+        with pytest.raises(ReceiptError, match="文件名不安全"):
+            origin_record_rel(bad)
+    assert origin_record_rel("T-01.a_b") == ".atlas/runs/workflow-review-origin/T-01.a_b.json"
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    review_a = _unit_review(tmp_path, "01")
+    with pytest.raises(ReceiptError, match="文件名不安全"):
+        create_workflow_origin(tmp_path, "../01", review_a)
+    assert not (tmp_path / ".atlas").exists()
+
+
+def test_semantic_changed_paths_ignore_unit_origin_records(tmp_path):
+    """verify 来源标记（任务级落点）与 receipt 槽同属 atlas 自产物：被暂存也不进 semantic changed_paths。"""
+    from _support.semantic_contracts import _project_adapters, _revision
+    from _support.workflow_receipt import create_workflow_origin
+
+    fixture(tmp_path)
+    write(tmp_path, "src/app.txt", "staged\n")
+    git(tmp_path, "add", "src/app.txt")
+    review_a = _unit_review(tmp_path, "01")
+    create_workflow_origin(tmp_path, "01", review_a)
+    git(tmp_path, "add", "-f", ".atlas/runs/workflow-review-origin/01.json")
+    revision = _revision(tmp_path, git(tmp_path, "rev-parse", "HEAD"))
+    observed = _project_adapters(tmp_path, revision, revision)
+    assert "src/app.txt" in observed["changed_paths"]
+    assert not [path for path in observed["changed_paths"]
+                if path.startswith(".atlas/runs/workflow-review-origin")]
+
+
 def test_current_tree_and_old_task_receipt_are_blocked_at_finish_boundary(tmp_path):
     base = fixture(tmp_path)
     make_receipt(tmp_path, base)

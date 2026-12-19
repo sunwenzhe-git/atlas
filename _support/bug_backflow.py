@@ -954,6 +954,32 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -
             "artifacts": {rel: sha256_bytes((root / rel).read_bytes()) for rel in sorted(artifacts)}}
 
 
+def declared_artifacts(root: Path, task: dict) -> set[str]:
+    """变更/缺陷回推登记声明的合法产物集（只读、零 git 子进程）。
+
+    与 `validate_backflow` 成功路径放行的 `artifacts` 同集，但不跑其 git 校验：
+    供受只读 git 白名单约束的调用方（进度探针）复用同一份清单。无落点 / 落点解析不出 /
+    类型不是变更或缺陷 / 缺合法登记 ⇒ 空集；登记是否合规由 finish 的回推门判。
+    """
+    req_ref = task.get("requirement_root")
+    if not req_ref:
+        return set()
+    root = Path(root).resolve()
+    try:
+        req_root = resolve_defect_root(root, str(req_ref))
+        if req_root is None:
+            return set()
+        fields, _findings = strict_requirement_fields(req_root)
+        if fields.get("类型") not in CHANGE_TYPES:
+            return set()
+        record = read_record(req_root)
+        if not isinstance(record, dict):
+            return set()
+        return set(artifact_paths(root, req_root, record))
+    except (KeyError, TypeError, ValueError, OSError):
+        return set()
+
+
 def _dedupe_fingerprint(identity: tuple[str, str, str, str]) -> tuple[str, str, str, str]:
     """报告路径归一为文件名：work/ 与落点根扁平是同一份证据，不得各记一条。"""
     kind, report_path, related, digest = identity
