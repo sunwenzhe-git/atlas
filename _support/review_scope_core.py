@@ -65,13 +65,13 @@ def _git_status_map(root: Path) -> dict[str, str]:
     try:
         out = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
         return {}
     if out.returncode != 0:
         return {}
-    raw = out.stdout
+    raw = out.stdout.decode("utf-8", errors="surrogateescape")
     records = raw.split("\0")
     result: dict[str, str] = {}
     i = 0

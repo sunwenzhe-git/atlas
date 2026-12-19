@@ -39,12 +39,17 @@ SENTINEL_TYPE = "type"
 HASH_UNREADABLE = "type:unreadable"
 
 
-def _run(root: Path, *args: str) -> subprocess.CompletedProcess | None:
+def _run(root: Path, *args: str, strict: bool = False) -> subprocess.CompletedProcess[bytes] | None:
     try:
-        return subprocess.run(["git", "-C", str(root), *args],
-                              capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        if strict:
+            raise ScopeError(f"git {args[0]} 执行失败：{exc}") from exc
         return None
+    if strict and result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "backslashreplace").strip()
+        raise ScopeError(f"git {args[0]} 失败（exit {result.returncode}）：{detail}")
+    return result
 
 
 def staged_files(root: Path) -> list[str]:
@@ -56,20 +61,25 @@ def staged_files(root: Path) -> list[str]:
     pr = _run(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
     if pr is None or pr.returncode != 0:
         return []
-    return [item for item in pr.stdout.split("\0") if item]
+    return [item for item in pr.stdout.decode("utf-8", "surrogateescape").split("\0") if item]
 
 
-def status_entries(root: Path) -> list[tuple[str, str]]:
+def status_entries(root: Path, *, strict: bool = False) -> list[tuple[str, str]]:
     """`git status --porcelain -z -uall` → `[(XY, path)]`，**保留原始两列不做 strip**。
 
     `-z` 下 rename/copy 记录形如 `R  new\\0old\\0`，裸 `old` 没有 XY 前缀：
     X 或 Y 为 `R`/`C` 时 `i += 2` 跳过原路径，避免把 `old[:2]` 误读成状态
     （评审 N-1）。`T ` 与 ` T` 因此可区分：前者工作树干净，后者触发漂移。
+
+    `strict` 用于收口：单独列出改名前后的路径，Git 失败时抛出 `ScopeError`。
     """
-    pr = _run(root, "status", "--porcelain", "-z", "--untracked-files=all")
+    args = ["status", "--porcelain", "-z", "--untracked-files=all"]
+    if strict:
+        args.append("--no-renames")
+    pr = _run(root, *args, strict=strict)
     if pr is None or pr.returncode != 0:
         return []
-    records = pr.stdout.split("\0")
+    records = pr.stdout.decode("utf-8", "surrogateescape").split("\0")
     out: list[tuple[str, str]] = []
     i = 0
     while i < len(records):
@@ -84,6 +94,16 @@ def status_entries(root: Path) -> list[tuple[str, str]]:
         else:
             i += 1
     return out
+
+
+def unstaged_content_paths(root: Path) -> set[str]:
+    """收口用：追踪文件的实质差异与未跟踪文件，Git 失败时报错。"""
+    diff = _run(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--",
+                strict=True)
+    assert diff is not None
+    paths = {item for item in diff.stdout.decode("utf-8", "surrogateescape").split("\0") if item}
+    paths.update(path for xy, path in status_entries(root, strict=True) if xy == "??")
+    return paths
 
 
 def declared_dirty_entries(root: Path) -> tuple[str, ...]:

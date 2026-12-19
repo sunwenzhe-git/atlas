@@ -13,15 +13,16 @@ extractSideLines(newSide) / resolveFromFileContent；仓内 hunk 头解析先例
 
 口径（RFC §2.1-件②，评审复核 R-2/R-3/R-4/R-5 处置已落）：
 - 四态 + unresolvable：anchored（reported 与 resolved 区间相交，含子集）/
-  mismatch（命中但无交集）/ unresolved（报了行号，L1+L2 均无果）/
+  mismatch（命中但无交集）/ unresolved（报了行号且无法确定命中区间）/
   unanchored(legacy|no_field) / unresolvable（binary 文件或 diff 基准不可得，
   不计入漂移率分子分母）。
 - 两级匹配：L1 = diff hunk 新侧（行号由 hunk 头计数器推算）→ L2 = 全工作树
   文件回退（pre_existing / path 不在 diff 的必经之路——path 不在 diff 输出
-  ⇒ 跳 L1 直入 L2，不算 unresolvable）。
+  ⇒ 跳 L1 直入 L2，不算 unresolvable）。工作树印证 L1 的命中时，也将
+  与 hunk 内容相容的同文片段纳入判定。
 - diff 基准分模式（R-3）：staged ⇒ `git diff --cached`（INDEX 非合法 ref）；
   range/delta ⇒ `git diff <base>..<head>`；一律 -U0 --no-renames。
-- 匹配确定性：归一化后**首处命中即 resolved**（文件头顺序扫描，无并列策略）。
+- 重复命中时优先取与报告完全一致的区间，其次取唯一相交的区间；仍有歧义则 unresolved。
 
 纯标准库。
 """
@@ -57,17 +58,18 @@ def split_normalize(code: str) -> list[str]:
 
 
 def match_consecutive(side_lines: list[tuple[int, str]],
-                      targets: list[str]) -> tuple[int, int] | None:
-    """OCR matchConsecutive 同款：滑窗找 targets 的连续首处命中。
+                      targets: list[str]) -> list[tuple[int, int]]:
+    """滑窗找 targets 的所有连续命中。
 
-    side_lines 元组 = (新/旧文件行号, 归一化内容)；返回 (start, end) 或 None。
+    side_lines 元组 = (新/旧文件行号, 归一化内容)；命中区间为 (start, end)。
     """
-    if not targets or len(side_lines) < len(targets):
-        return None
+    if not targets:
+        return []
+    matches = []
     for i in range(len(side_lines) - len(targets) + 1):
         if all(side_lines[i + j][1] == targets[j] for j in range(len(targets))):
-            return (side_lines[i][0], side_lines[i + len(targets) - 1][0])
-    return None
+            matches.append((side_lines[i][0], side_lines[i + len(targets) - 1][0]))
+    return matches
 
 
 def parse_file_diffs(diff_text: str) -> dict[str, dict]:
@@ -81,7 +83,8 @@ def parse_file_diffs(diff_text: str) -> dict[str, dict]:
     cur_path: str | None = None
     cur: dict | None = None
     new_line = 0
-    for line in diff_text.split("\n"):
+    # 去掉末尾分隔符，保留正文中的空行。
+    for line in diff_text.removesuffix("\n").split("\n"):
         if line.startswith("diff --git "):
             cur_path = None
             cur = None
@@ -120,13 +123,8 @@ def parse_file_diffs(diff_text: str) -> dict[str, dict]:
     return files
 
 
-def resolve_in_diff(file_diff: dict, targets: list[str]) -> tuple[int, int] | None:
-    """L1：在该文件 diff 新侧滑窗匹配（行号 = 新文件坐标系）。"""
-    return match_consecutive(file_diff["side"], targets)
-
-
 def resolve_from_file(root: Path, path: str,
-                      targets: list[str]) -> tuple[int, int] | None:
+                      targets: list[str], *, diff_lines: dict[int, str] | None = None) -> list[tuple[int, int]]:
     """L2：全文回退（pre_existing / path 不在 diff 的兜底）。
 
     OCR resolveFromFileContent 同款：归一化跳空行，命中行号取**原始行号**
@@ -135,13 +133,14 @@ def resolve_from_file(root: Path, path: str,
     try:
         content = (root / path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
-    lines: list[tuple[int, str]] = []
-    for i, raw in enumerate(content.split("\n"), start=1):
-        n = normalize_line(raw)
-        if n:
-            lines.append((i, n))
-    return match_consecutive(lines, targets)
+        return []
+    contents = [normalize_line(raw) for raw in content.split("\n")]
+    lines = [(i, text) for i, text in enumerate(contents, start=1) if text]
+    matches = match_consecutive(lines, targets)
+    if not diff_lines:
+        return matches
+    return [(start, end) for start, end in matches
+            if all(diff_lines.get(i, contents[i - 1]) == contents[i - 1] for i in range(start, end + 1))]
 
 
 def _git_diff_text(root: Path, *, staged: bool, base: str | None,
@@ -154,7 +153,8 @@ def _git_diff_text(root: Path, *, staged: bool, base: str | None,
     else:
         return None
     try:
-        pr = subprocess.run(argv, cwd=str(root), capture_output=True, text=True,
+        pr = subprocess.run(argv, cwd=str(root), capture_output=True,
+                            encoding="utf-8", errors="surrogateescape",
                             timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -186,14 +186,22 @@ def classify_comment(comment: dict, file_diffs: dict[str, dict],
     fd = file_diffs.get(path)
     if fd is not None and fd["binary"]:
         return ("unresolvable", reported, None)
-    resolved = resolve_in_diff(fd, targets) if fd is not None else None  # L1
-    if resolved is None:  # path 不在 diff / L1 无果 ⇒ L2 全文回退
-        resolved = resolve_from_file(root, path, targets)
-    if resolved is None:
-        return ("unresolved", reported, None)
-    if reported[0] <= resolved[1] and resolved[0] <= reported[1]:
-        return ("anchored", reported, list(resolved))  # 相交含子集（R-2）
-    return ("mismatch", reported, list(resolved))
+    side = fd["side"] if fd is not None else []
+    diff_matches = match_consecutive(side, targets)
+    reported_span = (start, end)
+    if reported_span in diff_matches:
+        return ("anchored", reported, list(reported_span))
+
+    file_matches = resolve_from_file(root, path, targets, diff_lines=dict(side) if diff_matches else None)
+    matches = file_matches if set(diff_matches).issubset(file_matches) else diff_matches
+    if reported_span in matches:
+        return ("anchored", reported, list(reported_span))
+    overlapping = [match for match in matches if start <= match[1] and match[0] <= end]
+    if len(overlapping) == 1:  # 相交含子集（R-2）
+        return ("anchored", reported, list(overlapping[0]))
+    if len(matches) == 1:
+        return ("mismatch", reported, list(matches[0]))
+    return ("unresolved", reported, None)
 
 
 def compute_stats(root: Path, comments: list[dict], *, staged: bool = False,

@@ -117,13 +117,13 @@ def staged_files(root: Path) -> list[str] | None:
     try:
         pr = subprocess.run(
             ["git", "diff", "--cached", "--name-only", "--diff-filter=ACDMRT", "-z"],
-            cwd=str(root), capture_output=True, text=True, timeout=15,
+            cwd=str(root), capture_output=True, timeout=15,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if pr.returncode != 0:
         return None
-    return [item for item in pr.stdout.split("\0") if item]
+    return [item for item in pr.stdout.decode("utf-8", "surrogateescape").split("\0") if item]
 
 
 def _tracked_unchanged(root: Path, path: str) -> bool:
@@ -279,12 +279,10 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     `review_report_passed` / `_scope_matches` 判。报告体为 None 时 cause ∈
     {`environment`（不可读）, `review_artifact_incomplete`（半截 / 缺合法 status）}。"""
     try:
-        raw = review_file.read_text(encoding="utf-8")
+        data = json.loads(review_file.read_text(encoding="utf-8"))
     except OSError as exc:
         return None, f"读取 {review_file} 失败：{exc}", "environment"
-    try:
-        data = json.loads(raw)
-    except (UnicodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} 解析失败：{exc}"), \
             "review_artifact_incomplete"
     if not isinstance(data, dict):
@@ -670,7 +668,7 @@ def _git_out(root: Path, *args: str) -> tuple[bool, str]:
     """本地 git 只读探测；(False, "") = 调用失败/非零退出（与 staged_files 同吞错口径）。"""
     try:
         pr = subprocess.run(["git", *args], cwd=str(root),
-                            capture_output=True, text=True, timeout=15)
+                            capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=15)
     except (OSError, subprocess.SubprocessError):
         return False, ""
     if pr.returncode != 0:
@@ -1165,14 +1163,9 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
         if topology_result and topology_result.get("verdict") == "UNVERIFIED" \
                 and topology_result.get("cause") == "topology_unverified":
             topology_data = json.loads((root / ".adapter-out/topology.json").read_text(encoding="utf-8"))
-            ok_staged, staged_output = _git_out(root, "diff", "--cached", "--name-only",
-                                                "--diff-filter=ACDMRT", "-z")
-            if ok_staged:
-                staged = [item for item in staged_output.split("\0") if item]
-            else:
-                staged = staged_files(root)
-                if staged is None:
-                    raise TopologyError("暂存面不可判定，不能降级动态拓扑 scope")
+            staged = staged_files(root)
+            if staged is None:
+                raise TopologyError("暂存面不可判定，不能降级动态拓扑 scope")
             topology_result = scope_topology_result(topology_result, topology_data, staged)
     except (IncidentError, DocsGovernanceError, TopologyError, OSError, ValueError) as exc:
         raise FinishError(f"治理引用无法校验：{exc}", cause="environment") from exc

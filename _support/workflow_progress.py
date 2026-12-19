@@ -94,7 +94,7 @@ def _latest_review(rounds: list[tuple[str, int, Path]]) -> dict | None:
     date_str, round_no, path = rounds[-1]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {"date": date_str, "round": round_no, "status": "UNKNOWN", "ok": None}
     return {"date": date_str, "round": round_no,
             "status": str(data.get("status") or "unknown").strip().upper(),

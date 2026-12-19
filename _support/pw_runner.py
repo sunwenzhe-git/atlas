@@ -51,6 +51,12 @@ PROBE_SNIPPET = (
     "e=>{console.error('ERR '+((e&&e.code)||e));process.exit(1)})"
 )
 
+#: 项目内运行器入口（相对 `e2e.node_modules`）。Windows 直接跑 Node CLI：npm 生成的
+#: `.cmd` shim 在 `shell=False` 下无法执行，而经 shell 拼接时路径含空格会断词
+#: （本仓检出路径即 `...\Project Harness\...`）。
+PLAYWRIGHT_ENTRY = Path("@playwright/test/cli.js" if sys.platform == "win32" else ".bin/playwright")
+
+#: 全局 bin 目录里的 shim 名（`global_playwright()` 的候选；仅 POSIX 侧实际采用）。
 PW_BIN_NAME = "playwright.cmd" if sys.platform == "win32" else "playwright"
 
 #: 浏览器就绪探针：让 playwright **自己算** chromium 可执行路径（走它自带的 registry——
@@ -131,7 +137,7 @@ def global_playwright(nm_root: str | None) -> Path | None:
             gnp = Path(p).resolve()
             candidates.append(gnp.parent / "bin" / PW_BIN_NAME)
             candidates.append(gnp.parent.parent / "bin" / PW_BIN_NAME)
-            candidates.append(gnp / ".bin" / PW_BIN_NAME)
+            candidates.append(_local_entry(gnp))
     try:
         npm = shutil.which("npm")
         if npm:
@@ -151,6 +157,22 @@ def global_playwright(nm_root: str | None) -> Path | None:
 
 # ---------------------------------------------------------------- 二进制解析
 
+def _local_entry(nm_dir: Path) -> Path:
+    entry = nm_dir / PLAYWRIGHT_ENTRY
+    if sys.platform == "win32" and not entry.is_file():
+        alternative = nm_dir / "playwright" / "cli.js"
+        if alternative.is_file():
+            return alternative
+    return entry
+
+
+def command_argv(pw_bin: Path, *args: str) -> list[str]:
+    """运行器命令行：Windows 的 JS 入口需经 node 启动，其余按原路径直调。"""
+    if sys.platform == "win32" and str(pw_bin).lower().endswith(".js"):
+        return ["node", str(pw_bin), *args]
+    return [str(pw_bin), *args]
+
+
 def resolve(root: Path, nm_rel: str | None) -> tuple[Path | None, Path | None, str, str]:
     """运行器二进制解析（项目声明优先，全局兜底）。
 
@@ -158,7 +180,7 @@ def resolve(root: Path, nm_rel: str | None) -> tuple[Path | None, Path | None, s
     `why` 非空 ⇔ `pw_bin is None`。**本函数不判可解析性**（那是 `probe` 的事）。
     """
     nm_dir = (root / nm_rel).resolve() if nm_rel else None
-    pw_bin = (nm_dir / ".bin" / PW_BIN_NAME) if nm_dir else None
+    pw_bin = _local_entry(nm_dir) if nm_dir else None
     if pw_bin and pw_bin.is_file():
         return pw_bin, nm_dir, "local", ""
 

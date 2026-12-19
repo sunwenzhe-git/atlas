@@ -45,10 +45,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_closure.py"
 
@@ -93,7 +96,8 @@ def write_report(root: Path, rounds: dict[int, list[dict]], resolves=None,
 
 def run(d: Path, extra: list[str] | None = None) -> subprocess.CompletedProcess:
     cmd = [sys.executable, str(SCRIPT), "--dir", str(d)] + (extra or [])
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", timeout=120,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
 
 def closure(d: Path) -> dict:
@@ -704,7 +708,7 @@ def test_scope_drift_unreviewed_warns() -> None:
     """M167：摘掉漂移检测 ⇒ 本用例红（r1 审过的文件变了，r2 没审当前内容）。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "f.txt").write_text("two\n", encoding="utf-8")
+        (root / "f.txt").write_bytes(b"two\n")
         scopes = {1: scope("f.txt", sha("one\n"), "1" * 64),
                   2: scope("other.txt", sha("other\n"), "2" * 64)}
         d = write_report(root, {1: [], 2: []}, scopes=scopes, report_root=root)
@@ -718,7 +722,7 @@ def test_scope_drift_unreviewed_warns() -> None:
 def test_scope_drift_covered_by_latest_no_warn() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "f.txt").write_text("two\n", encoding="utf-8")
+        (root / "f.txt").write_bytes(b"two\n")
         scopes = {1: scope("f.txt", sha("one\n"), "1" * 64),
                   2: scope("f.txt", sha("two\n"), "2" * 64)}
         d = write_report(root, {1: [], 2: []}, scopes=scopes, report_root=root)
@@ -730,7 +734,7 @@ def test_scope_drift_covered_by_latest_no_warn() -> None:
 def test_scope_drift_accepted_no_warn() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "f.txt").write_text("two\n", encoding="utf-8")
+        (root / "f.txt").write_bytes(b"two\n")
         scopes = {1: scope("f.txt", sha("one\n"), "1" * 64),
                   2: scope("f.txt", sha("two\n"), "2" * 64)}
         drift = {"previous_sha256": "1" * 64, "current_sha256": "2" * 64,
@@ -747,12 +751,66 @@ def test_scope_drift_accepted_no_warn() -> None:
 def test_scope_drift_without_latest_scope_warns() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "f.txt").write_text("two\n", encoding="utf-8")
+        (root / "f.txt").write_bytes(b"two\n")
         scopes = {1: scope("f.txt", sha("one\n"), "1" * 64)}
         d = write_report(root, {1: [], 2: []}, scopes=scopes, report_root=root)
         p = run(d)
         assert p.returncode == 0 and "WARN" in p.stdout, p.stdout
         assert "无法做跨轮内容封口比对" in p.stdout
+
+
+@pytest.mark.parametrize("hash_source", ["index", "commit"])
+def test_git_scope_distinguishes_crlf_from_unstaged_content(tmp_path: Path, hash_source: str) -> None:
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=tmp_path, capture_output=True, check=True).stdout
+
+    git("init", "-q")
+    git("config", "core.autocrlf", "true")
+    file = tmp_path / "f.txt"
+    file.write_bytes(b"reviewed\r\n")
+    git("add", "f.txt")
+    git("-c", "user.name=Atlas Test", "-c", "user.email=atlas@example.invalid", "commit", "-qm", "baseline")
+    assert git("show", ":f.txt") == b"reviewed\n"
+
+    scopes = {n: dict(scope("f.txt", sha("reviewed\n"), str(n) * 64), hash_source=hash_source)
+              for n in (1, 2)}
+    d = write_report(tmp_path, {1: [], 2: []}, scopes=scopes)
+    for content in (b"reviewed\r\n", b"reviewed\n"):
+        file.write_bytes(content)
+        assert git("diff", "--", "f.txt") == b""
+        p = run(d)
+        assert p.returncode == 0, p.stderr
+        assert closure(d)["status"] == "PASS"
+
+    file.write_bytes(b"unreviewed\r\n")
+    p = run(d)
+    assert p.returncode == 0, p.stderr
+    drift = closure(d)["scope_drift"]
+    assert closure(d)["status"] == "WARN"
+    assert [item["path"] for item in drift] == ["f.txt"]
+
+    # 批准旧内容到当前索引的漂移，后续工作树内容仍需重新审查。
+    scopes[1]["files"][0]["sha256"] = sha("old\n")
+    approval = {"previous_sha256": "1" * 64, "current_sha256": "2" * 64,
+                "accepted_by": "alice", "reason": "接受已登记索引内容", "reviewed": False}
+    write_report(tmp_path, {1: [], 2: []}, scopes=scopes, latest_extra={"review_scope_drift": approval})
+    assert run(d).returncode == 0
+    assert closure(d)["status"] == "WARN"
+    assert closure(d)["scope_drift_accepted"] == []
+
+    file.write_bytes(b"reviewed\r\n")
+    assert run(d).returncode == 0
+    assert closure(d)["status"] == "PASS"
+    assert [item["path"] for item in closure(d)["scope_drift_accepted"]] == ["f.txt"]
+
+
+def test_scope_drift_without_report_worktree_warns(tmp_path: Path) -> None:
+    scopes = {n: scope("f.txt", sha("reviewed\n"), str(n) * 64) for n in (1, 2)}
+    d = write_report(tmp_path, {1: [], 2: []}, scopes=scopes, report_root=tmp_path / "removed")
+    p = run(d)
+    assert p.returncode == 0, p.stderr
+    assert closure(d)["status"] == "WARN"
+    assert any("无法做跨轮内容封口比对" in warning for warning in closure(d)["warnings"])
 
 
 # ---- 连续 carried 的前提复核（RFC-20261104-01 S2）--------------------------------------

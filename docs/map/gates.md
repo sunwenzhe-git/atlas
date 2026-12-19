@@ -13,7 +13,7 @@
 
 | 文件 | 角色 |
 |---|---|
-| `scripts/atlas_check.py`(1812 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
+| `scripts/atlas_check.py`(1836 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
 | `validators/`(〔数:校验器文件=22〕 器) | 判据本体,每器一行输出 |
 | `shared/gates.md`(219 行) | 门登记总账:六列(门 / 对账平面 / 查什么 / **不查什么** / 预算 / 假绿测试等级);§4.1 另有无门约束登记(不参与门计数) |
 | `scripts/mutation_proof.py`(155 行) | 变异证明工具:把缺陷放回去看门红不红,还原须逐字节一致 + 报告须含注入 diff |
@@ -27,15 +27,15 @@
 
 `SKIP` = 未走到 / 前置未声明(**不是通过也不是失败**,必须带原因)≠ `WARN`(过期/提醒,不置红)≠ `FAIL`(硬阻断)≠ `ok`。
 
-### 门行全景(`main()`,`scripts/atlas_check.py:1709`)
+### 门行全景(`main()`,`scripts/atlas_check.py:1733`)
 
 | 门行 | 实现 | 一句话判据 |
 |---|---|---|
-| 〔数:校验器=21〕 个 validate_* | `check_validators` :378 | 逐器调用,一门一行;前置文件缺失 ⇒ SKIP(`scripts/atlas_check.py:83` `_gate_preconditions` 定义 〔数:前置SKIP器=13〕 器的三态前置) |
-| 审查报告形态 | `scripts/atlas_check.py:502` `check_review_report` | 最新 E2E 审查报告复算(validate_review_report 单源) |
-| 执行串行 | `scripts/atlas_check.py:478` `check_serial_execution` | 运行器配置必须 `workers: 1` + `fullyParallel: false`(D115) |
-| 结构漂移 | `scripts/atlas_check.py:552` `check_drift` | 只读 `.adapter-out/_drift.json` 标记,不做二次判定 |
-| 装配版本 | `scripts/atlas_check.py:662` `check_version` | `.atlas/VERSION` 摘要戳 + `.atlas/MANIFEST.json` 逐文件基线 ⇔ 当前源包重算(D145);历史坏戳单列根因级 WARN |
+| 〔数:校验器=21〕 个 validate_* | `check_validators` :370 | 逐器调用,一门一行;前置文件缺失 ⇒ SKIP(`scripts/atlas_check.py:84` `_gate_preconditions` 定义 〔数:前置SKIP器=13〕 器的三态前置) |
+| 审查报告形态 | `scripts/atlas_check.py:527` `check_review_report` | 最新 E2E 审查报告复算(validate_review_report 单源) |
+| 执行串行 | `scripts/atlas_check.py:481` `check_serial_execution` | 运行器配置必须 `workers: 1` + `fullyParallel: false`(D115) |
+| 结构漂移 | `scripts/atlas_check.py:577` `check_drift` | 只读 `.adapter-out/_drift.json` 标记,不做二次判定 |
+| 装配版本 | `scripts/atlas_check.py:687` `check_version` | `.atlas/VERSION` 摘要戳 + `.atlas/MANIFEST.json` 逐文件基线 ⇔ 当前源包重算(D145);历史坏戳单列根因级 WARN |
 | 写面残留 | `check_write_claims` :893 | glob 未释放 claim ⇒ WARN 指名(提醒面,不是门禁) |
 | 消融残留 | `check_ablation_residue` :927 | 项目外 active/marker/manifest ⇔ 当前项目;健康 active=ok+剩余,异常=WARN,永不 FAIL;只读不还原 |
 | E2E 真跑 | `check_e2e` :1083 | 单段执行:TCP 探活 → e2e.reset → 运行器可解析性判据 → 浏览器就绪探针 → 真跑;结果 JSON 供控制台/失败留证 |
@@ -65,7 +65,7 @@
 
 同族的「可执行性判据本体」纪律(D101/DR4):可执行/可用类前置判据必须 ① 真跑一次功能性探针 ② 有反面包(「东西在但用不了」必须红) ③ 失败原因不被吞。同族复发两轮才立此行(#1 恒绿门 / #24 路径存在当充要)。
 
-## 三态前置表 `_gate_preconditions`(`scripts/atlas_check.py:83`)
+## 三态前置表 `_gate_preconditions`(`scripts/atlas_check.py:84`)
 
 〔数:前置SKIP器=13〕 个校验器声明了「前置文件缺失 ⇒ SKIP」（清单单源 = `scripts/atlas_check.py` `_gate_preconditions`，AST 实收——散文枚举曾漏 task_card，改派生）：〔数:前置SKIP清单=stack_profile/structure/backend_abi_v2/adr/task_card/migration/incident/docs_governance/runtime_topology/contracts/receipt/calibration/deferred〕。**SKIP 是合法降级不是放行**——文案必须带「未就绪,非失败」与出路。
 

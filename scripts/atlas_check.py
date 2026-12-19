@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import re
 import shlex
@@ -290,25 +291,36 @@ def _strip_matching_quotes(v: str) -> str:
     return s
 
 
-def run(cmd: list[str] | str, cwd: Path, timeout: int = 1800, shell: bool = False) -> tuple[int, str]:
+def _decode_output(raw: bytes | None) -> str:
+    if not raw:
+        return ""
     try:
-        p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
-                           timeout=timeout, shell=shell)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        # Windows 上即使开启 Python UTF-8 模式，原生命令仍可能用系统代码页。
+        if hasattr(locale, "getencoding"):
+            encoding = locale.getencoding()
+        else:  # Python 3.10
+            encoding = "mbcs" if os.name == "nt" else locale.getpreferredencoding(False)
+        try:
+            decoded = raw.decode(encoding)
+        except UnicodeDecodeError:
+            decoded = raw.decode("utf-8", "backslashreplace")
+            decoded += f"\n[子进程输出含无法解码的字节（UTF-8 / {encoding}）]\n"
+    return decoded.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def run(cmd: list[str] | str, cwd: Path, timeout: int = 1800, shell: bool = False,
+        env: dict[str, str] | None = None) -> tuple[int, str]:
+    try:
+        p = subprocess.run(cmd, cwd=str(cwd), capture_output=True,
+                           timeout=timeout, shell=shell, env=env)
+        return p.returncode, _decode_output(p.stdout) + _decode_output(p.stderr)
     except subprocess.TimeoutExpired as exc:
         # 超时不是静默截断（issue #63：900s 只回 "TIMEOUT" 无诊断面）：带上已捕获的
         # 部分输出（pytest -q 的进度点能看到卡在哪个文件/百分比）与预算值。
         # 判据不变——超时依旧 124 / FAIL，只是 FAIL 行必须可诊断。
-        # exc.stdout/stderr 的 str/bytes 形态在 text=True 下也不保证一致（实测混出），
-        # 逐段归一化后再拼接。
-        parts = []
-        for piece in (exc.stdout, exc.stderr):
-            if not piece:
-                continue
-            if isinstance(piece, bytes):
-                piece = piece.decode("utf-8", errors="replace")
-            parts.append(piece)
-        out = "".join(parts)
+        out = _decode_output(exc.stdout) + _decode_output(exc.stderr)
         return 124, f"TIMEOUT(>{timeout}s) 部分输出：\n{out}" if out.strip() else f"TIMEOUT(>{timeout}s)"
     except FileNotFoundError as e:
         return 127, str(e)
@@ -335,6 +347,19 @@ def _url_reachable(url: str, timeout: float = 5.0) -> tuple[bool, str]:
 def port_free(port: int) -> bool:
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def _playwright_invocation(pw_bin: Path, node_path: Path | None,
+                           spec_arg: str) -> tuple[list[str] | str, dict[str, str]]:
+    """POSIX 保持既有的 shell 串；Windows 传 argv 直起 Node CLI（路径含空格不断词）。"""
+    argv = pw_runner.command_argv(pw_bin, "test", "-c", "playwright.config.ts")
+    if spec_arg:
+        argv.append(spec_arg)
+    cmd = argv if os.name == "nt" else shlex.join(argv)
+    env = dict(os.environ)
+    if node_path:
+        env["NODE_PATH"] = str(node_path)
+    return cmd, env
 
 
 def _elapsed_ms(start: float) -> int:
@@ -1336,9 +1361,8 @@ def _run_playwright_e2e(
                 f"node 浏览器判据不成立：{br_detail}",
                 "", f"browser probe at {scripts}\n{br_detail}", 1, {})
     spec_arg = f"{page}.spec.ts" if page else ""
-    node_path_env = f"NODE_PATH={node_path} " if node_path else ""
-    cmd = f"{node_path_env}{pw_bin} test -c playwright.config.ts {spec_arg}".strip()
-    code, out = run(cmd, scripts, timeout=1800, shell=True)
+    cmd, run_env = _playwright_invocation(pw_bin, node_path, spec_arg)
+    code, out = run(cmd, scripts, timeout=1800, shell=isinstance(cmd, str), env=run_env)
     m2 = re.findall(r"(\d+) (passed|failed|error)", out)
     summary = " ".join(f"{n} {k}" for n, k in m2) or "无结果"
 

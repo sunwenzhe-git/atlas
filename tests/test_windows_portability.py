@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import shlex
 import shutil
@@ -16,8 +17,10 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
+from _support import bug_backflow  # noqa: E402
 from _support import guarded_continuation as gc  # noqa: E402
 from _support import pw_runner  # noqa: E402
+from _support import solution_seal  # noqa: E402
 from _support import win_compat as wc  # noqa: E402
 from _support.win_compat import (  # noqa: E402
     UnsafePathError,
@@ -356,3 +359,88 @@ def test_cli_rejects_unusable_atlas_python_without_falling_back() -> None:
     res = _run_cli({"ATLAS_PYTHON": "/bin/false"})
     assert res.returncode == 2, res.stdout + res.stderr
     assert "ATLAS_PYTHON 指向的解释器不可用" in res.stderr, res.stderr
+
+
+def test_solution_seal_head_seals_normalizes_posix_paths(tmp_path: Path) -> None:
+    seal = tmp_path / "product" / "reviews" / "apply" / "web" / "T-001.seal.json"
+    seal.parent.mkdir(parents=True)
+    seal.write_text("{}\n", encoding="utf-8")
+    assert solution_seal.head_seals(tmp_path, ["product"]) == [
+        "product/reviews/apply/web/T-001.seal.json"
+    ]
+
+
+def test_bug_backflow_index_worktree_handles_autocrlf_and_divergence(tmp_path: Path) -> None:
+    def _git(*args: str) -> None:
+        res = subprocess.run(["git", *args], cwd=str(tmp_path), capture_output=True, text=True)
+        assert res.returncode == 0, res.stdout + res.stderr
+
+    _git("init", "-q")
+    _git("config", "core.autocrlf", "true")
+    _git("config", "user.name", "test")
+    _git("config", "user.email", "test@example.com")
+
+    app_py = tmp_path / "src" / "app.py"
+    app_py.parent.mkdir(parents=True)
+    app_py.write_bytes(b"def hello():\n    return 1\n")
+
+    rec = tmp_path / "product" / "requirements" / "bug-1" / "record.json"
+    rec.parent.mkdir(parents=True)
+    rec.write_bytes(b'{\n  "ok": true\n}\n')
+
+    _git("add", "src/app.py", "product/requirements/bug-1/record.json")
+
+    app_py.write_bytes(b"def hello():\r\n    return 1\r\n")
+    rec.write_bytes(b'{\r\n  "ok": true\r\n}\r\n')
+
+    source = {"implementation_files": [{"path": "src/app.py", "new_oid": "a" * 40}]}
+    artifacts = {"product/requirements/bug-1/record.json"}
+    assert bug_backflow.index_worktree_findings(tmp_path, source, artifacts) == []
+
+    app_py.write_bytes(b"def hello():\r\n    return 2\r\n")
+    extra = tmp_path / "product" / "requirements" / "bug-1" / "extra.md"
+    extra.write_bytes(b"# extra\r\n")
+    findings = bug_backflow.index_worktree_findings(
+        tmp_path, source, artifacts | {"product/requirements/bug-1/extra.md"}
+    )
+    assert "index/worktree 不一致：src/app.py" in findings
+    assert "回推产物未暂存：product/requirements/bug-1/extra.md" in findings
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Node CLI resolution")
+def test_pw_runner_windows_cli_js_and_spaces(tmp_path: Path) -> None:
+    root = tmp_path / "Project Harness" / "repo"
+    nm_dir = root / "node_modules"
+    cli_js = nm_dir / "@playwright" / "test" / "cli.js"
+    cli_js.parent.mkdir(parents=True)
+    cli_js.write_text("console.log('ok');\n", encoding="utf-8")
+
+    pw_bin, resolved_nm, source, why = pw_runner.resolve(root, "node_modules")
+    assert source == "local" and why == ""
+    assert pw_bin == cli_js.resolve()
+    assert resolved_nm == nm_dir.resolve()
+    assert pw_runner.command_argv(pw_bin, "test", "-c", "playwright.config.ts") == [
+        "node",
+        str(cli_js.resolve()),
+        "test",
+        "-c",
+        "playwright.config.ts",
+    ]
+
+    spec = importlib.util.spec_from_file_location(
+        "atlas_check_portability", PKG_ROOT / "scripts" / "atlas_check.py"
+    )
+    assert spec and spec.loader
+    atlas_check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(atlas_check)
+    cmd, env = atlas_check._playwright_invocation(pw_bin, resolved_nm, "login.spec.ts")
+    assert isinstance(cmd, list)
+    assert cmd == [
+        "node",
+        str(cli_js.resolve()),
+        "test",
+        "-c",
+        "playwright.config.ts",
+        "login.spec.ts",
+    ]
+    assert env["NODE_PATH"] == str(resolved_nm)
