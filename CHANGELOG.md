@@ -18,6 +18,10 @@
 - fix(workflow): verify 来源标记按任务落 `.atlas/runs/workflow-review-origin/<任务ID>.json`——多卡并行时先 verify 的卡不再被后 verify 的卡顶掉来源标记，receipt enforce 模式下各卡按自己的标记收口；升级前落在单文件槽的标记对同一任务仍有效（M346）。
 - note(workflow): 进度 / 状态探针的只读 git 白名单新增实测模板 `git show <SPEC>`（读索引与 HEAD blob）；白名单未放行该模板的只读包装器下，探针退回路径级判断（M347）。
 
+### quick-start 补 `.atlas/` 提交面说明（2026-12-19）
+
+- docs(guide): `docs/guide/quick-start.md` 写明 `.atlas/` 里哪些要提交——装配包（契约、校验器、模板）被默认规则忽略、`atlas update` 整包刷新；`.atlas/spec/`（结构事实）与 `.atlas/tasks/`（任务账本）随项目变化，须进仓库（同事克隆后缺它们会按「未开户」跳过结构刷新与收尾检查）；并列出 Atlas 不写规则的两态（项目无 `.gitignore` / 已有自定义 `.atlas` 规则）需自行确认。
+
 ## [v0.5.0-beta.20] - 2026-12-17
 
 ### 产品事实迁移的仓库边界（issue #104，2026-12-17）

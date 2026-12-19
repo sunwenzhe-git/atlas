@@ -34,6 +34,8 @@ atlas init --assets-root docs
 
 首次 `atlas init` 会询问**项目级资产根**（回车 = 默认 `product/`），也可用 `--assets-root` / `--adr-dir` 非交互指定；选择写入项目根 `atlas.config.yaml`（git 跟踪）。`atlas update` 只读该配置，不重新询问或换根。
 
+**`.atlas/` 里哪些要提交**：`atlas init` 会往项目已有的 `.gitignore` 追加一条默认规则——`.atlas/*` 忽略，但放行 `.atlas/tasks/` 与 `.atlas/spec/`。被忽略的是**装配包**（契约、校验器、模板，`atlas update` 会整包刷新，不需要进仓库）；**要提交的是 `.atlas/spec/`（结构事实）和 `.atlas/tasks/`（任务账本）**——它们和资产根下的产品事实一样随项目变化，其中域清单、项目约定和收口证据无法从代码重新生成。不提交的话，同事克隆后会缺这些文件，结构刷新与收尾检查都会按「未开户」跳过。有两种情况 Atlas 不会替你写这条规则：项目没有 `.gitignore`（不首创，只在报告里给出建议行），或你已写过自己的 `.atlas` 规则（以你的为准）——这两种情况请自行确认 `spec/` 与 `tasks/` 没被忽略。
+
 ### `atlas init` 会自动为你完成什么？
 
 **四样主件**（atlas 与宿主执行器之间的全部耦合面）：
