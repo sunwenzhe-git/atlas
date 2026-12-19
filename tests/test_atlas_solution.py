@@ -62,6 +62,10 @@ _DEFAULT_REPO_TEMPLATE: Path | None = None
 def _build_default_repo_template(path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
     git(path, "config", "core.autocrlf", "false")
+    # 关掉后台 maintenance/gc：模板仓会被其它用例 copytree，git 后台写 .git/objects/*.lock
+    # 后又删掉，会让复制撞上「文件中途消失」（macOS CI 实测 1 例 flake）。
+    git(path, "config", "gc.auto", "0")
+    git(path, "config", "maintenance.auto", "false")
     target = path / "app.txt"
     target.write_text("app\n", encoding="utf-8", newline="\n")
     git(path, "add", "-A")
@@ -83,7 +87,9 @@ def make_repo(path: Path, files: dict[str, str] | None = None) -> Path:
     path.mkdir(parents=True)
     if files is None:
         shutil.copytree(_get_default_repo_template(), path,
-                        dirs_exist_ok=True, symlinks=True)
+                        dirs_exist_ok=True, symlinks=True,
+                        # 瞬态锁文件可能在枚举后、复制前被 git 删掉 ⇒ 跳过而不是让整次复制失败
+                        ignore=shutil.ignore_patterns("*.lock"))
         return path
     subprocess.run(["git", "init", "-q"], cwd=path, check=True, env=_git_env())
     git(path, "config", "core.autocrlf", "false")
