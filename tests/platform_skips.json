@@ -180,7 +180,7 @@
     },
     "windows-git-bash": {
       "collected": 3455,
-      "accepted_skips": 25,
+      "accepted_skips": 27,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
         "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
@@ -189,13 +189,15 @@
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
         "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
+        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
+        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
       ],
       "raw_01e74c0_collected": 3405
     },
     "windows-native": {
       "collected": 3455,
-      "accepted_skips": 30,
+      "accepted_skips": 32,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
         "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
@@ -204,7 +206,9 @@
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
         "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
+        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
+        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
       ],
       "raw_01e74c0_collected": 3405
     }
@@ -1104,7 +1108,7 @@
         "windows-git-bash",
         "windows-native"
       ],
-      "reason": "无 shasum 时跳过 git 包装器冻结检查",
+      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
       "owner": "@sunwenzhe",
       "expires": "2027-01-16",
       "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
@@ -1118,7 +1122,7 @@
         "windows-git-bash",
         "windows-native"
       ],
-      "reason": "无 shasum 时跳过 git 包装器冻结检查",
+      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
       "owner": "@sunwenzhe",
       "expires": "2027-01-16",
       "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"

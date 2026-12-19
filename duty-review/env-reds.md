@@ -47,15 +47,4 @@
 
 ## 4. 当前条目
 
-| ID | 测试节点 / 命令 | 失败指纹 | 环境前提 | 非本批引入的证据 | 首次登记 | 最近复验 | 复验期限 |
-|---|---|---|---|---|---|---|---|
-| ENV-01 | `tests/test_atlas_verify_playground.py`（整文件 2 例） | 整文件 2 failed；历史现场 = 真跑链未走完（`[FAIL] 停在 run 步；已完步:['pre']`） | 本机当前 Node / 浏览器运行时组合；`probe` / `probe_browser` 通过 ⇒ 不是缺依赖触发的 skip；根因未定位 | 2026-11-17 本机全量 2 failed；同环境干净基线副本跑同文件同样 2 failed（命令见下）。历史同象：`proposals/PLAN-20261108-01-closeout.md` §3.2（`021bb38` 干净 HEAD 同 2 failed） | 2026-11-17 | 2026-11-17 | 2026-12-17 |
-
-**ENV-01 的干净基线对照（可复跑）**
-
-```bash
-git worktree add /tmp/atlas-baseline origin/main
-( cd /tmp/atlas-baseline && python3 -m pytest tests/test_atlas_verify_playground.py -q )
-```
-
-期望 = 与当前树同样的 2 failed。若基线全绿而当前树红 ⇒ 本条不成立，按新红排查。若两例的**错误形态**与「整文件 2 failed」之外的现场不同（例如 collection error / 不同步的断言），同样按新红处理（§2 第 2 条）。
+（当前无条目。）
