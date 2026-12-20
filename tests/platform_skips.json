@@ -1,75 +1,1338 @@
 {
-  "version": 1,
-  "maintainers": [
-    "@sunwenzhe"
-  ],
+  "baselines": {
+    "macos": {
+      "accepted_skips": 13,
+      "collected": 3474,
+      "raw_01e74c0_collected": 3405,
+      "triggered_runtime_guards": [
+        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
+        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
+        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
+        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
+        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
+        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+      ]
+    },
+    "ubuntu-posix": {
+      "accepted_skips": 13,
+      "collected": 3474,
+      "raw_01e74c0_collected": 3405,
+      "triggered_runtime_guards": [
+        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
+        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
+        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
+        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
+        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
+        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+      ]
+    },
+    "windows-git-bash": {
+      "accepted_skips": 28,
+      "collected": 3474,
+      "raw_01e74c0_collected": 3405,
+      "triggered_runtime_guards": [
+        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
+        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
+        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
+        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
+        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
+        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
+        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
+        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
+      ]
+    },
+    "windows-native": {
+      "accepted_skips": 33,
+      "collected": 3474,
+      "raw_01e74c0_collected": 3405,
+      "triggered_runtime_guards": [
+        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
+        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
+        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
+        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
+        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
+        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
+        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
+        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
+        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
+      ]
+    }
+  },
   "core_product_modules": [
     "tests/test_cross_platform_smoke.py"
   ],
-  "product_path_modules": [
-    "tests/test_adopt_static.py",
-    "tests/test_apply_wiring.py",
-    "tests/test_atlas_check.py",
-    "tests/test_atlas_check_e2e_skip.py",
-    "tests/test_atlas_ledger.py",
-    "tests/test_atlas_report.py",
-    "tests/test_atlas_review.py",
-    "tests/test_atlas_solution.py",
-    "tests/test_atlas_trace.py",
-    "tests/test_atlas_verify.py",
-    "tests/test_atlas_verify_playground.py",
-    "tests/test_atlas_workflow.py",
-    "tests/test_backflow.py",
-    "tests/test_bug_backflow.py",
-    "tests/test_bug_workflow_integration.py",
-    "tests/test_cli_commands.py",
-    "tests/test_cli_review_convert.py",
-    "tests/test_cross_platform_smoke.py",
-    "tests/test_day0_ux.py",
-    "tests/test_deferred_ledger.py",
-    "tests/test_docs_governance.py",
-    "tests/test_e2e_auth_preflight.py",
-    "tests/test_e2e_console.py",
-    "tests/test_e2e_console_solution.py",
-    "tests/test_e2e_external_holdout.py",
-    "tests/test_e2e_hidden_absent.py",
-    "tests/test_e2e_trigger.py",
-    "tests/test_fact_writeback.py",
-    "tests/test_facts_migration.py",
-    "tests/test_gen_e2e_scripts.py",
-    "tests/test_gen_layout_spec.py",
-    "tests/test_guarded_continuation.py",
-    "tests/test_guarded_continuation_p2.py",
-    "tests/test_impact_reconcile.py",
-    "tests/test_impact_report.py",
-    "tests/test_incident.py",
-    "tests/test_install_profile.py",
-    "tests/test_install_selfcheck.py",
-    "tests/test_legacy_migration.py",
-    "tests/test_orchestrator_rehearsal.py",
-    "tests/test_proc_group.py",
-    "tests/test_project_wiring.py",
-    "tests/test_recall_wiring.py",
-    "tests/test_refresh_facts.py",
-    "tests/test_review_closure.py",
-    "tests/test_review_scope.py",
-    "tests/test_runtime_topology.py",
-    "tests/test_solution_e2e.py",
-    "tests/test_solution_e2e_cli.py",
-    "tests/test_solution_e2e_console.py",
-    "tests/test_solution_e2e_validators.py",
-    "tests/test_solution_e2e_view.py",
-    "tests/test_solution_guards.py",
-    "tests/test_solution_task.py",
-    "tests/test_structure_validator.py",
-    "tests/test_validators.py",
-    "tests/test_windows_portability.py",
-    "tests/test_workflow_context.py",
-    "tests/test_workflow_progress.py",
-    "tests/test_workflow_receipt.py",
-    "tests/test_workflow_state_matrix.py",
-    "tests/test_workflow_verify_test_hint.py",
-    "tests/test_write_claim.py"
+  "entries": [
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_backflow.py::test_apply_preserves_posix_exec_bit",
+      "owner": "@sunwenzhe",
+      "reason": "Windows NTFS 无 POSIX 可执行位",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_blind_arms.py::test_pack_sets_posix_private_mode",
+      "owner": "@sunwenzhe",
+      "reason": "Windows NTFS 无 POSIX 0600 文件模式位",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_proc_group.py::test_orphan_grandchild_is_killed",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX 进程组语义（os.killpg）；Windows 走 taskkill /T，断言方式不同",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_cli_upgrade_installs_into_running_prefix_on_mismatch",
+      "owner": "@sunwenzhe",
+      "reason": "posix 全局布局；Windows 布局单列",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_cli_upgrade_single_install_when_prefix_matches",
+      "owner": "@sunwenzhe",
+      "reason": "posix 全局布局；Windows 布局单列",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_cli_upgrade_refuses_unwritable_prefix_without_sudo",
+      "owner": "@sunwenzhe",
+      "reason": "posix 权限语义；Windows 另行覆盖",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_install_sh_update_fails_on_uninitialized_project",
+      "owner": "@sunwenzhe",
+      "reason": "直接给 bash 传 Windows 临时路径（反斜杠/盘符）；Windows 用 CLI 用例覆盖",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_install_sh_update_preserves_runs_dir",
+      "owner": "@sunwenzhe",
+      "reason": "直接给 bash 传 Windows 临时路径；Windows 用 CLI 用例覆盖",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_resolve_bash_never_falls_back_to_system_bash",
+      "owner": "@sunwenzhe",
+      "reason": "Windows 宿主上可能真装了 Git Bash",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_resolve_python_falls_back_to_versioned_command",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX 版本化命令名探测",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_cli_uses_versioned_python_fallback",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX 版本化命令名探测",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_cli_commands.py::test_cli_python_missing_hint_lists_versioned_candidates",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX 版本化命令名探测",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_posix_argv_split_matches_shlex",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX shlex compatibility",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_probe_replaces_invalid_utf8",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX shell fixture",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_installer_auto_probe_uses_python_fallback",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX shell fixture",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_installer_auto_probe_uses_versioned_python_fallback",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX shell fixture",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_installer_auto_probe_fails_when_all_candidates_fail",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX shell fixture",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_cli_rejects_unusable_atlas_python_without_falling_back",
+      "owner": "@sunwenzhe",
+      "reason": "POSIX 路径 /bin/false",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "expected_on": [
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_duty_signals.py",
+      "owner": "@sunwenzhe",
+      "reason": "duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
+    },
+    {
+      "expected_on": [
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_promotion_readiness.py::test_duty_signals_reads_readiness_without_breaking_minimal_repo",
+      "owner": "@sunwenzhe",
+      "reason": "duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
+    },
+    {
+      "expected_on": [
+        "windows-native"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_installer_probes_real_python",
+      "owner": "@sunwenzhe",
+      "reason": "install.sh runs on the Git Bash track",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_windows_blocking_lock_waits_past_crt_limit",
+      "owner": "@sunwenzhe",
+      "reason": "Windows CRT retry limit is Windows-specific",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_windows_cmd_shim_executes_without_shell",
+      "owner": "@sunwenzhe",
+      "reason": "Windows batch shim",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_windows_argv_split_preserves_paths_and_quotes",
+      "owner": "@sunwenzhe",
+      "reason": "Windows native argv grammar",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_pw_runner_windows_cli_js_and_spaces",
+      "owner": "@sunwenzhe",
+      "reason": "Windows Node CLI resolution",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos"
+      ],
+      "expires": "2027-06-12",
+      "kind": "platform_exclusive",
+      "node": "tests/test_windows_portability.py::test_windows_cmd_shim_special_chars_spaces_and_chinese",
+      "owner": "@sunwenzhe",
+      "reason": "Windows .cmd shim special-char execution",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_ablation.py::test_install_update_refuses_active_ablation",
+      "owner": "@sunwenzhe",
+      "reason": "装配副本态无 install.sh 时不适用",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
+      "owner": "@sunwenzhe",
+      "reason": "未设置 ATLAS_CORPUS_HOST 时跳过外部宿主矩阵",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-ablation-host"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
+      "owner": "@sunwenzhe",
+      "reason": "缺少 bun 时跳过 pi 扩展执行级判据",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
+      "owner": "@sunwenzhe",
+      "reason": "缺少 bun 时跳过 pi 扩展执行级判据",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_assembly_surface.py::test_rfc20261114_01_factory_tests_absent_from_all_four_tables",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过源包同步检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_assembly_surface.py::test_non_assembled_scripts_exist_and_have_no_runtime_dependents",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过源包同步检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_assembly_surface.py::test_m300_non_assembled_scripts_sync_across_digest_install_and_backflow",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过源包同步检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_assembly_surface.py::test_copy_drift_handles_legacy_modified_missing_and_post_rfc_stray",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过升级矩阵检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_check.py::test_atlas_cli_banner_lagging_assembly",
+      "owner": "@sunwenzhe",
+      "reason": "node 运行时不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_solution.py::test_init_with_install_uses_solution_profile",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过安装器集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_solution.py::test_init_repairs_incomplete_atlas",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过安装器集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_solution.py::test_b0_v06_install_update_refuses_v1_with_040_package",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过安装器集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_solution.py::test_b0_install_update_main_refuses_before_overwriting",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过安装器集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_solution.py::test_b0_install_assembles_package_json_for_reader_version",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过安装器集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_verify_playground.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态或 Playwright 缺失保护；CI 已预装 Playwright 并由 _pw_skip_reason 断言就绪",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-playground"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_atlas_verify_playground.py::test_playground_full_green_batch_and_short_circuit",
+      "owner": "@sunwenzhe",
+      "reason": "固化 playground 资产缺失保护",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-playground"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_backflow.py::test_manifest_matches_install_sh",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过装配面自检",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_cli_commands.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 bin/ 与 install.sh 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_day0_ux.py::test_cli_help_grouped_and_preserves_all_commands",
+      "owner": "@sunwenzhe",
+      "reason": "node 运行时不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_deferred_ledger.py::test_source_tree_has_no_unregistered_deferrals",
+      "owner": "@sunwenzhe",
+      "reason": "仅当待测文本环境不具备扫描条件时触发",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_duty_bug_families.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 duty-review/ 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_e2e_console.py::test_app_fingerprint_content_not_commits",
+      "owner": "@sunwenzhe",
+      "reason": "无 git 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_fact_writeback.py::test_closeout_gate_applies_in_installed_layout[atlas-untracked]",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_fact_writeback.py::test_closeout_gate_applies_in_installed_layout[atlas-tracked]",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_value_reads_visible_text_excluding_a11y_mirror",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_request_path_tristate_and_errors",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_request_action_anchored_new_request_and_tristate",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_assert_probe_tristate_absent_and_present",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_select_click_hits_the_marked_option_across_a_virtualized_list",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_nav_guard_blocks_same_origin_missing_base_query",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_repo_root_is_module_location_not_cwd",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_defaults_outside_and_reroutes_repo_env_but_keeps_injection",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_warns_on_missing_python_and_stays_zero",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_warns_last_stderr_line_on_child_exit_one",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_timeout_bounds_hanging_python_and_stays_zero",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[abc]",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[0]",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[-1]",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[Infinity]",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_root_gitignore_readonly_warns_without_write",
+      "owner": "@sunwenzhe",
+      "reason": "root 用户只读位不生效保护",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_gen_e2e_scripts.py::test_root_gitignore_tracked_appends_and_marks_status",
+      "owner": "@sunwenzhe",
+      "reason": "git 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
+      "owner": "@sunwenzhe",
+      "reason": "无 bun 或 shasum 时跳过扩展执行级判据",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
+      "owner": "@sunwenzhe",
+      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted",
+      "owner": "@sunwenzhe",
+      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
+      "owner": "@sunwenzhe",
+      "reason": "无 bun 或 shasum 时跳过扩展 P2 判据",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_install_selfcheck.py::test_update_guard_refuses_dirty_touchpoints_and_force_overrides",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.sh 时跳过源包集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_install_selfcheck.py::test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.sh 时跳过源包集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_install_selfcheck.py::test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_blocks",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.sh 时跳过源包集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_install_selfcheck.py::test_layout_config_first_install_docs_and_update_readonly",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.sh 时跳过源包集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_map_anchors.py::test_map_inline_script_has_valid_javascript_syntax",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_map_anchors.py::test_docs_map_snapshot_matches_reality",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 docs/map 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_map_anchors.py::test_map_claims_fresh",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 docs/map 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
+      "owner": "@sunwenzhe",
+      "reason": "父目录不在 git 工作树内时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_nested_repo_gitlink_guard.py::test_guard_bites_on_staged_gitlink",
+      "owner": "@sunwenzhe",
+      "reason": "git 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_nested_repo_gitlink_guard.py::test_guard_passes_on_loose_tracking",
+      "owner": "@sunwenzhe",
+      "reason": "git 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_orchestrator_rehearsal.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过编排器演练",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_pytest_dispatch.py::test_parse_pytest_expr_rejects_symlink_escape",
+      "owner": "@sunwenzhe",
+      "reason": "无文件 symlink 创建权限环境保护",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
+      "owner": "@sunwenzhe",
+      "reason": "仅发布 tag ref 执行，非 tag ref 跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
+      "owner": "@sunwenzhe",
+      "reason": "仅 0.4.0 发布 tag ref 执行，非 tag ref 跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_skill_apply.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无对应 skill 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_skill_atlas_ablate.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无对应 skill 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_skill_e2e.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无对应 skill 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_skill_onegate.py",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无对应 skill 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_tools.py::test_f30_assembly_cover_in_sync_with_install_sh",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_tools.py::test_f47_npm_files_cover_assembly_list",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.py / package.json 时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_windows_portability.py::test_link_guard_rejects_linked_ancestor",
+      "owner": "@sunwenzhe",
+      "reason": "junction 创建权限不足环境兜底",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_windows_portability.py::test_explicit_link_root_is_allowed_when_target_stays_inside",
+      "owner": "@sunwenzhe",
+      "reason": "junction 创建权限不足环境兜底",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_windows_portability.py::test_cli_honours_atlas_python_override",
+      "owner": "@sunwenzhe",
+      "reason": "node 不可用时跳过",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    }
+  ],
+  "maintainers": [
+    "@sunwenzhe"
   ],
   "non_product_modules": [
     "tests/test_ablate_all.py",
@@ -149,1333 +1412,70 @@
     "tests/test_validate_walkthrough.py",
     "tests/test_version_fallback.py"
   ],
-  "baselines": {
-    "ubuntu-posix": {
-      "collected": 3471,
-      "accepted_skips": 13,
-      "triggered_runtime_guards": [
-        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
-        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
-        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
-        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
-        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
-        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
-      ],
-      "raw_01e74c0_collected": 3405
-    },
-    "macos": {
-      "collected": 3471,
-      "accepted_skips": 13,
-      "triggered_runtime_guards": [
-        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
-        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
-        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
-        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
-        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
-        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
-      ],
-      "raw_01e74c0_collected": 3405
-    },
-    "windows-git-bash": {
-      "collected": 3471,
-      "accepted_skips": 28,
-      "triggered_runtime_guards": [
-        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
-        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
-        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
-        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
-        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
-        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
-        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
-        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
-      ],
-      "raw_01e74c0_collected": 3405
-    },
-    "windows-native": {
-      "collected": 3471,
-      "accepted_skips": 33,
-      "triggered_runtime_guards": [
-        "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
-        "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
-        "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
-        "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
-        "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
-        "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
-        "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
-        "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
-      ],
-      "raw_01e74c0_collected": 3405
-    }
-  },
-  "entries": [
-    {
-      "node": "tests/test_backflow.py::test_apply_preserves_posix_exec_bit",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "Windows NTFS 无 POSIX 可执行位",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_blind_arms.py::test_pack_sets_posix_private_mode",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "Windows NTFS 无 POSIX 0600 文件模式位",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_proc_group.py::test_orphan_grandchild_is_killed",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX 进程组语义（os.killpg）；Windows 走 taskkill /T，断言方式不同",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_cli_upgrade_installs_into_running_prefix_on_mismatch",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "posix 全局布局；Windows 布局单列",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_cli_upgrade_single_install_when_prefix_matches",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "posix 全局布局；Windows 布局单列",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_cli_upgrade_refuses_unwritable_prefix_without_sudo",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "posix 权限语义；Windows 另行覆盖",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_install_sh_update_fails_on_uninitialized_project",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "直接给 bash 传 Windows 临时路径（反斜杠/盘符）；Windows 用 CLI 用例覆盖",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_install_sh_update_preserves_runs_dir",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "直接给 bash 传 Windows 临时路径；Windows 用 CLI 用例覆盖",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_resolve_bash_never_falls_back_to_system_bash",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "Windows 宿主上可能真装了 Git Bash",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_resolve_python_falls_back_to_versioned_command",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX 版本化命令名探测",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_cli_uses_versioned_python_fallback",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX 版本化命令名探测",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_cli_commands.py::test_cli_python_missing_hint_lists_versioned_candidates",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX 版本化命令名探测",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_posix_argv_split_matches_shlex",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX shlex compatibility",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_probe_replaces_invalid_utf8",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX shell fixture",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_installer_auto_probe_uses_python_fallback",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX shell fixture",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_installer_auto_probe_uses_versioned_python_fallback",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX shell fixture",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_installer_auto_probe_fails_when_all_candidates_fail",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX shell fixture",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_cli_rejects_unusable_atlas_python_without_falling_back",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "POSIX 路径 /bin/false",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
-    },
-    {
-      "node": "tests/test_duty_signals.py",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-native"
-      ],
-      "reason": "duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
-    },
-    {
-      "node": "tests/test_promotion_readiness.py::test_duty_signals_reads_readiness_without_breaking_minimal_repo",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-native"
-      ],
-      "reason": "duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_installer_probes_real_python",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "windows-native"
-      ],
-      "reason": "install.sh runs on the Git Bash track",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-git-bash-only"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_windows_blocking_lock_waits_past_crt_limit",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos"
-      ],
-      "reason": "Windows CRT retry limit is Windows-specific",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_windows_cmd_shim_executes_without_shell",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos"
-      ],
-      "reason": "Windows batch shim",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_windows_argv_split_preserves_paths_and_quotes",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos"
-      ],
-      "reason": "Windows native argv grammar",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_pw_runner_windows_cli_js_and_spaces",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos"
-      ],
-      "reason": "Windows Node CLI resolution",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_windows_cmd_shim_special_chars_spaces_and_chinese",
-      "kind": "platform_exclusive",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos"
-      ],
-      "reason": "Windows .cmd shim special-char execution",
-      "owner": "@sunwenzhe",
-      "expires": "2027-06-12",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-win-exclusive"
-    },
-    {
-      "node": "tests/test_ablation.py::test_install_update_refuses_active_ablation",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "装配副本态无 install.sh 时不适用",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "未设置 ATLAS_CORPUS_HOST 时跳过外部宿主矩阵",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-ablation-host"
-    },
-    {
-      "node": "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "缺少 bun 时跳过 pi 扩展执行级判据",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_apply_wiring.py::test_pi_extension_failure_signature_behaviour",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "缺少 bun 时跳过 pi 扩展执行级判据",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_assembly_surface.py::test_rfc20261114_01_factory_tests_absent_from_all_four_tables",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过源包同步检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_assembly_surface.py::test_non_assembled_scripts_exist_and_have_no_runtime_dependents",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过源包同步检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_assembly_surface.py::test_m300_non_assembled_scripts_sync_across_digest_install_and_backflow",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过源包同步检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_assembly_surface.py::test_copy_drift_handles_legacy_modified_missing_and_post_rfc_stray",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过升级矩阵检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_check.py::test_atlas_cli_banner_lagging_assembly",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 运行时不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_solution.py::test_init_with_install_uses_solution_profile",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过安装器集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_solution.py::test_init_repairs_incomplete_atlas",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过安装器集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_solution.py::test_b0_v06_install_update_refuses_v1_with_040_package",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过安装器集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_solution.py::test_b0_install_update_main_refuses_before_overwriting",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过安装器集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_solution.py::test_b0_install_assembles_package_json_for_reader_version",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过安装器集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_atlas_verify_playground.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态或 Playwright 缺失保护；CI 已预装 Playwright 并由 _pw_skip_reason 断言就绪",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-playground"
-    },
-    {
-      "node": "tests/test_atlas_verify_playground.py::test_playground_full_green_batch_and_short_circuit",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "固化 playground 资产缺失保护",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-playground"
-    },
-    {
-      "node": "tests/test_backflow.py::test_manifest_matches_install_sh",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过装配面自检",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_cli_commands.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 bin/ 与 install.sh 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_day0_ux.py::test_cli_help_grouped_and_preserves_all_commands",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 运行时不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_deferred_ledger.py::test_source_tree_has_no_unregistered_deferrals",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "仅当待测文本环境不具备扫描条件时触发",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_duty_bug_families.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 duty-review/ 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_e2e_console.py::test_app_fingerprint_content_not_commits",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无 git 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_fact_writeback.py::test_closeout_gate_applies_in_installed_layout[atlas-untracked]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_fact_writeback.py::test_closeout_gate_applies_in_installed_layout[atlas-tracked]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_value_reads_visible_text_excluding_a11y_mirror",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_request_path_tristate_and_errors",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_request_action_anchored_new_request_and_tristate",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_assert_probe_tristate_absent_and_present",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_select_click_hits_the_marked_option_across_a_virtualized_list",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_nav_guard_blocks_same_origin_missing_base_query",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_repo_root_is_module_location_not_cwd",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_defaults_outside_and_reroutes_repo_env_but_keeps_injection",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_warns_on_missing_python_and_stays_zero",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_warns_last_stderr_line_on_child_exit_one",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_timeout_bounds_hanging_python_and_stays_zero",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[abc]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[0]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[-1]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_teardown_illegal_timeout_falls_back_and_still_archives[Infinity]",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_root_gitignore_readonly_warns_without_write",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "root 用户只读位不生效保护",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_gen_e2e_scripts.py::test_root_gitignore_tracked_appends_and_marks_status",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "git 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无 bun 或 shasum 时跳过扩展执行级判据",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无 shasum 或 Windows 无法以 PATH 包装器拦截 git 调用时跳过 git 包装器冻结检查",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无 bun 或 shasum 时跳过扩展 P2 判据",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-bun"
-    },
-    {
-      "node": "tests/test_install_selfcheck.py::test_update_guard_refuses_dirty_touchpoints_and_force_overrides",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.sh 时跳过源包集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_install_selfcheck.py::test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.sh 时跳过源包集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_install_selfcheck.py::test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_blocks",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.sh 时跳过源包集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_install_selfcheck.py::test_layout_config_first_install_docs_and_update_readonly",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.sh 时跳过源包集成",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_map_anchors.py::test_map_inline_script_has_valid_javascript_syntax",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_map_anchors.py::test_docs_map_snapshot_matches_reality",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 docs/map 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_map_anchors.py::test_map_claims_fresh",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 docs/map 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "父目录不在 git 工作树内时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_nested_repo_gitlink_guard.py::test_guard_bites_on_staged_gitlink",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "git 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_nested_repo_gitlink_guard.py::test_guard_passes_on_loose_tracking",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "git 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_orchestrator_rehearsal.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过编排器演练",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_pytest_dispatch.py::test_parse_pytest_expr_rejects_symlink_escape",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "无文件 symlink 创建权限环境保护",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "仅发布 tag ref 执行，非 tag ref 跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
-    },
-    {
-      "node": "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "仅 0.4.0 发布 tag ref 执行，非 tag ref 跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
-    },
-    {
-      "node": "tests/test_skill_apply.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无对应 skill 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_skill_atlas_ablate.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无对应 skill 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_skill_e2e.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无对应 skill 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_skill_onegate.py",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无对应 skill 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_tools.py::test_f30_assembly_cover_in_sync_with_install_sh",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_tools.py::test_f47_npm_files_cover_assembly_list",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "副本态无 install.py / package.json 时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_link_guard_rejects_linked_ancestor",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "junction 创建权限不足环境兜底",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_explicit_link_root_is_allowed_when_target_stays_inside",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "junction 创建权限不足环境兜底",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    },
-    {
-      "node": "tests/test_windows_portability.py::test_cli_honours_atlas_python_override",
-      "kind": "runtime_guard",
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "reason": "node 不可用时跳过",
-      "owner": "@sunwenzhe",
-      "expires": "2027-01-16",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
-    }
-  ]
+  "product_path_modules": [
+    "tests/test_adopt_static.py",
+    "tests/test_apply_wiring.py",
+    "tests/test_atlas_check.py",
+    "tests/test_atlas_check_e2e_skip.py",
+    "tests/test_atlas_ledger.py",
+    "tests/test_atlas_report.py",
+    "tests/test_atlas_review.py",
+    "tests/test_atlas_solution.py",
+    "tests/test_atlas_trace.py",
+    "tests/test_atlas_verify.py",
+    "tests/test_atlas_verify_playground.py",
+    "tests/test_atlas_workflow.py",
+    "tests/test_backflow.py",
+    "tests/test_bug_backflow.py",
+    "tests/test_bug_workflow_integration.py",
+    "tests/test_cli_commands.py",
+    "tests/test_cli_review_convert.py",
+    "tests/test_cross_platform_smoke.py",
+    "tests/test_day0_ux.py",
+    "tests/test_deferred_ledger.py",
+    "tests/test_docs_governance.py",
+    "tests/test_e2e_auth_preflight.py",
+    "tests/test_e2e_console.py",
+    "tests/test_e2e_console_solution.py",
+    "tests/test_e2e_external_holdout.py",
+    "tests/test_e2e_hidden_absent.py",
+    "tests/test_e2e_trigger.py",
+    "tests/test_fact_writeback.py",
+    "tests/test_facts_migration.py",
+    "tests/test_gen_e2e_scripts.py",
+    "tests/test_gen_layout_spec.py",
+    "tests/test_guarded_continuation.py",
+    "tests/test_guarded_continuation_p2.py",
+    "tests/test_impact_reconcile.py",
+    "tests/test_impact_report.py",
+    "tests/test_incident.py",
+    "tests/test_install_profile.py",
+    "tests/test_install_selfcheck.py",
+    "tests/test_legacy_migration.py",
+    "tests/test_orchestrator_rehearsal.py",
+    "tests/test_proc_group.py",
+    "tests/test_project_wiring.py",
+    "tests/test_recall_wiring.py",
+    "tests/test_refresh_facts.py",
+    "tests/test_review_closure.py",
+    "tests/test_review_scope.py",
+    "tests/test_runtime_topology.py",
+    "tests/test_solution_e2e.py",
+    "tests/test_solution_e2e_cli.py",
+    "tests/test_solution_e2e_console.py",
+    "tests/test_solution_e2e_validators.py",
+    "tests/test_solution_e2e_view.py",
+    "tests/test_solution_guards.py",
+    "tests/test_solution_task.py",
+    "tests/test_structure_validator.py",
+    "tests/test_validators.py",
+    "tests/test_windows_portability.py",
+    "tests/test_workflow_context.py",
+    "tests/test_workflow_progress.py",
+    "tests/test_workflow_receipt.py",
+    "tests/test_workflow_state_matrix.py",
+    "tests/test_workflow_verify_test_hint.py",
+    "tests/test_write_claim.py"
+  ],
+  "version": 1
 }

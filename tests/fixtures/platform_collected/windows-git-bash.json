@@ -1,6 +1,6 @@
 {
+  "collection_skipped_modules": [],
   "env": "windows-git-bash",
-  "source_commit": "9ebb7fc",
   "nodes": [
     "tests/test_ablate_all.py::test_catalog_enumerates_full_surface_and_excludes_dispatcher",
     "tests/test_ablate_all.py::test_cli_has_no_single_mechanism_mode",
@@ -419,6 +419,7 @@
     "tests/test_atlas_check.py::test_rfc20261023_02_manifest_unpaired_warns",
     "tests/test_atlas_check.py::test_run_preserves_locale_output_and_reports_undecodable_bytes",
     "tests/test_atlas_check.py::test_run_preserves_utf8_output_and_exit_code",
+    "tests/test_atlas_check.py::test_run_timeout_kills_the_whole_process_group",
     "tests/test_atlas_check.py::test_run_timeout_returns_partial_output",
     "tests/test_atlas_check.py::test_serial_execution_gate_bites_on_parallel_config",
     "tests/test_atlas_check.py::test_strip_matching_quotes_only_eats_paired_quotes",
@@ -1563,6 +1564,7 @@
     "tests/test_gen_e2e_scripts.py::test_auth_none_wraps_describe_with_clean_storage",
     "tests/test_gen_e2e_scripts.py::test_auth_setup_idempotent_preserves_existing_state",
     "tests/test_gen_e2e_scripts.py::test_auth_unknown_value_aborts",
+    "tests/test_gen_e2e_scripts.py::test_auto_heal_report_declares_schema_version",
     "tests/test_gen_e2e_scripts.py::test_bad_targets_shape_aborts",
     "tests/test_gen_e2e_scripts.py::test_base_query_absent_leaves_generation_byte_identical",
     "tests/test_gen_e2e_scripts.py::test_base_query_reaches_all_three_navigation_sites",
@@ -2139,6 +2141,7 @@
     "tests/test_proc_group.py::test_orphan_grandchild_is_killed",
     "tests/test_proc_group.py::test_shell_mode_still_works",
     "tests/test_proc_group.py::test_stderr_captured",
+    "tests/test_proc_group.py::test_text_false_returns_bytes",
     "tests/test_proc_group.py::test_timeout_raises",
     "tests/test_project_wiring.py::test_agents_crlf_end_line_swallowed",
     "tests/test_project_wiring.py::test_agents_injects_at_head_and_idempotent",
@@ -3474,5 +3477,5 @@
     "tests/test_write_claim.py::test_take_removes_o_excl_file_when_payload_write_fails",
     "tests/test_write_claim.py::test_take_retries_when_claim_vanishes"
   ],
-  "collection_skipped_modules": []
+  "source_commit": "9ebb7fc"
 }

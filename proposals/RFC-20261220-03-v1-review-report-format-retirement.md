@@ -132,13 +132,14 @@ payload = {
 
 按 `AGENTS.md` 后置三态硬规则，以下三条须落 `.atlas/deferred.json`（`status=open` + `trigger` + `owner` + `closeout`），**不在本批落刀**：
 
-| 条目 | trigger | closeout |
-|---|---|---|
-| (b) 迁移 17 份历史手写 v1 | `event`：`proposals/RFC-20261220-03-…md` 的 §3.3 被改回「范围内」（即有人决定做迁移）**或** 采纳仓 v1 存量清零 | `delete`（触发后重起 RFC） |
-| (c) 收窄 `validate_review_report.py:114` 默认值 | `event`：出现第一份「显式 `schema_version: 1` 被用于绕过 v2 形态校验 / 指纹去重」的真实实例 | `delete` |
-| v1 防绕过语义（`review_policy.py:118`） | `event`：同上，或出现「`--schema-version 1` 被当作降门旁路」实例 | `delete` |
+| 条目 | DEF 编号 | trigger | closeout |
+|---|---|---|---|
+| (b) 迁移 17 份历史手写 v1 | `DEF-20261220-02` | `date`：2027-06-30 复核（届时看是否有人要迁移） | `delete`（触发后重起 RFC） |
+| (c) 收窄 `validate_review_report.py:114` 默认值 | `DEF-20261220-03` | `date`：2027-06-30 复核（届时看是否出现「显式 `schema_version: 1` 被用于绕过 v2 形态校验 / 指纹去重」实例） | `delete` |
+| v1 防绕过语义（`review_policy.py:118`） | `DEF-20261220-04` | `date`：2027-06-30 复核（届时看是否出现「`--schema-version 1` 被当作降门旁路」实例） | `delete` |
 
 > 注：评审 M7 指出 v1 稿「范围外（明确不做）」却没落 deferred 条目 = 纪律缺口。本节即为补正。
+> 触发器的首版曾写成 `event` + `--event-contains "§3.3 被改回「范围内」"`，但「范围内」三字在本 RFC 多处出现（§0.1 表、§4 表）⇒ **条件恒真、三条立刻被判到期**。已改为固定日期 `2027-06-30`（`atlas_defer.py report` 实测「到期 0」）。
 
 ---
 
@@ -149,8 +150,9 @@ payload = {
 | payload 增 `schema_version: 2` | `scripts/gen_e2e_scripts.py:1994-2007` |
 | 防回归钉 | `tests/test_gen_e2e_scripts.py`（新增 1 条） |
 | 平台夹具连带（AGENTS.md 2026-12-20 教训） | `tests/platform_skips.json` 的 `baselines.collected` +1；`tests/fixtures/platform_collected/<四轨>.json` 用 `--collect-only` 实时结果整体重写；`test_gen_e2e_scripts.py` 已在 `product_path_modules` 分区内，无需移动 |
-| 后置登记 | `.atlas/deferred.json` 三条（§5） |
-| **不改** | 契约（`independent-review.md`）、门册（`gates.md`）、地图锚、存量报告、任何判据 |
+| 后置登记 | `.atlas/deferred.json` 三条：`DEF-20261220-02`（(b) 存量迁移）/ `DEF-20261220-03`（(c) 收窄默认值）/ `DEF-20261220-04`（v1 防绕过语义）；均为 `trigger: date` + `expires: 2027-06-30` |
+| 地图锚连带 | `docs/map/{atlas-map.html,index.md,e2egen.md}`：行数 3628→3633（payload 加 5 行注释）；符号锚 `gen_e2e_scripts.py:2070`→`:2075`（`review_gate` 下移） |
+| **不改** | 契约（`independent-review.md`）、门册（`gates.md`）、存量报告、任何判据 |
 
 ---
 

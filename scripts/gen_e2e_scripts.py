@@ -1992,6 +1992,11 @@ def auto_heal_review_report(root: Path, scope: str = "auto-baseline",
         return d
     # 每次自愈都重写元数据：expected 反映当前用例数，避免同日二次自愈仍带旧计数。
     payload = {
+        # 形态版本：本报告 `checks` 为空、无 delta 对账、无 scope-manifest ⇒ v2 是
+        # 该形状的最小合法档位（v3 需 delta_only，v4 需 --scope-manifest）。
+        # 不写则四处 `data.get("schema_version", 1)` 回落把它当 v1 读——那会让
+        # 「任一 Critical 即阻断」的最严语义落到一份没有任何 finding 的兜底报告上。
+        "schema_version": 2,
         "ok": True,
         "status": "WARN",
         "basis": "auto-baseline",

@@ -430,6 +430,78 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261220-02",
+      "title": "v1 评审报告存量迁移（RFC-20261220-03 (b)，17 份历史手写报告）",
+      "why_not_now": "双评实测：32 份 v1 报告中 pre_existing=0、disposition∈{fixed,false_positive}=0 ⇒ v1/v2 行为差量为 0，迁移无收益；且与 gates.md:53「不回扫存量历史报告」纪律冲突",
+      "created_at": "2026-12-20",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "校验器"
+      ],
+      "closeout": {
+        "kind": "delete",
+        "delete_paths": [
+          "proposals/RFC-20261220-03-v1-review-report-format-retirement.md"
+        ],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261220-03",
+      "title": "收窄 validate_review_report 的 schema_version 回落默认值（RFC-20261220-03 (c)）",
+      "why_not_now": "唯一 live 回落是 validate_review_report.py:114；抬默认值会让 calculate_status(..., schema_version=) 判分变松（pre_existing Critical 从阻断变不阻断），且打红 18/52 测试夹具与 M35 变异钉",
+      "created_at": "2026-12-20",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "校验器"
+      ],
+      "closeout": {
+        "kind": "delete",
+        "delete_paths": [
+          "proposals/RFC-20261220-03-v1-review-report-format-retirement.md"
+        ],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261220-04",
+      "title": "删 v1 防绕过语义（review_policy.py:118 is_blocking_critical 的 schema_version<2 分支）",
+      "why_not_now": "与格式退役是两条决策；今天零测试覆盖（M100 只钉 v2），删了无回归网；32 份真实 v1 报告中 pre_existing=0 说明该档当前不承重",
+      "created_at": "2026-12-20",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "门"
+      ],
+      "closeout": {
+        "kind": "delete",
+        "delete_paths": [
+          "proposals/RFC-20261220-03-v1-review-report-format-retirement.md"
+        ],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }

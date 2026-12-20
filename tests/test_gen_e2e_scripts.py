@@ -1844,6 +1844,41 @@ def test_review_gate_auto_heals_on_adopt() -> None:
         assert any(f["path"] == "product/e2e/cases/home.md" for f in manifest_data["files"])
 
 
+def test_auto_heal_report_declares_schema_version() -> None:
+    """RFC-20261220-03 (a)：兜底报告必须自带 `schema_version: 2`，不得靠回落当 v1 读。
+
+    病灶：`auto_heal_review_report()` 的 payload 曾无此键 ⇒ 四处
+    `data.get("schema_version", 1)` 回落按 v1 解读，把「任一 Critical 即阻断」
+    的最严语义落到一份 `checks: []` 的兜底报告上。
+
+    防回归：删掉该键不会有任何别的用例变红（全仓无 v1 分支钉），故单独立此钉。
+    同时断言该 payload 按 v2 校验零形态错、状态复算与声明一致。
+    """
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        make(root, profile=PROFILE.replace("product: demo", "product: demo\norigin: adopt"), review=False)
+        r = run(root, "--apply")
+        assert r.returncode == 0, r.stderr + r.stdout
+        reports = list((root / "product" / "e2e" / "reviews").glob("*-adopt-baseline/review.json"))
+        assert len(reports) == 1, reports
+        data = json.loads(reports[0].read_text(encoding="utf-8"))
+
+        # ① 键存在且为 2（不是缺省回落）
+        assert data.get("schema_version") == 2, data.get("schema_version")
+
+        # ② 按 v2 校验零形态错（validate_v2_finding + validate_v2_report_fields）
+        sys.path.insert(0, str(PKG_ROOT / "scripts"))
+        sys.path.insert(0, str(PKG_ROOT / "_support"))
+        import review_policy  # noqa: PLC0415
+        for i, c in enumerate(data.get("checks") or []):
+            assert review_policy.validate_v2_finding(c, i) == [], c
+        assert review_policy.validate_v2_report_fields(data) == [], data
+
+        # ③ 状态复算与声明一致（v2 语义下 WARN 仍成立）
+        assert review_policy.calculate_status(
+            data.get("checks") or [], warn_floor=True, schema_version=2) == "WARN"
+
+
 def test_review_gate_modes_triple_key_semantics() -> None:
     """R6.1 对账定稿（2026-10-15）：三个语义三把钥匙，不得隐式互化——
     ① `review: null`（= 执行器取会话默认，契约 shared/stack-profile.md §2）⇒ **缺省严格门**：
