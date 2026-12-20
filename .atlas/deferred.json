@@ -408,6 +408,28 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261220-01",
+      "title": "RFC-20261114-03 摩擦账落刀（真跑日人工成本记账）",
+      "why_not_now": "摩擦账是 RFC-20261114-03 的拟议项，全仓无账本实体；本批只清引用措辞，不建账本",
+      "created_at": "2026-12-20",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-20",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "rehome",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
     }
   ]
 }
