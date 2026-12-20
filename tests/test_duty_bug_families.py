@@ -61,10 +61,11 @@ FROZEN_BASELINE = {                          # (案数上界, 最近日期, verd
     #   本批复核注记也不带日期 ⇒ 段内最近日期 = 未解观察的散文 10-25；
     #   cutoff = 基准日 11-14 − 30 天 = 2026-10-15，10-25 ≥ 10-15 ⇒ 仍在活跃窗 ⇒ 升室候选
     "E2E（契约用例 / 生成器 / 校验器）": (10, "2026-10-25", "升室候选"),
-    # 2026-12-20 出库批：#17/#21/#22 出库（归纳行仍带这三个编号 ⇒ 上界 4 不变）；
-    #   #63 保留（已修·待复验）⇒ 精确 1；最近日期 11-14 = 基准日 ⇒ 升室候选
-    #   （v3 副本漂移条曾在本批补过字段，后按「v3 已停开发 ⇒ 明确不做」出库，故不计）
-    "安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）": (4, "2026-11-14", "升室候选"),
+    # 2026-12-20 出库批：#17/#21/#22 出库（归纳行仍带这三个编号 ⇒ 上界 3 不变）；
+    #   **#63 复验通过出库**（playground 真跑 2 passed：ATLAS_PLAYWRIGHT_CHANNEL=chrome
+    #   走系统 Chrome，模块 @playwright/test 已装）⇒ 上界 4→3、精确 1→0、最近日期清空
+    #   ⇒ 族已静默（原「升室候选」是 #63 的 11-14 字段日期在抬窗）
+    "安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）": (3, "", "族已静默"),
     # 2026-12-20 新增段（子进程孤儿族，来源 `9ebb7fc` 的 fix 批 + `atlas_check.run()` 残留）。
     #   案数上界 = 1：口径 B 只数 `#NN`（README §2 DR4 口径 B），本段唯一的 `#63` 是**交叉引用**
     #   （「保住 M-63a 的部分输出语义与 issue #63 的多编码回退」），不是本族案号——本族三条
@@ -450,7 +451,7 @@ def test_current_real_file_baseline_frozen() -> None:
     exact = {r["name"]: r["exact"] for r in rows}
     assert exact["E2E（契约用例 / 生成器 / 校验器）"] is None, exact   # 2026-12-20 出库批：#31 出库后本段无带字段条目
     assert exact["自感知上报（§15 缺陷族）"] is None, exact            # 同批：#56 与 #86 两案出库后本段无带字段条目
-    assert exact["安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）"] == 1, exact  # 仅 #63 一条带字段条目（v3 副本漂移已按「明确不做」出库）
+    assert exact["安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）"] is None, exact  # #63 复验通过出库后本段无带字段条目
     assert all(v is None for k, v in exact.items()
                if k not in ("E2E（契约用例 / 生成器 / 校验器）", "自感知上报（§15 缺陷族）",
                             "安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）")), exact

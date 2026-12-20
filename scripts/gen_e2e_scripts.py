@@ -1219,8 +1219,16 @@ def ts_case(case: dict, url: str, base: str = "", esm: bool = False,
             actions.append(
                 f"await {tid_locator(tid, _known, cid)}.pressSequentially({interp_value(_type_value, read_known_before[_si], cid, 'type 值段')});")
         elif verb == "hover":
+            # 可见性前置等待（2026-12-20，duty-review/bugs.md E2E 段 hover 案）：
+            # 现场 = 禁用按钮上首跑偶发 `Element is not visible`，元素已 resolve、
+            # aria-label / disabled 属性都对，只在 hover 步失败；候选根因 = 渲染窗内
+            # 元素已挂载但尚未有可见盒子（`force` 只跳 actionability 检查，指针动作
+            # 仍需可算命中点）。故先等 `state:'visible'` 再 hover——**不改 hover 的
+            # force 语义**（hover 没有「强制」逃生口，见 step_force_arg 适用边界）。
+            _hv_loc = tid_locator(tid, _known, cid)
+            actions.append(f"await {_hv_loc}.waitFor({{ state: 'visible' }});")
             actions.append(
-                f"await {tid_locator(tid, _known, cid)}.hover("
+                f"await {_hv_loc}.hover("
                 f"{step_force_arg(verb, value, s, cid).strip()});")
         elif verb == "dispatch":
             # 契约 §5.5（2026-10-17，v3 现场实证）：React 合成事件直发——`dispatchEvent('click')`

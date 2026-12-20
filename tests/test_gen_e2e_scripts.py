@@ -3634,6 +3634,42 @@ def test_click_hover_force_default_and_native_switch() -> None:
     assert "hover({ force: true })" not in spec, spec
 
 
+def test_hover_emits_visible_wait_before_action() -> None:
+    """`hover` 必须先等 `state:'visible'` 再动作（2026-12-20，`duty-review/bugs.md` hover 案）。
+
+    现场：禁用按钮上首跑偶发 `Element is not visible`——元素已 resolve、`aria-label` /
+    `disabled` 属性都对，只在 hover 步失败。候选根因 = 渲染窗内元素已挂载但尚未有可见
+    盒子（`force` 只跳 actionability 检查，指针动作仍需可算命中点）。故生成物在 hover 前
+    插一行 `waitFor({ state: 'visible' })`。
+
+    变异 **M354**：摘掉那行 `waitFor`（回到裸 hover）⇒ 本钉红。
+    **注意 hover 的 force 语义不变**：等待是前置可见性，不是替代 force——两者并存。
+    """
+    gn = _load_gen()
+    case = {
+        "id": "E2E-HOVER-WAIT-001",
+        "_title": "悬停前置可见性等待",
+        "step": ["hover act-menu-btn"],
+        "expected": ["visible act-menu-btn"],
+        "testid": ["act-menu-btn"],
+    }
+    spec = gn.ts_case(case, "/act")
+    wait_line = "await page.getByTestId('act-menu-btn').first().waitFor({ state: 'visible' });"
+    hover_line = "await page.getByTestId('act-menu-btn').first().hover({ force: true });"
+    assert wait_line in spec, spec
+    assert hover_line in spec, spec
+    # 顺序：等待必须在动作之前（否则等于没等）
+    assert spec.index(wait_line) < spec.index(hover_line), spec
+    # native 变体同样先等（等待与 force 开关正交）
+    case["step"] = ["hover act-menu-btn native"]
+    spec_n = gn.ts_case(case, "/act")
+    assert wait_line in spec_n, spec_n
+    assert "await page.getByTestId('act-menu-btn').first().hover();" in spec_n, spec_n
+    # click 不得被连带加等待（本次只治 hover；click 的可见性由 force 语义承担）
+    case["step"] = ["click act-menu-btn"]
+    assert "waitFor({ state: 'visible' })" not in gn.ts_case(case, "/act")
+
+
 def test_click_switch_value_domain_closed() -> None:
     """值域封闭（契约 §5.5）：第三位非 `native` 且非空 ⇒ 生成器**报错中止**（不静默降级）。"""
     gn = _load_gen()
