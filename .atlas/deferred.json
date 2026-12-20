@@ -43,9 +43,9 @@
         "kind": "accept",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "4ef1ff4"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
@@ -382,9 +382,9 @@
         "kind": "accept",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "4ef1ff4"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
@@ -404,9 +404,9 @@
         "kind": "accept",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "4ef1ff4"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
