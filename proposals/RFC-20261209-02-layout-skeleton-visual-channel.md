@@ -2,7 +2,7 @@
 
 > 提案编号：`RFC-20261209-02`
 > 提案作者：@sunwenzhe
-> 关联状态：草案 (Draft)（前序 ANALYSIS + 靶场实验已过子 agent 评审；本件评审通过后待拍落刀）
+> 关联状态：**已落刀（2026-12-09，`0089568`，`DESIGN.md` D223）**——评审留痕见下；原状态行「草案 (Draft)…待拍落刀」为落刀前记录，已过期。
 > 演进车道：**慢车道**（触及契约/运行器面）
 > 影响范围：E2E 环契约（`rings/e2e/reference.md` 新小节）| 生成器（新 `scripts/gen_layout_spec.py`，独立小件）| 模板（`templates/e2e/`）| 校验/对账面（`atlas_check` 干跑 WARN 项）| 控制台（`e2e_console` 版面分组）| 出厂测试（`tests/test_gen_layout_spec.py`）| 决策台账（`DESIGN.md` D 行）| 试点仓（存量试跑项目 v2）
 >
