@@ -1,8 +1,10 @@
-# RFC-20261127-03：单仓召回增强与沙箱评测闭环（合并草案）
+# RFC-20261127-03：单仓召回增强与沙箱评测闭环（P1/P2 已落，P3 待条件）
 
 > 提案编号：`RFC-20261127-03`
 > 提案作者：Atlas RFC 合并会话
-> 关联状态：草案（Draft，待独立双评审与维护者拍板）
+> 关联状态：**P0 已冻结 · P1/P2 已落刀（`e01377c`，2026-11-30）· P3 未落（按设计等条件）**——原状态行「草案（Draft，待独立双评审与维护者拍板）」为落刀前记录，已过期（2026-12-20 更正）。
+> - **拍板**：§10 两个拍板点均已于 2026-11-27 拍定（问 1 选 A：总 `miss` 只观察、仅 `miss_known` 可升 FAIL；问 2 选 B：达预注册阈值后进 L，默认不启用）——见 §10 内两处「维护者已拍板」。
+> - **落地实况（2026-12-20 实核）**：P1 = `_support/recall.py` 的 `freeze_prediction_snapshot` + `_support/workflow_finish.py:1365` 的 `_run_impact_reconcile` + `scripts/impact_reconcile.py` 的 `reconcile`；P2 = `impact_reconcile.py` 的 `miss_known/miss_cold/miss_stale/miss_invalid` + `cross_domain_leak` 分类与 `recall_report` 消费面。**P3 未落**：`miss_known` 目前只作分类字段，无「升 FAIL」的代码路径——这与 P3 定义一致（P3 = 条件升档，需 `N>30` 且预注册判别力足够，属未触发而非欠账）。
 > 合并来源：`RFC-20261127-02-domain-scoped-recall-gap.md`（下称 A）｜`RFC-20261126-03-cross-repo-sandbox-eval-and-patrol-alignment.md`（下称 B）
 > 影响范围：核心契约（shared）｜执行层工作流（`_support/`）｜脚本工具（scripts）｜适配器只读面（adapters）｜评测与巡检（atlas eval / duty signals）｜测试防线（tests）｜文档宣称面（docs）
 > 关联决策：D202（两级 FRAS）｜D79④（impact 观察窗）｜D156（系统性修复留出验证）｜D207（L0 双快照）｜D216（跨仓宿主沙箱评测）
