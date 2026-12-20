@@ -6,9 +6,20 @@
 
 ## [Unreleased]
 
+### E2E 悬停前置可见性等待 + 真跑环境打通（2026-12-20）
+
+- fix(e2e): `hover` 动作前必发 `await <locator>.waitFor({ state: 'visible' })`。现场 = 禁用按钮上首跑偶发 `Element is not visible`（`E2E-APP-AGENT-DETAIL-001` / 7,092ms / 元素已 resolve 且 `aria-label` 与 `disabled` 属性都对，只在 hover 步失败，`force: true` 已加仍报）；根因 = 渲染窗内元素已挂载但尚未有可见盒子（`force` 只跳 actionability 检查，指针动作仍需可算命中点）。**与 force 正交**（`native` 变体同样先等），`click` 不加（其可见性由 force 语义承担）。契约 = `rings/e2e/reference.md` §5.5 `hover` 行；钉 = `tests/test_gen_e2e_scripts.py::test_hover_emits_visible_wait_before_action`（M354）。**如实声明**：原红随后 3 连绿、修前无法复现 ⇒ 按「单次现场修的，无复现验证」结案，验收 = 原现场不再出现而非能复现原红。
+- test(e2e): 打通真跑环境后复验 `issue #63` ③ 根（`tests/test_atlas_verify_playground.py` **2 passed 真跑**，此前长期 SKIP）⇒ 整条出库；①② 根早已随 `a01dac2` 门退役无对象。
+
+### 兜底审查报告补 schema_version（`RFC-20261220-03` 收窄版，2026-12-20）
+
+- feat(e2e): `auto_heal_review_report()` 的 payload 增 `"schema_version": 2`——该报告 `checks` 为空、无 delta 对账、无 `scope-manifest`，v2 是该形状的最小合法档位（v3 需 `delta_only`、v4 需 `--scope-manifest`）。不写则四处 `data.get("schema_version", 1)` 回落把它当 v1 读，让「任一 Critical 即阻断」的最严语义落到一份没有任何 finding 的兜底报告上。双评 A/B 均判「需重大调整」后砍掉原三步走的 (b)(c)，三条退回 `DEF-20261220-02/03/04`。钉 = 兜底报告必带该键。
+- test(review): 补 v1 防绕过闸回归钉 `test_v1_reports_block_on_any_critical_without_exemption`——`_support/review_policy.py:128` 的 `if schema_version < 2: return True` 此前**零测试覆盖**（M100 只钉 v2 签字严格性），删掉不会有任何用例变红，而它守的是「`--schema-version 1` 不得成为绕过后门」。6 条断言 + `return True → False` 变异验证。
+
 ### 子进程超时清理进程组（2026-12-20）
 
-- fix(review,backend): 裸 `subprocess.run(timeout=)` 超时只杀直接子进程，`npx` / `gradle` / `pytest-xdist` 起的孤儿会在门返回后继续跑并继续写工作树（对阻断门尤其有害：收口侧的新鲜度门 / 陈旧锚会在「无测试结论」的情况下变红）。新增 `_support/proc_group.py::run_with_group_kill` 统一实现——POSIX 用 `start_new_session=True` + `os.killpg(SIGKILL)`，Windows 用 `CREATE_NEW_PROCESS_GROUP` + `taskkill /F /T`；安全阀 = 子进程 pgid 等于调用方 pgid 时退回只杀直接子进程（`start_new_session` 失效时 `killpg` 会连调用方一起杀，实测表现为 pytest 静默消失零输出）。接入两处：`scripts/atlas_review.py` 的 `--check-cmd` / `--fix-cmd` 此前**完全没有超时**（`shell=True` 无 `timeout=`）⇒ 传个会挂住的命令 verify 永久卡死，新增 `--check-timeout`（默认 1800s，超时 FAIL 并明示「进程组已清理」）；`_support/backend_exec_v2.py::_run` 保留 120s 超时但改走进程组清理。钉 = `tests/test_proc_group.py` 6 条（含孤儿孙进程写标记文件的真杀验证）+ `test_atlas_review.py` 1 条；变异实测有效（摘 `start_new_session` ⇒ 孤儿存活写标记 ⇒ 红；换回裸 `subprocess.run` ⇒ 挂 60s 后红），**但未铸 M 编号**（见 `duty-review/bugs.md` 同批登记）。**已知残留**：`scripts/atlas_check.py::run()` 仍是裸 `subprocess.run(timeout=)`，而它是跑全量 pytest / E2E 真跑的最大消费者——同类孤儿风险未收口，登记为开放项。
+- fix(review,backend): 裸 `subprocess.run(timeout=)` 超时只杀直接子进程，`npx` / `gradle` / `pytest-xdist` 起的孤儿会在门返回后继续跑并继续写工作树（对阻断门尤其有害：收口侧的新鲜度门 / 陈旧锚会在「无测试结论」的情况下变红）。新增 `_support/proc_group.py::run_with_group_kill` 统一实现——POSIX 用 `start_new_session=True` + `os.killpg(SIGKILL)`，Windows 用 `CREATE_NEW_PROCESS_GROUP` + `taskkill /F /T`；安全阀 = 子进程 pgid 等于调用方 pgid 时退回只杀直接子进程（`start_new_session` 失效时 `killpg` 会连调用方一起杀，实测表现为 pytest 静默消失零输出）。接入两处：`scripts/atlas_review.py` 的 `--check-cmd` / `--fix-cmd` 此前**完全没有超时**（`shell=True` 无 `timeout=`）⇒ 传个会挂住的命令 verify 永久卡死，新增 `--check-timeout`（默认 1800s，超时 FAIL 并明示「进程组已清理」）；`_support/backend_exec_v2.py::_run` 保留 120s 超时但改走进程组清理。钉 = `tests/test_proc_group.py` 6 条（含孤儿孙进程写标记文件的真杀验证）+ `test_atlas_review.py` 1 条；变异实测有效（摘 `start_new_session` ⇒ 孤儿存活写标记 ⇒ 红；换回裸 `subprocess.run` ⇒ 挂 60s 后红），**但未铸 M 编号**（见 `duty-review/bugs.md` 同批登记）。
+- fix(check): 主干补接进程组清理——`scripts/atlas_check.py::run()` 此前仍是裸 `subprocess.run(timeout=)`，而它是最大的外部命令消费者（Playwright E2E 真跑 `:1366`、external 靶场 `reset:` `:1237`/`:1339`）。根因 = `proc_group` 落地时没有一道「所有带 `timeout=` 的子进程调用必须走它」的守卫。同批修 `proc_group` 自身缺陷：`encoding` / `errors` 被无条件传给 `Popen`（`Popen` 见 `encoding` 即开文本模式）⇒ `text=False` 也回 str，破坏 `_decode_output` 的多编码回退。钉 = `test_run_timeout_kills_the_whole_process_group`（M352）+ `test_text_false_returns_bytes`（M353）。
 
 ## [v0.5.0-beta.22] - 2026-12-20
 
