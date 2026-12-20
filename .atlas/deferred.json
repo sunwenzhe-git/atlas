@@ -268,9 +268,9 @@
         "kind": "rehome",
         "delete_paths": [],
         "forbid_contains": [],
-        "ref": ""
+        "ref": "65eaa86"
       },
-      "status": "open",
+      "status": "done",
       "reason": ""
     },
     {
