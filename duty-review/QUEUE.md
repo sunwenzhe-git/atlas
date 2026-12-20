@@ -136,6 +136,7 @@
 
 ## 已拍待落刀（拍板→落刀工单；主键 = RFC 号；状态闭集：待落 / 已落 / 已撤；>14 天未落 ⇒ 注「已过期」移归档区；核销 = 追加行、末行生效——行格式单源 = duty-review/README.md §3）
 
+- RFC-20261220-01｜落刀状态：已落｜落刀提交 b9fff4b（2026-12-20 当日落刀，纯文档批 6 文件：runbook §3/§7/§9 + atlas-ablate SKILL.md ×3 + preflight-selection:27 + RFC-20261114-03 状态行 + DEF-20261220-01；全量 3444 passed / 11 skipped / 0 failed；atlas_check --fast OK；零新门/零代码/零测试）〔2026-12-20 收口核销，自文件尾维护移入「已拍待落刀」区——append 通道落点在文件尾，机器状态行须住文件尾，按 README §3「归纳 = 移动」维护动作归位〕
 - RFC-20261209-01｜已拍 2026-12-09（原话「ABCD 全要」）｜落刀状态：待落
 - RFC-20261209-01｜落刀状态：已落｜落刀提交 8577ad5（2026-12-09 当日落刀，feat 批 23 文件；全量 2996 passed / 0 failed；fresh-context 审查通过 4m 全处置；D 三档数值 **案 15 已结案 A（2026-12-09 标定实验后）**）〔2026-12-09 收口核销，自文件尾维护移入本区——append 通道落点在文件尾，机器状态行须住文件尾，按 README §3「归纳 = 移动」维护动作归位〕
 - RFC-20261209-03｜已拍 2026-12-09（原话「落吧」）｜落刀状态：待落
@@ -217,4 +218,3 @@
 - → 深度分析已做（2026-12-16）· deja-vu 行：`proposals/ANALYSIS-20261216-03-deja-vu-session-history-mechanism.md`——判不立项（G1 无病案 + 收益证据亦无实测）：决策时效挂时效锚行、压缩恢复挂 plannotator 行、merge=union 挂并行账本行（`QUEUE.md:119`）；补上参考点④ handoff packet 映射（§2/§5）；LICENSE 已核 MIT。→ 已评审（2026-12-16 tech-proposal-reviewer 单评审人一轮）：修后通过（无 Critical，5 Major / 6 Minor 全处置）；第二路未跑（如实标注）。
 - → 深度分析已做（2026-12-16）· hindsight 行：`proposals/ANALYSIS-20261216-04-hindsight-learning-memory-mechanism.md`——判不立项（G1 无病案）：observations 失效重建 / pages 常驻答案 / 判断模型分诊（typed answer，只判不写）/ Observation Tree 零 LLM 分组；本地版本实核 = coding-agents 0.9.1 / all ^0.10.2 vs 上游 1.3.2（判断模型面本地未核）；LICENSE 已核 MIT。→ 已评审（2026-12-16 tech-proposal-reviewer 单评审人一轮）：修后通过（0 Critical / 5 Major / 9 Minor 全处置）；第二路未跑（如实标注）。
 - → 更正（2026-12-16 主会话实核）· hindsight 行：服务端 `hindsight-api` = 1.3.2（`~/.hindsight/venv` + `GET /version`，与上游 1.3.2 一致，不旧）；旧的是 coding-agents 集成壳 0.9.1（hooks/MCP wrapper，不承载判断模型）；判断模型未启用 = 服务端 env 无 `DECISION_MODEL_*` 配置（回退普通 LLM 路径），属配置未用而非版本旧。`proposals/ANALYSIS-20261216-04` §0/§1/§2/§6 已同步更正。
-- RFC-20261220-01｜落刀状态：已落｜落刀提交 b9fff4b（2026-12-20 当日落刀，纯文档批 6 文件：runbook §3/§7/§9 + atlas-ablate SKILL.md ×3 + preflight-selection:27 + RFC-20261114-03 状态行 + DEF-20261220-01；全量 3444 passed / 11 skipped / 0 failed；atlas_check --fast OK；零新门/零代码/零测试）〔2026-12-20 收口核销，自文件尾维护移入「已拍待落刀」区——append 通道落点在文件尾，机器状态行须住文件尾，按 README §3「归纳 = 移动」维护动作归位〕
