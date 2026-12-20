@@ -269,9 +269,9 @@ class Extractor:
             try:
                 text = p.read_text(encoding="utf-8")
             except Exception as exc:
-                parse_errors.append(f"{p.relative_to(root)}: {exc}")
+                parse_errors.append(f"{p.relative_to(root).as_posix()}: {exc}")
                 continue
-            rel = str(p.relative_to(root))
+            rel = p.relative_to(root).as_posix()
             calls = _calls(text)
             describes = [c for c in calls if c["name"] in DESCRIBE_NAMES]
             for c in calls:

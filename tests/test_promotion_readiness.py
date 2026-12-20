@@ -9,6 +9,8 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from _platform import platform_skip
+
 import pytest
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -265,6 +267,11 @@ def test_real_recall_p3_golden_is_not_ready() -> None:
     assert "rule:independent-review" in result["reason_codes"]
 
 
+@platform_skip(
+    expected_on=["windows-native"],
+    kind="platform_exclusive",
+    reason="duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
+)
 def test_duty_signals_reads_readiness_without_breaking_minimal_repo(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     (root / "scripts").mkdir(parents=True)
@@ -281,9 +288,10 @@ def test_duty_signals_reads_readiness_without_breaking_minimal_repo(tmp_path: Pa
     shutil.move(root / "registry.json", root / "duty-review/promotions/demo.json")
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(root), "commit", "-qm", "init"], check=True)
+    from _support.win_compat import bash_executable
     env = {k: v for k, v in os.environ.items() if k != "ATLAS_PLAYGROUND_ROOT"}
-    pr = subprocess.run(["bash", str(root / "scripts/duty_signals.sh"), "yesterday"], cwd=root,
-                        env=env, capture_output=True, text=True, timeout=60)
+    pr = subprocess.run([bash_executable(), str(root / "scripts/duty_signals.sh"), "yesterday"], cwd=root,
+                        env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     assert pr.returncode == 0, pr.stderr
     assert "升档就绪台账" in pr.stdout
     assert '"id": "demo"' in pr.stdout and '"status": "ready"' in pr.stdout

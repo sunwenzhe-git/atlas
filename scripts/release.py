@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import email.utils
+import io
 import json
 import os
 import re
@@ -38,6 +40,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import Counter
 from pathlib import Path
 
 PKG_NAME = "atlas-project-harness"
@@ -45,6 +51,10 @@ DEFAULT_PROXY_PORT = 7897
 PROXY_URL = f"http://127.0.0.1:{DEFAULT_PROXY_PORT}"
 DEFAULT_REPO_SLUG = "sunwenzhe-git/atlas"
 ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from _support.win_compat import ensure_utf8_stdio  # noqa: E402
 
 # 发版提交白名单（2026-11-21 复盘 R5：`787dd42` 经「手工预制发版提交 → 复用现有提交」
 # 旁路夹带 install.py / golden 重录 / specs 共 20 文件；10-25 的杂改动守卫只查工作树，
@@ -71,41 +81,94 @@ VERSION_SENSITIVE_TESTS = (
 )
 CI_POLL_INTERVAL_SEC = 15
 CI_POLL_TIMEOUT_SEC = 900
+# 90min job + queue_budget + buffer = 10800s，可用 ATLAS_CI_TIMEOUT_SEC 覆盖
+CI_FULL_POLL_TIMEOUT_SEC = 10800
+CI_DISPATCH_FIND_TIMEOUT_SEC = 180
 
 # 发版必须真实出现并通过的测试 job（与 .github/workflows/tests.yml 的 name: 逐字一致；
 # test_release_gate 解析该文件交叉校验，改名时提交即红）。
 REQUIRED_CI_JOBS = (
     "POSIX batch preflight",
+    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )
-CI_BAD_CONCLUSIONS = {"failure", "cancelled", "timed_out", "action_required"}
+CI_BAD_CONCLUSIONS = {
+    "failure",
+    "cancelled",
+    "timed_out",
+    "action_required",
+    "startup_failure",
+}
+EXPECTED_FULL_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "posix": ("POSIX batch preflight", "ubuntu-posix"),
+    "macos": ("macOS (core smoke / platform-neutral)", "macos"),
+    "windows": ("Windows smoke (Git Bash / CLI)", "windows-git-bash"),
+    "windows-native": ("Windows native (PowerShell, no bash)", "windows-native"),
+}
+REQUIRED_WORKFLOW_PUSH_RUNS: tuple[tuple[str, str], ...] = (
+    (".github/workflows/tests.yml", "push"),
+    (".github/workflows/deploy.yml", "push"),
+)
 
 
-def ci_gate_verdict(runs: list[dict]) -> tuple[str, str]:
-    """CI 闸三值：`bad` / `waiting` / `green`（`runs` = check-runs 列表）。
+def get_ci_poll_timeout_sec() -> int:
+    """读取发版全量 CI 等待超时（秒），默认 10800s，可用 ATLAS_CI_TIMEOUT_SEC 覆盖。"""
+    raw = os.environ.get("ATLAS_CI_TIMEOUT_SEC", "").strip()
+    if not raw:
+        return CI_FULL_POLL_TIMEOUT_SEC
+    val = int(raw)
+    if val <= 0:
+        raise ValueError(f"ATLAS_CI_TIMEOUT_SEC 必须为正整数，收到：{raw!r}")
+    return val
+
+
+def ci_gate_verdict(
+    runs: list[dict],
+    required_jobs: tuple[str, ...] = REQUIRED_CI_JOBS,
+) -> tuple[str, str]:
+    """CI 闸三值：`bad` / `waiting` / `green`（`runs` = jobs 或 check-runs 列表）。
 
     - 任一 job 结论落在 `CI_BAD_CONCLUSIONS` ⇒ bad（含非必需 job：Deploy 红仍拦）；
+    - 必需 job 重名（>1 条）⇒ bad；
     - 必需 job 缺失 ⇒ waiting（点名缺失项，首轮即出声）；
     - 必需 job 未完成或结论非 success（含 skipped/neutral）⇒ waiting / bad；
+    - 非必需 job 进行中 ⇒ waiting；已完成 neutral/skipped ⇒ 放行；
     - 其余 ⇒ green。
     """
+    counts = Counter(str(r.get("name") or "") for r in runs)
+    dups = sorted(name for name in required_jobs if counts[name] > 1)
+    if dups:
+        return "bad", "必需检查重名：" + ", ".join(dups)
+
     names = {str(r.get("name") or ""): r for r in runs}
-    bad = [name for name, r in names.items()
-           if r.get("status") == "completed" and r.get("conclusion") in CI_BAD_CONCLUSIONS]
+    bad = [
+        str(r.get("name") or "<unnamed>")
+        for r in runs
+        if r.get("status") == "completed" and r.get("conclusion") in CI_BAD_CONCLUSIONS
+    ]
     if bad:
         return "bad", "结论失败：" + ", ".join(sorted(bad))
-    missing = [name for name in REQUIRED_CI_JOBS if name not in names]
+    missing = [name for name in required_jobs if name not in names]
     if missing:
         return "waiting", "缺少必需检查：" + ", ".join(missing)
-    unfinished = [name for name in REQUIRED_CI_JOBS
-                  if names[name].get("status") != "completed"]
+    unfinished = [
+        name for name in required_jobs if names[name].get("status") != "completed"
+    ]
     if unfinished:
         return "waiting", "必需检查进行中：" + ", ".join(unfinished)
-    not_green = [name for name in REQUIRED_CI_JOBS
-                 if names[name].get("conclusion") != "success"]
+    not_green = [
+        name for name in required_jobs if names[name].get("conclusion") != "success"
+    ]
     if not_green:
         return "bad", "必需检查未通过：" + ", ".join(not_green)
+    in_progress_other = [
+        str(r.get("name") or "<unnamed>")
+        for r in runs
+        if r.get("status") != "completed" and str(r.get("name") or "") not in set(required_jobs)
+    ]
+    if in_progress_other:
+        return "waiting", "非必需检查进行中：" + ", ".join(sorted(in_progress_other))
     return "green", ""
 
 
@@ -164,6 +227,8 @@ def run_cmd(
         env=env,
         shell=shell,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=capture_output,
     )
     if check and res.returncode != 0:
@@ -462,48 +527,433 @@ def run_version_sensitive_tests() -> None:
     print("  ✅ 版本敏感测试通过")
 
 
-def wait_for_ci_green(sha: str, version: str) -> None:
-    """push 后轮询 GitHub check-runs；全绿才允许打 tag / 发布 npm。
+def _parse_iso_ts(raw: str | None) -> float:
+    if not raw:
+        return 0.0
+    try:
+        return datetime.datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
 
-    红/超时 ⇒ 抛错中止：tag 与 npm 版本号均不占用，修复后可 `--publish-only` 续跑。
+
+def verify_remote_branch_tip(branch: str, expected_sha: str, cwd: Path = ROOT_DIR) -> str:
+    """用 git ls-remote 校验远端分支 tip == expected_sha，不一致 fail closed。"""
+    res = run_cmd(
+        ["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+        cwd=cwd,
+        use_proxy=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"无法查询远端分支 origin/{branch} tip（code {res.returncode}）：{res.stderr.strip() or res.stdout.strip()}"
+        )
+    actual_sha = ""
+    for line in (res.stdout or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1] == f"refs/heads/{branch}":
+            actual_sha = parts[0].lower()
+            break
+    if not actual_sha:
+        raise RuntimeError(f"远端未找到分支 refs/heads/{branch}")
+    if actual_sha != expected_sha.lower():
+        raise RuntimeError(
+            f"远端分支 origin/{branch} tip 已变化：远端 {actual_sha} != 目标 {expected_sha.lower()}——已中止以防打错 tag"
+        )
+    return actual_sha
+
+
+def _build_dispatch_inputs(head_sha: str, nonce: str) -> dict[str, str]:
+    """构造 tests.yml workflow_dispatch 全字符串输入。"""
+    return {
+        "windows_track": "both",
+        "windows_pytest": "",
+        "macos_pytest": "",
+        "posix_pytest": "",
+        "full_suite": "true",
+        "expected_head_sha": head_sha,
+        "dispatch_nonce": nonce,
+        "baseline_mode": "normal",
+    }
+
+
+def _compute_search_window_iso(server_date_hdr: str | None) -> str:
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    anchor = now_utc - datetime.timedelta(minutes=5)
+    if server_date_hdr:
+        try:
+            srv_dt = email.utils.parsedate_to_datetime(server_date_hdr)
+            if srv_dt.tzinfo is None:
+                srv_dt = srv_dt.replace(tzinfo=datetime.timezone.utc)
+            anchor = min(anchor, srv_dt.astimezone(datetime.timezone.utc) - datetime.timedelta(minutes=5))
+        except Exception:
+            pass
+    return anchor.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def evaluate_workflow_run_and_jobs(
+    run: dict,
+    jobs: list[dict],
+    required_jobs: tuple[str, ...] = (),
+) -> tuple[str, str]:
+    """同时校验 workflow run 级结论、run_attempt、非空 jobs 与 job 级结论。"""
+    if run.get("status") != "completed":
+        return "waiting", f"run {run.get('id')} 状态为 {run.get('status')}"
+
+    run_conc = run.get("conclusion")
+    if run_conc != "success":
+        return "bad", f"run {run.get('path') or run.get('name') or run.get('id')} 结论为 {run_conc}"
+
+    target_attempt = run.get("run_attempt")
+    attempt_jobs = [
+        j for j in jobs
+        if target_attempt is None or j.get("run_attempt") is None or j.get("run_attempt") == target_attempt
+    ]
+    if not attempt_jobs:
+        return "bad", f"run {run.get('id')} 已完成但 jobs 为空（attempt={target_attempt}）"
+
+    verdict, detail = ci_gate_verdict(attempt_jobs, required_jobs=required_jobs)
+    if verdict == "waiting" and required_jobs:
+        missing = [
+            name for name in required_jobs
+            if name not in {str(j.get("name") or "") for j in attempt_jobs}
+        ]
+        if missing:
+            return "bad", "run 已完成但缺少必需检查：" + ", ".join(missing)
+    return verdict, detail
+
+
+def _parse_junit_counts_xml(raw_xml: bytes) -> dict[str, int]:
+    root_el = ET.fromstring(raw_xml.decode("utf-8", errors="replace"))
+    suites = [root_el] if root_el.tag == "testsuite" else list(root_el.findall("testsuite"))
+    return {
+        "tests": sum(int(s.attrib.get("tests", 0)) for s in suites),
+        "failures": sum(int(s.attrib.get("failures", 0)) for s in suites),
+        "errors": sum(int(s.attrib.get("errors", 0)) for s in suites),
+        "skipped": sum(int(s.attrib.get("skipped", 0)) for s in suites),
+    }
+
+
+def _load_manifest_baselines(root: Path | None) -> dict[str, int]:
+    if root is None:
+        return {}
+    manifest_path = root / "tests" / "platform_skips.json"
+    if not manifest_path.is_file():
+        return {}
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    out: dict[str, int] = {}
+    for env_label, info in (data.get("baselines") or {}).items():
+        if isinstance(info, dict) and isinstance(info.get("collected"), int):
+            out[env_label] = info["collected"]
+    return out
+
+
+def verify_dispatch_artifacts(
+    slug: str,
+    run_id: int | str,
+    head_sha: str,
+    token: str,
+    root: Path | None = ROOT_DIR,
+) -> dict[str, dict]:
+    """下载并逐项校验四轨 full-suite artifact（marker + junit + skip_audit_passed + 互异覆盖）。"""
+    code, artifacts, _ = github_paginate(
+        f"/repos/{slug}/actions/runs/{run_id}/artifacts?per_page=100",
+        token,
+        item_key="artifacts",
+    )
+    if code != 200 or not isinstance(artifacts, list):
+        raise RuntimeError(f"无法枚举 run {run_id} 的 artifacts (HTTP {code})")
+
+    by_name: dict[str, dict] = {}
+    for art in artifacts:
+        if not isinstance(art, dict):
+            continue
+        name = str(art.get("name") or "")
+        if not name:
+            continue
+        prev = by_name.get(name)
+        if prev is None or int(art.get("id") or 0) > int(prev.get("id") or 0):
+            by_name[name] = art
+
+    manifest_baselines = _load_manifest_baselines(root)
+    verified: dict[str, dict] = {}
+    seen_pairs: set[tuple[str, str]] = set()
+    head_low = head_sha.lower()
+
+    for slug_key, (expected_job, expected_env) in EXPECTED_FULL_ARTIFACTS.items():
+        art_name = f"full-suite-{slug_key}-{head_sha}"
+        art = by_name.get(art_name)
+        if not art:
+            sel_name = f"selected-{slug_key}-{head_sha}"
+            if sel_name in by_name:
+                raise RuntimeError(f"检测到 selected artifact 冒充全量：{sel_name}")
+            raise RuntimeError(f"缺少全量 artifact：{art_name}")
+        if art.get("expired"):
+            raise RuntimeError(f"artifact 已过期：{art_name}")
+        dl_url = str(art.get("archive_download_url") or "")
+        if not dl_url:
+            raise RuntimeError(f"artifact 缺少下载地址：{art_name}")
+
+        raw_zip = github_download_artifact(dl_url, token)
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw_zip))
+        except zipfile.BadZipFile as exc:
+            raise RuntimeError(f"artifact 不是合法 zip：{art_name} ({exc})") from exc
+
+        with zf:
+            names_map = {Path(n).name: n for n in zf.namelist() if not n.endswith("/")}
+            marker_name = f"full-suite-ok-{head_low}.json"
+            marker_member = names_map.get(marker_name) or next(
+                (
+                    v for k, v in names_map.items()
+                    if k.startswith("full-suite-ok-") and k.lower() == marker_name
+                ),
+                None,
+            )
+            if not marker_member:
+                raise RuntimeError(f"artifact {art_name} 缺少 {marker_name}（或含 selected marker）")
+            marker = json.loads(zf.read(marker_member).decode("utf-8"))
+            if marker.get("mode") != "full":
+                raise RuntimeError(f"artifact {art_name} marker.mode={marker.get('mode')!r} != 'full'")
+            if str(marker.get("head_sha") or "").lower() != head_low:
+                raise RuntimeError(f"artifact {art_name} head_sha 不匹配：{marker.get('head_sha')!r}")
+            if marker.get("skip_audit_passed") is not True:
+                raise RuntimeError(
+                    f"artifact {art_name} skip_audit_passed 未通过：{marker.get('audit_errors')}"
+                )
+            if marker.get("job") != expected_job or marker.get("env_label") != expected_env:
+                raise RuntimeError(
+                    f"artifact {art_name} job/env 不匹配：收到 ({marker.get('job')!r}, {marker.get('env_label')!r})"
+                )
+
+            collected = marker.get("collected")
+            baseline_collected = marker.get("baseline_collected")
+            if not isinstance(collected, int) or collected <= 0:
+                raise RuntimeError(f"artifact {art_name} collected 非法：{collected!r}")
+            if not isinstance(baseline_collected, int) or baseline_collected <= 0:
+                raise RuntimeError(f"artifact {art_name} 缺少 baseline_collected（禁止无基线全量放行）")
+            if collected != baseline_collected:
+                raise RuntimeError(
+                    f"artifact {art_name} collected={collected} != baseline_collected={baseline_collected}"
+                )
+            if expected_env in manifest_baselines and collected != manifest_baselines[expected_env]:
+                raise RuntimeError(
+                    f"artifact {art_name} collected={collected} != manifest基线 {manifest_baselines[expected_env]}"
+                )
+
+            junit_member = names_map.get("junit.xml")
+            if not junit_member:
+                raise RuntimeError(f"artifact {art_name} 缺少 junit.xml")
+            junit = _parse_junit_counts_xml(zf.read(junit_member))
+            if junit["tests"] <= 0 or junit["failures"] != 0 or junit["errors"] != 0:
+                raise RuntimeError(f"artifact {art_name} junit 结果异常：{junit}")
+
+            pair = (str(marker["job"]), str(marker["env_label"]))
+            seen_pairs.add(pair)
+            verified[slug_key] = {"marker": marker, "junit": junit}
+
+    if seen_pairs != set(EXPECTED_FULL_ARTIFACTS.values()):
+        raise RuntimeError(f"四轨 artifact 覆盖集合不完整：{seen_pairs}")
+    return verified
+
+
+def verify_head_push_workflows(
+    slug: str,
+    head_sha: str,
+    token: str,
+    deadline: float,
+) -> dict[tuple[str, str], dict]:
+    """按 (workflow_path, event) 分组取 head_sha 的 push 最新 run，校验 run 级 conclusion 与 jobs。
+
+    Deploy / non-required job 红仍拦（保留 M328 语义）；workflow_dispatch 不遮蔽 push run。
     """
+    head_low = head_sha.lower()
+    last_detail = ""
+    while True:
+        code, runs, _ = github_paginate(
+            f"/repos/{slug}/actions/runs?head_sha={head_sha}&per_page=100",
+            token,
+            item_key="workflow_runs",
+        )
+        if code != 200 or not isinstance(runs, list):
+            last_detail = f"查询 workflow runs 失败（HTTP {code}）"
+        else:
+            grouped: dict[tuple[str, str], list[dict]] = {}
+            for r in runs:
+                if not isinstance(r, dict):
+                    continue
+                r_sha = str(r.get("head_sha") or "").lower()
+                if r_sha and r_sha != head_low:
+                    continue
+                wf_path = str(r.get("path") or "").lstrip("/")
+                ev = str(r.get("event") or "")
+                grouped.setdefault((wf_path, ev), []).append(r)
+
+            waiting_reasons: list[str] = []
+            latest_runs: dict[tuple[str, str], dict] = {}
+            for key in REQUIRED_WORKFLOW_PUSH_RUNS:
+                candidates = grouped.get(key) or []
+                if not candidates:
+                    waiting_reasons.append(f"缺少 ({key[0]}, {key[1]}) run")
+                    continue
+                latest = max(
+                    candidates,
+                    key=lambda r: (
+                        _parse_iso_ts(r.get("created_at")),
+                        int(r.get("id") or 0),
+                        int(r.get("run_attempt") or 1),
+                    ),
+                )
+                latest_runs[key] = latest
+                j_code, jobs, _ = github_paginate(
+                    f"/repos/{slug}/actions/runs/{latest['id']}/jobs?per_page=100",
+                    token,
+                    item_key="jobs",
+                )
+                if j_code != 200 or not isinstance(jobs, list):
+                    waiting_reasons.append(f"查询 run {latest['id']} jobs 失败（HTTP {j_code}）")
+                    continue
+                verdict, detail = evaluate_workflow_run_and_jobs(latest, jobs, required_jobs=())
+                if verdict == "bad":
+                    raise RuntimeError(
+                        f"push workflow ({key[0]}, {key[1]}) 未通过（{detail}）——拒绝发版"
+                    )
+                if verdict == "waiting":
+                    waiting_reasons.append(f"{key[0]}: {detail}")
+
+            if not waiting_reasons and len(latest_runs) == len(REQUIRED_WORKFLOW_PUSH_RUNS):
+                return latest_runs
+            last_detail = "; ".join(waiting_reasons) or "等待 push runs"
+
+        if time.time() >= deadline:
+            raise RuntimeError(
+                f"等待 head {head_sha[:7]} push workflows 超时：{last_detail}"
+            )
+        time.sleep(CI_POLL_INTERVAL_SEC)
+
+
+def run_release_full_ci_and_wait(
+    head_sha: str,
+    version: str,
+    branch: str = "main",
+    root: Path | None = ROOT_DIR,
+) -> str:
+    """发版前唯一 CI 闸门：校验 tip → dispatch 四环境全量 → 校验 jobs & artifacts → 校验 push runs → 复检 tip。"""
     token = get_github_token()
     if not token:
         raise RuntimeError(
-            "无法获取 GitHub token，不能等待 CI 结果——已中止（未打 tag / 未发布 npm）。"
-            "请配置 GITHUB_TOKEN/gh/git 凭据后重试。")
+            "无法获取 GitHub token，不能触发/等待 CI 结果——已中止（未打 tag / 未发布 npm）。"
+            "请配置 GITHUB_TOKEN/gh/git 凭据后重试。"
+        )
     slug = get_repo_slug()
-    short = sha[:7]
-    print(f"⏳ 等待 GitHub Actions 对 {short} 全绿（最多 {CI_POLL_TIMEOUT_SEC}s）...")
-    deadline = time.time() + CI_POLL_TIMEOUT_SEC
+    verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
+
+    nonce = uuid.uuid4().hex[:12]
+    expected_title = f"tests-{nonce}"
+    dispatch_payload = {
+        "ref": branch,
+        "inputs": _build_dispatch_inputs(head_sha, nonce),
+    }
+    d_code, d_body, d_headers = github_api_ex(
+        "POST",
+        f"/repos/{slug}/actions/workflows/tests.yml/dispatches",
+        token,
+        dispatch_payload,
+    )
+    if d_code not in (200, 201, 204):
+        msg = d_body.get("message", "") if isinstance(d_body, dict) else ""
+        raise RuntimeError(f"触发全量 CI workflow_dispatch 失败 (HTTP {d_code})：{msg}")
+
+    created_filter = _compute_search_window_iso(d_headers.get("date"))
+    timeout_sec = get_ci_poll_timeout_sec()
+    poll_deadline = time.time() + timeout_sec
+    find_timeout = int(os.environ.get("ATLAS_CI_FIND_TIMEOUT_SEC") or CI_DISPATCH_FIND_TIMEOUT_SEC)
+    find_deadline = min(poll_deadline, time.time() + find_timeout)
+
+    print(
+        f"⏳ 已触发四环境全量 CI (nonce={nonce}, head={head_sha[:7]}, 超时 {timeout_sec}s)..."
+    )
+    matched_run: dict | None = None
+    while time.time() < find_deadline:
+        r_code, runs, r_headers = github_paginate(
+            f"/repos/{slug}/actions/workflows/tests.yml/runs"
+            f"?event=workflow_dispatch&created=%3E%3D{created_filter}&per_page=100",
+            token,
+            item_key="workflow_runs",
+        )
+        if not d_headers.get("date") and r_headers.get("date"):
+            created_filter = _compute_search_window_iso(r_headers.get("date"))
+        if r_code == 200 and isinstance(runs, list):
+            for r in runs:
+                if isinstance(r, dict) and r.get("display_title") == expected_title:
+                    matched_run = r
+                    break
+            if matched_run is not None:
+                break
+        time.sleep(min(CI_POLL_INTERVAL_SEC, 5))
+
+    if matched_run is None:
+        raise RuntimeError(
+            f"在 {find_timeout}s 内未发现 display_title={expected_title!r} 的 dispatch run——"
+            f"未打 tag / 未发布 npm；可用 `--publish-only {version}` 续跑。"
+        )
+    run_sha = str(matched_run.get("head_sha") or "").lower()
+    if run_sha != head_sha.lower():
+        raise RuntimeError(
+            f"dispatch run {matched_run.get('id')} head_sha={run_sha} != 预期 {head_sha.lower()}"
+        )
+
+    run_id = matched_run["id"]
     last_state = ""
     last_detail = ""
-    while time.time() < deadline:
-        code, body = github_api("GET", f"/repos/{slug}/commits/{sha}/check-runs?per_page=100", token)
-        if code != 200 or not isinstance(body, dict):
-            msg = body.get("message", "") if isinstance(body, dict) else ""
-            print(f"  ⚠️ 查询 CI 失败（HTTP {code}）：{msg}")
+    while True:
+        rc_code, run_obj, _ = github_api_ex("GET", f"/repos/{slug}/actions/runs/{run_id}", token)
+        jc_code, jobs, _ = github_paginate(
+            f"/repos/{slug}/actions/runs/{run_id}/jobs?per_page=100",
+            token,
+            item_key="jobs",
+        )
+        if rc_code == 200 and isinstance(run_obj, dict) and jc_code == 200 and isinstance(jobs, list):
+            verdict, detail = evaluate_workflow_run_and_jobs(
+                run_obj, jobs, required_jobs=REQUIRED_CI_JOBS
+            )
+            if verdict == "bad":
+                raise RuntimeError(
+                    f"全量 CI 未通过（{detail}）——未打 tag / 未发布 npm；"
+                    f"修复并 push 后可用 `--publish-only {version}` 续跑。"
+                )
+            if verdict == "green":
+                matched_run = run_obj
+                print(f"  ✅ dispatch 全量 CI 四轨全绿 (run_id={run_id})")
+                break
+            state = ", ".join(f"{j.get('name')}:{j.get('status')}" for j in jobs)
+            if state != last_state or detail != last_detail:
+                print(f"  … 进行中：{state}（{detail}）")
+                last_state, last_detail = state, detail
         else:
-            runs = body.get("check_runs") or []
-            if not runs:
-                print("  ⚠️ 尚无 check-runs（CI 可能未触发）")
-            else:
-                verdict, detail = ci_gate_verdict(runs)
-                if verdict == "bad":
-                    raise RuntimeError(
-                        f"CI 未通过（{detail}）——已推送 main，但未打 tag / 未发布 npm。"
-                        f"修复并 push 后可用 `--publish-only {version}` 续跑。")
-                if verdict == "green":
-                    print("  ✅ CI 全绿")
-                    return
-                state = ", ".join(f"{r.get('name')}:{r.get('status')}" for r in runs)
-                if state != last_state or detail != last_detail:
-                    print(f"  … 进行中：{state}（{detail}）")
-                    last_state, last_detail = state, detail
+            print(f"  ⚠️ 查询 run {run_id} 状态失败（run HTTP {rc_code}, jobs HTTP {jc_code}）")
+
+        if time.time() >= poll_deadline:
+            raise RuntimeError(
+                f"等待全量 CI 超时（{timeout_sec}s，{last_detail or '进行中'}）——"
+                f"未打 tag / 未发布 npm；可用 `--publish-only {version}` 续跑。"
+            )
         time.sleep(CI_POLL_INTERVAL_SEC)
-    raise RuntimeError(
-        f"等待 CI 超时（{CI_POLL_TIMEOUT_SEC}s，{last_detail or '无 check-runs'}）——"
-        f"未打 tag / 未发布 npm；CI 完成后可用 `--publish-only {version}` 续跑。")
+
+    verify_dispatch_artifacts(slug, run_id, head_sha, token, root=root)
+    print("  ✅ 四环境 full-suite artifact & junit 校验通过")
+    verify_head_push_workflows(slug, head_sha, token, deadline=poll_deadline)
+    print("  ✅ push workflows（tests.yml / deploy.yml）校验通过")
+    verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
+    return str(run_id)
+
+
+def wait_for_ci_green(sha: str, version: str) -> None:
+    """兼容旧调用名的薄包装：统一委派给 run_release_full_ci_and_wait。"""
+    run_release_full_ci_and_wait(sha, version)
 
 
 def sync_guide_mirror(root: Path = ROOT_DIR) -> bool:
@@ -548,11 +998,11 @@ def cmd_publish_only(raw_version: str) -> None:
     if behind not in ("0", ""):
         raise RuntimeError(f"本地领先 origin/main {behind} 个提交，先 push 后再续跑。")
 
-    wait_for_ci_green(head, version)
+    run_release_full_ci_and_wait(head, version)
 
     tag_name = f"v{version}"
-    print(f"🏷️  创建标签: {tag_name}")
-    run_cmd(f"git tag -f {tag_name}")
+    print(f"🏷️  创建标签: {tag_name} -> {head[:7]}")
+    run_cmd(["git", "tag", "-f", tag_name, head])
     run_cmd(f"git push -f origin {tag_name}", use_proxy=True)
     print("  ✅ Tag 推送成功！")
     try:
@@ -613,6 +1063,8 @@ def get_github_token() -> str:
             ["git", "credential", "fill"],
             input="protocol=https\nhost=github.com\n\n",
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=15,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
@@ -626,6 +1078,152 @@ def get_github_token() -> str:
     return ""
 
 
+def _build_github_opener(follow_redirects: bool = True) -> urllib.request.OpenerDirector:
+    handlers: list[urllib.request.BaseHandler] = []
+    if is_proxy_alive(DEFAULT_PROXY_PORT):
+        handlers.append(urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL}))
+    if not follow_redirects:
+        class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        handlers.append(_NoRedirectHandler())
+    return urllib.request.build_opener(*handlers)
+
+
+def github_api_ex(
+    method: str,
+    path: str,
+    token: str,
+    payload: dict | None = None,
+    timeout: int = 30,
+) -> tuple[int, dict | list, dict[str, str]]:
+    """调 GitHub REST API；返回 (HTTP 状态码, 响应体, 小写响应头)；网络错误返回 (0, {...}, {})。"""
+    url = path if path.startswith(("http://", "https://")) else f"https://api.github.com{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Accept", "application/vnd.github+json")
+    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+    req.add_header("User-Agent", "atlas-release")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    opener = _build_github_opener(follow_redirects=True)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, (json.loads(raw) if raw.strip() else {}), headers
+    except urllib.error.HTTPError as e:
+        headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(raw), headers
+        except Exception:
+            return e.code, {"message": raw[:300]}, headers
+    except Exception as e:
+        return 0, {"message": str(e)}, {}
+
+
+def github_paginate(
+    path: str,
+    token: str,
+    item_key: str,
+    timeout: int = 30,
+    max_pages: int = 20,
+) -> tuple[int, list[dict], dict[str, str]]:
+    """按 Link rel='next' 或 total_count 自动翻页聚合列表型 GitHub Actions API 响应。"""
+    items: list[dict] = []
+    first_headers: dict[str, str] = {}
+    next_url: str | None = path
+    page = 1
+    while next_url and page <= max_pages:
+        res = github_api_ex("GET", next_url, token, timeout=timeout)
+        if len(res) == 2:
+            code, body = res
+            headers: dict[str, str] = {}
+        else:
+            code, body, headers = res
+        if page == 1:
+            first_headers = headers
+        if code != 200:
+            return code, [], headers
+        if isinstance(body, list):
+            items.extend(body)
+            break
+        if not isinstance(body, dict):
+            break
+        chunk = body.get(item_key) or []
+        if not isinstance(chunk, list):
+            break
+        items.extend(chunk)
+        total_count = body.get("total_count")
+        link_hdr = headers.get("link", "")
+        m = re.search(r'<([^>]+)>;\s*rel="next"', link_hdr)
+        if m:
+            next_url = m.group(1)
+            page += 1
+        elif isinstance(total_count, int) and len(items) < total_count and chunk:
+            page += 1
+            base_no_page = re.sub(r"([?&])page=\d+&?", r"\1", path).rstrip("?&")
+            sep = "&" if "?" in base_no_page else "?"
+            next_url = f"{base_no_page}{sep}page={page}"
+        else:
+            next_url = None
+    return 200, items, first_headers
+
+
+def github_download_artifact(archive_url: str, token: str, timeout: int = 60) -> bytes:
+    """下载 GitHub Actions artifact zip；302 重定向时显式剥离 Authorization，410/空包/非 zip fail closed。"""
+    url = archive_url if archive_url.startswith(("http://", "https://")) else f"https://api.github.com{archive_url}"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Accept", "application/vnd.github+json")
+    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+    req.add_header("User-Agent", "atlas-release")
+
+    opener = _build_github_opener(follow_redirects=False)
+    redirect_url: str | None = None
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            if resp.status in (301, 302, 303, 307, 308):
+                redirect_url = resp.headers.get("Location") or resp.headers.get("location")
+            elif resp.status == 200:
+                raw = resp.read()
+                if not raw:
+                    raise RuntimeError(f"artifact 下载返回空包：{archive_url}")
+                return raw
+            else:
+                raise RuntimeError(f"artifact 下载返回非预期状态 HTTP {resp.status}：{archive_url}")
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            redirect_url = e.headers.get("Location") or e.headers.get("location") if e.headers else None
+        elif e.code == 410:
+            raise RuntimeError(f"artifact 已过期不可下载 (HTTP 410)：{archive_url}") from e
+        else:
+            raise RuntimeError(f"artifact 下载失败 (HTTP {e.code})：{archive_url}") from e
+
+    if not redirect_url:
+        raise RuntimeError(f"artifact 302 重定向缺少 Location 头：{archive_url}")
+
+    # 跨主机重定向绝不携带 GitHub Authorization 头
+    req2 = urllib.request.Request(redirect_url, method="GET")
+    req2.add_header("User-Agent", "atlas-release")
+    opener2 = _build_github_opener(follow_redirects=True)
+    try:
+        with opener2.open(req2, timeout=timeout) as resp2:
+            if resp2.status != 200:
+                raise RuntimeError(f"artifact 重定向下载返回 HTTP {resp2.status}")
+            raw2 = resp2.read()
+    except urllib.error.HTTPError as e2:
+        if e2.code == 410:
+            raise RuntimeError(f"artifact 已过期不可下载 (HTTP 410)：{redirect_url}") from e2
+        raise RuntimeError(f"artifact 重定向下载失败 (HTTP {e2.code})") from e2
+    if not raw2:
+        raise RuntimeError("artifact 重定向下载返回空字节")
+    return raw2
+
+
 def github_api(
     method: str,
     path: str,
@@ -634,28 +1232,8 @@ def github_api(
     timeout: int = 30,
 ) -> tuple[int, dict | list]:
     """调 GitHub REST API；返回 (HTTP 状态码, 响应体)；网络错误返回 (0, {...})。"""
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(f"https://api.github.com{path}", data=data, method=method)
-    req.add_header("Authorization", f"Bearer {token}")
-    req.add_header("Accept", "application/vnd.github+json")
-    req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "atlas-release")
-    if data is not None:
-        req.add_header("Content-Type", "application/json")
-    handlers = [urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL})] if is_proxy_alive(DEFAULT_PROXY_PORT) else []
-    opener = urllib.request.build_opener(*handlers)
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, (json.loads(raw) if raw.strip() else {})
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace")
-        try:
-            return e.code, json.loads(raw)
-        except Exception:
-            return e.code, {"message": raw[:300]}
-    except Exception as e:
-        return 0, {"message": str(e)}
+    code, body, _ = github_api_ex(method, path, token, payload=payload, timeout=timeout)
+    return code, body
 
 
 def extract_changelog_section(text: str, version: str) -> str:
@@ -869,11 +1447,11 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     print("📤 正在通过代理推送 main 到 GitHub origin...")
     run_cmd("git push origin main", use_proxy=True)
     head_sha = run_cmd("git rev-parse HEAD", check=False).stdout.strip()
-    wait_for_ci_green(head_sha, next_ver)
+    run_release_full_ci_and_wait(head_sha, next_ver)
 
     # 6. 打 Tag 并推送
-    print(f"🏷️  创建标签: {tag_name}")
-    run_cmd(f"git tag -f {tag_name}")
+    print(f"🏷️  创建标签: {tag_name} -> {head_sha[:7]}")
+    run_cmd(["git", "tag", "-f", tag_name, head_sha])
     run_cmd(f"git push -f origin {tag_name}", use_proxy=True)
     print("  ✅ Git 提交与 Tag 推送成功！")
 
@@ -929,4 +1507,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    ensure_utf8_stdio()
     main()

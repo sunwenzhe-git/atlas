@@ -33,6 +33,8 @@ from _support.workflow_plan import REQUIREMENT_DOC_FILE, read_requirement_fields
 
 def _git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=tmp_path, check=True,
+                   capture_output=True)
     subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp_path, check=True,
                    capture_output=True)
     subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True,
@@ -50,10 +52,10 @@ def _make_req(root: Path, slug: str = "demo-req", *, status: str = "已确认",
     for k, v in (metadata or {}).items():
         lines.append(f"**{k}**：{v}")
     lines += ["", "## Scope", "", "- 事项甲", ""]
-    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     (req / "items.md").write_text(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | p1 | §1 | 原文 |\n",
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     return req
 
 
@@ -106,7 +108,7 @@ def _make_domain(root: Path, slug: str = "demo") -> Path:
         "",
     ]) + "\n"
     path = prd / f"{slug}-facts.md"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 
@@ -191,7 +193,7 @@ def test_register_requires_committed_tree(tmp_path: Path) -> None:
     _make_domain(root)  # touch（mtime 变但内容同 → sha 同）；改内容制造真脏
     (root / "product" / "facts" / "demo-facts.md").write_text(
         (root / "product" / "facts" / "demo-facts.md").read_text(encoding="utf-8") + "\n<!-- dirty -->\n",
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     result2 = register_fact_snapshot(root, req, force=True)
     assert result2["status"] == "rejected"
     assert any("HEAD blob" in f for f in result2["findings"])
@@ -800,9 +802,8 @@ def test_differential_validate_rejects_silent_interpreter(tmp_path: Path) -> Non
     root = _git_repo(tmp_path)
     _make_domain(root)
     _commit_all(root)
-    silent = tmp_path / "silent-python"
-    silent.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    silent.chmod(0o755)
+    from _platform import write_py_cli_shim
+    silent = write_py_cli_shim(tmp_path, "silent-python", "raise SystemExit(0)\n")
     old = os.environ.get("ATLAS_PYTHON")
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:
@@ -869,9 +870,8 @@ def test_run_validator_rejects_other_exit_codes(tmp_path: Path) -> None:
     import _support.fact_writeback as fw
     root = tmp_path
     (root / "validate_facts.py").write_text("print('x')\n", encoding="utf-8")
-    silent = root / "silent"
-    silent.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
-    silent.chmod(0o755)
+    from _platform import write_py_cli_shim
+    silent = write_py_cli_shim(root, "silent", "raise SystemExit(2)\n")
     old = os.environ.get("ATLAS_PYTHON")
     os.environ["ATLAS_PYTHON"] = str(silent)
     try:

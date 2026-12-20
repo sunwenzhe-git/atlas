@@ -24,6 +24,8 @@ import json
 import os
 from pathlib import Path
 
+from _support.win_compat import lock_exclusive, unlock
+
 
 class LedgerError(RuntimeError):
     """通道原语拒绝（行形态非法 / 部分写入等 fail-closed 场景）。"""
@@ -59,12 +61,20 @@ def append_line(path: str | Path, line: str) -> int:
     data = (text + "\n").encode("utf-8")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    if _lacks_trailing_newline(p):
-        data = b"\n" + data
-    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    flags = (os.O_RDWR if os.name == "nt" else os.O_WRONLY) | os.O_CREAT | os.O_APPEND
+    fd = os.open(str(p), flags, 0o644)
+    locked = False
     try:
+        if os.name == "nt":
+            lock_exclusive(fd)
+            locked = True
+            os.lseek(fd, 0, os.SEEK_END)
+        if _lacks_trailing_newline(p):
+            data = b"\n" + data
         written = os.write(fd, data)
     finally:
+        if locked:
+            unlock(fd)
         os.close(fd)
     if written != len(data):
         # 常规文件小缓冲不会部分写；真发生时响应亮错误，不静默半行。

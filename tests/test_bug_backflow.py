@@ -63,6 +63,7 @@ class BugBackflowTests(unittest.TestCase):
         self.root = (Path(self.temp.name) / "repo").resolve()
         self.root.mkdir()
         git(self.root, "init", "-q")
+        git(self.root, "config", "core.autocrlf", "false")
         self._write("src/service.py", "def calculate():\n    return 1\n")
         self._write("src/record.json", '{"implementation": 1}\n')
         self._write("baseline.txt", "symlink target\n")
@@ -82,7 +83,7 @@ class BugBackflowTests(unittest.TestCase):
     def _write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         return path
 
     def _prepare_bug(self, *, code: str | None = None,
@@ -95,14 +96,14 @@ class BugBackflowTests(unittest.TestCase):
             f"# 缺陷 {BUG_ID}\n\n**类型**：缺陷\n**关联需求**：{RELATED}\n**状态**：候选\n"
         )
         (req_root / "requirement.md").write_text(
-            requirement_prefix + requirement + requirement_extra, encoding="utf-8",
+            requirement_prefix + requirement + requirement_extra, encoding="utf-8", newline="\n",
         )
         (req_root / "items.md").write_text(
             "# 落点条目表\n\n| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
             "| R-01 | baseline#R-01 | 关联需求 | 引用既有行为条款 |\n",
-            encoding="utf-8",
+            encoding="utf-8", newline="\n",
         )
-        (req_root / "work" / "缺陷报告.md").write_text(report, encoding="utf-8")
+        (req_root / "work" / "缺陷报告.md").write_text(report, encoding="utf-8", newline="\n")
         record = records.new_record(BUG_ID, RELATED, "test", hashlib.sha256(report.encode()).hexdigest())
         records.write_record(req_root, record)
         if code is not None:

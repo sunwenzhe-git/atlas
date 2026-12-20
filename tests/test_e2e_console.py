@@ -106,7 +106,7 @@ def test_timeout_soft_kill_lets_trace_flush(monkeypatch) -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         monkeypatch.setenv("ATLAS_RUN_ROOT", str(root / "_cache"))
         build_project(root)
         scripts = cons.load_layout(root).e2e_scripts_dir
@@ -149,7 +149,7 @@ def test_sigterm_ignored_escalates_to_sigkill_warn_partial(monkeypatch) -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         monkeypatch.setenv("ATLAS_RUN_ROOT", str(root / "_cache"))
         build_project(root)
 
@@ -181,7 +181,7 @@ def test_evidence_archive_outside_scripts_hash() -> None:
     """S1 钉：根 `.atlas-evidence/` 不进 `scripts_hash`（运行产物不造成指纹漂移）。"""
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = cons.load_layout(root).e2e_scripts_dir
         scripts.mkdir(parents=True)
         (scripts / "a.ts").write_text("export {};\n", encoding="utf-8")
@@ -504,7 +504,7 @@ def test_resolve_pw_and_runner_fail_loud_on_missing_executable(monkeypatch) -> N
     monkeypatch.delenv("NODE_PATH", raising=False)
     monkeypatch.setattr(cons.subprocess, "run", lambda *args, **kwargs: type("Proc", (), {"returncode": 1, "stdout": "", "stderr": ""})())
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         # 无 profile
         pw, nm, why, _note = cons.resolve_pw(root)
         assert pw is None and "stack-profile.yaml" in why
@@ -548,7 +548,7 @@ def test_runner_injects_slowmo_via_env_not_cli_flag() -> None:
         return FakeProc()
 
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         ledger = cons.Ledger(root, "tester")
         runner = cons.Runner(root, ledger, timeout=60, head=True, keep_open=False)
         orig = cons.subprocess.Popen
@@ -660,7 +660,7 @@ def test_prepare_hook_runs_before_case_and_refuses_on_failure() -> None:
         return FakeProc()
 
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         scripts = root / "product" / "e2e" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "atlas-prepare.mjs").write_text("// prep\n", encoding="utf-8")
@@ -677,7 +677,7 @@ def test_prepare_hook_runs_before_case_and_refuses_on_failure() -> None:
             # ① 钩子在真跑之前；参数形态钉死（node / cwd=项目根 / 180s / 用例 ID 经 env 传入 / NODE_PATH 注入）
             assert seen["calls"] == [
                 ("prepare", "node", str(root), 180, "E2E-PREP-001", str(Path("/nm"))),
-                ("真跑", "/pw"),
+                ("真跑", str(Path("/pw"))),
             ], seen["calls"]
             assert runner.done["ok"] is True, runner.done
             assert "prep_failed" not in runner.done, runner.done
@@ -714,7 +714,7 @@ def test_resolve_pw_global_playwright(monkeypatch) -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product").mkdir(parents=True)
         # 纯 Python 或存量项目：未声明 e2e.node_modules
         (root / "product" / "stack-profile.yaml").write_text(
@@ -743,7 +743,7 @@ def test_resolve_pw_ignores_python_playwright_without_node_module(monkeypatch) -
     """F19 加固：当系统命中 Python Playwright CLI 时，若无 Node 全局模块，不得采信该 global_pw。"""
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product").mkdir(parents=True)
         (root / "product" / "stack-profile.yaml").write_text(
             "product: legacy-python\napps: []\ne2e:\n  runner: node-playwright\n", encoding="utf-8"
@@ -810,7 +810,7 @@ def test_resolve_pw_repairs_unresolvable_module_from_global(monkeypatch) -> None
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product").mkdir(parents=True)
         (root / "product" / "stack-profile.yaml").write_text(
             "product: demo\napps: []\ne2e:\n  runner: node-playwright\n", encoding="utf-8")
@@ -851,7 +851,7 @@ def test_resolve_pw_refuses_when_module_unresolvable_without_global(monkeypatch)
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product" / "e2e" / "scripts").mkdir(parents=True)
         (root / "product" / "stack-profile.yaml").write_text(
             "product: demo\napps: []\ne2e:\n  runner: node-playwright\n"
@@ -879,7 +879,7 @@ def test_resolve_pw_refuses_to_clobber_foreign_path(monkeypatch) -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product" / "e2e" / "scripts").mkdir(parents=True)
         (root / "product" / "stack-profile.yaml").write_text(
             "product: demo\napps: []\ne2e:\n  runner: node-playwright\n", encoding="utf-8")
@@ -958,7 +958,7 @@ def test_start_refuses_when_browser_missing(monkeypatch) -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         ledger = cons.Ledger(root, "tester")
         runner = cons.Runner(root, ledger, timeout=60, head=True, keep_open=False)
         monkeypatch.setattr(cons, "resolve_pw",
@@ -992,7 +992,7 @@ evidence:
 ```
 """
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product" / "e2e").mkdir(parents=True)
         (root / "product" / "e2e" / "manual.md").write_text(text, encoding="utf-8")
         items = cons.read_manual(root)
@@ -1010,7 +1010,7 @@ evidence:
     # 块内再写 id/title ⇒ 解析错误（两处真相）
     bad = text.replace("page: home\n", "id: MANUAL-NEW-001\npage: home\n")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product" / "e2e").mkdir(parents=True)
         (root / "product" / "e2e" / "manual.md").write_text(bad, encoding="utf-8")
         try:
@@ -1031,7 +1031,7 @@ def test_manual_open_url_keeps_base_query_and_path_prefix() -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "product").mkdir(parents=True)
         (root / "product" / "stack-profile.yaml").write_text(
             "product: demo\napps: []\ne2e:\n  runner: node-playwright\n"
@@ -1099,7 +1099,7 @@ def test_committed_snapshot_merges_partial_submits() -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         ledger = cons.Ledger(root, "tester")
         ledger.append({"kind": "submit", "source": "app",
                        "cases": {"A": {"ok": True, "reviewed": {"pass": True}}}})
@@ -1159,7 +1159,7 @@ def test_scripts_hash_excludes_runtime_artifacts_and_whitelists_scripts() -> Non
     """D128：scripts_hash 必须对源码脚本敏感、对运行期产物免疫（变异 M175）。"""
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         s_dir = root / "product" / "e2e" / "scripts"
         s_dir.mkdir(parents=True)
         # 空目录 => None
@@ -1217,7 +1217,7 @@ def test_script_inventory_prepare_key_forms() -> None:
     """
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         s_dir = root / "product" / "e2e" / "scripts"
         s_dir.mkdir(parents=True)
 
@@ -1308,7 +1308,7 @@ def test_case_fingerprints_slice_per_case_and_share_rest() -> None:
     """D174：逐用例块哈希——改一条 test 只动该条；改块外 helper 动整文件的 rest。"""
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         s_dir = root / "product" / "e2e" / "scripts"
         s_dir.mkdir(parents=True)
         spec = s_dir / "demo.spec.ts"
@@ -1348,7 +1348,7 @@ def test_shared_scripts_import_closure_ignores_unreferenced_probes() -> None:
     """D174：共享面 = spec/config/setup/prepare 的静态 import 闭包；一次性探针不参与。"""
     cons = load("e2e_console", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         s_dir = root / "product" / "e2e" / "scripts"
         s_dir.mkdir(parents=True)
         (s_dir / "atlas-hold.ts").write_text("export const test = 1;\n", encoding="utf-8")
@@ -1436,7 +1436,7 @@ def test_submit_attaches_provenance_and_committed_computes_stale() -> None:
     assert compacted["reviewed"]["pass"] is True
 
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         ledger = cons.Ledger(root, "tester")
         ledger.append({
             "kind": "submit",
@@ -1568,7 +1568,7 @@ def test_read_sources_solution_root_does_not_ask_for_base_url() -> None:
     """solution 根 / 父仓无实体页面 ⇒ 不索取 app_base_url、不参与执行判定。"""
     con = load("atlas_console_solution_src", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         (root / "members" / "web").mkdir(parents=True)
         (root / "atlas.solution.yaml").write_text(
             "version: 2\nsolution: demo\nmode: federated\n"
@@ -1595,7 +1595,7 @@ def test_read_sources_member_missing_base_url_still_asks() -> None:
     """成员仓（非 solution 根）缺 app_base_url ⇒ 仍如实提示「不猜默认」并禁用执行。"""
     con = load("atlas_console_member_src", "scripts/e2e_console.py")
     with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
+        root = Path(td).resolve()
         _min_profile(root)
         src = con.read_sources(root)["app"]
         assert src["applicable"] is True and src["configured"] is False

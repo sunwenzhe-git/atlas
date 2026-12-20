@@ -1,0 +1,20 @@
+# PR smoke test list (<= 400 collected nodes; checked in CI via pytest_dispatch.py)
+tests/test_cli_commands.py
+tests/test_project_wiring.py
+tests/test_windows_portability.py
+tests/test_atlas_verify.py
+tests/test_ablation.py
+tests/test_install_selfcheck.py
+tests/test_incident.py
+tests/test_semantic_contracts.py
+tests/test_guarded_continuation_p2.py
+tests/test_release_gate.py
+tests/test_pytest_dispatch.py
+tests/test_platform_skips.py
+tests/test_cross_platform_smoke.py
+tests/test_preflight.py
+tests/test_run_parallel.py
+tests/test_canonical_consistency.py
+tests/test_map_anchors.py
+tests/test_sync_automation.py
+tests/test_installer_golden.py

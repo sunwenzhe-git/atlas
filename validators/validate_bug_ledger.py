@@ -177,10 +177,10 @@ def validate(root: Path) -> Result:
 
     for path in _casefold_children(root / ".atlas", "bugs"):
         if _nonempty_dir(path):
-            legacy.append(str(path.relative_to(root)))
+            legacy.append(path.relative_to(root).as_posix())
     for path in _casefold_children(layout.assets_root, "bugs"):
         if _legacy_bugs_dir(path):
-            legacy.append(str(path.relative_to(root)))
+            legacy.append(path.relative_to(root).as_posix())
     roots: list[Path] = []
     if requirements.is_dir() and not requirements.is_symlink():
         # `.tmp/` 是 bootstrap 的崩溃残留容器（同卷 rename 用），不是需求根：
@@ -200,7 +200,7 @@ def validate(root: Path) -> Result:
 
     nested: list[str] = []
     for req_root in roots:
-        nested.extend(str(path.relative_to(root)) for path in _nested_ledgers(req_root))
+        nested.extend(path.relative_to(root).as_posix() for path in _nested_ledgers(req_root))
     if nested:
         res.add("canonical_ledger", "FAIL",
                 "发现需求目录内的第二份机器台账（只允许 <req_root>/record.json）："
@@ -237,7 +237,7 @@ def validate(root: Path) -> Result:
     for path in record_paths:
         record_check_count += 1
         req_root = path.parent
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         record = read_record(req_root)
         if record is None:
             res.add(f"record:{rel}", "FAIL", "record.json 不可解析或为 symlink")
@@ -277,7 +277,7 @@ def validate(root: Path) -> Result:
                 root, req_root, require_report=False)
         except (LayoutError, OSError) as exc:
             relation_findings = [f"关联需求无法校验：{exc}"]
-        rel = str(req_root.relative_to(root))
+        rel = req_root.relative_to(root).as_posix()
         # RFC §7.1 / §7.3 / §10.2：旧顶层变更/缺陷节点（requirements/ 直接子目录，
         # 含归档月份子目录）的「缺台账 / 非合法分诊 / 关联需求缺失或非法 / 报告歧义」
         # 一律永久 WARN，不阻断 atlas_check 与收口。真正非法内容仍 FAIL：重复权威字段

@@ -361,7 +361,7 @@ def register_fact_snapshot(root: Path, req_root: Path, *,
     if check_only:
         return {"status": "check", "findings": [], "diff": diff}
     tmp = doc.with_name(doc.name + ".tmp")
-    tmp.write_text(updated, encoding="utf-8")
+    tmp.write_text(updated, encoding="utf-8", newline="\n")
     os.replace(tmp, doc)
     _git_add(root, [doc.relative_to(root).as_posix()])
     return {"status": "registered", "findings": [], "diff": diff}
@@ -682,9 +682,12 @@ def _run_validator(validator: Path, root: Path) -> list[str]:
     单列成函数是给测试留的缝：打桩这一层就不必替换标准库的 `subprocess.run`。
     """
     try:
-        r = subprocess.run([os.environ.get("ATLAS_PYTHON") or sys.executable,
-                            str(validator), "--root", str(root)], cwd=str(root),
-                           capture_output=True, text=True, timeout=120)
+        from _support.win_compat import subprocess_target  # noqa: PLC0415 — Windows .cmd shim 包装
+        cli = os.environ.get("ATLAS_PYTHON") or sys.executable
+        cmd = subprocess_target(cli, [str(validator), "--root", str(root)])
+        r = subprocess.run(cmd, cwd=str(root),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         # 解释器起不来 / 超时：与环境前置不满足同类，转 env_errs 而不是穿出去
         raise RuntimeError(f"差分校验校验器无法启动：{exc}") from exc
@@ -737,7 +740,7 @@ def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[st
         for rel, content in written.items():
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            target.write_text(content, encoding="utf-8", newline="\n")
         try:
             after = run()
         except RuntimeError as exc:
@@ -989,7 +992,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         for rel, content in written.items():
             target = root / rel
             tmp = target.with_name(target.name + ".fw-tmp")
-            tmp.write_text(content, encoding="utf-8")
+            tmp.write_text(content, encoding="utf-8", newline="\n")
             os.replace(tmp, target)
             applied_files.append(rel)
         _git_add(root, applied_files)
@@ -997,7 +1000,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     if req_text_current is not None:
         doc = req_dir / "requirement.md"
         tmp = doc.with_name(doc.name + ".fw-tmp")
-        tmp.write_text(req_text_current, encoding="utf-8")
+        tmp.write_text(req_text_current, encoding="utf-8", newline="\n")
         os.replace(tmp, doc)
         _git_add(root, [doc.relative_to(root).as_posix()])
     # attempt 记账
@@ -1037,7 +1040,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         advanced = _advance_status_line(text)
         if advanced:
             tmp = doc.with_name(doc.name + ".fw-tmp")
-            tmp.write_text(advanced, encoding="utf-8")
+            tmp.write_text(advanced, encoding="utf-8", newline="\n")
             os.replace(tmp, doc)
             _git_add(root, [doc.relative_to(root).as_posix()])
             status_advanced = True

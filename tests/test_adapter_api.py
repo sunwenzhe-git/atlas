@@ -77,7 +77,7 @@ def mk(root: Path, files: dict) -> None:
     for rel, body in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body, encoding="utf-8")
+        p.write_text(body, encoding="utf-8", newline="\n")
 
 
 def run(root: Path) -> dict:
@@ -102,7 +102,7 @@ def mk_plain(root: Path, files: dict) -> None:
     for rel, body in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body, encoding="utf-8")
+        p.write_text(body, encoding="utf-8", newline="\n")
 
 
 def test_ts_rpc_calls_are_extracted() -> None:
@@ -199,7 +199,7 @@ def mk_backend(root: Path, files: dict) -> None:
     for rel, body in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(body, encoding="utf-8")
+        p.write_text(body, encoding="utf-8", newline="\n")
 
 
 def run_backend(root: Path, timeout: int = 120) -> dict:

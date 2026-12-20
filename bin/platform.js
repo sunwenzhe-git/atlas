@@ -26,6 +26,7 @@ function joinFor(platform) {
 /** Git for Windows 的常见安装位置（不含 System32 的 WSL 中继壳）。 */
 function bashCandidates(platform = process.platform, env = process.env) {
   if (platform !== 'win32') return ['bash'];
+  if (env && env.ATLAS_DISABLE_GIT_BASH === '1') return [];
   const join = joinFor(platform);
   const roots = [
     env.ProgramFiles,
@@ -38,10 +39,11 @@ function bashCandidates(platform = process.platform, env = process.env) {
   ]);
 }
 
-function resolveBash(platform = process.platform) {
+function resolveBash(platform = process.platform, env = process.env) {
   if (platform !== 'win32') return 'bash';
-  if (IS_GIT_BASH) return 'bash';
-  return bashCandidates(platform).find((p) => fs.existsSync(p)) || null;
+  if (env && env.ATLAS_DISABLE_GIT_BASH === '1') return null;
+  if (env && env.MSYSTEM) return 'bash';
+  return bashCandidates(platform, env).find((p) => fs.existsSync(p)) || null;
 }
 
 // ---------------------------------------------------------------- Python 探测

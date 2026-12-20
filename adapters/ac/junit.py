@@ -252,9 +252,9 @@ class Extractor:
             try:
                 text = p.read_text(encoding="utf-8")
             except Exception as exc:
-                parse_errors.append(f"{p.relative_to(root)}: {exc}")
+                parse_errors.append(f"{p.relative_to(root).as_posix()}: {exc}")
                 continue
-            rel = str(p.relative_to(root))
+            rel = p.relative_to(root).as_posix()
             found, face = _scan(text, rel)
             tests.extend(found)
             scan_face.extend(face)

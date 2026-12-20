@@ -265,7 +265,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
                 continue
             row = {
                 "id": record.get("id"), "status": record.get("backflow_status"),
-                "stage": record.get("stage"), "requirement_root": str(req_root.relative_to(root)),
+                "stage": record.get("stage"), "requirement_root": req_root.relative_to(root).as_posix(),
                 "targets": [item.get("target") for item in impacts], "findings": findings,
             }
             kind = requirement_type(req_root)
@@ -294,7 +294,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
         hits = iter_increment_nodes(root, node_id=args.unit)
         if len(hits) > 1:
             raise BackflowError(
-                "裸节点 ID 多命中：" + "、".join(str(hit.relative_to(root)) for hit in hits)
+                "裸节点 ID 多命中：" + "、".join(hit.relative_to(root).as_posix() for hit in hits)
                 + "；请用 <base>/changes/<CHG-id> 或 <base>/bugs/<BUG-id>",
                 cause="bug_backflow_missing")
     inherited_task = None
@@ -332,7 +332,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
             shutil.rmtree(req_root, ignore_errors=True)
             raise
         _emit({"status": "created", "unit": args.unit, "bug": args.unit,
-               "requirement_root": str(req_root.relative_to(root)),
+               "requirement_root": req_root.relative_to(root).as_posix(),
                "next": "确认 requirement.md 后运行 atlas workflow plan --requirement <root>"}, args.json)
         return 0
 
@@ -431,7 +431,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     mode, base = _mode_and_base(root, args.from_)
     existing_artifacts = artifact_paths(root, req_root, record)
     source = source_snapshot(root, mode, base, existing_artifacts)
-    fresh = validate_backflow(root, {"requirement_root": str(req_root.relative_to(root))})
+    fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
     if (record.get("backflow_status") == "applied"
             and source["sha256"] == record["source"]["sha256"]
             and not metadata_changed and not fresh["findings"]):
@@ -531,7 +531,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
         write_record(req_root, record)
         _emit({"status": "conflict", "cause": "bug_backflow_pending",
                "unit": args.unit, "bug": args.unit, "conflicts": open_conflicts,
-               "record": str((req_root / RECORD_FILE).relative_to(root))}, args.json)
+               "record": (req_root / RECORD_FILE).relative_to(root).as_posix()}, args.json)
         return 2
     if not str(record.get("root_cause") or "").strip():
         raise BackflowError("进入 ready/applied 前必须在报告填写根因/变更原因或传 --root-cause",

@@ -28,6 +28,7 @@ NON_TEST_ALLOWLIST = frozenset({
     "tests/test_suite_hygiene.py",
     "tests/refresh_count_anchors.py",
     "tests/run_parallel.py",
+    "tests/_platform.py",
 })
 
 IGNORED_DIRS = frozenset({"__pycache__", "fixtures", "ablation_corpus"})
@@ -136,7 +137,8 @@ def _worker_env(ablation_home: str | None = None) -> dict[str, str]:
 
 def _collect_nodeids(root: Path, rel: str, env: dict[str, str]) -> list[str]:
     cmd = [sys.executable, "-m", "pytest", rel, "--collect-only", "-q", "-p", "no:cacheprovider"]
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, env=env)
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
     if proc.returncode != 0:
         raise ParallelRunnerError(
             f"收集 {rel} 节点失败 (exit {proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
@@ -289,7 +291,8 @@ def _run_hygiene(root: Path, env: dict[str, str]) -> int:
     if not hygiene.is_file():
         return 0
     proc = subprocess.run([sys.executable, str(hygiene)], cwd=str(root),
-                          capture_output=True, text=True, env=env)
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
     if proc.returncode != 0:
         print("=== FAIL: tests/test_suite_hygiene.py ===", file=sys.stderr)
         if proc.stdout:
@@ -302,7 +305,8 @@ def _run_hygiene(root: Path, env: dict[str, str]) -> int:
 def _run_task(root: Path, task: TaskItem, flags: list[str], env: dict[str, str]) -> TaskResult:
     cmd = [sys.executable, "-m", "pytest", *task.targets, "-q", "-p", "no:cacheprovider", *flags]
     t0 = time.perf_counter()
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, env=env)
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", env=env)
     dt = time.perf_counter() - t0
     counts = parse_pytest_summary((proc.stdout or "") + "\n" + (proc.stderr or ""))
     return TaskResult(
@@ -411,8 +415,18 @@ def run_suite(
     return overall_rc
 
 
+def resolve_worker_count(requested: int | None = None, *, os_name: str = os.name, cpu_count: int | None = None) -> int:
+    """计算跨平台默认/上限并发 worker 数：Windows 上限 min(4, cpu_count)。"""
+    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 4))
+    cap = min(4, cpus) if os_name == "nt" else min(8, cpus)
+    if requested is None:
+        return cap
+    return min(requested, cap) if os_name == "nt" else requested
+
+
 def main(argv: list[str] | None = None) -> int:
-    default_workers = int(os.environ.get("ATLAS_TEST_WORKERS") or min(8, os.cpu_count() or 4))
+    env_workers = os.environ.get("ATLAS_TEST_WORKERS")
+    default_workers = resolve_worker_count(int(env_workers) if env_workers else None)
     ap = argparse.ArgumentParser(description=__doc__, add_help=True)
     ap.add_argument("--root", default=str(PKG_ROOT), help="Atlas 源包根目录（默认当前仓）")
     ap.add_argument("--workers", type=int, default=default_workers, help="并发 worker 数")
@@ -423,10 +437,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.workers < 1:
         print("ERROR: --workers 必须 >= 1", file=sys.stderr)
         return 2
+    effective_workers = resolve_worker_count(args.workers)
     try:
         return run_suite(
             Path(args.root),
-            workers=args.workers,
+            workers=effective_workers,
             shard=not args.no_shard,
             raw_passthrough=remainder,
             list_only=args.list,

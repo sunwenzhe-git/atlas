@@ -17,6 +17,8 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from _support.win_compat import is_any_absolute
+
 LEDGER_REL = ".atlas/deferred.json"
 SCHEMA_NAME = "deferred"
 STATUSES = ("open", "done", "dropped")
@@ -57,7 +59,7 @@ def is_relative_posix(path: str) -> bool:
     if not text or "\\" in text:
         return False
     p = Path(text)
-    return not p.is_absolute() and ".." not in p.parts
+    return not is_any_absolute(text) and not p.is_absolute() and ".." not in p.parts
 
 
 def parse_date(value: Any) -> date | None:

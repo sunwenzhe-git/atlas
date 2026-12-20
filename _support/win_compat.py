@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import errno
+import ntpath
 import os
+import posixpath
+import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
+from typing import Sequence
 
 _WINDOWS_LOCK_OFFSET = 1024 * 1024
 _WINDOWS_LOCK_RETRY_SEC = 0.05
@@ -98,9 +103,12 @@ def unlock(fd: int) -> None:
 def bash_executable() -> str:
     if os.name != "nt":
         return shutil.which("bash") or "bash"
-    candidates = [os.environ.get("ATLAS_GIT_BASH"), shutil.which("bash")]
+    env = os.environ if hasattr(os, "environ") else {}
+    if env.get("ATLAS_DISABLE_GIT_BASH") == "1":
+        raise OSError("Git Bash disabled by ATLAS_DISABLE_GIT_BASH")
+    candidates = [env.get("ATLAS_GIT_BASH"), shutil.which("bash")]
     for key in ("ProgramFiles", "ProgramW6432", "LOCALAPPDATA"):
-        base = os.environ.get(key)
+        base = env.get(key)
         if base:
             candidates.append(str(Path(base) / "Git" / "bin" / "bash.exe"))
     for candidate in candidates:
@@ -221,6 +229,82 @@ def join_command(argv: list[str]) -> str:
     if os.name == "nt":
         return subprocess.list2cmdline(argv)
     return shlex.join(argv)
+
+
+_BATCH_SUFFIXES = (".cmd", ".bat")
+_CMD_META_CHARS = set(" \t&|><()^")
+
+
+def _comspec() -> str:
+    env = os.environ if hasattr(os, "environ") else {}
+    return env.get("COMSPEC") or "cmd.exe"
+
+
+def _is_batch_target(cli: str) -> bool:
+    suffix = Path(cli).suffix.lower()
+    if suffix in _BATCH_SUFFIXES:
+        return True
+    if not suffix:
+        resolved = shutil.which(cli)
+        if resolved and Path(resolved).suffix.lower() in _BATCH_SUFFIXES:
+            return True
+    return False
+
+
+def executable_argv(cli: str | Path, args: Sequence[str] = ()) -> list[str]:
+    """Assemble subprocess argv; wrap .cmd/.bat shims via COMSPEC /c on Windows."""
+    cli_str = str(cli)
+    tail = [str(a) for a in args]
+    if os.name != "nt":
+        return [cli_str, *tail]
+    if _is_batch_target(cli_str):
+        return [_comspec(), "/c", cli_str, *tail]
+    return [cli_str, *tail]
+
+
+def _quote_cmd_token(token: str) -> str:
+    if any(ch in token for ch in ("\0", "\r", "\n")):
+        raise ValueError(f"Unsafe control character in cmd token: {token!r}")
+    if token == "":
+        return '""'
+    if any(ch in _CMD_META_CHARS for ch in token) or '"' in token:
+        escaped = token.replace('"', '\\"')
+        return f'"{escaped}"'
+    return token
+
+
+def subprocess_target(cli: str | Path, args: Sequence[str] = ()) -> list[str] | str:
+    """Return list argv normally, or `/d /s /c "..."` string for Windows batch files."""
+    argv = executable_argv(cli, args)
+    if os.name != "nt" or not _is_batch_target(str(cli)):
+        return argv
+    comspec = _quote_cmd_token(argv[0])
+    inner = " ".join(_quote_cmd_token(part) for part in argv[2:])
+    return f'{comspec} /d /s /c "{inner}"'
+
+
+def is_any_absolute(path: str | Path) -> bool:
+    """Return True if path is absolute under either POSIX or Windows rules."""
+    text = str(path or "").strip()
+    if not text:
+        return False
+    return (
+        posixpath.isabs(text)
+        or ntpath.isabs(text)
+        or text.startswith(("/", "\\"))
+        or bool(re.match(r"^[A-Za-z]:", text))
+    )
+
+
+def ensure_utf8_stdio() -> None:
+    """Reconfigure standard streams to UTF-8 so `python -I` / Windows cp1252 won't crash."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
 
 
 def is_link_like(path: Path) -> bool:

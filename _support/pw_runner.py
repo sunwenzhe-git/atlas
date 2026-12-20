@@ -101,10 +101,11 @@ def global_nm_root() -> str | None:
     if g:
         return g
     try:
+        from _support.win_compat import subprocess_target
         npm = shutil.which("npm")
         if not npm:
             return None
-        res = subprocess.run([npm, "root", "-g"], capture_output=True, text=True,
+        res = subprocess.run(subprocess_target(npm, ["root", "-g"]), capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=5)
         if res.returncode == 0 and res.stdout.strip():
             return res.stdout.strip()
@@ -167,10 +168,11 @@ def _local_entry(nm_dir: Path) -> Path:
 
 
 def command_argv(pw_bin: Path, *args: str) -> list[str]:
-    """运行器命令行：Windows 的 JS 入口需经 node 启动，其余按原路径直调。"""
+    """运行器命令行：Windows 的 JS 入口需经 node 启动，.cmd/.bat 经 COMSPEC，其余直调。"""
     if sys.platform == "win32" and str(pw_bin).lower().endswith(".js"):
         return ["node", str(pw_bin), *args]
-    return [str(pw_bin), *args]
+    from _support.win_compat import executable_argv
+    return executable_argv(str(pw_bin), args)
 
 
 def resolve(root: Path, nm_rel: str | None) -> tuple[Path | None, Path | None, str, str]:
@@ -341,7 +343,7 @@ def ensure_resolvable(scripts_dir: Path, nm_target: Path, *, source: str,
                                  f"（非本工具所建，不覆盖）：{link}"), note
         else:
             link.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(src, link)
+            os.symlink(src, link, target_is_directory=src.is_dir())
     except OSError as e:
         return "fail", f"{MODULE_SPEC} 从 {scripts_dir} 不可解析，软链失败：{link} → {src}（{e}）", note
     ok2, detail2 = probe(scripts_dir)

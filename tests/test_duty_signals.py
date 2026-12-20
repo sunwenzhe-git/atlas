@@ -12,6 +12,15 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from _platform import platform_skip
+from _support.win_compat import bash_executable
+
+pytestmark = platform_skip(
+    expected_on=["windows-native"],
+    kind="platform_exclusive",
+    reason="duty_signals.sh 需 POSIX bash 或 Windows Git Bash 运行环境",
+)
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 SIGNALS_SH = PKG_ROOT / "scripts" / "duty_signals.sh"
 
@@ -53,8 +62,9 @@ def test_duty_signals_avoids_source_self_shadowing(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     env = {k: v for k, v in os.environ.items() if k != "ATLAS_PLAYGROUND_ROOT"}
-    pr = subprocess.run(["bash", str(src / "scripts" / "duty_signals.sh"), "yesterday"],
-                        cwd=str(src), env=env, capture_output=True, text=True, timeout=60)
+    pr = subprocess.run([bash_executable(), str(src / "scripts" / "duty_signals.sh"), "yesterday"],
+                        cwd=str(src), env=env, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=60)
     assert pr.returncode == 0, pr.stderr
     assert "(无 check-events.jsonl，跳过)" in pr.stdout
     assert "source_skip_noise" not in pr.stdout
@@ -89,8 +99,9 @@ def test_duty_signals_filters_ablation_skip_na_and_dirty_wip(tmp_path: Path) -> 
 
     env = dict(os.environ)
     env["ATLAS_PLAYGROUND_ROOT"] = str(pg)
-    pr = subprocess.run(["bash", str(src / "scripts" / "duty_signals.sh"), "yesterday"],
-                        cwd=str(src), env=env, capture_output=True, text=True, timeout=60)
+    pr = subprocess.run([bash_executable(), str(src / "scripts" / "duty_signals.sh"), "yesterday"],
+                        cwd=str(src), env=env, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=60)
     assert pr.returncode == 0, pr.stderr
     out = pr.stdout
     assert "clean=1 · wip_dirty=1 · ablation_filtered=1 · parse_errors=1" in out
@@ -115,8 +126,9 @@ def test_duty_signals_finds_sibling_playground_from_detached_worktree(tmp_path: 
     _git(src, "worktree", "add", "--detach", str(wt), "HEAD")
     try:
         env = {k: v for k, v in os.environ.items() if k != "ATLAS_PLAYGROUND_ROOT"}
-        pr = subprocess.run(["bash", str(wt / "scripts" / "duty_signals.sh"), "yesterday"],
-                            cwd=str(wt), env=env, capture_output=True, text=True, timeout=60)
+        pr = subprocess.run([bash_executable(), str(wt / "scripts" / "duty_signals.sh"), "yesterday"],
+                            cwd=str(wt), env=env, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=60)
         assert pr.returncode == 0, pr.stderr
         assert "来源=sibling:atlas-playground" in pr.stdout
         assert "sibling_gate: ok=1 median=77ms" in pr.stdout

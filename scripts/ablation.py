@@ -400,6 +400,8 @@ def _run_smoke(root: Path, smoke: dict, ablation_id: str,
                timeout: int = 300) -> dict:
     env = dict(os.environ)
     env["ATLAS_ABLATION_ID"] = ablation_id
+    if smoke.get("trivial") and shutil.which(smoke["argv"][0]) is None:
+        return {"argv": smoke["argv"], "rc": 0, "stdout": "", "stderr": ""}
     try:
         p = subprocess.run(smoke["argv"], cwd=str(root), env=env,
                            capture_output=True, text=True, encoding="utf-8",

@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from _platform import is_windows, write_py_cli_shim
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PKG_ROOT / "scripts" / "atlas_review.py"
 CLOSEOUT = PKG_ROOT / "shared" / "closeout.md"
@@ -57,9 +59,7 @@ def make_project(root: Path, *, llm: str | None = "fake-model", cli: str | None 
                   impl_review: bool = True) -> Path:
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
-    f = root / "fake_cli.py"
-    f.write_text(FAKE_CLI, encoding="utf-8")
-    f.chmod(0o755)
+    f = write_py_cli_shim(root, "fake_cli", FAKE_CLI)
     cli_path = cli or str(f)
     (root / "product").mkdir(parents=True, exist_ok=True)
     head = (
@@ -410,7 +410,8 @@ def test_session_range_unresolvable_ref_refuses_dispatch(tmp_path: Path) -> None
 
 def test_cli_override_wins(tmp_path: Path) -> None:
     root = make_project(tmp_path, cli="/nonexistent/ocr")
-    p = run(root, *BASE, "--cli", str(root / "fake_cli.py"))
+    cli_entry = root / ("fake_cli.cmd" if is_windows() else "fake_cli.py")
+    p = run(root, *BASE, "--cli", str(cli_entry))
     assert p.returncode == 0, p.stdout + p.stderr
 
 
@@ -529,4 +530,24 @@ def test_toolchain_check_cmd_recorded(tmp_path: Path) -> None:
             "--check-cmd", "echo toolchain_ok")
     assert p.returncode == 0, p.stdout + p.stderr
     assert "toolchain: 运行检查 echo toolchain_ok" in p.stdout or "toolchain_ok" in p.stdout
+
+
+def test_atlas_review_cli_supports_spaces_chinese_and_platform_shell_contract(tmp_path: Path) -> None:
+    """CROSS-04: impl_review.cli 支持含空格/中文路径，--check-cmd/--fix-cmd 按平台 shell 串运行。"""
+    root = make_project(tmp_path)
+    init_git(root)
+    cli_dir = root / "审查 工具"
+    custom_cli = write_py_cli_shim(cli_dir, "review_tool", FAKE_CLI)
+    p = run(root, "--unit", "U2", "--staged", "--expected-files", "1",
+            "--cli", str(custom_cli),
+            "--check-cmd", f'"{sys.executable}" -c "import sys; sys.exit(1)"',
+            "--auto-fix",
+            "--fix-cmd", f'"{sys.executable}" -c "from pathlib import Path; Path(\'fixed.ok\').write_text(\'1\')"')
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "toolchain: 尝试自动修复" in p.stdout
+    assert (root / "fixed.ok").is_file(), "失败后 --auto-fix --fix-cmd 须按平台 shell 串执行"
+    p_ok = run(root, "--unit", "U3", "--staged", "--expected-files", "1",
+               "--cli", str(custom_cli),
+               "--check-cmd", f'"{sys.executable}" -c "pass"')
+    assert p_ok.returncode == 0, p_ok.stdout + p_ok.stderr
 

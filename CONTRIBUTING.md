@@ -38,3 +38,18 @@ npm run docs:build
 ```
 
 涉及门禁、校验器或契约判据时，除正常测试外，还需要能证明“注入脏数据后门会报红”的反向测试或「用坏数据试门」。系统性修复按仓库现有规则补留出验证。
+
+## 跨平台测试与远程 CI 回路
+
+Atlas CI 固定覆盖四条环境轨（均写入 `ATLAS_TEST_ENV`）：`ubuntu-posix`（`ubuntu-22.04`）、`macos`（`macos-15`）、`windows-git-bash`（`windows-2022`）、`windows-native`（`windows-2022` + `ATLAS_DISABLE_GIT_BASH=1`）。
+
+- **平台中立与 skip 治理**：测试代码统一使用 `tests/_platform.py` 的 `env_label()` / `platform_skip(...)` / 跨平台夹具 helper，禁止在 `tests/test_*.py` 裸写 `os.name` / `sys.platform` / `platform.system`，禁止在 helper 函数内隐藏 `pytest.skip`。全部跳过声明须登记在 `tests/platform_skips.json` 并指向 `research/` triage 锚点，由 `tests/test_platform_skips.py`（静态 AST + 四环境 collected 基面）与 `.github/scripts/pytest_dispatch.py`（运行时 `skip-audit.json`）双层校验。
+- **本机无 Windows 时的远程验证**：把分支推到 GitHub 远端后，通过 `.github/workflows/tests.yml` 的 `workflow_dispatch` 触发：
+
+```bash
+gh workflow run tests.yml --ref <远端分支> \
+  -f windows_track=native \
+  -f windows_pytest="tests/test_cross_platform_smoke.py -q"
+```
+
+- 参数白名单只允许 `tests/test_*.py[::nodeid]` 相对路径与安全旗标（`-q`/`-k`/`-m`/`-x`/`--tb`/`--maxfail`/`--durations`）；全量回归传 `-f full_suite=true -f windows_track=both`；`baseline_mode=raw` 仅保留给维护者采集原树基线。

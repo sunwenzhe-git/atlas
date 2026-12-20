@@ -28,13 +28,18 @@ from pathlib import Path
 
 import pytest
 
+from _platform import VALID_ENV_LABELS, platform_skip
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 ASSETS = PKG_ROOT / "tests" / "fixtures" / "verify_playground"
-INSTALL = PKG_ROOT / "install.sh"
+INSTALL = PKG_ROOT / "install.py"
 
-pytestmark = pytest.mark.skipif(
-    not INSTALL.is_file(),
-    reason="装配副本态（无 install.sh）= 采纳仓内，编排器演练只在源包态运行")
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="装配副本态（无 install.py）= 采纳仓内，编排器演练只在源包态运行",
+    condition=not INSTALL.is_file(),
+)
 
 # P0 实测（2026-12-04）：这五门在最小采纳仓上真实执行。
 GREEN_WHITELIST = {
@@ -65,9 +70,9 @@ def _build(tmp: Path) -> Path:
     (root / "product" / "stack-profile.yaml").write_text(
         tpl.read_text(encoding="utf-8").replace("{PORT}", "65500"), encoding="utf-8")
     r = subprocess.run(
-        ["bash", str(INSTALL), "--target", str(root), "--force",
+        [sys.executable, str(INSTALL), "--target", str(root), "--force",
          "--no-skill", "--no-wiring"],
-        capture_output=True, text=True, timeout=300)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     assert r.returncode == 0, r.stderr[-800:]
     # 先重生成，保证装配态产物与用例一致（与既有 playground 同一手法）。
     g = subprocess.run(

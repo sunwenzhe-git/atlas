@@ -38,6 +38,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.siblings import load_module  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.win_compat import join_command  # noqa: E402
 
 _case_block = load_module("case_block")
 parse_block = _case_block.parse_block
@@ -77,9 +78,10 @@ def _format_list(items: list[str] | set[str], max_show: int = 20) -> str:
 
 
 def _fix(root: Path, action: str) -> str:
-    cmd = ("python3 .atlas/scripts/atlas_check.py --fast"
-           if (root / ".atlas/scripts/atlas_check.py").is_file()
-           else "python3 scripts/atlas_check.py --fast")
+    script = (".atlas/scripts/atlas_check.py"
+              if (root / ".atlas/scripts/atlas_check.py").is_file()
+              else "scripts/atlas_check.py")
+    cmd = join_command([sys.executable, script, "--fast"])
     return f"｜修复: {action}｜复跑: {cmd}"
 
 

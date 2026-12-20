@@ -18,6 +18,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from _support.win_compat import is_any_absolute
+
 SCHEMA_VERSION = 1
 MAX_HASH_BYTES = 10 * 1024 * 1024
 HASH_SHA256 = "sha256"
@@ -40,7 +42,7 @@ def normalize_rel(root: Path, raw: object) -> str:
     if not s:
         raise ScopeError("路径为空")
     p = Path(s)
-    if p.is_absolute():
+    if is_any_absolute(s) or p.is_absolute():
         raise ScopeError(f"不接受绝对路径：{s}")
     if ".." in p.parts:
         raise ScopeError(f"不接受 `..`：{s}")

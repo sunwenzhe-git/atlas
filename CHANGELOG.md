@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 - fix(review): 跨轮审查按内容来源识别真实漂移，报告工作树不可用时给出告警，重复代码优先核实报告行区间。截断 UTF-8 报告按产物不完整处理，Windows 保留 Git 中文路径与检查进程诊断（#107）。
+- feat(ci,win): 完成三平台四轨（Ubuntu POSIX / macOS / Windows Git Bash / Windows Native PowerShell）兼容性治理与 CI 全矩阵门禁：`tests.yml` 新增 `macos-15` 轨、`workflow_dispatch` 参数校验（`pytest_dispatch.py`）、Playwright 最新稳定版解析链闭合与 `ATLAS_DISABLE_GIT_BASH` Git Bash 隔离；`release.py` 升级为 `dispatch_nonce` 关联全量 run、四环境 full-suite artifact/junit 下载校验、按 `(workflow_path, event)` 校验 push 最新 run 及打 tag 前远端 tip 复检；完成产品 POSIX 调用点与 Windows `.cmd`/UTF-8/原子追加日志/`newline="\n"` 修复，补齐 `tests/platform_skips.json` 双层跳过审计、`tests/test_platform_skips.py` 与四环境核心全流程测试 `tests/test_cross_platform_smoke.py`。
+- fix(win): 四轨全量残余失败按根因清零（`0a97809` 冻结基线，run `50500814109` 四 job 全 success、四环境 `0 failed / 0 errors`、`skip_audit_passed=true`）——`make_review_inputs.py` 识别 POSIX/NT 双绝对路径形态（Windows `Path('/tmp/...').is_absolute()` 为假导致 `NotImplementedError`）；`atlas_bug.py` 输出的 `requirement_root` / 多命中诊断 / `record` 统一 `.as_posix()`；`_support/fact_writeback.py` 校验器启动经 `subprocess_target` 支持 Windows `.cmd` shim；`_support/recall.py` 的 FRAS 快照改用 `git show` 原始字节落盘（文本模式在 Windows 转 CRLF 使 blob 哈希不符，导致预测快照被弃、v2 对账退化为 SKIP）；`gen_e2e_scripts.py` 的 teardown 模板对 `.cmd`/`.bat` 解释器经 `ComSpec /c` 包装并用 `realpathSync` 消解 8.3 短路径；`test_atlas_solution.py` 模板仓关闭后台 `gc.auto`/`maintenance.auto` 并在 `copytree` 忽略瞬态 `*.lock`（macOS 全量 flake）。基线冻结：Windows 两轨各新增 2 个 `test_guarded_continuation` p1 只读 git 包装器 `runtime_guard` 实际触发（`accepted_skips` 25→27 / 30→32），`duty-review/env-reds.md` 的 ENV-01 因转绿删行。
 
 ## [v0.5.0-beta.21] - 2026-12-19
 

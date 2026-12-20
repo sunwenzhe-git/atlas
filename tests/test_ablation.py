@@ -17,7 +17,6 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ablation.py"
 sys.path.insert(0, str(SCRIPT.parents[1]))
-from _support.win_compat import bash_executable  # noqa: E402
 
 MODIFY = """diff --git a/a.txt b/a.txt
 --- a/a.txt
@@ -58,10 +57,11 @@ def _repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q")
+    _git(root, "config", "core.autocrlf", "false")
     _git(root, "config", "user.email", "a@b.c")
     _git(root, "config", "user.name", "t")
-    (root / "a.txt").write_text("old\n", encoding="utf-8")
-    (root / "b.txt").write_text("bee\n", encoding="utf-8")
+    (root / "a.txt").write_bytes(b"old\n")
+    (root / "b.txt").write_bytes(b"bee\n")
     _git(root, "add", ".")
     _git(root, "commit", "-qm", "init")
     return root
@@ -69,7 +69,7 @@ def _repo(tmp_path: Path) -> Path:
 
 def _patch(tmp_path: Path, body: str, name: str = "p.patch") -> Path:
     path = tmp_path / name
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body, encoding="utf-8", newline="\n")
     return path
 
 
@@ -278,10 +278,10 @@ def test_restore_when_already_before_is_noop(tmp_path) -> None:
     root = _repo(tmp_path)
     state = tmp_path / "state"
     assert begin(root, state, _patch(tmp_path, MODIFY)).returncode == 0
-    (root / "a.txt").write_text("old\n", encoding="utf-8")   # 手工先还原
+    (root / "a.txt").write_bytes(b"old\n")   # 手工先还原（保持 LF 字节）
     p = run(root, state, "restore", "--id", "t1")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert (root / "a.txt").read_text() == "old\n"
+    assert (root / "a.txt").read_bytes() == b"old\n"
     assert _result(root, state)["status"] == "completed_hash_only"
 
 
@@ -409,9 +409,9 @@ def test_status_exit_active(tmp_path) -> None:
 
 def test_install_update_refuses_active_ablation(tmp_path) -> None:
     pkg = SCRIPT.parents[1]
-    if not (pkg / "install.sh").is_file():
+    if not (pkg / "install.py").is_file():
         import pytest
-        pytest.skip("装配副本态（无 install.sh）= 采纳仓内，源包安装互锁测试不适用")
+        pytest.skip("装配副本态（无 install.py）= 采纳仓内，源包安装互锁测试不适用")
     root = tmp_path / "target"
     (root / ".atlas").mkdir(parents=True)
     (root / ".atlas").mkdir(exist_ok=True)
@@ -425,8 +425,8 @@ def test_install_update_refuses_active_ablation(tmp_path) -> None:
         "timebox_min": 60,
     }), encoding="utf-8")
     env = {**os.environ, "ATLAS_ABLATION_HOME": str(state)}
-    p = subprocess.run([bash_executable(), str(pkg / "install.sh"), "--target", str(root),
+    p = subprocess.run([sys.executable, str(pkg / "install.py"), "--target", str(root),
                         "--update", "--dry-run"], cwd=str(pkg), env=env,
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     assert p.returncode == 2, p.stdout + p.stderr
     assert "消融事务" in p.stdout + p.stderr

@@ -29,9 +29,17 @@ import pytest
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 SKILL = PKG_ROOT / "skills" / "atlas-onegate" / "SKILL.md"
+from _platform import VALID_ENV_LABELS, platform_skip
+
 # 装配戳口径与 test_canonical_consistency.check_skill_budget 一致：
 # 只有真·装配副本态才允许 skip；源包态缺文件必须 fail-closed。
 ASSEMBLED = (PKG_ROOT / "VERSION").is_file() or (PKG_ROOT / "MANIFEST.json").is_file()
+pytestmark = platform_skip(
+    expected_on=VALID_ENV_LABELS,
+    kind="runtime_guard",
+    reason="装配副本态：被审对象只在源包",
+    condition=bool(ASSEMBLED and not SKILL.is_file()),
+)
 
 E_TERM_SOURCE = "E_TERM_SOURCE"
 E_TERM_QUANTITY = "E_TERM_QUANTITY"
@@ -49,11 +57,9 @@ _GOAL_MARKERS = ("野心目标", "兜底线", "验收边界")
 
 
 def _read_skill() -> str:
-    """源包态缺件 fail-closed；仅装配副本态 skip。"""
+    """源包态缺件 fail-closed；仅装配副本态由模块 pytestmark skip。"""
     if SKILL.is_file():
         return SKILL.read_text(encoding="utf-8")
-    if ASSEMBLED:
-        pytest.skip("装配副本态：被审对象只在源包")
     pytest.fail("源包态缺 skills/atlas-onegate/SKILL.md —— 判据失效，fail-closed")
 
 

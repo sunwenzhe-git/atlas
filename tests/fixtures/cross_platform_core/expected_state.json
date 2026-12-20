@@ -1,0 +1,24 @@
+{
+  "unit": "REQ-001",
+  "task_status": "completed",
+  "review_conclusion": "PASS",
+  "verify_status": 0,
+  "finish_status": 0,
+  "receipt": {
+    "has_receipt": false,
+    "mode": "absent",
+    "files_sorted": []
+  },
+  "attempts": [
+    {
+      "cmd": "verify",
+      "cause": "worktree_dirty",
+      "charged": false
+    },
+    {
+      "cmd": "verify",
+      "cause": "blocking_critical",
+      "charged": true
+    }
+  ]
+}

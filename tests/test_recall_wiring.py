@@ -58,13 +58,14 @@ def make_repo(tmp_path: Path, *, with_meta: bool = True) -> tuple[Path, str]:
     root = tmp_path / "proj"
     (root / "src").mkdir(parents=True)
     _git(root, "init", "-q")
-    (root / "src/a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
-    (root / "src/b.py").write_text("def b():\n    return 2\n", encoding="utf-8")
-    (root / "src/app.py").write_text("from src.a import a\n", encoding="utf-8")
-    (root / "src/cold.py").write_text("COLD = 1\n", encoding="utf-8")
+    _git(root, "config", "core.autocrlf", "false")
+    (root / "src/a.py").write_bytes(b"def a():\n    return 1\n")
+    (root / "src/b.py").write_bytes(b"def b():\n    return 2\n")
+    (root / "src/app.py").write_bytes(b"from src.a import a\n")
+    (root / "src/cold.py").write_bytes(b"COLD = 1\n")
     structure = root / ".atlas" / "spec" / "structure"
     (structure / "current" / "home").mkdir(parents=True)
-    (structure / "current" / "home" / "cognition.fras").write_text(FRAS, encoding="utf-8")
+    (structure / "current" / "home" / "cognition.fras").write_text(FRAS, encoding="utf-8", newline="\n")
     if with_meta:
         (structure / "_meta.json").write_text(
             json.dumps({"domains": [{"id": "home", "globs": ["src/**"]}]}), encoding="utf-8")

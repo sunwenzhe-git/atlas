@@ -67,6 +67,9 @@ for _stream in (sys.stdout, sys.stderr):
 sys.dont_write_bytecode = True
 
 PKG = Path(__file__).resolve().parent
+if str(PKG) not in sys.path:
+    sys.path.insert(0, str(PKG))
+from _support.win_compat import join_command  # noqa: E402
 
 TARGET = ""
 IS_UPDATE = False
@@ -810,7 +813,8 @@ def main() -> None:
         say("[4/4] 项目接线（AGENTS.md 指针 + 测试配置 + .gitignore + pi 扩展）")
         if os.path.isfile(os.path.join(wiring_dir, "apply-wiring.py")):
             if DRY_RUN:
-                run(f"python3 {wiring_dir}/apply-wiring.py --target {TARGET}")
+                run(join_command([sys.executable, os.path.join(wiring_dir, "apply-wiring.py"),
+                                  "--target", TARGET]))
             else:
                 r = subprocess.run(
                     [sys.executable, os.path.join(wiring_dir, "apply-wiring.py"),
@@ -1006,7 +1010,8 @@ def main() -> None:
             digest = stamp_file(Path(SCRIPT_DIR), Path(atlas_dest, "VERSION"))
         except Exception:  # noqa: BLE001 —— 硬错而非 WARN（F37）：装配 0 文件不是合法装配
             say("  [FAIL] 版本戳落盘失败：装配集为空或 pkg_digest 不可用 ⇒ 装配态无法对账。")
-            say(f"         诊断：python3 \"{SCRIPT_DIR}/scripts/pkg_digest.py\" \"{SCRIPT_DIR}\"")
+            diag = join_command([sys.executable, os.path.join(SCRIPT_DIR, "scripts", "pkg_digest.py"), SCRIPT_DIR])
+            say(f"         诊断：{diag}")
             die(1)
         say(f"  [ok] .atlas/VERSION 装配版本戳（{digest}）")
         manifest_path = os.path.join(atlas_dest, "MANIFEST.json")

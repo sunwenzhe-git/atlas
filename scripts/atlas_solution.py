@@ -711,4 +711,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if str(PKG_ROOT) not in sys.path:
+        sys.path.insert(0, str(PKG_ROOT))
+    from _support.win_compat import ensure_utf8_stdio
+    ensure_utf8_stdio()
     raise SystemExit(main())

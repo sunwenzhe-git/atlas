@@ -1033,9 +1033,10 @@ def member_console_cmd(mroot: Path, port: int) -> str:
     契约 `rings/e2e/reference.md §10.1.2` 第 6 条：父仓只提供入口与命令，
     执行/评审/账本仍归成员进程。
     """
+    from _support.win_compat import join_command
     argv = [sys.executable or "python3", str(Path(__file__).resolve()),
             "--root", str(mroot), "--port", str(port), "--host", "127.0.0.1"]
-    return " ".join(shlex.quote(x) for x in argv)
+    return join_command(argv)
 
 
 def member_targets(root: Path, parent_port: int = 4190) -> list[dict]:

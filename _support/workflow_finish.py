@@ -51,6 +51,7 @@ from _support.workflow_plan import (
 )
 from _support.workflow_causes import FALLBACK_CAUSE
 from _support.workflow_verify import SOURCE_REF_RE, first_table
+from _support.win_compat import join_command
 
 
 class FinishError(ValueError):
@@ -760,9 +761,10 @@ def check_structure_freshness(root: Path) -> dict:
         return {"status": "FAIL", "reason": f"布局配置不可读，豁免面无法判定：{exc}"}
     cur = head.splitlines()[0] if head else ""
     if not sha_matches_prefix(cur, old):
+        refresh_cmd = join_command([sys.executable, ".atlas/scripts/refresh_structure.py", "--root", ".", "--chain"])
         return {"status": "FAIL", "reason": (
             f"结构事实 baseline（{old[:12]}）落后当前 HEAD（{cur[:12]}）——先重刷结构事实："
-            "python3 .atlas/scripts/refresh_structure.py --root . --chain"
+            f"{refresh_cmd}"
             "（树非干净——含暂存实现或未申报本地面——时追加 --advance-baseline 显式背书；"
             "facts 由 agent 维持、无适配器时同样以 --advance-baseline 背书）")}
     dirty = _worktree_dirty_paths(root, prefixes)

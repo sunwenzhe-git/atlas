@@ -363,8 +363,11 @@ def test_write_state_is_private_and_meta_only_has_hashes() -> None:
         meta = A.write_state(root, state, source="imported", base_url=BASE,
                              probe={"ok": True, "status": 200})
         state_path, meta_path = A.state_paths(root)
-        assert (state_path.stat().st_mode & 0o777) == 0o600
-        assert (meta_path.stat().st_mode & 0o777) == 0o600
+        # POSIX 权限位才表达 0600；Windows 上 chmod 只有只读位语义，不做等价断言。
+        from _platform import is_posix
+        if is_posix():
+            assert (state_path.stat().st_mode & 0o777) == 0o600
+            assert (meta_path.stat().st_mode & 0o777) == 0o600
         assert set(meta) == {"source", "written_at", "expires_at", "base_url_fingerprint",
                              "probe", "state_sha256"}
         text = meta_path.read_text(encoding="utf-8")

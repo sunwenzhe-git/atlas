@@ -164,6 +164,7 @@ def test_non_release_head_is_out_of_scope(tmp_path) -> None:
 
 REQUIRED_JOBS = (
     "POSIX batch preflight",
+    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )
@@ -182,7 +183,8 @@ def test_m328_ci_gate_requires_all_jobs_and_deploy_red_blocks() -> None:
     assert state == "waiting" and "POSIX batch preflight" in detail
     # 必需 job 被 skipped ⇒ bad（跳过不是通过）
     runs = [_run(name) for name in REQUIRED_JOBS]
-    runs[1]["conclusion"] = "skipped"
+    by_name = {r["name"]: r for r in runs}
+    by_name["Windows smoke (Git Bash / CLI)"]["conclusion"] = "skipped"
     state, detail = verdict(runs)
     assert state == "bad" and "Windows smoke" in detail
     # 三个必需全绿 + Deploy 红 ⇒ 仍必须拦
@@ -201,30 +203,406 @@ def test_required_jobs_match_workflow_file() -> None:
     text = (PKG_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     names = set(re.findall(r"^    name:\s*(.+?)\s*$", text, re.M))
     assert set(release.REQUIRED_CI_JOBS) == names
+    assert len(release.REQUIRED_CI_JOBS) == 4
+
+
+def _make_artifact_zip(
+    marker: dict,
+    junit_xml: str | None = None,
+    skip_audit: dict | None = None,
+    *,
+    marker_name: str | None = None,
+) -> bytes:
+    import io
+    import json
+    import zipfile
+
+    buf = io.BytesIO()
+    head_sha = str(marker.get("head_sha") or "f" * 40).lower()
+    m_name = marker_name or f"full-suite-ok-{head_sha}.json"
+    xml_body = junit_xml or '<testsuite tests="50" failures="0" errors="0" skipped="2"></testsuite>'
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(m_name, json.dumps(marker))
+        zf.writestr("junit.xml", xml_body)
+        zf.writestr("skip-audit.json", json.dumps(skip_audit or {"skipped_nodes": []}))
+    return buf.getvalue()
+
+
+def _good_four_artifacts_and_zips(head_sha: str, collected: int = 50) -> tuple[list[dict], dict[str, bytes]]:
+    artifacts: list[dict] = []
+    zips: dict[str, bytes] = {}
+    for idx, (slug_key, (job_name, env_label)) in enumerate(release.EXPECTED_FULL_ARTIFACTS.items(), start=1):
+        art_name = f"full-suite-{slug_key}-{head_sha}"
+        dl_url = f"https://api.github.com/repos/a/b/actions/artifacts/{100 + idx}/zip"
+        artifacts.append({"id": 100 + idx, "name": art_name, "expired": False, "archive_download_url": dl_url})
+        zips[dl_url] = _make_artifact_zip({
+            "mode": "full",
+            "job": job_name,
+            "env_label": env_label,
+            "head_sha": head_sha,
+            "collected": collected,
+            "baseline_collected": collected,
+            "passed": collected,
+            "failed": 0,
+            "errors": 0,
+            "skipped": 0,
+            "skip_audit_passed": True,
+        })
+    return artifacts, zips
 
 
 def test_ci_gate_blocks_red_runs(monkeypatch) -> None:
-    """CI 红 ⇒ 中止（tag/npm 都不产生）；三个必需 job 全绿才放行。"""
+    """CI 判定与 dispatch 失败、重复、跳过、startup_failure、0 jobs、缺失 macOS 均按规拦截。"""
+    assert release.ci_gate_verdict([])[0] == "waiting"
+    all_ok = [_run(n) for n in REQUIRED_JOBS]
+    assert release.ci_gate_verdict(all_ok) == ("green", "")
+
+    # macOS 缺失 / 失败 / startup_failure / skipped / 重名
+    assert release.ci_gate_verdict([r for r in all_ok if "macOS" not in r["name"]])[0] == "waiting"
+    assert release.ci_gate_verdict(
+        [_run(n, "failure" if "macOS" in n else "success") for n in REQUIRED_JOBS]
+    )[0] == "bad"
+    assert release.ci_gate_verdict(
+        [_run(n, "startup_failure" if i == 0 else "success") for i, n in enumerate(REQUIRED_JOBS)]
+    )[0] == "bad"
+    assert release.ci_gate_verdict(all_ok + [_run("macOS (core smoke / platform-neutral)")])[0] == "bad"
+    assert release.ci_gate_verdict(all_ok + [_run("Deploy", "in_progress", status="in_progress")])[0] == "waiting"
+
+    # evaluate_workflow_run_and_jobs: run 级 conclusion != success / 0 jobs / completed 缺 job 均 bad
+    assert release.evaluate_workflow_run_and_jobs(
+        {"id": 1, "status": "completed", "conclusion": "startup_failure"}, []
+    )[0] == "bad"
+    assert release.evaluate_workflow_run_and_jobs(
+        {"id": 2, "status": "completed", "conclusion": "success"}, []
+    )[0] == "bad"
+    assert release.evaluate_workflow_run_and_jobs(
+        {"id": 3, "status": "completed", "conclusion": "success"},
+        [_run(n) for n in REQUIRED_JOBS if "macOS" not in n],
+        required_jobs=REQUIRED_JOBS,
+    )[0] == "bad"
+
+    # run_release_full_ci_and_wait: dispatch 返回非 204 阻断
     monkeypatch.setattr(release, "get_github_token", lambda: "t")
     monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
+    monkeypatch.setattr(release, "verify_remote_branch_tip", lambda *a, **k: "f" * 40)
     monkeypatch.setattr(release.time, "sleep", lambda *_: None)
-
-    red = {"check_runs": [_run("windows", "failure")]}
-    monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, red))
-    with pytest.raises(RuntimeError, match="CI 未通过"):
-        release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
-
-    green = {"check_runs": [_run(name) for name in REQUIRED_JOBS]
-             + [_run("build"), _run("optional", "skipped")]}
-    monkeypatch.setattr(release, "github_api", lambda *a, **k: (200, green))
-    release.wait_for_ci_green("f" * 40, "0.5.0-beta.1")
+    monkeypatch.setattr(release, "github_api_ex", lambda *a, **k: (500, {"message": "dispatch denied"}, {}))
+    with pytest.raises(RuntimeError, match="workflow_dispatch 失败"):
+        release.run_release_full_ci_and_wait("f" * 40, "0.5.0-beta.1")
 
 
 def test_release_order_versions_before_commit_and_tag_after_ci() -> None:
-    """版本敏感复检必须在发版 commit 前；tag 必须在 CI 闸之后。"""
-    src = inspect.getsource(release.cmd_release)
-    assert src.index("run_version_sensitive_tests()") < src.index('git commit -m "chore(release)')
-    assert src.index("wait_for_ci_green(head_sha") < src.index("git tag -f")
+    """版本敏感复检必须在发版 commit 前；cmd_release 与 cmd_publish_only 共用全量闸且 tag 显式指向 head_sha。"""
+    src_rel = inspect.getsource(release.cmd_release)
+    assert src_rel.index("run_version_sensitive_tests()") < src_rel.index('git commit -m "chore(release)')
+    assert src_rel.index("run_release_full_ci_and_wait(head_sha") < src_rel.index('["git", "tag", "-f", tag_name, head_sha]')
+    src_pub = inspect.getsource(release.cmd_publish_only)
+    assert "run_release_full_ci_and_wait(head, version)" in src_pub
+    assert '["git", "tag", "-f", tag_name, head]' in src_pub
+    assert src_pub.index("run_release_full_ci_and_wait(head, version)") < src_pub.index('["git", "tag", "-f", tag_name, head]')
+
+
+def test_full_ci_gate_happy_path_pagination_date_and_latest_override(monkeypatch, tmp_path) -> None:
+    """验证 nonce dispatch、分页/Date 头窗口、run_attempt 过滤、4 artifact 校验、push 最新 run 覆盖历史 cancelled。"""
+    sha = "a" * 40
+    dispatched: list[dict] = []
+    tip_checks: list[str] = []
+    artifacts, zips = _good_four_artifacts_and_zips(sha, collected=50)
+
+    monkeypatch.setattr(release, "get_github_token", lambda: "tok")
+    monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
+    monkeypatch.setattr(release.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(release, "verify_remote_branch_tip", lambda b, s, cwd=None: tip_checks.append(s) or s)
+    monkeypatch.setattr(release, "github_download_artifact", lambda url, tok: zips[url])
+
+    deploy_calls = {"n": 0}
+
+    def fake_api(method: str, path: str, token: str, payload=None, timeout=30):
+        if method == "POST" and path.endswith("/workflows/tests.yml/dispatches"):
+            dispatched.append(payload)
+            return 204, {}, {"date": "Thu, 19 Dec 2026 10:00:00 GMT"}
+        if "/workflows/tests.yml/runs" in path and "page=2" not in path:
+            return 200, {
+                "total_count": 2,
+                "workflow_runs": [{"id": 10, "display_title": "tests-other", "head_sha": sha}],
+            }, {"link": '<https://api.github.com/repos/a/b/actions/workflows/tests.yml/runs?page=2>; rel="next"'}
+        if "/workflows/tests.yml/runs" in path and "page=2" in path:
+            nonce = dispatched[-1]["inputs"]["dispatch_nonce"]
+            return 200, {
+                "total_count": 2,
+                "workflow_runs": [{"id": 999, "display_title": f"tests-{nonce}", "head_sha": sha}],
+            }, {}
+        if path == "/repos/a/b/actions/runs/999":
+            return 200, {"id": 999, "status": "completed", "conclusion": "success", "run_attempt": 2}, {}
+        if path.startswith("/repos/a/b/actions/runs/999/jobs"):
+            return 200, {
+                "total_count": 5,
+                "jobs": [
+                    {"name": "POSIX batch preflight", "status": "completed", "conclusion": "failure", "run_attempt": 1},
+                    *[{**_run(n), "run_attempt": 2} for n in REQUIRED_JOBS],
+                ],
+            }, {}
+        if path.startswith("/repos/a/b/actions/runs/999/artifacts"):
+            if "page=2" not in path:
+                return 200, {"total_count": 4, "artifacts": artifacts[:2]}, {}
+            return 200, {"total_count": 4, "artifacts": artifacts[2:]}, {}
+        if path.startswith(f"/repos/a/b/actions/runs?head_sha={sha}"):
+            deploy_calls["n"] += 1
+            runs_list = [
+                # 旧 cancelled 被更新 success 覆盖
+                {"id": 201, "path": ".github/workflows/tests.yml", "event": "push",
+                 "head_sha": sha, "status": "completed", "conclusion": "cancelled",
+                 "created_at": "2026-12-19T09:50:00Z", "run_attempt": 1},
+                {"id": 202, "path": ".github/workflows/tests.yml", "event": "push",
+                 "head_sha": sha, "status": "completed", "conclusion": "success",
+                 "created_at": "2026-12-19T09:55:00Z", "run_attempt": 1},
+            ]
+            if deploy_calls["n"] >= 2:  # Deploy 延迟出现且首次 in_progress，第三次变 success
+                runs_list.append({
+                    "id": 301, "path": ".github/workflows/deploy.yml", "event": "push",
+                    "head_sha": sha,
+                    "status": "completed" if deploy_calls["n"] >= 3 else "in_progress",
+                    "conclusion": "success" if deploy_calls["n"] >= 3 else None,
+                    "created_at": "2026-12-19T09:56:00Z", "run_attempt": 1,
+                })
+            return 200, {"total_count": len(runs_list), "workflow_runs": runs_list}, {}
+        if path.startswith("/repos/a/b/actions/runs/202/jobs"):
+            return 200, {"total_count": 1, "jobs": [_run("POSIX batch preflight")]}, {}
+        if path.startswith("/repos/a/b/actions/runs/301/jobs"):
+            return 200, {"total_count": 1, "jobs": [_run("build")]}, {}
+        raise AssertionError(f"未预期请求：{method} {path}")
+
+    monkeypatch.setattr(release, "github_api_ex", fake_api)
+    run_id = release.run_release_full_ci_and_wait(sha, "0.6.0-beta.1", root=tmp_path)
+    assert run_id == "999"
+    assert len(tip_checks) == 2
+    assert dispatched[0]["inputs"]["full_suite"] == "true"
+    assert dispatched[0]["inputs"]["windows_track"] == "both"
+    assert dispatched[0]["inputs"]["expected_head_sha"] == sha
+
+
+def test_push_workflow_red_or_head_sha_mismatch_blocks(monkeypatch, tmp_path) -> None:
+    """dispatch 绿但 push run 失败必须拦；dispatch run head_sha 不符必须拦；远端 tip 漂移必须拦。"""
+    sha = "b" * 40
+    monkeypatch.setattr(release, "get_github_token", lambda: "tok")
+    monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
+    monkeypatch.setattr(release.time, "sleep", lambda *_: None)
+
+    # 1. push workflow red blocks
+    monkeypatch.setattr(
+        release,
+        "github_paginate",
+        lambda path, tok, item_key, **k: (
+            200,
+            [{"id": 11, "path": ".github/workflows/tests.yml", "event": "push",
+              "head_sha": sha, "status": "completed", "conclusion": "success",
+              "created_at": "2026-12-19T10:00:00Z"},
+             {"id": 12, "path": ".github/workflows/deploy.yml", "event": "push",
+              "head_sha": sha, "status": "completed", "conclusion": "failure",
+              "created_at": "2026-12-19T10:00:00Z"}],
+            {},
+        ) if "head_sha=" in path else (200, [_run("build")], {}),
+    )
+    with pytest.raises(RuntimeError, match="push workflow.*deploy.yml.*未通过"):
+        release.verify_head_push_workflows("a/b", sha, "tok", time_deadline := __import__("time").time() + 10)
+
+    # 2. tip drift pre-check & post-check race
+    tips = iter([sha, "c" * 40])
+    monkeypatch.setattr(release, "run_cmd", lambda *a, **k: type("R", (), {
+        "returncode": 0, "stdout": f"{next(tips)}\trefs/heads/main\n", "stderr": ""
+    })())
+    assert release.verify_remote_branch_tip("main", sha) == sha
+    with pytest.raises(RuntimeError, match="tip 已变化"):
+        release.verify_remote_branch_tip("main", sha)
+
+
+def test_verify_dispatch_artifacts_rejects_forgery_and_small_collected(monkeypatch, tmp_path) -> None:
+    """拒绝 selected 冒充、缺 artifact、mode!=full、audit=false、job/env 错配、collected 过小、junit 失败。"""
+    sha = "d" * 40
+
+    def run_check(artifacts, zips, root=tmp_path):
+        monkeypatch.setattr(release, "github_paginate", lambda *a, **k: (200, artifacts, {}))
+        monkeypatch.setattr(release, "github_download_artifact", lambda url, tok: zips[url])
+        return release.verify_dispatch_artifacts("a/b", 1, sha, "tok", root=root)
+
+    # 1. selected-* 冒充
+    base_arts, base_zips = _good_four_artifacts_and_zips(sha, collected=50)
+    forged = [a for a in base_arts if "macos" not in a["name"]] + [{
+        "id": 999, "name": f"selected-macos-{sha}", "expired": False, "archive_download_url": "https://x/sel"
+    }]
+    with pytest.raises(RuntimeError, match="selected artifact 冒充全量"):
+        run_check(forged, base_zips)
+
+    # 2. expired
+    exp_arts = [dict(a, expired=(i == 0)) for i, a in enumerate(base_arts)]
+    with pytest.raises(RuntimeError, match="已过期"):
+        run_check(exp_arts, base_zips)
+
+    # 3. mode=selected inside marker
+    bad_zips = dict(base_zips)
+    bad_url = base_arts[0]["archive_download_url"]
+    bad_zips[bad_url] = _make_artifact_zip({
+        "mode": "selected", "job": "POSIX batch preflight", "env_label": "ubuntu-posix",
+        "head_sha": sha, "collected": 50, "baseline_collected": 50, "skip_audit_passed": True,
+    })
+    with pytest.raises(RuntimeError, match="marker.mode='selected'"):
+        run_check(base_arts, bad_zips)
+
+    # 4. skip_audit_passed=False
+    bad_zips[bad_url] = _make_artifact_zip({
+        "mode": "full", "job": "POSIX batch preflight", "env_label": "ubuntu-posix",
+        "head_sha": sha, "collected": 50, "baseline_collected": 50, "skip_audit_passed": False,
+        "audit_errors": ["unexpected skip"],
+    })
+    with pytest.raises(RuntimeError, match="skip_audit_passed 未通过"):
+        run_check(base_arts, bad_zips)
+
+    # 5. collected 过小 vs baseline_collected
+    bad_zips[bad_url] = _make_artifact_zip({
+        "mode": "full", "job": "POSIX batch preflight", "env_label": "ubuntu-posix",
+        "head_sha": sha, "collected": 10, "baseline_collected": 50, "skip_audit_passed": True,
+    })
+    with pytest.raises(RuntimeError, match="collected=10 != baseline_collected=50"):
+        run_check(base_arts, bad_zips)
+
+    # 6. wrong env_label
+    bad_zips[bad_url] = _make_artifact_zip({
+        "mode": "full", "job": "POSIX batch preflight", "env_label": "macos",
+        "head_sha": sha, "collected": 50, "baseline_collected": 50, "skip_audit_passed": True,
+    })
+    with pytest.raises(RuntimeError, match="job/env 不匹配"):
+        run_check(base_arts, bad_zips)
+
+    # 7. junit failures > 0
+    bad_zips[bad_url] = _make_artifact_zip(
+        {"mode": "full", "job": "POSIX batch preflight", "env_label": "ubuntu-posix",
+         "head_sha": sha, "collected": 50, "baseline_collected": 50, "skip_audit_passed": True},
+        junit_xml='<testsuite tests="50" failures="1" errors="0" skipped="0"></testsuite>',
+    )
+    with pytest.raises(RuntimeError, match="junit 结果异常"):
+        run_check(base_arts, bad_zips)
+
+
+def test_github_download_artifact_strips_auth_on_302_and_rejects_410(monkeypatch) -> None:
+    """302 重定向不得带 Authorization 头到外部宿主；410 返回明确过期错误。"""
+    import io
+    import urllib.error
+    import urllib.request
+
+    seen_requests: list[tuple[str, dict[str, str]]] = []
+
+    class _FakeResp:
+        def __init__(self, status: int, body: bytes = b"", headers: dict[str, str] | None = None):
+            self.status = status
+            self._body = body
+            self.headers = headers or {}
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_opener(follow_redirects: bool = True):
+        class _Opener:
+            def open(self, req: urllib.request.Request, timeout: int = 30):
+                hdrs = {k.lower(): v for k, v in req.header_items()}
+                seen_requests.append((req.full_url, hdrs))
+                if req.full_url.startswith("https://api.github.com/") and "expired" in req.full_url:
+                    raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, io.BytesIO(b""))
+                if req.full_url.startswith("https://api.github.com/"):
+                    return _FakeResp(302, b"", {"Location": "https://pipelines.actions.githubusercontent.com/blob/1"})
+                return _FakeResp(200, b"PK\x03\x04zip")
+
+        return _Opener()
+
+    monkeypatch.setattr(release, "_build_github_opener", fake_opener)
+    data = release.github_download_artifact("/repos/a/b/actions/artifacts/1/zip", "secret-tok")
+    assert data == b"PK\x03\x04zip"
+    assert len(seen_requests) == 2
+    assert seen_requests[0][1].get("authorization") == "Bearer secret-tok"
+    assert "authorization" not in seen_requests[1][1]
+
+    with pytest.raises(RuntimeError, match="410"):
+        release.github_download_artifact("/repos/a/b/actions/artifacts/expired/zip", "secret-tok")
+
+
+def test_ci_timeout_env_override(monkeypatch) -> None:
+    monkeypatch.delenv("ATLAS_CI_TIMEOUT_SEC", raising=False)
+    assert release.get_ci_poll_timeout_sec() == 10800
+    monkeypatch.setenv("ATLAS_CI_TIMEOUT_SEC", "4200")
+    assert release.get_ci_poll_timeout_sec() == 4200
+    monkeypatch.setenv("ATLAS_CI_TIMEOUT_SEC", "0")
+    with pytest.raises(ValueError):
+        release.get_ci_poll_timeout_sec()
+
+
+def test_push_workflow_zero_jobs_or_startup_failure_and_manifest_baseline_mismatch(monkeypatch, tmp_path) -> None:
+    """push run 无 jobs 或 startup_failure 判 bad；manifest 基线不匹配必须阻断。"""
+    import json
+
+    sha = "e" * 40
+    monkeypatch.setattr(release.time, "sleep", lambda *_: None)
+    # 1. completed startup_failure + 0 jobs on push workflow
+    monkeypatch.setattr(
+        release,
+        "github_paginate",
+        lambda path, tok, item_key, **k: (
+            200,
+            [{"id": 21, "path": ".github/workflows/tests.yml", "event": "push",
+              "head_sha": sha, "status": "completed", "conclusion": "startup_failure",
+              "created_at": "2026-12-19T10:00:00Z"}],
+            {},
+        ) if "head_sha=" in path else (200, [], {}),
+    )
+    with pytest.raises(RuntimeError, match="startup_failure"):
+        release.verify_head_push_workflows("a/b", sha, "tok", __import__("time").time() + 10)
+
+    # 2. manifest baseline mismatch
+    (tmp_path / "tests").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "tests" / "platform_skips.json").write_text(
+        json.dumps({"baselines": {"ubuntu-posix": {"collected": 3445}}}),
+        encoding="utf-8",
+    )
+    arts, zips = _good_four_artifacts_and_zips(sha, collected=50)
+    monkeypatch.setattr(release, "github_paginate", lambda *a, **k: (200, arts, {}))
+    monkeypatch.setattr(release, "github_download_artifact", lambda url, tok: zips[url])
+    with pytest.raises(RuntimeError, match="manifest基线 3445"):
+        release.verify_dispatch_artifacts("a/b", 1, sha, "tok", root=tmp_path)
+
+
+def test_cmd_publish_only_runs_full_ci_gate_and_tags_head_sha(monkeypatch, tmp_path) -> None:
+    """cmd_publish_only 复用 run_release_full_ci_and_wait，并把 tag 显式打到 head_sha。"""
+    import json
+
+    sha = "9" * 40
+    (tmp_path / "package.json").write_text(json.dumps({"version": "0.9.0-beta.1"}), encoding="utf-8")
+    monkeypatch.setattr(release, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(release, "sync_guide_mirror", lambda *a, **k: False)
+    seen_cmds: list[object] = []
+    seen_gate: list[tuple[str, str]] = []
+
+    def fake_run_cmd(cmd, **k):
+        seen_cmds.append(cmd)
+        if cmd == "git status --porcelain":
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        if cmd == "git rev-parse HEAD":
+            return type("R", (), {"returncode": 0, "stdout": sha + "\n", "stderr": ""})()
+        if cmd == "git rev-list --count origin/main..HEAD":
+            return type("R", (), {"returncode": 0, "stdout": "0\n", "stderr": ""})()
+        if isinstance(cmd, list) and cmd[:2] == ["npm", "view"]:
+            return type("R", (), {"returncode": 0, "stdout": "0.9.0-beta.1\n", "stderr": ""})()
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(release, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(release, "run_release_full_ci_and_wait", lambda h, v, **k: seen_gate.append((h, v)) or "777")
+    monkeypatch.setattr(release, "create_github_release", lambda *a, **k: True)
+    release.cmd_publish_only("0.9.0-beta.1")
+    assert seen_gate == [(sha, "0.9.0-beta.1")]
+    assert ["git", "tag", "-f", "v0.9.0-beta.1", sha] in seen_cmds
 
 
 def test_version_sensitive_tests_exist() -> None:

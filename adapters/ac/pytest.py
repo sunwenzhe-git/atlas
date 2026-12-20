@@ -340,7 +340,7 @@ def scan_backend_tests_detailed(
     star_files = _files(test_dir, "*_test.py")
     input_state = "present" if test_files or star_files else "absent"
     if star_files:
-        names = ", ".join(str(p.relative_to(root)) for p in star_files[:3])
+        names = ", ".join(p.relative_to(root).as_posix() for p in star_files[:3])
         scan_face.append(f"存在未扫描的 *_test.py：{len(star_files)} 个（{names}）")
     if not test_files:
         scan_face.append(f"扫描面无 test_*.py：{test_dir}")
@@ -348,14 +348,14 @@ def scan_backend_tests_detailed(
 
     for p in test_files:
         try:
-            rel = str(p.relative_to(root))
+            rel = p.relative_to(root).as_posix()
             source = p.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(p))
             visitor = PyTestACVisitor(rel)
             visitor.visit(tree)
             collected.extend(visitor.tests)
         except Exception as exc:
-            parse_errors.append(f"{p.relative_to(root)}: {exc}")
+            parse_errors.append(f"{p.relative_to(root).as_posix()}: {exc}")
     return collected, parse_errors, scan_face, input_state
 
 

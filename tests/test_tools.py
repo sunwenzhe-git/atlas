@@ -14,9 +14,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _platform import is_windows
+
 PKG_ROOT = Path(__file__).resolve().parents[1]
 # adapters/tests.py 的运行命令按平台取名（Windows 原生没有 python3）
-PYTEST_CMD = "python -m pytest" if sys.platform == "win32" else "python3 -m pytest"
+PYTEST_CMD = "python -m pytest" if is_windows() else "python3 -m pytest"
 
 
 def load(name: str, rel: str):
@@ -41,7 +43,7 @@ def test_mutation_proof_happy_path() -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         t = td / "gate.txt"
-        t.write_text("ok\n", encoding="utf-8")
+        t.write_bytes(b"ok\n")
         state = {"injected": False}
 
         def run():
@@ -77,7 +79,7 @@ def test_mutation_proof_rejects_noop_mutation() -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         t = td / "gate.txt"
-        t.write_text("ok\n", encoding="utf-8")
+        t.write_bytes(b"ok\n")
         try:
             mp.proof("noop", t, lambda b: b, lambda: (0, "green\n"), td / "out")
         except mp.MutationNotApplied:
@@ -90,7 +92,7 @@ def test_mutation_proof_reports_not_a_proof_when_gate_is_toothless() -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         t = td / "gate.txt"
-        t.write_text("ok\n", encoding="utf-8")
+        t.write_bytes(b"ok\n")
         assert mp.proof("toothless", t, lambda b: b.replace(b"ok", b"bad"),
                         lambda: (0, "green\n"), td / "out") is False
 
@@ -100,7 +102,7 @@ def test_mutation_proof_baseline_must_be_green() -> None:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         t = td / "gate.txt"
-        t.write_text("ok\n", encoding="utf-8")
+        t.write_bytes(b"ok\n")
         assert mp.proof("baseline-red", t, lambda b: b.replace(b"ok", b"bad"),
                         lambda: (1, "red\n"), td / "out") is False
 
@@ -480,7 +482,7 @@ def _case_id_grammar_holders() -> list[str]:
             for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
                 if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                         and "E2E-" in node.value and _TAIL_ANCHOR.search(node.value)):
-                    holders.add(str(p.relative_to(PKG_ROOT)))
+                    holders.add(p.relative_to(PKG_ROOT).as_posix())
                     break
     return sorted(holders)
 
@@ -499,13 +501,13 @@ def _case_id_actual_consumers() -> list[str]:
             for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
                 if (isinstance(node, ast.Attribute) and node.attr == "GRAMMAR"
                         and isinstance(node.value, ast.Name) and node.value.id == "case_id"):
-                    users.add(str(p.relative_to(PKG_ROOT)))
+                    users.add(p.relative_to(PKG_ROOT).as_posix())
                     break
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                         and node.func.id == "load_module" and node.args
                         and isinstance(node.args[0], ast.Constant)
                         and node.args[0].value == "case_id"):
-                    users.add(str(p.relative_to(PKG_ROOT)))
+                    users.add(p.relative_to(PKG_ROOT).as_posix())
                     break
     return sorted(users)
 

@@ -804,13 +804,14 @@ def test_finish_receipt_enforce_keeps_origin_tree_and_immediate_verify_green(tmp
     _commit_all(root, "base")
     _plan_and_dispatch(root, "T-RCPT")
     (root / "src").mkdir(exist_ok=True)
-    (root / "src/a.ts").write_text("export const a = 1\n")
+    (root / "src/a.ts").write_text("export const a = 1\n", encoding="utf-8", newline="\n")
     subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
     review = root / "product/reviews/2026-11-25-impl-review-T-RCPT/review.json"
     review.parent.mkdir(parents=True)
     staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=root, text=True).splitlines()
-    scope = review_scope_core.build_manifest(root, staged)
-    review.write_text(json.dumps({"status": "PASS", "ok": True, "review_scope": {"sha256": scope["scope_sha256"]}}))
+    scope = review_scope_core.build_manifest(root, staged, hash_source="index")
+    review.write_text(json.dumps({"status": "PASS", "ok": True,
+                                  "review_scope": {"sha256": scope["scope_sha256"], "hash_source": "index"}}))
     create_workflow_origin(root, "T-RCPT", review.relative_to(root).as_posix())
     config = root / ".atlas/config.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -838,7 +839,7 @@ def test_finish_enforce_uses_own_unit_origin_after_another_unit_verified(tmp_pat
     _plan_and_dispatch(root, "T-ORG-A")
     _plan_and_dispatch(root, "T-ORG-B")
     (root / "src").mkdir(exist_ok=True)
-    (root / "src/a.ts").write_text("export const a = 1\n")
+    (root / "src/a.ts").write_text("export const a = 1\n", encoding="utf-8", newline="\n")
     subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
     scope = review_scope_core.build_manifest(root, ["src/a.ts"], hash_source="index")
     review_paths = {}
@@ -846,7 +847,7 @@ def test_finish_enforce_uses_own_unit_origin_after_another_unit_verified(tmp_pat
         review = root / f"product/reviews/2026-11-25-impl-review-{unit}/review.json"
         review.parent.mkdir(parents=True)
         review.write_text(json.dumps({"status": "PASS", "ok": True, "unit": unit,
-                                      "review_scope": {"sha256": scope["scope_sha256"]}}))
+                                      "review_scope": {"sha256": scope["scope_sha256"], "hash_source": "index"}}))
         review_paths[unit] = review.relative_to(root).as_posix()
         create_workflow_origin(root, unit, review_paths[unit])
     config = root / ".atlas/config.yaml"
@@ -2701,6 +2702,8 @@ from _support.workflow_verify import (  # noqa: E402
 
 def _git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=tmp_path,
+                   check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp_path,
                    check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path,

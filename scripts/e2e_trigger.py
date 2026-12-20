@@ -24,6 +24,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_check as ac  # noqa: E402
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _support.win_compat import join_command  # noqa: E402
 
 # 归因 → 给人看的待办（措辞面向使用者，不含框架名）
 HINTS = {
@@ -36,7 +39,7 @@ HINTS = {
 
 
 def _console_cmd() -> str:
-    return "python3 .atlas/scripts/e2e_console.py --root ."
+    return join_command([sys.executable, ".atlas/scripts/e2e_console.py", "--root", "."])
 
 
 def _delegate(root: Path, page: str | None) -> int:

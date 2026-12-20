@@ -236,9 +236,9 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
             f"{items_tail}"
         )
         report = report_text.rstrip() + "\n"
-        (temp / REQUIREMENT_DOC_FILE).write_text(requirement, encoding="utf-8")
-        (temp / REQUIREMENT_ROOT_ITEMS_FILE).write_text(items, encoding="utf-8")
-        (temp / report_rel).write_text(report, encoding="utf-8")
+        (temp / REQUIREMENT_DOC_FILE).write_text(requirement, encoding="utf-8", newline="\n")
+        (temp / REQUIREMENT_ROOT_ITEMS_FILE).write_text(items, encoding="utf-8", newline="\n")
+        (temp / report_rel).write_text(report, encoding="utf-8", newline="\n")
         record = new_record(node_id, related, stage, sha256_bytes(report.encode("utf-8")),
                             report_path=report_rel)
         findings = validate_record(record)
@@ -586,7 +586,7 @@ def _safe_document_path(root: Path, req_root: Path, rel: str) -> Path:
 def _atomic_write_text(path: Path, text: str) -> None:
     """tmp + os.replace 原子写：进程被杀不留半截文档。"""
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())

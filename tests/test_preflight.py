@@ -24,7 +24,9 @@ import preflight  # noqa: E402
 NARROW = ("test_canonical_consistency.py", "test_map_anchors.py",
           "test_ledger_snapshot.py", "test_gate_registry.py",
           "test_assembly_surface.py", "test_cli_commands.py",
-          "test_project_wiring.py", "test_orchestrator_rehearsal.py")
+          "test_project_wiring.py", "test_orchestrator_rehearsal.py",
+          "test_release_gate.py", "test_pytest_dispatch.py",
+          "test_platform_skips.py", "test_cross_platform_smoke.py")
 
 
 def _mk_root(tmp: Path) -> Path:
@@ -47,6 +49,14 @@ def _mk_root(tmp: Path) -> Path:
     for name in NARROW:
         (tmp / "tests" / name).write_text(
             'def test_placeholder():\n    pass\n', encoding="utf-8")
+    (tmp / "tests" / "fixtures" / "platform_collected").mkdir(parents=True, exist_ok=True)
+    (tmp / "tests" / "fixtures" / "cross_platform_core").mkdir(parents=True, exist_ok=True)
+    (tmp / "tests" / "ci_smoke.list").write_text("tests/test_a.py\n", encoding="utf-8")
+    (tmp / "tests" / "platform_skips.json").write_text("{}\n", encoding="utf-8")
+    (tmp / "tests" / "_platform.py").write_text("ENV = 'ubuntu-posix'\n", encoding="utf-8")
+    (tmp / "tests" / "test_uses_platform.py").write_text("from tests._platform import ENV\n", encoding="utf-8")
+    (tmp / "tests" / "fixtures" / "platform_collected" / "windows-native.json").write_text("{}\n", encoding="utf-8")
+    (tmp / "tests" / "fixtures" / "cross_platform_core" / "expected_state.json").write_text("{}\n", encoding="utf-8")
     (tmp / "scripts" / "foo.py").write_text("x = 1\n", encoding="utf-8")
     (tmp / "validators" / "bar.py").write_text("y = 1\n", encoding="utf-8")
     (tmp / "validators" / "baz.py").write_text("y = 1\n", encoding="utf-8")
@@ -57,7 +67,8 @@ def _mk_root(tmp: Path) -> Path:
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t",
                     "-c", "user.name=t", *args],
-                   capture_output=True, text=True, check=True)
+                   capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", check=True)
 
 
 def test_maps_module_name_and_path_references(tmp_path):
@@ -100,8 +111,12 @@ def test_ledger_and_assembly_narrow_sets(tmp_path):
     ledger = ["tests/test_canonical_consistency.py", "tests/test_ledger_snapshot.py",
               "tests/test_map_anchors.py", "tests/test_gate_registry.py",
               "tests/test_orchestrator_rehearsal.py"]
-    assembly = ["tests/test_assembly_surface.py", "tests/test_cli_commands.py",
-                "tests/test_project_wiring.py", "tests/test_orchestrator_rehearsal.py"]
+    assembly = [
+        "tests/test_assembly_surface.py", "tests/test_cli_commands.py",
+        "tests/test_project_wiring.py", "tests/test_orchestrator_rehearsal.py",
+        "tests/test_release_gate.py", "tests/test_pytest_dispatch.py",
+        "tests/test_platform_skips.py", "tests/test_cross_platform_smoke.py",
+    ]
     assert mapping["DESIGN.md"] == sorted(ledger)
     assert mapping["shared/gates.md"] == sorted(ledger)
     # 派生源改动必须触发账本测试（复盘 R4/C4/B2：改源必改派生值）；
@@ -110,6 +125,37 @@ def test_ledger_and_assembly_narrow_sets(tmp_path):
     assert mapping["validators/validate_x.py"] == sorted(ledger)
     assert mapping["install.py"] == sorted(assembly)
     assert mapping[".github/workflows/tests.yml"] == sorted(assembly)
+
+
+def test_cross_platform_manifest_and_fixture_mappings(tmp_path):
+    """ci_smoke.list / platform_skips.json / platform_collected / cross_platform_core / _platform 均精确映射。"""
+    root = _mk_root(tmp_path)
+    mapping, uncovered = preflight.select(
+        root,
+        [
+            "tests/ci_smoke.list",
+            "tests/platform_skips.json",
+            "tests/fixtures/platform_collected/windows-native.json",
+            "tests/fixtures/cross_platform_core/expected_state.json",
+            "tests/_platform.py",
+        ],
+    )
+    assert uncovered == []
+    assert mapping["tests/ci_smoke.list"] == ["tests/test_pytest_dispatch.py"]
+    assert mapping["tests/platform_skips.json"] == [
+        "tests/test_platform_skips.py",
+        "tests/test_pytest_dispatch.py",
+    ]
+    assert mapping["tests/fixtures/platform_collected/windows-native.json"] == [
+        "tests/test_platform_skips.py"
+    ]
+    assert mapping["tests/fixtures/cross_platform_core/expected_state.json"] == [
+        "tests/test_cross_platform_smoke.py"
+    ]
+    assert set(mapping["tests/_platform.py"]) == {
+        "tests/test_platform_skips.py",
+        "tests/test_uses_platform.py",
+    }
 
 
 def test_t3_hint_on_judgement_surface(tmp_path, capsys):

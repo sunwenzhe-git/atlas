@@ -67,8 +67,19 @@ An agent can claim "done". Atlas answers the question with gates and exit codes.
 
 ## Install
 
-Requires Node.js and Python. See the [Chinese README](README.md) or the
-[quick start](https://sunwenzhe-git.github.io/atlas/guide/quick-start) for the current platform matrix.
+Requires Node.js 18+ and Python 3.10+. See the [Chinese README](README.md) or the
+[quick start](https://sunwenzhe-git.github.io/atlas/guide/quick-start) for details.
+
+**Platform support & CI matrix:**
+
+| Environment | Support Level | CI Runner Coverage |
+|---|---|---|
+| Ubuntu / POSIX (Linux) | Supported | `ubuntu-22.04` (`ubuntu-posix`: PR smoke + full suite before release / schedule) |
+| macOS | Supported | `macos-15` (`macos`: PR smoke + full suite before release / schedule) |
+| Windows + Git Bash | Available | `windows-2022` (`windows-git-bash`: PR smoke + Git Bash/`install.sh` + full suite) |
+| Windows native (PowerShell / CMD) | **Beta** | `windows-2022` (`windows-native`, Git Bash isolated via `ATLAS_DISABLE_GIT_BASH=1`: PR smoke + full suite) |
+
+PR runs execute `tests/ci_smoke.list`; scheduled runs, manual full dispatches (`full_suite=true`), and releases via `scripts/release.py` gate on all four runners.
 
 ```bash
 # Install the CLI globally

@@ -1,0 +1,14 @@
+product: 跨平台核心演示
+origin: greenfield
+apps:
+  - name: core
+    path: src
+    kind: backend
+    role: landing
+adapters:
+  routes: null
+  api: null
+  models: null
+  tests: null
+e2e:
+  runner: node-playwright
