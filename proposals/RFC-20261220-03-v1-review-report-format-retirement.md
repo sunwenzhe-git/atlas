@@ -1,180 +1,180 @@
-# RFC-20261220-03 · v1 评审报告格式退役（先迁移后删）
+# RFC-20261220-03 · v1 评审报告格式退役（**v2 收窄：只做 (a)，(b)(c) 退回后置**）
 
-- **状态**：草案（Draft）·待双评审与维护者拍板
+- **状态**：**v2 已按双评收窄**——两路独立评审均判「需重大调整」（4C/5M/5m 与 4C/8M/7m），一致结论 = 只做 (a)，(b)(c) 退回 QUEUE 后置。本稿为收窄后的可落刀版本。
 - **日期**：2026-12-20 · **owner**：@sunwenzhe
-- **演进车道**：**慢车道**（改校验器判据 + 执行层脚本 + 契约条款）
-- **来源**：`duty-review/QUEUE.md` 观察行「旧版本格式兼容面存量」于 2026-12-20 观察室复核升室（维护者口供「v1 兼容可以清理的」）
-- **关联存量**：`609a6c9`（2026-12-09 深评判「删兼容」不立项 + 三处处置指引补全）；`RFC-20261205-02`（任务状态词表）；M100（`tests/test_review_report.py:489`）；M294（`LEGACY_STATUSES` 反删除钉）
+- **演进车道**：**慢车道**（改执行层脚本；但 v2 收窄后只动 1 个文件 + 1 条钉，零契约 / 零判据改动）
+- **来源**：`duty-review/QUEUE.md` 观察行「旧版本格式兼容面存量」于 2026-12-20 观察室复核升室，当日拍板 A（原话「按你推荐的来」）
+- **评审记录**：`proposals/REVIEW-20261220-03-a-…md`（技术正确性，**需重大调整**）· `proposals/REVIEW-20261220-03-b-…md`（方案与边界，**需重大调整**）
+- **关联存量**：`609a6c9`（2026-12-09 深评）；`RFC-20261205-02`；`shared/gates.md:53`；M35 / M100
 
 ---
 
-## 0. 一句话结论与范围
+## 0. v1 → v2 的变更（如实留痕，v1 错在哪）
 
-**把 v1 评审报告格式从「读取兼容」里退役，但把「v1 = 任一 Critical 即阻断」的防绕过语义单独裁一次，不随格式一起删。** 分三步：先让现役兜底路径写出版本号，再迁移存量报告，最后收窄回落默认值、删读入分支。
+v1 提了「三步走（a 补版本号 / b 迁移存量 / c 删读入分支）」。双评证明 **v1 的三处事实错误**，v2 据此收窄：
+
+| v1 的主张 | 实核结果 | v2 处置 |
+|---|---|---|
+| §2.1：`gen_e2e_scripts.py:1951` 是「自愈读入侧」，应 1→2 | **错两处**：`:1951` 属 `review_report_status()`（`:1928`），变量是 `data` 不是 `existing`；`existing.get("schema_version", 1)` **全仓不存在**。且该改动**行为空操作**（`:1950` 无条件 `return "critical"`，`review_gate` 只消费 level 不解析计数） | **整段删除**。步骤 (a) 只留 payload 增 `schema_version: 2` |
+| §2.3：删「v1 专属读入分支」 | **错**：`validate_review_report.py` 无任何 v1 专属分支，else 是「校验的缺席」；全是 `>= 2/3/4` 递增下限。另有**第三态 0**（`:115-117`）落同一路径 | **删掉「删分支」表述**；真实动作只能是「抬默认值」或「不动」 |
+| §1.1：存量 33 份 = 25 兜底 + 8 手写 | **错**：实测（去 maxdepth 全量）= **32 份 v1 = 15 兜底 + 17 手写**；v1 漏了 `有声书项目/new/Polyvoice`（9 份 v1）与 `.trellis/` 下 1 份；`app-management-svc` 实测零份 | 本稿 §1.1 重列；但因 (b) 退回后置，此清单只作后置触发器的基线 |
+| §1.2：四处回落「全部生效」 | **夸大 4 倍**：`delta_only` 全 0 ⇒ `review_policy.py:179/229` 对所有真实 v1 不可达；兜底恒 `WARN` ⇒ `gen_e2e_scripts.py:1951` 对 15 份兜底不可达。**唯一 live 的是 `validate_review_report.py:114`** | 本稿 §1.2 按可达性重列 |
+| §1.2 证据 B：`--schema-version 1` 无调用方 | **错**：`tests/test_cli_review_convert.py:149` 是在役防绕过钉 | 本稿 §1.2 更正为「生产侧无、测试侧 1 处」 |
+| §2.4：防绕过语义「与格式无关」 | **错**：`:114` 的同一个变量喂 `:157-158` → `calculate_status(..., schema_version=)` → `review_policy.py:128`。抬默认值 = 判分变松 | 本稿 §2.4 改为「**同一变量的两条决策，必须同批**」 |
+| §2.2 的 b-2「封存到 archive/」 | **撞 2026-12-09 深评否决的封档机制本体**，且与 `independent-review.md:95`「防改名绕过审查」同形反例 | **删除 b-2** |
+| §5：升室判据由口供满足 | **错**：口供「v1 兼容可以清理的」不是「仍产出老格式产物」。真正满足判据的是**证据 A**（仓内代码实证） | 本稿 §5 更正归因 |
+
+---
+
+## 1. 一句话结论与范围
+
+**只做 (a)：给兜底报告补 `schema_version: 2`，消除唯一的 live v1 生产者。** 存量不动、判据不动、契约不动。(b) 迁移与 (c) 收窄默认值**退回 QUEUE 后置**，并登记触发器。
 
 ### 0.1 范围内 / 范围外
 
 | | 具体边界 |
 |---|---|
-| **范围内** | ① `scripts/gen_e2e_scripts.py` `auto_heal_review_report()` 补 `schema_version`；② 8 份历史手写 v1 报告的迁移或封存；③ 四处 `data.get("schema_version", 1)` 回落默认值收窄；④ `validate_review_report.py` / `review_policy.py` 的 v1 **读入分支**（按版本分派的形态校验与 delta 对账）删除 |
-| **范围外（明确不做）** | ① `_support/review_policy.py:118` 的 **v1 防绕过语义**（`is_blocking_critical` 对 v1 恒阻断）——单独决策，见 §2.4；② `validate_walkthrough` 的 `LEGACY_STATUSES={"planning"}`——撞 M294，且属任务格式非报告格式；③ `validate_prd` 3 列旧表——属需求格式，`RFC-20261205-02` 辖；④ `e2e_console` 无指纹快照 / `impact_reconcile` 手动 v1 通道——属运行产物与对账格式 |
+| **范围内** | `scripts/gen_e2e_scripts.py:1994-2007` 的 `auto_heal_review_report()` payload 增 `"schema_version": 2`；新增 1 条钉「兜底报告必带 `schema_version: 2`」 |
+| **范围外（本批不做）** | ① (b) 迁移 17 份历史手写 v1 报告；② (c) 收窄四处回落默认值；③ v1 防绕过语义（`review_policy.py:118`）；④ `LEGACY_STATUSES`（撞 M294）；⑤ `validate_prd` 3 列旧表；⑥ e2e 无指纹快照 / impact 手动 v1 通道 |
 
-### 0.2 为什么不是翻 2026-12-09 的案
-
-`609a6c9` 那次深评否决的是**一整套**「迁移命令 + 封档机制 + 删兼容」方案，理由列了四条：schema 2/3/4 是现役档位、② 3→5 列迁移已在 finish 门在役、① 删 `LEGACY_STATUSES` 撞 M294、封档机制零消费面。
-
-本次**只取其中一件**：v1 **报告格式**的读入分支。不建迁移命令、不建封档机制、不动 `LEGACY_STATUSES`。新增证据两条（§1.2），这是当时没有的。
+**为什么 (b)(c) 退回**：双评独立实测一致得出 **「删 v1 分支对真实语料的行为差量 = 0」**——32 份 v1 报告里 `pre_existing` = 0、`disposition ∈ {fixed,false_positive}` = 0，v1 与 v2 的 `is_blocking_critical` 对每一份真实报告结果完全相同。省不下任何真实成本，却要付：迁移 17 份文件、改契约示例（`independent-review.md:45-68` 无 `schema_version` 键）、改门册两处（`gates.md:53` / `iron-gates.md:98`）、改地图锚、改 18/52 测试夹具、以及打红采纳仓。**收益与代价严重不匹配。**
 
 ---
 
-## 1. 现象与取证（2026-12-20 实测，6 个真实采纳仓）
+## 2. 现象与取证（2026-12-20 实测）
 
-### 1.1 v1 报告现存量 = 33 份，两类来源
+### 2.1 采纳仓普查（去掉 `-maxdepth`，全量）
 
-**采纳仓清单**（`find /Users/sunwenzhe -maxdepth 4 -type d -name .atlas`，排除源仓与 playground）：
+| 仓 | git | `.atlas` 装配 | check 事件 | `review.json` | v1 |
+|---|---|---|---|---|---|
+| `百炼/v3` | ✅ | 2026-12-08 | 35 | 11 | 5 |
+| `百炼/v2前端` | ✅ | 2026-11-21 | 20 | 4 | 4 |
+| `跨网传输`（主仓） | ✅ | 2026-11-17 | 24 | 14 | 14 |
+| `跨网传输/hc-unify-application` | ✅ | 2026-11-17 | 51 | 6 | 6 |
+| `跨网传输/app-management-svc` | ✅ | 2026-11-17 | 82 | **0** | 0 |
+| `跨网传输/devops-track-web` | ✅ | 2026-11-17 | 21 | 6 | 6 |
+| `有声书项目/new/Polyvoice` | ✅ | 2026-10-12 | 0 | 9 | **9** |
+| `project/官网` | ❌ 非 git | 2026-10-09（空装配） | 0 | 0 | 0 |
 
-| 仓 | git | `.atlas` 装配 | check 事件 |
-|---|---|---|---|
-| `百炼/v3` | ✅ | 2026-12-08 | 35 |
-| `百炼/v2前端` | ✅ | 2026-11-21 | 20 |
-| `跨网传输`（主仓） | ✅ | 2026-11-17 | 24 |
-| `跨网传输/hc-unify-application` | ✅ | 2026-11-17 | 51 |
-| `跨网传输/app-management-svc` | ✅ | 2026-11-17 | 82 |
-| `跨网传输/devops-track-web` | ✅ | 2026-11-17 | 21 |
-| `project/官网` | ❌ 非 git | 2026-10-09（空装配 `e3b0c442…`） | 0 |
+**v1 合计 = 32 份**：15 份 `auto-baseline` 兜底 + 17 份非兜底（手写 / 旧转换器 / `.trellis` 下）。
 
-**分类统计**（按 `review.json` 的 `schema_version` 缺省=1 与 `basis` 字段）：
+> 注：`百炼/v2前端/.trellis/tasks/10-16-atlas-e2e-genchain-defects/review.json` 说明「v1 存量」扫 `product/reviews` 扫不干净，必须全仓 `find -name review.json`。
 
-| 类别 | 份数 | 特征 |
+### 2.2 四条回落的实际可达性（治 v1 的「四处生效」夸大）
+
+| 回落点 | 对 32 份真实 v1 报告是否可达 | 依据 |
 |---|---|---|
-| `auto-baseline` 兜底报告 | **25** | `expected:N / reviewed:0 / checks:[]` / `basis:"auto-baseline"` / `executed:false` |
-| 历史手写/旧转换器报告 | **8** | 含真实 findings；`百炼/v2前端` 3 份（2026-10-16~10-19）、`跨网传输` 系 4 份（2026-11-08~11-14）、`百炼/v3` 1 份（`2026-12-02-design-review-index-vs-worktree`，6 条 checks） |
+| `validate_review_report.py:114` | **可达（唯一 live）** | 任何报告进该校验器都会读 |
+| `_support/review_policy.py:179` | **不可达** | 在 `delta_warnings()` 内，`:180` `if schema_version < 3: return []` 提前退出；32 份 v1 里 `delta_only` 全为 0 |
+| `_support/review_policy.py:229` | **不可达** | 同上（`delta_notes()`，`:230`） |
+| `gen_e2e_scripts.py:1951` | **对兜底不可达** | 在 `review_report_status()` 的 `if status == "FAIL"` 分支内（`:1950`）；15 份兜底恒 `WARN` |
 
-**最新一份 v1 报告日期 = 2026-12-02**，此后不再新增历史手写类。
+### 2.3 唯一的 live v1 生产者 = `auto_heal_review_report()`
 
-### 1.2 两条新证据（2026-12-09 深评时没有的）
+`scripts/gen_e2e_scripts.py:1975` 的 payload（`:1994-2007`）14 键不含 `schema_version`。触发条件 `:2776`：`if gate_ok and will_auto_heal and args.apply:`；目标目录 `:1979` `dirname = f"{today}-{scope}"`。
 
-**证据 A：现役代码自己在产 v1。**
-`scripts/gen_e2e_scripts.py:1975` `auto_heal_review_report()` 的 payload（`:1994-2007`）**不含 `schema_version` 键**。采纳仓跑 `gen_e2e_scripts --apply` 时，若缺独立审查报告即自动写这份空基线放行（`:2776` 触发条件 `gate_ok and will_auto_heal and args.apply`）。
+⇒ **它只写当天的目录，不回写已存在的旧日期目录**（这正是 v1 漏算 C1 的成因）。所以补版本号只影响**未来新产**的兜底报告，存量 15 份不受影响 —— 这既让 (a) 安全，也说明 (a) **不能**替代 (b)。
 
-于是四处回落生效：
+---
 
-| 位置 | 代码 |
-|---|---|
-| `scripts/validate_review_report.py:114` | `schema_version = data.get("schema_version", 1)` |
-| `_support/review_policy.py:179` | 同上 |
-| `_support/review_policy.py:229` | 同上 |
-| `scripts/gen_e2e_scripts.py:1951` | `sv = data.get("schema_version", 1)` |
+## 3. 提案（v2 收窄后）
 
-⇒ 当前 Atlas **每次给采纳仓补兜底报告，都在生产一份按 v1 解读的报告**。这不是历史遗留，是现役行为。
+### 3.1 唯一改动
 
-**证据 B：主动产 v1 的路径已经不存在。**
-`scripts/cli_review_convert.py:226`：
+`scripts/gen_e2e_scripts.py` 的 `auto_heal_review_report()` payload 增一个键：
 
 ```python
-schema_version = args.schema_version if args.schema_version is not None else (
-    4 if args.scope_manifest else (3 if args.delta_only else 2))
+payload = {
+    "schema_version": 2,      # 新增：本报告形状的最小合法档位
+    "ok": True,
+    "status": "WARN",
+    "basis": "auto-baseline",
+    ...
+}
 ```
 
-默认产 v2/v3/v4，**从不主动产 v1**；`--schema-version 1` 全仓无调用方（唯一提及在 `:239` 注释，说明「轮次上限纪律不因 v1 而放行」）。
+**为什么是 2 不是 4**：该报告 `checks: []` / `reviewed: 0` / `executed: false`，没有 delta 对账内容（v3 需要 `delta_only`），也没有 `scope-manifest`（v4 的硬要求，`cli_review_convert.py:231` 明写「v4 报告必须提供 `--scope-manifest`」）。v2 是该形状的最小合法档位。
 
-⇒ v1 今天只剩两个来源：兜底路径的缺省回落，与 8 份历史文件。**没有第三方生产者。**
+**实测安全性**（评审人 A/B 独立复跑一致）：auto-baseline payload 按 v2 校验 **0 形态错误**（无 `delta_only` / `escalation` / `cli_status` / `selected_files` 等 v3+ 字段），`calculate_status([], warn_floor=True, schema_version=2)` = `WARN`，与 payload 声明的 `status: "WARN"` 一致。
 
----
+### 3.2 新增一条钉
 
-## 2. 提案
+`tests/test_gen_e2e_scripts.py` 增一条断言：自愈产出的 `review.json` 必含 `"schema_version": 2` 且按 v2 校验无形态错。这是**防回归网**——没有它，任何人删掉这个键都不会有测试变红（评审 M-4 指出「v1 防绕过闸今天零测试覆盖」的同族问题）。
 
-### 2.1 步骤 (a)：兜底报告补版本号
+### 3.3 本批**不做**的事（明确登记）
 
-`auto_heal_review_report()` payload 增 `"schema_version": 2`。
-
-**为什么是 2 不是 4**：该报告 `checks: []`、`reviewed: 0`，没有 delta 对账内容（v3 需要）也没有 scope-manifest（v4 的 `--scope-manifest` 硬要求，`cli_review_convert.py:231` 明写「v4 报告必须提供 `--scope-manifest`」）。v2 是该报告形状的最小合法档位。
-
-**同时改 `scripts/gen_e2e_scripts.py:1951` 的读入侧**：`existing.get("schema_version", 1)` 改为 `existing.get("schema_version", 2)`——因为自愈只覆盖自己的产物（`:1988` 已有 `existing.get("basis") != "auto-baseline"` 的拒覆盖守卫），回落 v1 会把**别人的**老报告误判。
-
-> 注意：这一步会让「重新自愈」时对旧的无版本号兜底报告写出 v2，属预期（`:1987` 注释「每次自愈都重写元数据」）。
-
-### 2.2 步骤 (b)：8 份历史手写报告
-
-两条路，**择一**（评审时定）：
-
-| 方案 | 做法 | 代价 |
+| 不做 | 理由 | 去向 |
 |---|---|---|
-| **b-1 就地补版本号** | 给 8 份 `review.json` 加 `"schema_version": 2` | 改动采纳仓文件（本仓外）；且这些报告可能有 v1 独有的形态（如无 `pre_existing` 字段），补版本号后按 v2 校验可能变 `bad_shape` |
-| **b-2 封存到 `archive/`** | 移到 `product/reviews/archive/`，校验器跳过 archive 目录 | 需确认校验器已有 archive 跳过逻辑；无则要加 |
-
-**倾向 b-1**：8 份里 7 份是 2026-10~11 的旧报告，内容简单（多为设计复核，`checks` 字段形态与 v2 兼容）；`百炼/v3` 那份 6-checks 的真报告同样只用了 `id/level/check/target/detail/disposition` 等 v1 已有字段。**但这是推断，落刀前必须逐份实跑 `validate_review_report --dir` 确认**。
-
-### 2.3 步骤 (c)：收窄回落默认值 + 删读入分支
-
-**收窄**：`validate_review_report.py:114` / `review_policy.py:179,229` 的 `data.get("schema_version", 1)` → 缺失即 `bad_shape`（或回落 2 并 WARN）。
-
-**删读入分支**：`validate_review_report.py` 里 `if schema_version >= 2/3/4` 的分派保留（2/3/4 仍现役），删的是 **v1 专属**的处理路径。需逐处确认哪些分支是「v1 专属」而非「v2 起的下限」。
-
-> ⚠ **这是本案最大的技术风险**：`validate_review_report.py:127` 是 `if schema_version >= 2:`，看起来「v1 走 else」——但 `else` 分支可能同时承载「无版本号的老报告」与「显式 v1」，删掉后要确认没有第三种消费方。落刀前必须 `grep -rn 'schema_version' tests/` 全量核对。
-
-### 2.4 单独决策：v1 防绕过语义
-
-`_support/review_policy.py:118`：
-
-> v1 报告（`schema_version < 2`）：**任一 Critical 即阻断**（旧「写死」语义，不接受 `pre_existing` / `disposition` 豁免——否则 `--schema-version 1` 会成绕过后门）。
-
-`tests/test_review_report.py:489`（M100）钉着 `is_blocking_critical` 的签字判据。
-
-**这条与格式无关，是判据语义。** 三个可能：
-
-| 选项 | 后果 |
-|---|---|
-| **保留 v1 分支** | `--schema-version 1` 继续是「最严档」，但格式已退役 ⇒ 需保留最小 v1 读入能力 |
-| **删 v1 分支 + 删 `--schema-version 1`** | 干净，但失去「最严档」；且若有人拿它做防绕过对照就断了 |
-| **删 v1 分支，把「最严档」改成 `--strict-blocking` 之类显式旗标** | 语义保留、格式退役；代价 = 新旗标（新增词表项，慢车道） |
-
-**本 RFC 不裁决这一条**，只把三选项摆出。§2.3 的「删读入分支」须在这一条定了之后才动——否则删完格式又得为语义留半套 v1 读入。
-
-### 2.5 与既有路径的关系
-
-| 既有 | 关系 |
-|---|---|
-| `cli_review_convert.py` 默认 v2/v3/v4 | **不动**。它已经是本案的目标状态 |
-| `validate_review_report` 的 v2/v3/v4 分支 | **不动**。仍现役 |
-| `RFC-20261205-02` 的任务状态词表 | **不动**。属任务格式 |
-| 2026-12-09 深评的三处处置指引（`609a6c9`） | **不动**。那是消息面指引，与格式读取无关 |
+| (b) 迁移 17 份历史手写 v1 报告 | 与「不回扫存量历史报告」纪律（`validate_review_report.py:29-32`、`shared/gates.md:53`）冲突；且实测 v1/v2 行为差量为 0，无迁移必要 | QUEUE 观察行，见 §5 |
+| (c) 收窄四处回落默认值 | 唯一 live 的 `:114` 一抬，`calculate_status(..., schema_version=)` 跟着变 ⇒ 判分变松（评审 C-2）；且会让 `tests/test_review_report.py` 18/52 用例与 M35 变异钉降级 | QUEUE 观察行，见 §5 |
+| 删 v1 防绕过语义（`review_policy.py:118`） | 与格式退役是两条决策；且今天零测试覆盖，删了无回归网 | QUEUE 观察行，见 §5 |
+| b-2「封存到 `archive/`」 | 撞 2026-12-09 深评否决的封档机制本体；且与 `independent-review.md:95`「防改名绕过审查」同形反例 | **永久不做** |
 
 ---
 
-## 3. 生效会写到哪
+## 4. 与 2026-12-09 深评（`609a6c9`）的关系（治评审 M1 / M5）
+
+`duty-review/QUEUE.md` 归档区原行明写：「本行**不再接受「删兼容」提案**——到期只做口供确认…若未来出现外部仓老产物实证，按升室判据走 DR2 **而非重提迁移器**」。
+
+**本 RFC 与它的关系，逐条交代：**
+
+| 深评否决的四条 | 本 RFC 是否重犯 |
+|---|---|
+| ⑥ schema 2/3/4 是现役生产档位 | **不犯**——本批只给兜底报告补 2，不动任何档位 |
+| ② 3→5 列迁移已在 finish 门在役 | **不犯**——不在范围内 |
+| ① 删 `LEGACY_STATUSES` 撞 M294 | **不犯**——不在范围内 |
+| 封档机制零消费面 | **不犯**——b-2 已删除（见 §3.3） |
+| 「不再接受删兼容提案」 | **本批不是「删兼容」**：不改任何读取路径、不删任何代码块、不动任何存量报告。只是让新产出的兜底报告带上自己的版本号。**若评审认为「补版本号」也算「删兼容」，本批可降为纯观察不动手** |
+
+---
+
+## 5. 退回后置的三条（登记触发器）
+
+按 `AGENTS.md` 后置三态硬规则，以下三条须落 `.atlas/deferred.json`（`status=open` + `trigger` + `owner` + `closeout`），**不在本批落刀**：
+
+| 条目 | trigger | closeout |
+|---|---|---|
+| (b) 迁移 17 份历史手写 v1 | `event`：`proposals/RFC-20261220-03-…md` 的 §3.3 被改回「范围内」（即有人决定做迁移）**或** 采纳仓 v1 存量清零 | `delete`（触发后重起 RFC） |
+| (c) 收窄 `validate_review_report.py:114` 默认值 | `event`：出现第一份「显式 `schema_version: 1` 被用于绕过 v2 形态校验 / 指纹去重」的真实实例 | `delete` |
+| v1 防绕过语义（`review_policy.py:118`） | `event`：同上，或出现「`--schema-version 1` 被当作降门旁路」实例 | `delete` |
+
+> 注：评审 M7 指出 v1 稿「范围外（明确不做）」却没落 deferred 条目 = 纪律缺口。本节即为补正。
+
+---
+
+## 6. 生效会写到哪
 
 | 改动 | 载体 |
 |---|---|
-| 兜底报告补版本号 | `scripts/gen_e2e_scripts.py`（`:1994-2007` payload + `:1951` 读入回落） |
-| 回落默认值收窄 | `scripts/validate_review_report.py:114`、`_support/review_policy.py:179,229` |
-| 删 v1 读入分支 | 同上两文件 |
-| 契约条款 | `shared/independent-review.md` §3（报告形态）需补一句「v1 已退役，最低 v2」 |
-| 门册 | `shared/gates.md` 若登记了 `validate_review_report` 的版本支持面，同步 |
-| 变异钉 | 新增 M 钉：v1 报告在收窄后必须 `bad_shape`（负断言）；兜底报告必须带 `schema_version: 2` |
+| payload 增 `schema_version: 2` | `scripts/gen_e2e_scripts.py:1994-2007` |
+| 防回归钉 | `tests/test_gen_e2e_scripts.py`（新增 1 条） |
+| 平台夹具连带（AGENTS.md 2026-12-20 教训） | `tests/platform_skips.json` 的 `baselines.collected` +1；`tests/fixtures/platform_collected/<四轨>.json` 用 `--collect-only` 实时结果整体重写；`test_gen_e2e_scripts.py` 已在 `product_path_modules` 分区内，无需移动 |
+| 后置登记 | `.atlas/deferred.json` 三条（§5） |
+| **不改** | 契约（`independent-review.md`）、门册（`gates.md`）、地图锚、存量报告、任何判据 |
 
 ---
 
-## 4. 风险与反方声音
+## 7. 风险与反方声音
 
-1. **补版本号会让兜底报告「看起来像真报告」**——它本质是「独立审查未执行」的诚实标注（`other: ["本报告为接入基线报告，机器兜底生成，独立审查未执行（rings/e2e §12.6）"]`）。加版本号后，只看 `schema_version` 的人可能误判它已审过。**缓解**：`basis: "auto-baseline"` 与 `executed: false` 保留，`schema_version` 只是形态声明。
-2. **删读入分支会让 33 份存量报告在重新校验时变 `bad_shape`**——若无迁移通道，采纳仓下次跑 check 会红。**缓解**：步骤顺序强制 (a)→(b)→(c)，(b) 未完成不得进 (c)。
-3. **半清状态**：`LEGACY_STATUSES` / 3 列旧表同属「第二档」，只清报告格式会留下「部分兼容已删、部分还在」。**接受**：后者撞 M294，不能顺手做；且两者性质不同（任务格式 vs 报告格式）。
-4. **§2.3 的 else 分支可能有第三种消费方**——见 §2.3 警告，落刀前必须全量 grep 测试。
-5. **本 RFC 可能不该现在做**：v1 兼容的实际成本很低（四个 `get(..., 1)` + 几个分支），删掉带来的收益主要是「概念清爽」。若评审认为收益不足，可只做 (a)——这正是 QUEUE 待拍板区的 B 选项。
+1. **补版本号会让兜底报告「看起来像真报告」**——它本质是「独立审查未执行」的诚实标注（`other: ["本报告为接入基线报告，机器兜底生成，独立审查未执行（rings/e2e §12.6）"]`）。**缓解**：`basis: "auto-baseline"` 与 `executed: false` 保留，`schema_version` 只是形态声明；且 `check_review_report`（`atlas_check.py:535`）对基线报告判 WARN 而非 ok，人读面仍能区分。
+2. **本 RFC 收益有限**：它消除的是「未来新产的兜底报告不再按 v1 读」，而存量 15 份兜底 + 17 份手写仍按 v1 读。**这是有意为之**——(b)(c) 的代价实测不匹配收益（§1）。
+3. **可能完全不该做**：若评审认为「15 份兜底报告按 v1 读」本身无害（它们 `checks: []`，v1/v2 差异面为零），则本 RFC 可整案退回观察。**这是合理的评审结论**，作者不反对。
 
 ---
 
-## 5. 拍板记录
+## 8. 拍板与评审记录
 
-- **2026-12-20**：维护者原话「按你推荐的来」⇒ 选 **A**（起 RFC 按三步走，防绕过闸单独决策）。
-- 前置于此的口供（同日）：「v1 兼容可以清理的」——即升室判据「任一采纳仓仍产出老格式产物（用户口供）」的正面回答。
+- **2026-12-20 维护者口供**：「v1 兼容可以清理的」
+- **2026-12-20 维护者拍板**：「按你推荐的来」⇒ 选 A（起 RFC）
+- **2026-12-20 双评**：A 路「需重大调整」（4C/5M/5m）；B 路「需重大调整」（4C/8M/7m）。两路独立收敛到同一建议 = 只做 (a)。
+- **v2 收窄依据**：见 §0 变更表。
 
 ---
 
-## 6. 待评审确认清单
+## 9. 待落刀前必答清单
 
-- [ ] §2.2 的 b-1 / b-2 择一，且 b-1 需逐份 `validate_review_report --dir` 实跑确认
-- [ ] §2.3 的 else 分支消费方全量 grep（`tests/` 必查）
-- [ ] §2.4 的三选项须先定，否则 §2.3 不能动
-- [ ] 是否值得做（§4.5）——评审可建议只做 (a)，退回 QUEUE 的 B 选项
+- [ ] 确认 §3.1 的 payload 改动位置（`:1994-2007`）与 `:1979` 的 `{today}-{scope}` 目录语义
+- [ ] 确认新增钉的落点文件与断言形态（评审 A 建议：`test_gen_e2e_scripts.py`）
+- [ ] 按 AGENTS.md 三处同批更新平台夹具（`platform_skips.json` baselines + 四轨 fixture 用 `--collect-only` 重写）
+- [ ] `.atlas/deferred.json` 三条后置登记
+- [ ] **用户确认**：是否接受「只做 (a)」而非原计划的完整三步走
