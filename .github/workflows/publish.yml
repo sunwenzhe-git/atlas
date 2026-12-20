@@ -20,6 +20,17 @@ permissions:
   contents: write
   id-token: write
 
+# 并发保护（2026-12-20 加）：同一 tag / 同一版本只允许一个发布在跑。
+# 事故：v0.5.0-beta.23 的 tag push 触发了**两份** publish.yml（GitHub 侧事件重复，
+# git push 只输出一次 `* [new tag]`），两份同时 `npm publish` 同一版本 ⇒ 一份报
+# E409「Cannot publish over previously staged version」、另一份也没真发出去
+# （其 `Show published dist-tags` 仍显示旧版）。加 group 后同 ref 的第二个 run 排队
+# 而非并发；`cancel-in-progress: false` 是必须的——发布中途被取消会留下
+# 「tarball 已上传但 dist-tag 未指」的半成品态。
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -49,6 +60,11 @@ jobs:
           fi
 
       # 不带 --otp / 不带 token：npm CLI 用 GitHub OIDC 换取短期发布凭据并自动附 provenance。
+      # **幂等重跑（2026-12-20 加）**：版本已在 registry 上 ⇒ 视为已发布、跳过而非报错。
+      # 事故：v0.5.0-beta.23 首发实际成功后，并发的第二份 run 重发被 npm 拒
+      # （E403「cannot publish over the previously published versions」），workflow 变红
+      # ——红的是「重复发布被正确拒绝」，不是发布失败，但会让人误判。改成先查再发：
+      # 已存在 ⇒ 只提示并继续走 dist-tag / Release 步骤（它们本身幂等）。
       - name: Publish
         run: |
           {
@@ -57,10 +73,22 @@ jobs:
             echo "ref=$GITHUB_REF repo=$GITHUB_REPOSITORY"
             echo "oidc_url=${ACTIONS_ID_TOKEN_REQUEST_URL:0:60}"
           } >> "$GITHUB_STEP_SUMMARY"
+          name=$(node -p "require('./package.json').name")
+          if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+            echo "### 版本已存在，跳过发布"
+            echo "${name}@${VERSION} 已在 registry 上（幂等重跑）；继续执行 dist-tag 与 Release 步骤。" \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           set +e
           npm publish --tag beta 2>&1 | tee /tmp/npm-publish.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
+            # 竞态兜底：查询与发布之间被另一份 run 抢先 ⇒ 同样按「已发布」放行。
+            if grep -qE "E403|E409|previously (published|staged) version" /tmp/npm-publish.log; then
+              echo "### 版本被并发 run 抢先发布，按已发布放行" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             {
               echo "### npm publish 失败输出（公开摘要，供排障）"
               echo '```text'
