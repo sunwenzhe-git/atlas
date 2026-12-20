@@ -47,6 +47,7 @@
     "tests/test_install_selfcheck.py",
     "tests/test_legacy_migration.py",
     "tests/test_orchestrator_rehearsal.py",
+    "tests/test_proc_group.py",
     "tests/test_project_wiring.py",
     "tests/test_recall_wiring.py",
     "tests/test_refresh_facts.py",
@@ -150,7 +151,7 @@
   ],
   "baselines": {
     "ubuntu-posix": {
-      "collected": 3455,
+      "collected": 3462,
       "accepted_skips": 13,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -165,7 +166,7 @@
       "raw_01e74c0_collected": 3405
     },
     "macos": {
-      "collected": 3455,
+      "collected": 3462,
       "accepted_skips": 13,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -180,8 +181,8 @@
       "raw_01e74c0_collected": 3405
     },
     "windows-git-bash": {
-      "collected": 3455,
-      "accepted_skips": 27,
+      "collected": 3462,
+      "accepted_skips": 28,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
         "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
@@ -197,8 +198,8 @@
       "raw_01e74c0_collected": 3405
     },
     "windows-native": {
-      "collected": 3455,
-      "accepted_skips": 32,
+      "collected": 3462,
+      "accepted_skips": 33,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
         "tests/test_apply_wiring.py::test_pi_extension_onboarding_behaviour",
@@ -235,6 +236,18 @@
         "windows-native"
       ],
       "reason": "Windows NTFS 无 POSIX 0600 文件模式位",
+      "owner": "@sunwenzhe",
+      "expires": "2027-06-12",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"
+    },
+    {
+      "node": "tests/test_proc_group.py::test_orphan_grandchild_is_killed",
+      "kind": "platform_exclusive",
+      "expected_on": [
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "reason": "POSIX 进程组语义（os.killpg）；Windows 走 taskkill /T，断言方式不同",
       "owner": "@sunwenzhe",
       "expires": "2027-06-12",
       "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-posix-exclusive"

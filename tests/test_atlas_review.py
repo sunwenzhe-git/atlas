@@ -551,3 +551,34 @@ def test_atlas_review_cli_supports_spaces_chinese_and_platform_shell_contract(tm
                "--check-cmd", f'"{sys.executable}" -c "pass"')
     assert p_ok.returncode == 0, p_ok.stdout + p_ok.stderr
 
+
+
+def test_toolchain_check_cmd_timeout_kills_group(tmp_path: Path) -> None:
+    """`--check-cmd` 超时：FAIL + 进程组清理（RFC-20261220-02 评审 P2-5）。
+
+    变异钉：把 `atlas_review.py` 的 `proc_group.run_with_group_kill` 换回
+    `subprocess.run`（无 timeout）⇒ 本测试会挂到 pytest 超时 ⇒ 红。
+    """
+    root = make_project(tmp_path)
+    init_git(root)
+    marker = tmp_path / "orphan-wrote"
+    # 写成脚本文件再执行：避免 shell 引号嵌套（`--check-cmd` 是平台 shell 串）
+    script = tmp_path / "hang_with_orphan.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', "
+        f"\"import time; time.sleep(3); open({str(marker)!r}, 'w').write('x')\"])\n"
+        "time.sleep(60)\n",
+        encoding="utf-8")
+    p = run(root, "--unit", "U-T", "--staged", "--expected-files", "1",
+            "--check-cmd", f'"{sys.executable}" "{script}"',
+            "--check-timeout", "1")
+    # 超时 ⇒ toolchain FAIL ⇒ 审查汇总后 rc=1
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "超时" in (p.stdout + p.stderr), "须明示超时并说明进程组已清理"
+    # 孤儿必须被杀：等过它原本该写标记的时刻
+    import time as _t
+    deadline = _t.monotonic() + 8
+    while _t.monotonic() < deadline:
+        assert not marker.exists(), "孤儿孙进程存活并写了工作树——进程组清理失效"
+        _t.sleep(0.5)

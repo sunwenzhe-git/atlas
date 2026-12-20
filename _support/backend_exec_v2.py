@@ -25,6 +25,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 from _support import backend_abi_v2 as abi
+from _support import proc_group  # noqa: E402
 from _support.win_compat import is_any_absolute  # noqa: E402
 from _support.win_compat import split_command  # noqa: E402
 
@@ -85,10 +86,12 @@ def _safe_report_path(root: Path, report: Any) -> Path | None:
 
 
 def _run(argv: list[str], root: Path, timeout: int) -> subprocess.CompletedProcess:
+    # 进程组清理（RFC-20261220-02 评审 P2-5）：裸 subprocess.run 超时只杀直接子进程，
+    # npx / gradle 起的孤儿会在门返回后继续写工作树。与 `scripts/atlas_review.py`
+    # 的 --check-cmd 共用 `proc_group` 同一实现。
     try:
-        return subprocess.run(
-            argv, cwd=str(root), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout, shell=False,
+        return proc_group.run_with_group_kill(
+            argv, cwd=str(root), timeout=timeout, shell=False,
         )
     except FileNotFoundError as exc:
         raise _NotReady(f"命令不存在：{argv[0]}") from exc

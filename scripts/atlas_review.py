@@ -43,6 +43,7 @@ if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.win_compat import subprocess_target  # noqa: E402
+from _support import proc_group  # noqa: E402
 from _support import change_set  # noqa: E402
 from _support import review_scope_core as scope_core  # noqa: E402
 from _support.siblings import load_module  # noqa: E402
@@ -527,6 +528,8 @@ def main() -> int:
     ap.add_argument("--from", dest="ref_from", default=None, help="git 起 ref（preview 用）")
     ap.add_argument("--to", dest="ref_to", default=None, help="git 止 ref")
     ap.add_argument("--check-cmd", help="执行确定性检查命令（如 npm test 或 pytest），并入审查报告")
+    ap.add_argument("--check-timeout", type=int, default=1800,
+                    help="--check-cmd / --fix-cmd 的超时秒数（缺省 1800）；超时杀整个进程组")
     ap.add_argument("--auto-fix", action="store_true", help="尝试自动修复机械类问题并复验一轮")
     ap.add_argument("--fix-cmd", help="显式自动修复命令（例如 npm run lint -- --fix）")
     ap.add_argument("--expected-files", type=int, help="应审 N（缺省 = preview 的 Will review）")
@@ -588,22 +591,38 @@ def main() -> int:
             print(f"$ {args.check_cmd}（确定性工具链检查；dry-run 不跑）")
         else:
             info(f"toolchain: 运行检查 {args.check_cmd}")
-            pr_chk = subprocess.run(args.check_cmd, shell=True, cwd=str(root),
-                                    capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace")
+            # 超时 + 进程组清理（RFC-20261220-02 评审 P2-5）：裸 subprocess.run 只杀
+            # 直接子进程，npx / pytest-xdist 的孤儿会在门返回后继续写工作树。
+            timed_out = False
+            try:
+                pr_chk = proc_group.run_with_group_kill(
+                    args.check_cmd, shell=True, cwd=str(root),
+                    timeout=args.check_timeout)
+            except subprocess.TimeoutExpired as exc:
+                timed_out = True
+                pr_chk = subprocess.CompletedProcess(
+                    args=args.check_cmd, returncode=124,
+                    stdout=exc.output or "", stderr=exc.stderr or "")
+                print(f"WARN: 确定性检查超时（{args.check_timeout}s），进程组已清理",
+                      file=sys.stderr)
             _show(pr_chk, capture=True)
             chk_ok = pr_chk.returncode == 0
             steps.append({
                 "name": "toolchain",
                 "status": "ok" if chk_ok else "FAIL",
-                "detail": f"exit={pr_chk.returncode}"
+                "detail": (f"timeout={args.check_timeout}s（进程组已清理）"
+                           if timed_out else f"exit={pr_chk.returncode}")
             })
             if not chk_ok:
                 if args.auto_fix and args.fix_cmd:
                     info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
-                    subprocess.run(args.fix_cmd, shell=True, cwd=str(root),
-                                   capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace")
+                    try:
+                        proc_group.run_with_group_kill(
+                            args.fix_cmd, shell=True, cwd=str(root),
+                            timeout=args.check_timeout)
+                    except subprocess.TimeoutExpired:
+                        print(f"WARN: 自动修复超时（{args.check_timeout}s），进程组已清理",
+                              file=sys.stderr)
                 else:
                     print(f"WARN: 确定性检查失败（exit={pr_chk.returncode}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)
