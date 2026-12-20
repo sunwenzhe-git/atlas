@@ -42,3 +42,31 @@
 - `python3 scripts/atlas_check.py --fast`：含「后置登记」门（扫本次改动新增文本）。
 - `python3 scripts/atlas_defer.py report --unregistered`：全仓措辞报告（只 WARN）。
 - `python3 -m pytest tests/test_deferred_ledger.py -q`：源包账本 + 到期门 + 扫描的出厂测试。
+
+### 改测试文件后必须带 `ATLAS_TEST_ENV` 跑全量（2026-12-20 教训）
+
+```bash
+ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest python3 -m pytest tests/ -q
+```
+
+**为什么**：`tests/test_platform_skips.py` 的「实时 collected ⇔ fixture 漂移」校验
+（`check_live_collect`）**只在 `ATLAS_TEST_ENV` 设置时**才跑。裸 `pytest tests/` 会跳过它，
+于是「新增测试文件但没更新 `tests/fixtures/platform_collected/*.json`」在本机全绿、CI 四轨全红
+（2026-12-20 实测：`3ce402d` + `9ebb7fc` 两次踩同一个坑）。
+
+**改什么要连带更新**（三处同批）：
+
+| 载体 | 改什么 |
+|---|---|
+| `tests/platform_skips.json` → `product_path_modules` / `non_product_modules` | 新测试文件必须落进其中一个分区（分区必须严格等于 `tests/test_*.py` 全集） |
+| `tests/fixtures/platform_collected/<四轨>.json` → `nodes` | **用 `pytest --collect-only` 的实时结果整体重写**，不要手工拼——历史 fixture 里有 `/u65b9` 这类转义被吃掉的坏数据，打补丁会把它留着 |
+| `tests/platform_skips.json` → `baselines` | `collected` 改实时节点数；新增平台 skip 条目时对应轨 `accepted_skips` +1 |
+
+**新增 skip 声明**（`@pytest.mark.skipif` 等）还要在 `tests/platform_skips.json` 的 `entries`
+加一条：`expected_on` = **预期跳过的环境**（不是会跑的环境），且 `kind ∈ FIXED_KINDS` 时
+节点必须存在于这些环境的 collected 集。
+
+**测试文件里禁裸用 `sys.platform`**：用 `tests/_platform.py` 的 `is_windows()` / `is_posix()`
+（`test_platform_skips.py` 的 AST 卫生检查会咬）。导入写 `from _platform import ...`，
+**不要**写 `from tests import _platform`——`tests` 会撞上 `adapters/tests.py`。
+
