@@ -109,7 +109,7 @@
 | 量 | 值 | 出处 |
 |---|---|---|
 | 校验器 | 〔数:校验器=21〕(`atlas_check.VALIDATORS`) | `scripts/atlas_check.py:15` |
-| 编排门行 | 〔数:编排门行=10〕 类(validators / 对齐测试 / 生成物 / 审查报告 / 执行串行 / 结构漂移 / 装配版本 / 写面残留 / 消融残留 / 仓库面治理 / 后置登记 + E2E 真跑) | `main()`(`scripts/atlas_check.py:1733`) |
+| 编排门行 | 〔数:编排门行=10〕 类(validators / 对齐测试 / 生成物 / 审查报告 / 执行串行 / 结构漂移 / 装配版本 / 写面残留 / 消融残留 / 仓库面治理 / 后置登记 + E2E 真跑) | `main()`(`scripts/atlas_check.py:1741`) |
 | 出厂测试文件 | 〔数:出厂测试文件=139〕 | `tests/` |
 | skills | 〔数:skills=9〕 | `skills/` |
 | 环 | 〔数:环=3〕(structure / facts / e2e;原型环 E1 已退役) | `rings/` |

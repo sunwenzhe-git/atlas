@@ -313,9 +313,16 @@ def _decode_output(raw: bytes | None) -> str:
 
 def run(cmd: list[str] | str, cwd: Path, timeout: int = 1800, shell: bool = False,
         env: dict[str, str] | None = None) -> tuple[int, str]:
+    # 走 `run_with_group_kill`：超时要杀**整个进程组**，不能只杀直接子进程。
+    # 这里是全仓最大的外部命令消费者（Playwright E2E 真跑、external 靶场 reset），
+    # 而 npx / Playwright / pytest-xdist 都会起孙进程——裸 `subprocess.run(timeout=)`
+    # 留孤儿继续写工作树，会让收口侧新鲜度门在「无测试结论」时变红（`9ebb7fc` 的
+    # `proc_group` 落地时漏了这一处，见 duty-review/bugs.md 执行层回收段）。
+    # bytes 模式（text=False）+ `_decode_output` 保留 issue #63 的多编码回退语义。
+    from _support.proc_group import run_with_group_kill  # noqa: PLC0415 —— 与 atlas_check 的自举导入风格一致
     try:
-        p = subprocess.run(cmd, cwd=str(cwd), capture_output=True,
-                           timeout=timeout, shell=shell, env=env)
+        p = run_with_group_kill(cmd, cwd=str(cwd), timeout=timeout, shell=shell,
+                                env=env, text=False)
         return p.returncode, _decode_output(p.stdout) + _decode_output(p.stderr)
     except subprocess.TimeoutExpired as exc:
         # 超时不是静默截断（issue #63：900s 只回 "TIMEOUT" 无诊断面）：带上已捕获的

@@ -126,6 +126,38 @@ def test_run_timeout_returns_partial_output() -> None:
     assert "进度\n警告\n" in out, out
 
 
+def test_run_timeout_kills_the_whole_process_group(tmp_path: Path) -> None:
+    """`run()` 超时必须杀**整个进程组**（M352）：孙进程不得存活并继续写工作树。
+
+    病灶（`9ebb7fc` 的 `proc_group` 落地时漏了主干）：`run()` 是最大的外部命令消费者
+    ——Playwright E2E 真跑（`:1366`）与 external 靶场 `reset:`（`:1237`/`:1339`），
+    而 npx / Playwright / pytest-xdist 都会起孙进程。裸 `subprocess.run(timeout=)`
+    只杀直接子进程 ⇒ 孤儿在门返回后继续写盘 ⇒ 收口侧新鲜度门在「无测试结论」时变红。
+
+    变异 M352：把 `run()` 退回裸 `subprocess.run(..., timeout=)` ⇒ 孙进程存活 ⇒
+    标记文件被写出 ⇒ 本钉红。还原后逐字节一致、复绿。
+    """
+    marker = tmp_path / "orphan-wrote-this"
+    # 父进程派生一个 3 秒后写标记的孙进程，然后自己睡 30 秒（等超时杀掉父）
+    code = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', "
+        f"\"import time; time.sleep(3); open({str(marker)!r}, 'w').write('x')\"])\n"
+        "time.sleep(30)\n"
+    )
+    ac = _load_check()
+    code_rc, out = ac.run([sys.executable, "-c", code], Path("."), timeout=2)
+    assert code_rc == 124, (code_rc, out)
+    # 等到孙进程原本该写标记的时刻之后，确认它没写出来
+    import time as _t
+    deadline = _t.monotonic() + 8
+    while _t.monotonic() < deadline:
+        assert not marker.exists(), (
+            "孤儿孙进程存活并写了工作树——run() 未走进程组清理"
+            "（检查是否退回裸 subprocess.run(timeout=)）")
+        _t.sleep(0.5)
+
+
 def _run_with_raw_output(ac, cwd: Path, stdout: bytes, stderr: bytes, code: int) -> tuple[int, str]:
     script = (f"import sys; sys.stdout.buffer.write({stdout!r}); "
               f"sys.stderr.buffer.write({stderr!r}); raise SystemExit({code})")

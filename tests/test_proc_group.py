@@ -87,3 +87,21 @@ def test_shell_mode_still_works() -> None:
     """`shell=True` 路径（`--check-cmd` 用）也要能跑。"""
     r = run_with_group_kill("exit 0", shell=True)
     assert r.returncode == 0
+
+
+def test_text_false_returns_bytes() -> None:
+    """`text=False` 必须真的回 bytes（M353）：`encoding` / `errors` 不得无条件传给 Popen。
+
+    病灶：`Popen` 见到 `encoding=` 就把文本模式打开（即使 `text=False`），于是
+    `atlas_check.run()` 这类走 bytes + `_decode_output`（issue #63 的多编码回退）的
+    调用方拿到 str ⇒ `_decode_output` 里 `raw.decode` 抛 `AttributeError`。
+
+    变异 M353：把 `encoding` / `errors` 移出 `if text:` 分支（无条件传给 Popen）⇒
+    `text=False` 也回 str ⇒ 本钉红。
+    """
+    r = run_with_group_kill([sys.executable, "-c", "print('x')"], text=False)
+    assert isinstance(r.stdout, bytes), f"text=False 却回 {type(r.stdout).__name__}"
+    assert r.stdout.strip() == b"x"
+    r2 = run_with_group_kill([sys.executable, "-c", "print('y')"])
+    assert isinstance(r2.stdout, str), f"text=True 却回 {type(r2.stdout).__name__}"
+    assert r2.stdout.strip() == "y"

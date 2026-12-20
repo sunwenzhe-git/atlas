@@ -90,9 +90,14 @@ def run_with_group_kill(
     与 `subprocess.run` 的差异只在超时路径：它保证不留下继续写盘的孤儿。
     其余参数语义与 `subprocess.run` 一致。
     """
-    kwargs: dict = dict(
-        cwd=cwd, shell=shell, text=text, encoding=encoding, errors=errors, env=env,
-    )
+    kwargs: dict = dict(cwd=cwd, shell=shell, text=text, env=env)
+    # `encoding` / `errors` 只在文本模式有意义——无条件传给 Popen 会**隐式打开文本模式**
+    # （Python 的 `Popen` 见到 `encoding` 就把 `text` 当 True），使 `text=False` 的调用方
+    # 拿到 str 而不是 bytes（`atlas_check.run()` 依赖 bytes 走 `_decode_output` 的
+    # 多编码回退，见 issue #63 的 Windows 代码页处理）。
+    if text:
+        kwargs["encoding"] = encoding
+        kwargs["errors"] = errors
     # Popen 没有 capture_output；等价转成两条管道（与 subprocess.run 的语义一致）。
     if capture_output:
         kwargs["stdout"] = subprocess.PIPE

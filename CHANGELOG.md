@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+### 子进程超时清理进程组（2026-12-20）
+
+- fix(review,backend): 裸 `subprocess.run(timeout=)` 超时只杀直接子进程，`npx` / `gradle` / `pytest-xdist` 起的孤儿会在门返回后继续跑并继续写工作树（对阻断门尤其有害：收口侧的新鲜度门 / 陈旧锚会在「无测试结论」的情况下变红）。新增 `_support/proc_group.py::run_with_group_kill` 统一实现——POSIX 用 `start_new_session=True` + `os.killpg(SIGKILL)`，Windows 用 `CREATE_NEW_PROCESS_GROUP` + `taskkill /F /T`；安全阀 = 子进程 pgid 等于调用方 pgid 时退回只杀直接子进程（`start_new_session` 失效时 `killpg` 会连调用方一起杀，实测表现为 pytest 静默消失零输出）。接入两处：`scripts/atlas_review.py` 的 `--check-cmd` / `--fix-cmd` 此前**完全没有超时**（`shell=True` 无 `timeout=`）⇒ 传个会挂住的命令 verify 永久卡死，新增 `--check-timeout`（默认 1800s，超时 FAIL 并明示「进程组已清理」）；`_support/backend_exec_v2.py::_run` 保留 120s 超时但改走进程组清理。钉 = `tests/test_proc_group.py` 6 条（含孤儿孙进程写标记文件的真杀验证）+ `test_atlas_review.py` 1 条；变异实测有效（摘 `start_new_session` ⇒ 孤儿存活写标记 ⇒ 红；换回裸 `subprocess.run` ⇒ 挂 60s 后红），**但未铸 M 编号**（见 `duty-review/bugs.md` 同批登记）。**已知残留**：`scripts/atlas_check.py::run()` 仍是裸 `subprocess.run(timeout=)`，而它是跑全量 pytest / E2E 真跑的最大消费者——同类孤儿风险未收口，登记为开放项。
+
 ## [v0.5.0-beta.22] - 2026-12-20
 
 - fix(review): 跨轮审查按内容来源识别真实漂移，报告工作树不可用时给出告警，重复代码优先核实报告行区间。截断 UTF-8 报告按产物不完整处理，Windows 保留 Git 中文路径与检查进程诊断（#107）。
