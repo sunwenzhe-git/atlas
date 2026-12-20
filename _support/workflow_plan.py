@@ -400,7 +400,7 @@ def render_prd_markdown(task: dict) -> str:
         "",
         "## 3. 变更范围与完成定义",
         "- [ ] 代码实现完成，无多余未跟踪修改",
-        "- [ ] 核验通过（`atlas workflow verify` 含独立审查与测试并轨）",
+        "- [ ] 核验通过（`atlas workflow verify` = 暂存区独立审查；不跑项目测试）",
         "- [ ] 确定性测试/工具链全部通过",
         "",
     ])

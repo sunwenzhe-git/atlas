@@ -777,3 +777,64 @@ def _dead_anchor_findings(
                     f"{rel} 判据行测试锚指向不存在的测试文件：{file_part}（死锚）"
                     "——核对测试是否已改名/删除，或修正锚（RFC-20261122-07 §3.2.2）")
     return findings
+
+
+# ─────────────── 项目测试提示（只读；RFC-20261220-02 收窄版）───────────────
+# 为什么只提示不执行：`verify` 是 agent 高频入口（agent-pointer「提交前 verify」），
+# 执行面会引入 e2e/快照/覆盖率写盘、进程孤儿、采纳仓 .gitignore 不可控等连带，
+# 两轮对抗评审均判爆炸半径超收益（见 RFC-20261220-02 §评审记录）。
+# 故只把「项目声明了哪些测试命令、怎么跑」如实告诉用户，不替它跑。
+
+_ADAPTER_OUT_DIRNAME = ".adapter-out"
+
+
+def project_test_commands(root: Path) -> tuple[list[str], str]:
+    """从适配器快照读项目测试命令（去重）。
+
+    返回 `(命令列表, 状态)`；状态 ∈ `executed`（有命令）/ `command_undetermined`
+    （有测试文件但命令未取定）/ `no_tests`（无快照或无测试文件）。
+
+    数据源 = `.adapter-out/tests/<app>.json`（`adapters/tests.py` 产物），
+    **不是** `stack-profile.yaml`——后者只有 `adapters.tests` 适配器名，无命令字段。
+    去重口径与 `scripts/refresh_structure.py::render_tour` 一致（保序、不重复）。
+    """
+    out_dir = root / _ADAPTER_OUT_DIRNAME / "tests"
+    if not out_dir.is_dir():
+        return [], "no_tests"
+    cmds: list[str] = []
+    saw_items = False
+    for path in sorted(out_dir.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for item in data.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            saw_items = True
+            rc = (item.get("run_command") or "").strip()
+            if rc and rc not in cmds:
+                cmds.append(rc)
+    if cmds:
+        return cmds, "executed"
+    # 有 items 但命令全空 ⇒ 适配器因后缀族/配置族冲突主动不产命令
+    # （`adapters/tests.py::runner_for`）。这与「真没测试」必须分开，
+    # 否则正是本 RFC 要治的「隐式跳过」。
+    return [], "command_undetermined" if saw_items else "no_tests"
+
+
+def project_tests_hint(root: Path, check_cmd: str | None = None) -> str | None:
+    """verify 结论面的一行提示；`None` = 无话可说（不占输出）。
+
+    只在**没有** `--check-cmd` 时调用——传了就是用户已显式接管，不再啰嗦。
+    """
+    if check_cmd:
+        return None
+    cmds, state = project_test_commands(root)
+    if state == "executed":
+        joined = " / ".join(f'--check-cmd "{c}"' for c in cmds)
+        return f"项目测试：未执行。要跑：{joined}"
+    if state == "command_undetermined":
+        return ("项目测试：未执行。适配器发现测试文件但未取定运行命令"
+                "（后缀族与配置族冲突，见 refresh_structure 的 WARN）")
+    return "项目测试：未执行（无适配器快照；先跑 refresh_structure --chain 才有命令可提示）"

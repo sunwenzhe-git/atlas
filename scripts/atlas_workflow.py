@@ -2,7 +2,7 @@
 """Atlas Workflow —— 自建全流程执行层调度总入口 (RFC-20261119-02 / D204)。
 
 整合完整生命周期：
-  Plan（写卡：单卡默认 / --tasks 勾选清单多卡）→ Dispatch（最小上下文分发）→ Verify（暂存区自动审查与测试并轨）→ Finish（收口归档）
+  Plan（写卡：单卡默认 / --tasks 勾选清单多卡）→ Dispatch（最小上下文分发）→ Verify（暂存区独立审查；不跑项目测试，命令见结论面提示）→ Finish（收口归档）
 
 用法：
   atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点|slug>] [--tasks <清单文件>]
@@ -62,7 +62,8 @@ from _support.workflow_plan import (  # noqa: E402
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
     mechanism_doc_findings, mechanism_dead_declare_findings,
-    mechanism_declaration_verdict, discover_mechanism_docs
+    mechanism_declaration_verdict, discover_mechanism_docs,
+    project_tests_hint
 )
 from _support.workflow_dispatch import (  # noqa: E402
     get_next_runnable_task, dispatch_task, DispatchError
@@ -784,6 +785,16 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not args.json:
         print(f"atlas workflow verify @ {args.unit} 启动独立质检管线（round {round_no}）...")
     pr = subprocess.run(cmd, text=True)
+    # 项目测试提示（RFC-20261220-02 收窄版）：只读告知「项目声明了哪些测试命令、
+    # 怎么跑」，不替用户执行——执行面的连带（e2e/快照写盘、进程孤儿、采纳仓
+    # .gitignore 不可控）经两轮对抗评审判爆炸半径超收益。传了 --check-cmd 即用户
+    # 已显式接管，不再提示。
+    # **一律走 stderr**：`--json` 的 stdout 必须是单行合法 JSON（契约面，既有钉子
+    # 用 json.loads 直接解析），人读提示不能混进去。
+    if not args.dry_run:
+        hint = project_tests_hint(root, args.check_cmd)
+        if hint:
+            print(f"  {hint}", file=sys.stderr)
     # 需求条目覆盖对账（#71/#72/#73，纪律面 WARN 起步）：独立审查通过后对账，
     # 缺口打到 stderr、不改退出码（升格 FAIL 另案）。
     # 落点模式（RFC-20261122-03）：逐卡对账之外再跑跨卡落点覆盖性与状态机对账。
@@ -1329,10 +1340,12 @@ def main() -> int:
     p_ctx.add_argument("--paths", nargs="+", default=None, help="改动文件/目录（可多个）")
     p_ctx.add_argument("--unit", help="从任务卡取改动路径/受影响域（无 --paths 时生效）")
 
-    p_ver = sub.add_parser("verify", help="对当前暂存区运行独立审查与测试并轨", parents=[common])
+    p_ver = sub.add_parser("verify", help="对当前暂存区运行独立审查", parents=[common])
     p_ver.add_argument("--unit", required=True, help="被检验的任务标识")
     p_ver.add_argument("--staged", action="store_true", default=True, help="审查暂存区（默认开启）")
-    p_ver.add_argument("--check-cmd", help="执行确定性测试命令（如 pytest/npm test）")
+    p_ver.add_argument("--check-cmd",
+                       help="执行确定性检查（工具链，如 lint / typecheck）；"
+                            "verify 默认不跑项目测试，命令见结论面的提示行")
     p_ver.add_argument("--round", type=int, help="审查轮次（缺省按已有 findings 自动递增）")
     p_ver.add_argument("--resolves", help="跨轮关闭声明文件（上一轮 findings 的处置）")
     p_ver.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队（透传 review）")

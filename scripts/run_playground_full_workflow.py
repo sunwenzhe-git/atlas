@@ -116,7 +116,7 @@ impl_review:
         html_file.write_text(new_content, encoding="utf-8")
         subprocess.run(["git", "add", "site/index.html"], cwd=str(td), check=True)
 
-        print("[5/6] 执行 Verify 独立审查与测试并轨...")
+        print("[5/6] 执行 Verify 独立审查（不跑项目测试）...")
         p_ver = subprocess.run([
             sys.executable, str(wf_script), "--root", str(td),
             "verify", "--unit", "HOME-FLOW", "--check-cmd", "test -f site/index.html"

@@ -67,6 +67,7 @@
     "tests/test_workflow_progress.py",
     "tests/test_workflow_receipt.py",
     "tests/test_workflow_state_matrix.py",
+    "tests/test_workflow_verify_test_hint.py",
     "tests/test_write_claim.py"
   ],
   "non_product_modules": [

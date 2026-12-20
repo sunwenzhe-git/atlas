@@ -4281,3 +4281,45 @@ def test_plan_tier_line_fail_closed(tmp_path: Path) -> None:
     assert p.returncode != 0 and "不在闭集内" in (p.stdout + p.stderr)
     p = run(root, "plan", "--unit", "T-T3", "--requirement", "落实单卡\n档位：\n")
     assert p.returncode != 0 and "档位行无值" in (p.stdout + p.stderr)
+
+
+def test_verify_json_stdout_stays_parseable_with_test_hint(tmp_path: Path, monkeypatch,
+                                                           capsys) -> None:
+    """`--json` 的 stdout 必须始终是单行合法 JSON——项目测试提示只能走 stderr。
+
+    变异钉：把 `project_tests_hint` 的打印从 stderr 改回 stdout ⇒ 本测试红
+    （`json.loads` 抛 JSONDecodeError）。这是 RFC-20261220-02 收窄版落地时
+    实际踩到的回归：提示行混进 stdout，把 `--json` 消费方（含既有三处钉子）打红。
+    """
+    import importlib.util
+    root = make_clean_project(_git_repo(tmp_path))
+    _plan_and_dispatch(root, "T-JH")
+    _staged_impl(root)
+    # 造一份有命令的适配器快照，确保提示行一定会出
+    snap = root / ".adapter-out" / "tests"
+    snap.mkdir(parents=True, exist_ok=True)
+    (snap / "web.json").write_text(
+        json.dumps({"category": "tests",
+                    "items": [{"location": "src/a.test.ts",
+                               "run_command": "npx vitest run"}]}),
+        encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(
+        "atlas_workflow_hint_json", Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    real_run = subprocess.run
+    fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(
+        mod.subprocess, "run",
+        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
+        else real_run(argv, *a, **k))
+    monkeypatch.setattr(mod, "check_task_review_passed",
+                        lambda root, unit, **k: (True, str(root / "review"), None))
+    monkeypatch.setattr(mod, "create_workflow_origin", lambda *a, **k: None)
+    ns = argparse.Namespace(unit="T-JH", dry_run=False, json=True, check_cmd=None,
+                            resolves=None, round=None, staged=True)
+    assert mod.cmd_verify(ns, root) == 0
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)          # ← 混进提示行就抛 JSONDecodeError
+    assert payload["status"] == "ok"
+    assert "项目测试" in captured.err, "提示行必须走 stderr"
