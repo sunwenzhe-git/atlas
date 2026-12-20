@@ -1026,7 +1026,7 @@ def test_rfc20261023_02_manifest_missing_is_legacy_ok_with_footnote() -> None:
         assert stamped in row["detail"], row
 
 
-# ---- RFC-20261205-03 check 侧：副本侧漂移复算（QUEUE.md:79 另一半）----
+# ---- RFC-20261205-03 check 侧：副本侧漂移复算（QUEUE.md 归档区「副本侧篡改复算缺口」行另一半）----
 # 变异钉：摘掉 check_version 里的 `_copy_drift` 调用 ⇒ 「手改/删/增」三条 WARN 用例退回
 # ok 而红；健康/旧装配/半态三条正钉保证不误报。
 

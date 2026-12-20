@@ -644,7 +644,7 @@ def _name_capped(keys: list[str], cap: int = 10) -> str:
 
 
 def _copy_drift(root: Path, manifest_file: Path) -> tuple[dict | None, int]:
-    """副本侧漂移复算（RFC-20261205-03 check 侧，`QUEUE.md:79` 另一半）。
+    """副本侧漂移复算（RFC-20261205-03 check 侧，`QUEUE.md` 归档区「副本侧篡改复算缺口」行另一半）。
 
     只在「manifest 在场 ∧ manifest.digest == 装配戳」配对成立后调用：比的是 `.atlas`
     现状 ⇔ 它自带 MANIFEST 基线，与源包是否前进无关。`unverifiable`（无 MANIFEST /
@@ -705,7 +705,7 @@ def check_version(root: Path, rows: Row, full: bool = True) -> None:
     * 旧装配无 manifest ⇒ 聚合口径 + ok 行尾注「正式判据未齐」（status 仍 ok）；
     * 两分支 WARN 文案均保留 M68 三词（`atlas upgrade` / `install.sh` / `backflow`）。
 
-    `RFC-20261205-03`（check 侧，`QUEUE.md:79` 另一半）：配对成立后再对**副本侧**调用
+    `RFC-20261205-03`（check 侧，`QUEUE.md` 归档区「副本侧篡改复算缺口」行另一半）：配对成立后再对**副本侧**调用
     `pkg_digest.copy_drift`（比 `.atlas` 现状 ⇔ 自带 MANIFEST 基线）——源包健康但副本
     手改 ⇒ WARN 逐文件指名（升级会覆盖，先回灌/提交或 `atlas update --force`）；源包
     已漂移 ⇒ 既有 WARN 尾追加「副本侧另有漂移」；`unverifiable`/零漂移 ⇒ 文案不变。
