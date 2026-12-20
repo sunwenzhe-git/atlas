@@ -561,7 +561,13 @@ def test_go_json_only_struct_is_not_a_table_and_is_reported() -> None:
 
 
 def test_go_pb_go_files_are_excluded_entirely() -> None:
-    """R8：protoc 生成件整体排除，且**不算缺口**（生成件里本来就没有数据模型）。"""
+    """R8：protoc 生成件整体排除，且**不算缺口**（生成件里本来就没有数据模型）。
+
+    变异 **M351b**（issue #86 附一 R8 逃逸案，D131 闭环）：摘掉 `_GO_GENERATED_RE`
+    的 `.pb.go` 排除（生成件里带 `gorm` tag 的结构体当数据表收）⇒ 本钉期望的空产出
+    变成一条 `Msg` 表 ⇒ 红。这正是「产出非空但错、混过接线前置」的那类缺陷；
+    还原后逐字节一致、复绿。
+    """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         mk(root, 'package m\n\ntype Msg struct {\n\tState int `gorm:"column:state"`\n}\n',

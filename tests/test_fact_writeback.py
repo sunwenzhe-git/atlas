@@ -676,7 +676,13 @@ def _run_installed_gate(proj: Path) -> dict:
 
 
 def test_differential_validate_locates_validator_from_package(tmp_path: Path) -> None:
-    """校验器按**运行中代码所在的包**定位：项目根下没有 `validators/` 也必须能跑。"""
+    """校验器按**运行中代码所在的包**定位：项目根下没有 `validators/` 也必须能跑。
+
+    变异 **M349**（issue #93 逃逸案，D131 闭环）：把 `_locate_facts_validator` 退回
+    「按项目根找 `validators/validate_prd.py`」（#93 修前形态）⇒ 本夹具项目根无
+    `validators/` ⇒ 定位返回 None ⇒ `env_errs` 非空 ⇒ 本钉红。这正是装配后业务仓
+    「每域判 failed、PRD 不落盘」的直接成因；还原后逐字节一致、复绿。
+    """
     import _support.fact_writeback as fw
     root = _git_repo(tmp_path)
     assert not (root / "validators").is_dir()      # 夹具 = 项目根无 validators/ 的装配后形态

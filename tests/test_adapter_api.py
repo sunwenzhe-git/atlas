@@ -525,7 +525,13 @@ func New(r *gin.Engine) {
 
 
 def test_go_router_group_prefix_is_synthesised() -> None:
-    """R7 正例：组内注册要合成完整路径，嵌套组逐层累加。"""
+    """R7 正例：组内注册要合成完整路径，嵌套组逐层累加。
+
+    变异 **M351a**（issue #86 附一 R7 逃逸案，D131 闭环）：让 `_go_group_prefixes`
+    退回「不合成组前缀」（组内相对路径当完整路径发出）⇒ 本钉期望的四条完整路径
+    变成 `/users`、`/v2/users` 等相对形态 ⇒ 红。这正是「产出非空但错、混过接线前置」
+    的那类缺陷；还原后逐字节一致、复绿。
+    """
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         mk_backend(root, {"backend/router.go": GO_GROUPS})

@@ -300,6 +300,13 @@ def test_contract_ac_reference_skips_ac_missing(tmp_path: Path) -> None:
 def test_cli_apply_creates_task_cards_from_the_real_entrypoint(tmp_path: Path) -> None:
     """R9：从**真实命令行入口**跑 `task create --apply`，任务卡必须落盘（#86 附三）。
 
+    变异 **M350**（issue #86 R9 逃逸案，D131 闭环）：摘掉 `scripts/atlas_solution.py`
+    入口的包根自引导（`if __name__ == "__main__": sys.path.insert(0, PKG_ROOT)`）⇒
+    `-I` 隔离 + cwd 非包根时 `from _support.win_compat import ...` 报
+    `ModuleNotFoundError` ⇒ 本钉红。**注意**：`_support/workflow_plan.py` 顶部也有一份
+    同款自引导，但那是冗余层——单摘它不红（入口已先引导），故钉点取入口那一份。
+    这正是「测试只从进程内直调、包根恰在 sys.path 上」掩盖的缺陷；还原后逐字节一致、复绿。
+
     这条用例的存在理由：既有用例全部进程内直调 `create_tasks()`，那时包根恰好在
     `sys.path` 上，所以「按路径加载的 `workflow_plan.py` 裸导入 `_support`」这类
     缺陷永远暴露不出来。实测（v0.5.0-beta.7）：`node bin/atlas.js solution task create
