@@ -66,3 +66,69 @@ def test_version_stamp_line_is_normalized() -> None:
                                               tmp=Path("/tmp")))
     assert "0123456789abcdef" not in text
     assert "装配版本戳（<DIGEST>）" in text
+
+
+# ── DEF-20261216-02：golden 行为面 / 载荷面分离（M355）───────────────────────
+#
+# 病灶：`compare()` 一直把两面混在一个 diffs 列表里。载荷面变动（装配文件内容变了）
+# 与行为面变动（退出码 / 输出行变了）是**两种严重度完全不同**的事——前者常因真实
+# 载荷更新而合法重录，后者是安装器行为回归。分开才能按面判定与分别放行。
+
+def _expected(runs=None, files=None):
+    return {"runs": runs or [], "tree": {"files": files or {}, "dirs": []}}
+
+
+def test_compare_splits_behavior_and_payload() -> None:
+    """`compare_split()` 把差异按面分开；`compare()` 仍返回合并列表（行为不变）。
+
+    变异 M355：把 compare_split 退回「全部塞进 behavior」（或全部塞进 payload）
+    ⇒ 本钉红。
+    """
+    mod = _load()
+    expected = _expected(
+        runs=[{"exit": 0, "output": ["ok"]}],
+        files={"a.py": "h1", "b.py": "h2"},
+    )
+    actual = _expected(
+        runs=[{"exit": 1, "output": ["boom"]}],       # 行为面变
+        files={"a.py": "h1", "b.py": "CHANGED"},      # 载荷面变
+    )
+    split = mod.compare_split(expected, actual)
+    assert set(split) == {"behavior", "payload"}, split
+    assert split["behavior"], "退出码/输出变化必须落 behavior"
+    assert any("exit" in d for d in split["behavior"]), split["behavior"]
+    assert split["payload"], "文件内容变化必须落 payload"
+    assert any("b.py" in d for d in split["payload"]), split["payload"]
+    # 两面互不污染
+    assert not any("b.py" in d for d in split["behavior"]), split["behavior"]
+    assert not any("exit" in d for d in split["payload"]), split["payload"]
+
+
+def test_compare_split_payload_only_is_empty_behavior() -> None:
+    """只有载荷变动时 behavior 为空——这是「可合法重录」的判据面。"""
+    mod = _load()
+    expected = _expected(files={"a.py": "h1"})
+    actual = _expected(files={"a.py": "h2"})
+    split = mod.compare_split(expected, actual)
+    assert split["behavior"] == [], split["behavior"]
+    assert split["payload"], split["payload"]
+
+
+def test_compare_split_behavior_only_is_empty_payload() -> None:
+    """只有行为变动时 payload 为空——这是「行为回归」的判据面。"""
+    mod = _load()
+    expected = _expected(runs=[{"exit": 0, "output": ["ok"]}])
+    actual = _expected(runs=[{"exit": 2, "output": ["ok"]}])
+    split = mod.compare_split(expected, actual)
+    assert split["payload"] == [], split["payload"]
+    assert split["behavior"], split["behavior"]
+
+
+def test_compare_still_returns_merged_list() -> None:
+    """`compare()` 契约不变：返回合并后的 diffs 列表（既有调用方零改动）。"""
+    mod = _load()
+    expected = _expected(runs=[{"exit": 0, "output": ["ok"]}], files={"a.py": "h1"})
+    actual = _expected(runs=[{"exit": 1, "output": ["ok"]}], files={"a.py": "h2"})
+    merged = mod.compare(expected, actual)
+    assert isinstance(merged, list)
+    assert len(merged) >= 2, merged

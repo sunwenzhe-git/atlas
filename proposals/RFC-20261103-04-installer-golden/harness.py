@@ -309,8 +309,19 @@ def run_scenario(name: str, fn, installer: list[str]) -> dict:
         }
 
 
-def compare(expected: dict, actual: dict) -> list[str]:
-    diffs: list[str] = []
+def compare_split(expected: dict, actual: dict) -> dict[str, list[str]]:
+    """按面拆分的比对（DEF-20261216-02）：`{"behavior": [...], "payload": [...]}`。
+
+    **两面严重度不同**，混在一个列表里会让调用方无法分别放行：
+    - `behavior` = `runs` 面（退出码 / 输出行）——安装器**行为回归**，永远不该
+      用重录盖掉；
+    - `payload` = `tree` 面（文件内容 / 缺失 / 多出 / 目录）——装配**载荷**变化，
+      真实载荷更新时重录是合法的。
+
+    `compare()` 保持原契约（返回合并列表），内部改为调本函数——既有调用方零改动。
+    """
+    behavior: list[str] = []
+    payload: list[str] = []
     if expected.get("runs") != actual.get("runs"):
         er, ar = expected.get("runs", []), actual.get("runs", [])
         for i in range(max(len(er), len(ar))):
@@ -319,36 +330,44 @@ def compare(expected: dict, actual: dict) -> list[str]:
             if e == a:
                 continue
             if e is None or a is None:
-                diffs.append(f"run[{i}]: 只在{'实际' if e is None else '基线'}中存在")
+                behavior.append(f"run[{i}]: 只在{'实际' if e is None else '基线'}中存在")
                 continue
             if e["exit"] != a["exit"]:
-                diffs.append(f"run[{i}] exit: {e['exit']} != {a['exit']}")
+                behavior.append(f"run[{i}] exit: {e['exit']} != {a['exit']}")
             el, al = e["output"], a["output"]
             for j in range(max(len(el), len(al))):
                 ev = el[j] if j < len(el) else "<无>"
                 av = al[j] if j < len(al) else "<无>"
                 if ev != av:
-                    diffs.append(f"run[{i}] output 第 {j + 1} 行:\n  基线: {ev}\n  实际: {av}")
+                    behavior.append(f"run[{i}] output 第 {j + 1} 行:\n  基线: {ev}\n  实际: {av}")
                     break
     et, at = expected.get("tree", {}), actual.get("tree", {})
     ef, af = et.get("files", {}), at.get("files", {})
     for rel in sorted(set(ef) | set(af)):
         if rel not in af:
-            diffs.append(f"文件缺失: {rel}")
+            payload.append(f"文件缺失: {rel}")
         elif rel not in ef:
-            diffs.append(f"多出文件: {rel}")
+            payload.append(f"多出文件: {rel}")
         elif ef[rel] != af[rel]:
-            diffs.append(f"内容不同: {rel}")
-        if len(diffs) >= 30:
-            diffs.append("……（差异过多，截断）")
-            return diffs
+            payload.append(f"内容不同: {rel}")
+        if len(payload) >= 30:
+            payload.append("……（载荷差异过多，截断）")
+            break
     if et.get("dirs") != at.get("dirs"):
         only_e = sorted(set(et.get("dirs", [])) - set(at.get("dirs", [])))
         only_a = sorted(set(at.get("dirs", [])) - set(et.get("dirs", [])))
         if only_e:
-            diffs.append(f"缺目录: {only_e[:10]}")
+            payload.append(f"缺目录: {only_e[:10]}")
         if only_a:
-            diffs.append(f"多目录: {only_a[:10]}")
+            payload.append(f"多目录: {only_a[:10]}")
+    return {"behavior": behavior, "payload": payload}
+
+
+def compare(expected: dict, actual: dict) -> list[str]:
+    split = compare_split(expected, actual)
+    diffs = split["behavior"] + split["payload"]
+    if len(diffs) >= 30:
+        diffs = diffs[:30] + ["……（差异过多，截断）"]
     return diffs
 
 
@@ -356,7 +375,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--record", action="store_true", help="用当前安装器录制/覆盖基线")
-    g.add_argument("--check", action="store_true", help="重跑并与基线比对")
+    g.add_argument("--check", action="store_true", help="重跑并与基线比对（两面合并）")
+    g.add_argument("--check-behavior", action="store_true",
+                   help="只判行为面（runs：退出码 / 输出行）；载荷面变动不计")
+    g.add_argument("--check-payload", action="store_true",
+                   help="只判载荷面（tree：文件内容 / 缺失 / 多出 / 目录）；行为面变动不计")
     g.add_argument("--list", action="store_true", help="列出场景")
     ap.add_argument("--only", action="append", default=[], help="只跑指定场景（可重复）")
     ap.add_argument("--installer", default=None, help="安装器路径（.py 用当前解释器，其余用 bash）")
@@ -367,6 +390,10 @@ def main() -> int:
         for name in SCENARIOS:
             print(name)
         return 0
+
+    # 分面模式（DEF-20261216-02）：两面严重度不同，按面判定才能分别放行。
+    # 载荷面常因真实载荷更新而合法重录；行为面变动 = 安装器回归，永远不该重录盖掉。
+    facet = "behavior" if args.check_behavior else ("payload" if args.check_payload else None)
 
     golden = Path(args.golden_dir)
     installer = resolve_installer(args.installer)
@@ -392,16 +419,23 @@ def main() -> int:
             print(f"MISSING {name}: 基线不存在（先 --record）", file=sys.stderr)
             failed += 1
             continue
-        diffs = compare(json.loads(path.read_text(encoding="utf-8")), actual)
+        baseline = json.loads(path.read_text(encoding="utf-8"))
+        if facet:
+            diffs = compare_split(baseline, actual)[facet]
+        else:
+            diffs = compare(baseline, actual)
         if diffs:
             failed += 1
-            print(f"FAIL {name}:")
+            label = f"（{facet} 面）" if facet else ""
+            print(f"FAIL {name}{label}:")
             for d in diffs:
                 print(f"  - {d}")
         else:
-            print(f"PASS {name}")
-    if args.check and not failed:
-        print(f"\n全部场景与基线一致（{len(names)} 个）")
+            label = f"（{facet} 面）" if facet else ""
+            print(f"PASS {name}{label}")
+    if (args.check or facet) and not failed:
+        label = f"（{facet} 面）" if facet else ""
+        print(f"\n全部场景与基线一致{label}（{len(names)} 个）")
     return 1 if failed else 0
 
 

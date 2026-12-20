@@ -537,3 +537,64 @@ def test_cli_report_unregistered_warns_only(tmp_path):
     code, out = _run(tmp_path, "report", "--json", "--unregistered")
     assert code == 0, out
     assert json.loads(out)["unregistered"] == []
+
+
+# ── DEF-20261207-02：与 duty-review/QUEUE.md 观察室互通（M356）────────────────
+#
+# RFC-20261207-04 §5 阶段 3 原文：「与 `duty-review/QUEUE.md` 观察室互通，单一
+# `report` 同时列出两类后置」。**只读**——不改 QUEUE，不改账本；只是让一次 report
+# 能看到「已决定要做但推迟」（账本）与「还没决定做不做」（观察室）两类。
+
+QUEUE_FIXTURE = """# 队列
+
+## 待拍板（≤5）
+
+- 案 1 某事
+
+## 观察室（够不上判据但值得盯）
+
+- **观察项甲**：某门是否该收紧。owner = @me；补验期限 = 2027-03-31。
+- **观察项乙**：某脚本是否该删。owner = @me；补验期限 = 2027-06-30。
+
+## 归档与废案
+"""
+
+
+def _write_queue(tmp_path, text: str = QUEUE_FIXTURE) -> None:
+    duty = tmp_path / "duty-review"
+    duty.mkdir(exist_ok=True)
+    (duty / "QUEUE.md").write_text(text, encoding="utf-8")
+
+
+def test_report_queue_observation_lists_observation_room(tmp_path):
+    """`report --queue` 列出观察室条目（只读）；账本 open 项仍照常列。
+
+    变异 M356：把观察室解析摘掉（恒返回空）⇒ 本钉红。
+    """
+    _write(tmp_path, [])
+    _write_queue(tmp_path)
+    code, out = _run(tmp_path, "report", "--json", "--queue")
+    assert code == 0, out
+    payload = json.loads(out)
+    assert "queue_observations" in payload, payload
+    titles = [row["title"] for row in payload["queue_observations"]]
+    assert "观察项甲" in titles and "观察项乙" in titles, titles
+    # 只取观察室段：待拍板区的「案 1」与归档区内容不得混入
+    assert not any("案 1" in t for t in titles), titles
+
+
+def test_report_queue_absent_is_soft(tmp_path):
+    """QUEUE 不存在 ⇒ 该字段为空列表，不报错（账本独立性不受影响）。"""
+    _write(tmp_path, [])
+    code, out = _run(tmp_path, "report", "--json", "--queue")
+    assert code == 0, out
+    assert json.loads(out)["queue_observations"] == []
+
+
+def test_report_without_queue_flag_unchanged(tmp_path):
+    """不带 `--queue` ⇒ payload 不含该字段（既有消费者零改动）。"""
+    _write(tmp_path, [])
+    _write_queue(tmp_path)
+    code, out = _run(tmp_path, "report", "--json")
+    assert code == 0, out
+    assert "queue_observations" not in json.loads(out)

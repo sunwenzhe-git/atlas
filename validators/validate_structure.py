@@ -565,6 +565,27 @@ def validate(root: Path) -> Result:
             d_issues.append(f"{rel} 既非清单也非指针")
     res.add("D 形态", not d_issues, "；".join(d_issues))
 
+    # apis 语义列留空 ⇒ WARN 指名（DEF-20261216-01；与 routes 同口径，`§B121`：
+    # 契约承诺必须配判据；「—」是合法占位，不算留空）。
+    # 病灶：结构刷新跨文件迁移时 `merge_cells` 拿不到 `prev`，手写语义列被清空，
+    # 而 routes 之外没有判据 ⇒ 静默留空（`RFC-20261216-01` #5 原文实证）。
+    # **models 不设此判据**：其六列全是适配器机器事实列（同 RFC #5 定案
+    # 「保持 enum = set(MODEL_HEADER)」），没有「手写语义列被清空」这个病。
+    api_gaps: list[str] = []
+    for p in sorted(spec.glob("*/*/apis.md")):
+        t = read(p)
+        head = first_table(t)
+        if head != TABLE_APIS:      # 指针形态 / 非清单形态不在本判据面
+            continue
+        for row in table_rows(t, head):
+            empty = [c for c in ("用途", "请求要点", "响应要点")
+                     if not row.get(c, "").strip()]
+            if empty:
+                label = f"{row.get('方法', '?')} {row.get('路径', '?')}".strip()
+                api_gaps.append(f"{label} 缺 {'/'.join(empty)}")
+    if api_gaps:
+        res.add_warn("apis 语义列", "；".join(api_gaps))
+
     # 指针预算
     max_total = read_max_total(root)
     tour = spec / "tour.md"

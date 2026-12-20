@@ -256,6 +256,70 @@ def test_structure_routes_filled_semantic_columns_no_warn() -> None:
         assert not [w for w in v.warns if w["check"] == "routes 语义列"], v.warns
 
 
+# ── DEF-20261216-01：apis 语义列留空 WARN（M354）──────────────────────────────
+#
+# 病灶（RFC-20261216-01 #5 原文：「`validate_structure.py:543-551` 只对 routes 语义列
+# 留空 WARN，apis/models 无判据」）：结构刷新跨文件迁移时手写语义列会被清空
+# （`merge_cells` 拿不到 `prev`），而 apis 面没有判据 ⇒ 静默留空、无人察觉。
+#
+# **边界（评审过的范围收窄）**：只补 apis。models 的六列全是适配器机器事实列
+# （RFC-20261216-01 #5 定案「保持 enum = set(MODEL_HEADER)，六列都是机器事实」），
+# 没有「手写语义列被清空」这个病，给它加判据只会满屏误报。
+
+APIS_GAP = """# demo 接口
+
+| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |
+|---|---|---|---|---|---|
+| GET | /api/demo |  |  |  | demo |
+"""
+
+APIS_FILLED = """# demo 接口
+
+| 方法 | 路径 | 用途 | 请求要点 | 响应要点 | 来源模块 |
+|---|---|---|---|---|---|
+| GET | /api/demo | 列出示例 | 无 | 示例列表 | demo |
+"""
+
+
+def test_structure_apis_empty_semantic_columns_warn() -> None:
+    """apis 语义列（用途/请求要点/响应要点）留空 ⇒ WARN 指名；WARN 不置红。
+
+    变异 M354：把 apis 语义列判据摘掉（或改成恒不告警）⇒ 本钉红。
+    """
+    with _tmp() as td:
+        root = Path(td)
+        mk(root, apis=APIS_GAP)
+        v = vst.validate(root)
+        assert v.ok, "WARN 不得置红"
+        hits = [w for w in v.warns if w["check"] == "apis 语义列"]
+        assert hits, v.warns
+        detail = hits[0]["detail"]
+        assert "/api/demo" in detail, detail
+        for col in ("用途", "请求要点", "响应要点"):
+            assert col in detail, f"{col} 未点名：{detail}"
+
+
+def test_structure_apis_filled_semantic_columns_no_warn() -> None:
+    """apis 语义列补齐 ⇒ 无 WARN；占位「—」也算补齐（与 routes 同口径）。"""
+    with _tmp() as td:
+        root = Path(td)
+        mk(root, apis=APIS_FILLED)
+        v = vst.validate(root)
+        assert not [w for w in v.warns if w["check"] == "apis 语义列"], v.warns
+
+
+def test_structure_data_models_has_no_semantic_column_warn() -> None:
+    """data-models 不产生语义列 WARN（六列全是机器事实列，无手写语义列可留空）。
+
+    变异 M354 的反面：给 models 也加一条同款 WARN ⇒ 本钉红（真实仓会满屏误报）。
+    """
+    with _tmp() as td:
+        root = Path(td)
+        mk(root)
+        v = vst.validate(root)
+        assert not [w for w in v.warns if "data-models" in w["check"]], v.warns
+
+
 def test_structure_categories_prefix_tolerance() -> None:
     """F17 回灌：categories A/H 写 'H: skipped'、'H：covered' 等前缀容错提取关键字。"""
     meta_tolerant = dict(META)

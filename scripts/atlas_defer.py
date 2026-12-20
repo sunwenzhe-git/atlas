@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -183,11 +184,53 @@ def list_items(root: Path, *, only_open: bool = False, only_due: bool = False) -
     return items
 
 
-def report(root: Path, *, unregistered: bool = False) -> dict:
+QUEUE_REL = "duty-review/QUEUE.md"
+_OBS_HEADER_RE = re.compile(r"^##\s+观察室")
+_NEXT_SECTION_RE = re.compile(r"^##\s+")
+_OBS_ITEM_RE = re.compile(r"^-\s+\*\*(.+?)\*\*")
+
+
+def queue_observations(root: Path) -> list[dict]:
+    """从 `duty-review/QUEUE.md` 的**观察室段**抽条目（DEF-20261207-02，只读）。
+
+    RFC-20261207-04 §5 阶段 3：「与 QUEUE 观察室互通，单一 `report` 同时列出两类后置」。
+    **只读**：不改 QUEUE、不改账本，只让一次 report 能看到两类后置——
+    账本 = 「已决定要做但推迟」（有触发器 + 清偿判据），
+    观察室 = 「还没决定做不做」（先盯信号）。
+
+    解析面故意窄：只认观察室段内以 `- **标题**` 开头的行；段边界 = 下一个 `## ` 标题。
+    取不到标题的条目跳过（散文行不是观察项）。文件不存在 / 无该段 ⇒ 空列表，不报错。
+    """
+    path = Path(root) / QUEUE_REL
+    if not path.is_file():
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    rows: list[dict] = []
+    in_section = False
+    for line in lines:
+        if _OBS_HEADER_RE.match(line):
+            in_section = True
+            continue
+        if in_section and _NEXT_SECTION_RE.match(line):
+            break
+        if not in_section:
+            continue
+        match = _OBS_ITEM_RE.match(line)
+        if match:
+            rows.append({"title": match.group(1).strip()})
+    return rows
+
+
+def report(root: Path, *, unregistered: bool = False, queue: bool = False) -> dict:
     data = _load_valid(Path(root))
     payload = deferred.summarize(data, root)
     if unregistered:
         payload["unregistered"] = deferred.scan_unregistered(root)
+    if queue:
+        payload["queue_observations"] = queue_observations(Path(root))
     return payload
 
 
@@ -237,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     rep = sub.add_parser("report", help="报告")
     rep.add_argument("--json", action="store_true")
     rep.add_argument("--unregistered", action="store_true")
+    rep.add_argument("--queue", action="store_true",
+                     help="同时列出 duty-review/QUEUE.md 观察室条目（只读，DEF-20261207-02）")
 
     scan = sub.add_parser("scan", help="扫描本次改动里未登记的后置措辞")
     scan.add_argument("--diff-base", default="HEAD")
@@ -268,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
             item = drop_item(root, args.id, args.reason)
             print(json.dumps(item, ensure_ascii=False, indent=2))
         elif args.command == "report":
-            payload = report(root, unregistered=args.unregistered)
+            payload = report(root, unregistered=args.unregistered, queue=args.queue)
             if args.json:
                 print(json.dumps(payload, ensure_ascii=False, indent=2))
             else:
