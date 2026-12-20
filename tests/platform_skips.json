@@ -2,7 +2,7 @@
   "baselines": {
     "macos": {
       "accepted_skips": 13,
-      "collected": 3475,
+      "collected": 3486,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -17,7 +17,7 @@
     },
     "ubuntu-posix": {
       "accepted_skips": 13,
-      "collected": 3475,
+      "collected": 3486,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -32,7 +32,7 @@
     },
     "windows-git-bash": {
       "accepted_skips": 28,
-      "collected": 3475,
+      "collected": 3486,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -49,7 +49,7 @@
     },
     "windows-native": {
       "accepted_skips": 33,
-      "collected": 3475,
+      "collected": 3486,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
