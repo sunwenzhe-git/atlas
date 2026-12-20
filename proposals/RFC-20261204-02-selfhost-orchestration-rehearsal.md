@@ -191,6 +191,28 @@ P2「上一版资产快照的升级兼容臂」按证据触发暂不做。问题
 
 T2 与 DR4（30 天同路径 fix ≥3）量纲不同、各自独立，不互相抵扣。
 
+### 6.2a T4 首次执行记录（2026-12-20，0.4→0.5 次版本）
+
+**触发**：`v0.5.0-beta.1` 于 2026-12-07 发出（`f25bb06`）⇒ 次版本变更成立，T4「发布前强制评估一次」到期。此前未做，本次补做。
+
+**评估方法（同资产 A/B，按 §6.2 T1 取证要求）**：造 0.4.0 时代形态仓（`.atlas/VERSION` 指向 0.4.0-beta.28、资产落 `product/prd/prd.md`）→ 装当前版 `validate_facts` / `validate_deferred` 跑。
+
+**实测结果**：
+
+| 观察面 | 0.4.0 旧资产在 0.5.0 校验器下 | 判定 |
+|---|---|---|
+| `validate_deferred` | 账本不存在 ⇒ `N/A`（`validators/validate_deferred.py:47-49`），且 `_gate_preconditions` 有 `.atlas/deferred.json` 前置（`scripts/atlas_check.py:132-134`） | **无断裂**，fail-open |
+| `validate_facts` 路径面 | 旧 `product/prd/prd.md` ⇒ FAIL（找不到 `facts.md`） | **有断裂**（见下） |
+| `validate_facts` 文档头 | 缺 `doc/product/version/date/status` ⇒ FAIL | **非新增**：`v0.4.0-beta.28:validators/validate_prd.py:462-471` 同样要求这 5 字段 |
+| `validate_facts` 范围形态 | 缺 `范围形态：首建` ⇒ FAIL | **非新增**：`v0.4.0-beta.28` 的 `validate_prd.py` 已含该判据（8 处命中），首发 `b1aefd6` 即有 |
+| `validate_facts` adopt 空态 | `origin: adopt` 且无资产 ⇒ `NA`（`validate_facts.py:432-438`） | **无断裂**，fail-open |
+
+**唯一真断裂 = 路径改名**：`#103`（`fe39294`，2026-12-17，0.5.0 线内）把资产落点 `prd/` 改为 `facts/`。旧仓直接升到 0.5.0 会在 `validate_facts` 报「缺 `facts.md`」。
+
+**缓解已随同批交付**：`#103` 自带显式迁移器 `scripts/atlas_facts_migrate.py`（281 行，默认只读预览、`--apply` 才写盘；`tests/test_facts_migration.py` 296 行）。A/B 实证：旧资产 FAIL → 跑 `--apply`（输出「改名 product/prd/prd.md -> product/facts/facts.md」）→ 路径面 PASS。
+
+**T4 结论**：**不立 P2 兼容臂**。理由 = ① 唯一断裂面有同批交付的显式迁移通道，非「旧资产无法前进」；② 其余 FAIL 面经 git 考证均非 0.5.0 新增，属夹具问题不是版本回归；③ P2 的定义是「上一版资产快照的升级兼容臂」（自动双读），而此处已有显式迁移器覆盖同一需求，再立 P2 = 双实现。**T2 观察保留**：若采纳仓实际出现「未跑迁移器直接升级导致 FAIL」复发 ≥2，再议是否把迁移器接进 `install.sh --update` 的提示面。
+
 ### 6.3 明示盲区
 
 1. T3 只查仓内模板 / 生成器，**不覆盖采纳仓里已生成的旧资产**；
