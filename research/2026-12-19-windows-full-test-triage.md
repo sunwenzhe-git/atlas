@@ -27,6 +27,22 @@
   3. bootstrap 后树（`f956597`）新增 `test_atlas_verify_playground.py` 的 Windows `@playwright/test@latest` 激活，因此从原树「skipped（2 条）」暴露为 fixture 调 `bash install.sh` 触发 WSL stub 的「setup error（2 条）」。
 - Ubuntu `01e74c0` 与 `boot` 的 1 条失败同为 `tests/test_backflow.py::test_drift_check_detects_write`：同 ext4 mtime tick 内把 `"v1\n"` 覆写为同长度 `"v2\n"`，导致仅比较 `(st_mtime_ns, st_size)` 的 `_stat_of` 漏检。
 
+### 冻结基线（最终全绿树，2026-12-19 收口）
+
+- 冻结 commit：`0a9780966a05522e3e809c190647ab9502dfa1e7`（`tmp/three-platform-bootstrap`），最终四轨全量 run `50500814109`（https://github.com/sunwenzhe-git/atlas/actions/runs/50500814109），4/4 job success。
+- 四环境实测（`mode=full`、`skip_audit_passed=true`，collected 均为 3455）：
+
+| 环境 | passed | failed | errors | skipped（= `accepted_skips`） | fixed 展开 | triggered runtime_guard |
+|---|---:|---:|---:|---:|---:|---:|
+| `ubuntu-posix` | 3442 | 0 | 0 | 13 | 5 | 8 |
+| `macos` | 3442 | 0 | 0 | 13 | 5 | 8 |
+| `windows-git-bash` | 3428 | 0 | 0 | 27 | 17 | 10 |
+| `windows-native` | 3423 | 0 | 0 | 32 | 22 | 10 |
+
+- 与 `f956597` 基线的差异：Windows 两轨各新增 2 个 `tests/test_guarded_continuation.py` 的 p1 只读 git 包装器用例实际触发（`test_p1_readonly_git_closure_covers_progress_index_judgment`、`test_progress_falls_back_to_path_level_when_show_is_not_allowlisted`）——Windows 无 `shasum` 且不能以 PATH 包装器拦截 git 调用，属 `runtime_guard` 登记面，`accepted_skips` 由 25→27、30→32。
+- `tests/fixtures/platform_collected/<env>.json` 四份与最终 artifact 的 `collected_nodes` 逐节点相等（3455，无 collection skip），未随本批改动。
+- 残余失败清零的根因与修法见 §2 与 §7。
+
 ## 2. Windows 失败按文件与根因全量分类
 
 | 测试模块 | `01e74c0` GB | `01e74c0` Native | `boot` GB | `boot` Native | 根因大类 | 归属与治理方案 |
@@ -142,3 +158,25 @@
 - **收集基面 fixture 刷新方式（`tests/fixtures/platform_collected/<env>.json`）**：
   - Schema：`{"env": "<env_label>", "source_commit": "<sha>", "nodes": [...], "collection_skipped_modules": [{"module": "...", "reason": "..."}]}`；
   - 从远程全量 CI artifact 的 `collected.txt` / `skip-audit.json` 或四环境本地 `python3 -m pytest tests/ --collect-only -q -p no:cacheprovider` 刷新四份 JSON，并同步更新 `tests/platform_skips.json::baselines`。
+
+## 7. 残余失败清零（bootstrap 后树，2026-12-19 第二批）
+
+第一批（§2）修完后，`0374190` 上仍有 44 条 Windows 失败与 2 条四环境共有红。按根因逐条清零：
+
+| 测试节点 | 平台 | 失败形态 | 根因 | 修法 |
+|---|---|---|---|---|
+| `test_no_framework_names.py::test_shared_rings_templates_patches_have_no_framework_names` | 四环境 | `shared/gates.md:150 含 'junit'` | 契约文本引入被禁框架名 | `shared/gates.md` 该行改「测试统计无错」表述 |
+| `test_validators.py::test_testids_fail_detail_includes_repair_hint` | 四环境 | 断言 `复跑: python3` 与实际 `sys.executable` 不符 | 产品已改为跨平台解释器，断言未跟改 | 断言改为 `复跑:` + `scripts/atlas_check.py --fast` |
+| `test_atlas_check.py::test_review_input_manifest_uses_stack_profile_cases_dir_override` | Windows | `NotImplementedError: Non-relative patterns are unsupported` | Windows `Path('/tmp/...').is_absolute()` 为 False ⇒ 走 `root.glob` 分支 | 新增 `_is_abs_pattern()` 同时识别 POSIX `/` 与 `C:\` 形态 |
+| `test_atlas_check.py::test_ablation_gate_healthy_active_is_ok` / `test_ablation_gate_expired_warns` | Windows | 门回 `触达文件被第三人改动` | 夹具把 `mode` 硬写 `"0o644"`，Windows 实际权限位不同 | 夹具按真实文件 `st_mode & 0o777` 取值 |
+| `test_bug_backflow.py::test_run_bootstraps_*` | Windows | `product\requirements\...` ≠ `product/requirements/...` | `str(Path.relative_to())` 在 Windows 产反斜杠 | `scripts/atlas_bug.py` 四处输出改 `.as_posix()` |
+| `test_e2e_auth_preflight.py::test_write_state_is_private_and_meta_only_has_hashes` | Windows | `(33206 & 511) == 384` 失败 | NTFS 无 POSIX `0o600` 语义 | 权限位断言限定 `is_posix()`，Windows 不做等价断言 |
+| `test_fact_writeback.py::test_differential_validate_rejects_silent_interpreter` / `test_run_validator_rejects_other_exit_codes` | Windows | `WinError 193`（直接执行 `.py`） | 夹具用 `#!/bin/sh` 脚本当解释器 | 夹具改 `write_py_cli_shim`（Windows `.cmd`），产品 `_run_validator` 经 `subprocess_target` 包装 |
+| `test_gen_e2e_scripts.py::test_teardown_*`（9 条） | Windows | `EINVAL` / `args.txt` 缺失 / `os.geteuid` 不存在 | teardown 模板直调 `.cmd` shim；Windows 无 `geteuid`；8.3 短路径 | 模板 `.cmd` 经 `ComSpec /c`；仓内判断加 `realpathSync` 规范化；测试 `hasattr(os, "geteuid")` 守卫；挂死夹具用批处理自旋 |
+| `test_guarded_continuation.py::test_p1_*` / `test_progress_falls_back_*` | Windows | `frozen/gc.log` 不存在 | Windows 无法以 PATH 包装器拦截 `git` 调用 | 两例在 Windows 显式 `runtime_guard` 跳过（`expected_on` 仍为四环境全集），并在基线记录实际触发 |
+| `test_playground_task_oracles.py`（12 条） | Windows | `node --input-type=module <<'JS'` 被当参数 | heredoc 需 bash，Windows 无 bash | `_oracle_argv` 解析 heredoc ⇒ `node --input-type=module -` + stdin |
+| `test_recall_wiring.py::test_dispatch_freezes_snapshot_and_manifest_once` | Windows | `aoci_candidates_2hop == []` | FRAS 快照用文本模式落盘，Windows 转 CRLF ⇒ blob 哈希不符 ⇒ 快照被弃 | `_support/recall.py` 改用 `git show` 原始字节 `write_bytes` |
+| `test_recall_wiring.py::test_finish_reconcile_v2_*` / `test_v2_*`（3 条） | Windows | `status=skip` / `KeyError: 'mode'` | 同上，快照不可用导致 v2 通道退化为 SKIP | 同上（字节快照修复后 v2 正常） |
+| `test_solution_e2e_view.py::test_missing_member_blocks_dependent_parent_case` | Windows | `WinError 5` 删 `.git/objects` | 只读对象文件 | 改用 `_platform.rmtree_force` |
+| `test_ablation.py` / `test_install_selfcheck.py`（6 条） | Windows | `OSError: Git Bash disabled` | 夹具用 `bash_executable()` 跑 `install.sh` | 改 `[sys.executable, install.py]`；副本态守卫改判 `install.py` 存在 |
+| `test_atlas_solution.py::test_b_v18_init_fail_closed_when_reader_version_unknown` | macOS | `shutil.Error`：模板 `.git/objects/maintenance.lock` 中途消失 | 模板 git 仓后台 maintenance 与 `copytree` 竞态 | 模板仓 `gc.auto=0` / `maintenance.auto=false`，`copytree` 忽略 `*.lock` |
