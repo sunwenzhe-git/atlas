@@ -70,3 +70,21 @@ ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest p
 （`test_platform_skips.py` 的 AST 卫生检查会咬）。导入写 `from _platform import ...`，
 **不要**写 `from tests import _platform`——`tests` 会撞上 `adapters/tests.py`。
 
+### 新增一个 `def test_` 要连带改三层（2026-12-20 实测，同一批连撞两次）
+
+上表只覆盖第 1 层。**加一条测试函数会让三个不同机制同时失配**，一次只改一层就红：
+
+| 层 | 载体 | 判据 |
+|---|---|---|
+| **1. 平台夹具** | `tests/fixtures/platform_collected/<四轨>.json` + `tests/platform_skips.json` 的 `baselines.collected` | `check_live_collect` 要求 fixture 节点集**严格等于**实时 `--collect-only`；`baseline.collected` 又必须**严格等于** fixture 节点数 |
+| **2. 地图锚** | `docs/map/{atlas-map.html,index.md,e2egen.md}` | 行数锚 `〔数:最大单件行数=N〕` / `` `path`(N 行 `` / 表格 `` | `path` | N | ``；符号锚 `path:NNN`。**加注释也会推高行数**——2026-12-20 加 5 行注释把 `gen_e2e_scripts.py` 3628→3633，同时把 `review_gate` 从 `:2070` 推到 `:2075`，一次红 5 条 |
+| **3. 门册用例计数** | `shared/gates.md` 的 `〔数:用例数.<测试文件>.py=N〕` | `test_canonical_consistency.py::test_ledger_tokens_match_source` 要求等于源文件实际用例数；2026-12-20 加 1 条钉后 52→53，3 处失配 |
+
+**怎么少踩**：改完先跑
+`pytest tests/test_platform_skips.py tests/test_map_anchors.py tests/test_canonical_consistency.py -q`
+（约 10 秒），三层一次暴露，别等全量 10 分钟。
+
+**并行会话提交了新测试却没更新夹具时**：`HEAD` 自身就会红（2026-12-20 实测 `ac1337d` 即如此）。
+此时基线要按「实时 collected」重算，而不是按你自己的工作区增量——否则对方单独提交时基线又错。
+
+

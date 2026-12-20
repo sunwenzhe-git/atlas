@@ -101,13 +101,30 @@ payload = {
 
 `tests/test_gen_e2e_scripts.py` 增一条断言：自愈产出的 `review.json` 必含 `"schema_version": 2` 且按 v2 校验无形态错。这是**防回归网**——没有它，任何人删掉这个键都不会有测试变红（评审 M-4 指出「v1 防绕过闸今天零测试覆盖」的同族问题）。
 
+### 3.2a 附带补钉：v1 防绕过闸（治评审 M-4 的「零覆盖」）
+
+评审 M-4 指出：全仓 review 测试**没有任何 `schema_version=1` 的报告夹具**，M100 只钉 v2 签字严格性 ⇒ `review_policy.py:128-129` 的 `if schema_version < 2: return True` **删掉不会有任何用例变红**，而它守的是「`--schema-version 1` 不得成为绕过后门」（`shared/gates.md:53` 登记为机器门判据）。
+
+本批顺带补 `tests/test_review_report.py::test_v1_reports_block_on_any_critical_without_exemption`，四条断言：
+
+| # | 断言 | 守什么 |
+|---|---|---|
+| ① | v1 + Critical + `pre_existing: true` ⇒ 阻断；v1 + Critical + 带签字 `false_positive` ⇒ 阻断 | v2 的两个豁免面在 v1 下都不得生效 |
+| ② | `schema_version=0` ⇒ 同样恒阻断 | 缺省回落（`get(..., 1)`）也是 v1 |
+| ③ | 同样两份在 v2 下不阻断 | 反向对照：本钉测的是版本分支，不是字段缺失 |
+| ④ | 非 Critical 在 v1 下不阻断 | 不得把整段判据写成无条件 `True` |
+
+**变异验证**：把 `return True` 改成 `return False` ⇒ 本钉红且红因正确（断言失败，非导入错）；还原 ⇒ 53 passed，`git diff` 逐字节一致。
+
+**这不改变 `DEF-20261220-04` 的处置**——补钉只是让「将来要删」有回归网，不是批准删。
+
 ### 3.3 本批**不做**的事（明确登记）
 
 | 不做 | 理由 | 去向 |
 |---|---|---|
 | (b) 迁移 17 份历史手写 v1 报告 | 与「不回扫存量历史报告」纪律（`validate_review_report.py:29-32`、`shared/gates.md:53`）冲突；且实测 v1/v2 行为差量为 0，无迁移必要 | QUEUE 观察行，见 §5 |
 | (c) 收窄四处回落默认值 | 唯一 live 的 `:114` 一抬，`calculate_status(..., schema_version=)` 跟着变 ⇒ 判分变松（评审 C-2）；且会让 `tests/test_review_report.py` 18/52 用例与 M35 变异钉降级 | QUEUE 观察行，见 §5 |
-| 删 v1 防绕过语义（`review_policy.py:118`） | 与格式退役是两条决策；且今天零测试覆盖，删了无回归网 | QUEUE 观察行，见 §5 |
+| 删 v1 防绕过语义（`review_policy.py:118`） | 与格式退役是两条决策 | `DEF-20261220-04`（见 §5）；**该面原先零测试覆盖，本批已补钉**，见 §3.2a |
 | b-2「封存到 `archive/`」 | 撞 2026-12-09 深评否决的封档机制本体；且与 `independent-review.md:95`「防改名绕过审查」同形反例 | **永久不做** |
 
 ---

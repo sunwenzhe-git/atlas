@@ -2458,6 +2458,7 @@
     "tests/test_review_report.py::test_status_mapping_mismatch_fails",
     "tests/test_review_report.py::test_unknown_level_fails",
     "tests/test_review_report.py::test_unparsable_json_fails",
+    "tests/test_review_report.py::test_v1_reports_block_on_any_critical_without_exemption",
     "tests/test_review_report.py::test_v2_delta_missing_head_sha_warns",
     "tests/test_review_report.py::test_v2_disposition_false_positive_with_signature_downgrades_to_warn",
     "tests/test_review_report.py::test_v2_duplicate_fingerprints_fail_validator",

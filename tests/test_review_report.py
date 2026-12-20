@@ -485,6 +485,47 @@ def test_escalation_approved_by_must_be_string() -> None:
         assert p2.returncode == 0, p2.stdout
 
 
+def test_v1_reports_block_on_any_critical_without_exemption() -> None:
+    """v1 防绕过闸：`schema_version < 2` 时**任一 Critical 即阻断**，不接受任何豁免字段。
+
+    为什么单独立钉（`RFC-20261220-03` 评审 M-4）：全仓 review 测试此前**没有任何
+    `schema_version=1` 的报告夹具**，M100 只钉 v2 签字严格性。也就是说
+    `_support/review_policy.py:128-129` 的 `if schema_version < 2: return True`
+    **今天零测试覆盖**——删掉它不会有任何用例变红，而它守的是
+    「`--schema-version 1` 不得成为绕过后门」（`shared/gates.md:53` 登记为机器门判据）。
+
+    钉的行为：
+      - v1 + Critical + `pre_existing: true` ⇒ **仍阻断**（v2 才豁免存量问题）；
+      - v1 + Critical + 带签字 `false_positive` ⇒ **仍阻断**（v2 才认签字豁免）；
+      - 反向对照：同样两份在 v2 下不阻断 ⇒ 证明本钉测的是版本分支，不是字段缺失。
+    """
+    sys.path.insert(0, str(PKG_ROOT / "_support"))
+    try:
+        import review_policy as rp
+    finally:
+        sys.path.pop(0)
+
+    pre_existing = {"level": "Critical", "pre_existing": True}
+    signed_fp = {"level": "Critical", "disposition": "false_positive",
+                 "disposition_by": "lead",
+                 "disposition_evidence": "复核记录见 EVIDENCE.md"}
+
+    # ① v1：任一 Critical 恒阻断，两个豁免面都不放行
+    for c in (pre_existing, signed_fp):
+        assert rp.is_blocking_critical(c, schema_version=1) is True, c
+        assert rp.calculate_status([c], schema_version=1) == "FAIL", c
+
+    # ② 缺省回落也是 v1（`data.get("schema_version", 1)`）⇒ 同样恒阻断
+    assert rp.is_blocking_critical(pre_existing, schema_version=0) is True
+
+    # ③ 反向对照：同样两份在 v2 下不阻断（证明本钉测的是版本分支）
+    assert rp.is_blocking_critical(pre_existing, schema_version=2) is False
+    assert rp.is_blocking_critical(signed_fp, schema_version=2) is False
+
+    # ④ 非 Critical 在 v1 下也不阻断（不得把整段判据写成无条件 True）
+    assert rp.is_blocking_critical({"level": "Major"}, schema_version=1) is False
+
+
 def test_blocking_critical_requires_string_signer() -> None:
     """M100：`is_blocking_critical` 的签字判据必须走 `signed_str`（内核级钉子）。
 
