@@ -58,7 +58,8 @@ FROZEN_BASELINE = {                          # (案数上界, 最近日期, verd
     #   剩余日期只有未解观察的散文日期（10-25），仍在基准日活跃窗内 ⇒ 升室候选
     "E2E（契约用例 / 生成器 / 校验器）": (10, "2026-10-25", "升室候选"),
     # 2026-12-20 出库批：#17/#21/#22 出库（归纳行仍带这三个编号 ⇒ 上界 4 不变）；
-    #   #63 保留（已修·待复验）+ v3 副本漂移补字段 ⇒ 精确 1→2；最近日期 11-14 = 基准日 ⇒ 升室候选
+    #   #63 保留（已修·待复验）⇒ 精确 1；最近日期 11-14 = 基准日 ⇒ 升室候选
+    #   （v3 副本漂移条曾在本批补过字段，后按「v3 已停开发 ⇒ 明确不做」出库，故不计）
     "安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）": (4, "2026-11-14", "升室候选"),
     "图谱通道（整体退役——防误重报）": (0, "", "无同根归纳"),
     # 2026-12-20 出库批：#1/#4/#6/#7/#56/#86 两逃逸案全出库，归纳行去掉所有散文日期
@@ -429,7 +430,7 @@ def test_cli_channel_delivers_shape_warn_on_stdout(tmp_path, capsys) -> None:
 
 def test_current_real_file_baseline_frozen() -> None:
     """判据零变更对照钉（D154）：对现行 `bugs.md` 全文逐段冻结（2026-12-20 复冻：
-    出库批后只剩 issue #63 与 v3 副本漂移两条带尾缀，其余条目零字段）——字段制式对旧库**零扰动**且无 WARN。"""
+    出库批后只剩 issue #63 一条带尾缀，其余条目零字段）——字段制式对旧库**零扰动**且无 WARN。"""
     fam = _load()
     rows = fam.families(BUGS.read_text(encoding="utf-8"), today=TODAY)
     got = {r["name"]: (r["count"], r["last_date"], r["verdict"]) for r in rows}
@@ -438,7 +439,7 @@ def test_current_real_file_baseline_frozen() -> None:
     exact = {r["name"]: r["exact"] for r in rows}
     assert exact["E2E（契约用例 / 生成器 / 校验器）"] is None, exact   # 2026-12-20 出库批：#31 出库后本段无带字段条目
     assert exact["自感知上报（§15 缺陷族）"] is None, exact            # 同批：#56 与 #86 两案出库后本段无带字段条目
-    assert exact["安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）"] == 1, exact  # 带字段条目两条，但精确病案数只数 #NN ⇒ 仅 #63（v3 副本漂移条目无编号）
+    assert exact["安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）"] == 1, exact  # 仅 #63 一条带字段条目（v3 副本漂移已按「明确不做」出库）
     assert all(v is None for k, v in exact.items()
                if k not in ("E2E（契约用例 / 生成器 / 校验器）", "自感知上报（§15 缺陷族）",
                             "安装与装配（install.sh / adopt 守卫 / 包自检 / 发版口径）")), exact
