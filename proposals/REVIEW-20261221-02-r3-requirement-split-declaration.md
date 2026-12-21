@@ -68,7 +68,7 @@ r3 把 r2 的六条必修全部实质修复，r2 的 13 条 Minor 也逐条落�
 | R3-m6 | 机器行识别依赖 prev split_entries；prev 无该字段时全部旧行判人工行 ⇒ 旧领取行永不清理且无 WARN | r3 §2.1.2、`workflow_plan.py:1314-1339`、`workflow_verify.py:83-113` | 补形态判据（2 单元格 + 来源逐字等于 `逻辑落点#ID`），或首次转换 WARN/fail-closed |
 | R3-m7 | 「领取条目数：」行有则更新 vs 豁免行原样保留同前缀矛盾；骨架 hint 行含 `不承接需求条目` 抑制 verify 零领取 finding（既有） | r3 §2.1.2、`workflow_plan.py:1331,1336`、`workflow_verify.py:51,109-112` | 钉优先级（豁免行保留，只更新非豁免计数行）；契约点明 hint 既有副作用 |
 | R3-m8 | 护栏不对称：无 `--requirement` PlanError；直填 `--requirement` 只 WARN 写伪单卡并把 `<ID>-NN` 打成孤儿；dry-run 行为未说明 | r3 §2.1.2、`atlas_workflow.py:263-264,288-293,332` | 补理由（直填是显式需求内容非伪卡）；钉 dry-run 也拦 |
-| R3-m9 | 提示面可达性：采纳仓只装 agent-pointer + shared/rings/scripts/_support，golden 载荷不含 quick-start/RUNBOOK；「如需拆卡」提示挂在排版标记 >0 条件，无排版标记的确认稿拿不到 split.md 入口 | r3 §2.1.2/§3、`atlas_workflow.py:288-293`、`agent-pointer.md:15-16`、golden fresh.json | 落点模式 plan 收尾在无 split 时无条件提示「在本节点写 split.md（4 列）」；明确不受排版标记门控 |
+| R3-m9 | 提示面可达性：采纳仓只装 agent-pointer + shared/ + rings/ + scripts/ + _support/，golden 载荷不含 quick-start/RUNBOOK；「如需拆卡」提示挂在排版标记 >0 条件，无排版标记的确认稿拿不到 split.md 入口 | r3 §2.1.2/§3、`atlas_workflow.py:288-293`、`agent-pointer.md:15-16`、golden fresh.json | 落点模式 plan 收尾在无 split 时无条件提示「在本节点写 split.md（4 列）」；明确不受排版标记门控 |
 
 ---
 
