@@ -142,8 +142,7 @@ Agent 全量串行初始化 `structure → facts → e2e`。
 ### 场景 C：日常迭代提需求（100% 自动无感）
 你**无需手工拼装校验流程**，只需通过内置工作流创建任务（如 `atlas workflow plan --unit OPT-01 --requirement "优化配音列表"`）：
 * 工作流在 Phase 1.6 **自动调度 Agent 执行** `atlas-apply <需求ID>` 技能完成应然资产编译；
-* 需求要拆成多张**互相独立**的任务卡时，把任务写成 `- [ ]` 条目清单文件，用 `atlas workflow plan --unit <ID> --tasks tasks.md` 建卡（`--requirement` 恒单卡，不按排版猜任务）；某张卡必须等其他卡先完成时，在该条目正文写一行「依赖：01」（组内序号或完整任务号，可多值）；重跑 plan 会按当前清单重解析依赖，改动了已推进卡的依赖或标题时命令行会 WARN 提示；不再生成的子卡默认只报告、不删除，确认后加 `--prune-orphans` 清理；
-* **拆了多卡也别在同一工作树里并行推进**：`verify` 审的是整个暂存区、`finish` 要求全仓无未暂存改动——两张卡都暂存后再 verify，本卡的独立审查会审到另一张的改动，而封口门与新鲜度门都不拦，全绿收口；另一张卡在审查后才混入则判红并扣 verify 预算（`scope_stale` / `review_worktree_stale` / `freshness_fail`）。所以**同一工作树一次只推进一张卡**；Atlas 当前没有已验证的并行单位（独立工作副本只解决暂存面隔离，其账本合并对账在案为未验证，见 `proposals/ANALYSIS-20261212-03-*`）。配套两条：清单定稿后再 plan，在途不插条目、不重排；重跑 `plan` / `run` 带上同一份 `--tasks`（丢了会把整组塌成单卡，工具会点名变成孤儿的卡）。卡号形态不用记——`verify` / `finish` 传了组号，工具会直接点名组内卡号。小需求不硬拆：拆 N 卡 = N 份独立审查预算 + N 次 finish。
+* 需求要拆成多张**互相独立**的任务卡时，在需求节点写拆分声明 `split.md`（与 `requirement.md` / `items.md` 同目录；表 `| 组 | 条目 | 依赖 | 标题 |`，条目列只写本节点 `items.md` 的条目 ID，依赖列写组 id、空 / `—` 表示独立可并行），再跑 `atlas workflow plan --unit <ID> --requirement <落点>`：≥2 组生成 `<ID>-01..NN` 平级卡、1 组仍是 `<ID>` 单卡，每张卡预填该组 `requirement-items.md` 领取引用行；幽灵 ID / 跨节点 ID / 依赖成环等直接报错（exit 2），条目未被任何组引用只 WARN；AC 写进组标题（`AC-<DOMAIN>-NNN` 且已沉淀产品事实）；重跑 plan 按当前声明重写机器行并保留人工行，改动了已推进卡的依赖、标题或拆分组时命令行会 WARN 提示；不再生成的纯机器骨架子卡默认只报告、不删除，确认后加 `--prune-orphans` 清理；
 * 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 时没刷新就退回，拒收没刷新的收口）。
 
 任务做到一半想看进度，跑 `atlas workflow progress --unit <任务ID>`（只读探针：聚合派工 / 暂存改动 / 审查轮次 / 覆盖矩阵四格，不写盘不改状态）。注意「命中」只是路径级存在性而非内容级证据，验收结论仍以 `verify` 与审查报告为准。

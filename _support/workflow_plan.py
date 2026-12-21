@@ -4,8 +4,9 @@
 职责：
 1. 读取业务需求输入（文本/Markdown，或需求落点 `<assets_root>/requirements/<slug>/`，
    RFC-20261122-03），结合项目单源事实表（产品事实、AC、架构透镜 FRAS）；
-2. 自动拆分为平级工作单元清单（Task DAG，严禁无限深度的子任务树；默认各卡互相独立、
-   可并行派发，先后关系由小项正文「依赖：」行显式声明）；
+2. 按需求节点 `split.md` 拆分声明（RFC-20261221-02；表 `| 组 | 条目 | 依赖 | 标题 |`）
+   拆分为平级工作单元清单（Task DAG，严禁无限深度的子任务树；默认各卡互相独立、
+   可并行派发，先后关系由 split.md 依赖列显式声明）；无 split.md 时单卡；
 3. 生成符合 Atlas 契约规范的任务卡（`prd.md`，带 `atlas-acceptance:` 与四列 Confirmed 表）
    及元数据描述（`task.json`）。
 
@@ -30,10 +31,18 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.workflow_causes import TIER_VALUES  # noqa: E402
 
-AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}")
+AC_RE = re.compile(r"(?<![A-Za-z0-9_-])AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}(?![A-Za-z0-9_-])")
+# 比 AC_RE 更宽的探测族：用于发现非法词形 / 截断 / 方案层 token（RFC-20261221-02）
+AC_LOOSE_RE = re.compile(r"\bAC-[A-Za-z0-9][A-Za-z0-9_-]*-\d+[A-Za-z0-9_-]*\b")
+# 成员仓 validate_task_card 的合法词形（域级 3 位单段；方案层单独识别并过滤）
+AC_VALID_CARD_RE = re.compile(
+    r"^AC-(?:(?:SOLUTION|CONTRACT)-\d{3}|(?!SOLUTION-|CONTRACT-)[A-Z][A-Z0-9_]*-\d{3})$")
+AC_DOMAIN_CARD_RE = re.compile(r"^AC-(?!SOLUTION-|CONTRACT-)[A-Z][A-Z0-9_]*-\d{3}$")
+AC_PLAN_CARD_RE = re.compile(r"^AC-(?:SOLUTION|CONTRACT)-\d{3}$")
+DEP_LINE_RE = re.compile(r"^\s*依赖[:：]")
+SPLIT_DOC_FILE = "split.md"
+SPLIT_GROUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$")
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-# 任务清单条目 = 行首勾选框（`--tasks` 通道唯一标记，#87：plan 不再按排版猜任务）。
-TASK_ITEM_RE = re.compile(r"^\s*-\s*\[[ xX]\]\s+(.+?)\s*$")
 # 诊断用：旧拆卡语法（`### 标题` / `1.` / `- [ ]`）的行首标记计数。
 LAYOUT_MARKER_RE = re.compile(r"^(?:###\s+|\d+\.\s+|-\s*\[[ xX]\]\s*)(.+)$")
 BARE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -73,27 +82,6 @@ def scan_known_acs(root: Path) -> dict[str, str]:
     return acs
 
 
-def _parse_dep_tokens(body: str) -> list[str]:
-    """提取任务小项正文中的显式依赖声明 token。
-
-    行首 `依赖：`（中英冒号均可，允许行首空白）是机器保留行：该行其余部分
-    必须是本组任务引用，多值用逗号/顿号/分号/空白分隔。其他措辞占用该行首、
-    或保留行未给出任何引用，都在解析期 PlanError（fail-closed，防陌生写法
-    与空声明被静默吸收）。
-    """
-    tokens: list[str] = []
-    for line in body.splitlines():
-        m = re.match(r"^依赖[:：](.*)$", line.strip())
-        if m:
-            line_tokens = [t for t in re.split(r"[，,、;；\s]+", m.group(1).strip()) if t]
-            if not line_tokens:
-                raise PlanError(
-                    "依赖行无值：请在「依赖：」后写出要引用的任务"
-                    "（组内序号如 01 或完整任务号）；无依赖请删除该行")
-            tokens.extend(line_tokens)
-    return tokens
-
-
 def _parse_tier_token(body: str) -> str | None:
     """提取任务小项正文中的显式档位声明（2026-12-09，`RFC-20261209-01` D）。
 
@@ -123,28 +111,6 @@ def _parse_tier_token(body: str) -> str | None:
             raise PlanError(f"一个任务小项只允许一条「档位：」行，出现多条且值不同：{tier} / {value}")
         tier = value
     return tier
-
-
-def _resolve_depends_on(unit: str, self_id: str, tokens: list[str],
-                        group_ids: set[str]) -> list[str]:
-    """把依赖 token 解析为组内任务 ID，保持声明顺序并去重。"""
-    deps: list[str] = []
-    for tok in tokens:
-        if re.fullmatch(r"\d{1,2}", tok):
-            dep_id = f"{unit}-{int(tok):02d}"
-        elif tok.startswith(f"{unit}-"):
-            dep_id = tok
-        else:
-            raise PlanError(
-                f"任务 {self_id} 的依赖「{tok}」无法解析：只接受组内序号（如 01）"
-                f"或完整任务号（如 {unit}-01）；业务依赖描述请改写措辞，避开行首保留字「依赖：」")
-        if dep_id == self_id:
-            raise PlanError(f"任务 {self_id} 不能依赖自身")
-        if dep_id not in group_ids:
-            raise PlanError(f"任务 {self_id} 的依赖「{dep_id}」不在本次拆解出的组内任务中")
-        if dep_id not in deps:
-            deps.append(dep_id)
-    return deps
 
 
 def _check_group_acyclic(tasks: list[dict]) -> None:
@@ -189,30 +155,6 @@ def _plain_title(text: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def scan_task_items(text: str) -> list[tuple[int, str, str]]:
-    """解析任务清单：行首 `- [ ]` / `- [x]` 是唯一任务标记（#87）。
-
-    返回 [(行号, 原始标题, 正文)]；正文 = 该条目到下一个勾选框之间的行。
-    围栏示例不参与（`strip_fences` 保持行数不变，行号可对回原文）。
-    """
-    lines = strip_fences(text).splitlines()
-    items: list[tuple[int, str, str]] = []
-    current: tuple[int, str] | None = None
-    body: list[str] = []
-    for idx, line in enumerate(lines):
-        match = TASK_ITEM_RE.match(line)
-        if match:
-            if current is not None:
-                items.append((current[0], current[1], "\n".join(body).strip()))
-            current = (idx + 1, match.group(1).strip())
-            body = []
-        elif current is not None:
-            body.append(line)
-    if current is not None:
-        items.append((current[0], current[1], "\n".join(body).strip()))
-    return items
-
-
 def count_layout_markers(text: str) -> int:
     """旧排布语法（`###` / `N.` / 勾选框）的行首标记数——只用于单卡提示，不参与拆卡。"""
     return sum(1 for line in strip_fences(text).splitlines()
@@ -230,24 +172,220 @@ def _heading_title(text: str) -> str | None:
     return None
 
 
+def _split_md_row(line: str) -> list[str] | None:
+    """解析一行 Markdown 表：支持 `\\|` 转义，返回单元格（去首尾空白）。"""
+    s = line.strip()
+    if not s.startswith("|"):
+        return None
+    cells: list[str] = []
+    cur: list[str] = []
+    i, n = 1, len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n and s[i + 1] == "|":
+            cur.append("|")
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    tail = "".join(cur).strip()
+    if tail or not cells:
+        cells.append(tail)
+    return cells
+
+
+def _node_items_map(req_root: Path, *, strict: bool = True) -> dict[str, str]:
+    """本节点自己 items.md 的条目 ID → 原文列文本（与 verify 同 first_table 口径）。"""
+    items_file = Path(req_root) / "items.md"
+    if items_file.is_symlink() or not items_file.is_file():
+        return {}
+    try:
+        raw = items_file.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        if strict:
+            raise PlanError(f"items.md 不可读：{items_file}（{exc}）") from exc
+        return {}
+    from _support.workflow_verify import first_table  # 惰性导入避免循环依赖
+    rows = first_table(strip_fences(raw), ("原文",))
+    if not rows:
+        if strict:
+            raise PlanError(f"本节点 items.md 缺含「原文」列的表：{items_file}")
+        return {}
+    header = rows[0]
+    src_idx = next((i for i, c in enumerate(header) if "原文" in c), None)
+    if src_idx is None:
+        if strict:
+            raise PlanError(f"本节点 items.md 缺「原文」列：{items_file}")
+        return {}
+    out: dict[str, str] = {}
+    for row in rows[1:]:
+        if not row:
+            continue
+        iid = row[0].strip()
+        if not iid:
+            continue
+        txt = row[src_idx].strip() if len(row) > src_idx else ""
+        if iid not in out:
+            out[iid] = txt
+    return out
+
+
+def _item_in_other_nodes(req_root: Path, eid: str) -> str | None:
+    """只读搜索谱系其他节点，判断条目是否属于另一节点（用于跨节点报错）。"""
+    try:
+        nodes = requirement_lineage_nodes(req_root)
+        own = Path(req_root).resolve()
+    except OSError:
+        return None
+    for node in nodes:
+        try:
+            if node.resolve() == own:
+                continue
+        except OSError:
+            pass
+        if eid in _node_items_map(node, strict=False):
+            return str(node)
+    return None
+
+
+def load_requirement_split(req_root: Path) -> dict | None:
+    """读取并校验需求节点自己的 split.md 拆分声明；无文件 ⇒ None。
+
+    返回 {"groups": [{id,title,entries,depends_on}], "items": {id: 原文}}。
+    所有解析/校验错误 fail-closed 为 PlanError（exit 2）。
+    """
+    req_root = Path(req_root)
+    path = req_root / SPLIT_DOC_FILE
+    if path.is_symlink():
+        raise PlanError(f"拆分声明 {SPLIT_DOC_FILE} 不得是 symlink：{path}")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise PlanError(f"拆分声明 {SPLIT_DOC_FILE} 不是普通文件：{path}")
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as exc:
+        raise PlanError(f"拆分声明不可读：{path}（{exc}）") from exc
+    lines = strip_fences(raw).splitlines()
+    header_idxs = [i for i, ln in enumerate(lines)
+                   if _split_md_row(ln) == ["组", "条目", "依赖", "标题"]]
+    if not header_idxs:
+        raise PlanError("拆分声明缺表头：须为 `| 组 | 条目 | 依赖 | 标题 |`（4 列固定）")
+    if len(header_idxs) > 1:
+        raise PlanError("拆分声明只能有一张「| 组 | 条目 | 依赖 | 标题 |」表")
+    start = header_idxs[0]
+    sep_idx = start + 1
+    sep_cells = _split_md_row(lines[sep_idx]) if sep_idx < len(lines) else None
+    if (not sep_cells or len(sep_cells) != 4
+            or not all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "")
+                       for c in sep_cells)):
+        raise PlanError("拆分声明表头后缺合法分隔行（| --- | --- | --- | --- |）")
+    raw_rows: list[tuple[int, list[str]]] = []
+    i = sep_idx + 1
+    while i < len(lines):
+        s = lines[i].strip()
+        if not s.startswith("|"):
+            break
+        cells = _split_md_row(lines[i])
+        if cells is None or len(cells) != 4:
+            raise PlanError(f"拆分声明表第 {i + 1} 行列数≠4：须为 `| 组 | 条目 | 依赖 | 标题 |`")
+        raw_rows.append((i + 1, cells))
+        i += 1
+    if not raw_rows:
+        raise PlanError("拆分声明表无数据行（至少 1 组）")
+    items_file = req_root / "items.md"
+    own_items = _node_items_map(req_root, strict=True)
+    groups: list[dict] = []
+    seen_ids: set[str] = set()
+    for line_no, cells in raw_rows:
+        gid = cells[0].strip()
+        if not SPLIT_GROUP_ID_RE.fullmatch(gid):
+            raise PlanError(
+                f"拆分声明第 {line_no} 行组 id 非法：{gid!r}（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{{0,15}}）")
+        if gid in seen_ids:
+            raise PlanError(f"拆分声明组 id 重复：{gid}")
+        seen_ids.add(gid)
+        entries_raw = cells[1].strip()
+        if entries_raw in ("", "—", "-"):
+            raise PlanError(f"拆分声明组 {gid} 的条目列为空：每组至少引用 1 个本节点 items.md 条目 ID")
+        tokens = [tok for tok in re.split(r"[，,、;；\s]+", entries_raw) if tok]
+        if not tokens:
+            raise PlanError(f"拆分声明组 {gid} 的条目列为空：每组至少引用 1 个本节点 items.md 条目 ID")
+        entries: list[str] = []
+        for eid in tokens:
+            if eid in entries:
+                continue
+            if re.search(r"[\s#]", eid):
+                raise PlanError(f"拆分声明组 {gid} 条目 ID 含空白或 `#`：{eid!r}")
+            if eid not in own_items:
+                other = _item_in_other_nodes(req_root, eid)
+                if other is not None:
+                    raise PlanError(
+                        f"拆分声明组 {gid} 引用的条目「{eid}」属于节点 {other}，本落点卡不得跨节点领取")
+                if not items_file.is_file() or items_file.is_symlink():
+                    raise PlanError(
+                        f"拆分声明组 {gid} 引用条目 {eid}，但本节点缺 items.md（{req_root}）")
+                raise PlanError(
+                    f"拆分声明组 {gid} 引用的条目「{eid}」不在本节点 items.md 中（幽灵条目）")
+            entries.append(eid)
+        title = _plain_title(cells[3])
+        if not title:
+            raise PlanError(f"拆分声明组 {gid} 的标题为空")
+        deps_raw = cells[2].strip()
+        if deps_raw in ("", "—", "-"):
+            dep_tokens: list[str] = []
+        else:
+            dep_tokens = [tok for tok in re.split(r"[，,、;；\s]+", deps_raw) if tok]
+        groups.append({"id": gid, "title": title, "entries": entries,
+                       "dep_tokens": dep_tokens, "line": line_no})
+    if len(groups) == 1 and groups[0]["dep_tokens"]:
+        raise PlanError("拆分声明只有 1 组，依赖列必须为空（无其他组可依赖）")
+    gids = {g["id"] for g in groups}
+    for g in groups:
+        deps: list[str] = []
+        for tok in g["dep_tokens"]:
+            if tok == g["id"]:
+                raise PlanError(f"拆分声明组 {g['id']} 不能依赖自身")
+            if tok not in gids:
+                raise PlanError(
+                    f"拆分声明组 {g['id']} 的依赖「{tok}」不在本表声明的组中"
+                    f"（已有组：{'、'.join(sorted(gids))}）")
+            if tok not in deps:
+                deps.append(tok)
+        g["depends_on"] = deps
+    _check_group_acyclic([{"id": g["id"], "depends_on": g["depends_on"]} for g in groups])
+    return {"groups": groups, "items": own_items}
+
+
+def _reject_dependency_line(text: str) -> None:
+    for line in text.splitlines():
+        if DEP_LINE_RE.match(line):
+            raise PlanError(
+                "单卡模式不支持「依赖：」声明：拆分关系请写入需求节点的 split.md 拆分声明"
+                "（RFC-20261221-02）；或改写措辞避开行首保留字「依赖：」")
+
+
 def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
-                          tasks_text: str | None = None,
+                          split: dict | None = None,
                           root_mode: bool = False) -> list[dict]:
     """将需求文本解析为结构化的任务单元列表 (Task DAG)。
 
-    #87 起 **plan 不按排版猜任务**：
-    - `tasks_text is None`（`--requirement`）⇒ 恒单卡，排版只打提示；
-    - `tasks_text` 非空（`--tasks`）⇒ 只认行首 `- [ ]` / `- [x]` 勾选框条目，
-      条目正文的「依赖：」「档位：」保留行照旧解析。
-
-    多小项需求默认拆成**互相独立**的平级卡（可并行派发）；先后关系只由
-    小项正文用「依赖：」行显式声明，机器不代拟顺序。
+    RFC-20261221-02：
+    - `split is None` ⇒ 单卡，排版只打提示；行首「依赖：」仍 PlanError（改指 split.md）；
+    - `split` 非空（需求节点 split.md）⇒ 按组拆卡（≥2 组 `<unit>-01..NN`、1 组 `<unit>`），
+      组间依赖由 split.md 依赖列显式声明；AC 只取组标题 + 引用条目 items.md 原文列
+      命中且过校验器词形的域级 token。
 
     返回列表中的每一项包含：
-    - id: 任务唯一标识（如 unit 或 unit-01）
+    - id: 任务唯一标识
     - title: 任务简述
     - acs: 关联的 AC 列表
-    - depends_on: 前置依赖任务 ID 列表（默认空 = 各卡独立；见 `_parse_dep_tokens`）
+    - depends_on: 前置依赖任务 ID 列表
     - affected_domains: 涉及的业务域
     - details: 任务详细说明
     """
@@ -255,62 +393,12 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
         raise PlanError(f"unit「{unit}」含有不合法字符")
 
     text = requirement_text.strip()
-    if not text and not (tasks_text or "").strip():
-        raise PlanError("需求文本为空，无法进行任务分解")
-
-    known_acs = scan_known_acs(root)
-    context = text if tasks_text is None else f"{text}\n{tasks_text}"
-    mentioned_acs = _mentioned_acs(context, known_acs)
-
-    items = scan_task_items(tasks_text) if tasks_text is not None else []
-    if tasks_text is not None and not items:
-        raise PlanError(
-            "任务清单未识别到条目：清单只认行首 `- [ ]` / `- [x]` 勾选框；"
-            "`###` 标题与编号列表只是正文")
-
-    tasks: list[dict] = []
-    if len(items) > 1:
-        # 分解为多任务平级 DAG：默认各卡独立（可并行派发）；先后关系只由
-        # 需求小项正文「依赖：」行显式声明，机器不代拟顺序。
-        group_ids = {f"{unit}-{idx:02d}" for idx in range(1, len(items) + 1)}
-        for idx, (_line_no, raw_title, body) in enumerate(items, start=1):
-            item_acs = _mentioned_acs(f"{raw_title}\n{body}", mentioned_acs)
-            tasks.append({
-                "id": f"{unit}-{idx:02d}",
-                "title": _plain_title(raw_title),
-                "acs": item_acs,
-                "depends_on": [],
-                "affected_domains": _infer_domains(item_acs),
-                "details": body,
-            })
-        for task, (_line_no, _raw_title, body) in zip(tasks, items):
-            task["depends_on"] = _resolve_depends_on(
-                unit, task["id"], _parse_dep_tokens(body), group_ids)
-            tier = _parse_tier_token(body)
-            if tier:
-                task["verify_attempts_tier"] = tier
-        _check_group_acyclic(tasks)
-        _warn_unclaimed_acs(known_acs, text, [ac for task in tasks for ac in task["acs"]])
-        return tasks
-
-    if items:
-        # 清单只声明一张卡：卡身份仍是 <unit>（不造单元素组）
-        _line_no, raw_title, body = items[0]
-        if _parse_dep_tokens(body):
-            raise PlanError(
-                "单卡模式不支持「依赖：」声明（清单只有 1 项，无组内序号可指）："
-                "如需先后关系请把清单拆成多个勾选框条目")
-        title = _plain_title(raw_title)
-        details = body
-        item_acs = _mentioned_acs(f"{raw_title}\n{body}", mentioned_acs)
-        _warn_unclaimed_acs(known_acs, text, item_acs)
-    else:
-        # 单一工作单元：无组内序号可指，「依赖：」声明在此为非法形态
-        if _parse_dep_tokens(text):
-            raise PlanError(
-                "单卡模式不支持「依赖：」声明（无组内序号可指）："
-                "如需先后关系请把任务写成 `- [ ]` 清单并传 `--tasks`，"
-                "或改写措辞避开行首保留字「依赖：」")
+    if split is None:
+        if not text:
+            raise PlanError("需求文本为空，无法进行任务分解")
+        _reject_dependency_line(text)
+        known_acs = scan_known_acs(root)
+        mentioned_acs = _mentioned_acs(text, known_acs)
         lines = text.splitlines()
         if root_mode:
             title = _heading_title(text) or unit
@@ -319,19 +407,72 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
             title = first_line or unit
         details = text
         item_acs = mentioned_acs
+        single_task = {
+            "id": unit,
+            "title": title,
+            "acs": item_acs,
+            "depends_on": [],
+            "affected_domains": _infer_domains(item_acs),
+            "details": details,
+        }
+        tier = _parse_tier_token(details)
+        if tier:
+            single_task["verify_attempts_tier"] = tier
+        return [single_task]
 
-    single_task = {
-        "id": unit,
-        "title": title,
-        "acs": item_acs,
-        "depends_on": [],
-        "affected_domains": _infer_domains(item_acs),
-        "details": details,
-    }
-    tier = _parse_tier_token(details)
-    if tier:
-        single_task["verify_attempts_tier"] = tier
-    tasks.append(single_task)
+    known_acs = scan_known_acs(root)
+    groups = split["groups"]
+    items_map = split["items"]
+    for line in text.splitlines():
+        if re.match(r"^\s*档位[:：]", line):
+            print("WARN（拆分声明）: split 模式忽略 requirement.md 行首「档位：」行"
+                  "（单卡模式仍 fail-closed）", file=sys.stderr)
+            break
+    referenced: set[str] = set()
+    for g in groups:
+        referenced.update(g["entries"])
+    unreferenced = [iid for iid in items_map if iid not in referenced]
+    if unreferenced:
+        print("WARN（拆分声明）: items.md 条目未被任何组引用：" + "、".join(unreferenced),
+              file=sys.stderr)
+    idx_by_gid = {g["id"]: i for i, g in enumerate(groups, 1)}
+
+    def _card_id(gid: str) -> str:
+        return unit if len(groups) == 1 else f"{unit}-{idx_by_gid[gid]:02d}"
+
+    flagged: set[str] = set()
+    tasks: list[dict] = []
+    for g in groups:
+        title_tokens = set(AC_LOOSE_RE.findall(g["title"]))
+        item_text = "\n".join(items_map.get(eid, "") for eid in g["entries"])
+        item_tokens = set(AC_LOOSE_RE.findall(item_text))
+        for tok in sorted(title_tokens | item_tokens):
+            src = "组标题" if tok in title_tokens else "items.md 原文列"
+            valid_form = AC_VALID_CARD_RE.fullmatch(tok) is not None
+            if not valid_form or tok not in known_acs:
+                flagged.add(tok)
+                print(f"WARN（拆分声明）: AC {tok} 词形非法或不在产品事实/PRD 已知 AC"
+                      f"（来自 {src}；不计入 acs）", file=sys.stderr)
+            elif AC_PLAN_CARD_RE.fullmatch(tok):
+                flagged.add(tok)
+                print(f"WARN（拆分声明）: 方案层 AC {tok}（来自 {src}）不自动计入 split 组卡 acs"
+                      "（需 solution.md acs: 投影声明）", file=sys.stderr)
+        source_text = g["title"] + "\n" + item_text
+        item_acs = [tok for tok in _mentioned_acs(source_text, known_acs)
+                    if AC_DOMAIN_CARD_RE.fullmatch(tok) and tok not in flagged]
+        tasks.append({
+            "id": _card_id(g["id"]),
+            "title": g["title"],
+            "acs": item_acs,
+            "depends_on": [_card_id(d) for d in g["depends_on"]],
+            "affected_domains": _infer_domains(item_acs),
+            "details": "",
+            "split_group": g["id"],
+            "split_entries": list(g["entries"]),
+        })
+    _check_group_acyclic(tasks)
+    _warn_unclaimed_acs(known_acs, text, [ac for t in tasks for ac in t["acs"]],
+                        excluded=flagged)
     return tasks
 
 
@@ -345,16 +486,20 @@ def _mentioned_acs(text: str, candidates: list[str]) -> list[str]:
     return [ac for ac in candidates if _ac_present(ac, text)]
 
 
-def _warn_unclaimed_acs(known_acs: list[str], requirement_text: str,
-                        claimed: list[str]) -> None:
-    """清单模式下需求正文提到、但没有任何条目认领的 AC ⇒ stderr WARN（不置红）。"""
+def _warn_unclaimed_acs(known_acs, requirement_text: str,
+                        claimed: list[str], *, excluded: set[str] | None = None) -> None:
+    """需求正文提到、但没有任何组认领的 AC ⇒ stderr WARN（不置红）。"""
     if not requirement_text.strip():
         return
+    skip = excluded or set()
     unclaimed = [ac for ac in known_acs
-                 if _ac_present(ac, requirement_text) and ac not in claimed]
+                 if ac not in skip and _ac_present(ac, requirement_text)
+                 and ac not in claimed]
     if unclaimed:
-        print("WARN（任务清单）: 需求正文提到的 AC 未被任何条目声明："
-              + "、".join(unclaimed) + "（在对应条目正文补上 AC，或确认不需要）",
+        print("WARN（拆分声明）: 确认稿提到的 AC 未被任何组认领："
+              + "、".join(unclaimed)
+              + "（split 提取源 = 组标题 + items.md 原文列；"
+              "确认稿 AC 责任列不参与，请在组标题点名）",
               file=sys.stderr)
 
 
@@ -1311,31 +1456,139 @@ def requirement_pointer_text(requirement_root_rel: str) -> str:
         "（RFC-20261128-01）。")
 
 
-def write_claim_items(task_dir: Path, task: dict,
-                      requirement_root_rel: str) -> Path:
-    """落点模式卡条目领取表骨架（RFC-20261122-03）：只写引用行，不复制条目正文。
+def _claim_table_cells(line: str) -> list[str] | None:
+    s = line.strip()
+    if not s.startswith("|"):
+        return None
+    return [c.strip() for c in s.strip("|").split("|")]
 
-    条目正文唯一住址 = 落点 `items.md`；卡侧 `ID` = 落点条目 ID、
-    `来源` = `<落点路径>#<落点ID>`。已存在则跳过——重跑 plan 不覆盖已填内容。
+
+def write_claim_items(task_dir: Path, task: dict,
+                      requirement_root_rel: str, *,
+                      entries: list[str] | None = None) -> Path:
+    """落点模式卡条目领取表（RFC-20261122-03 / RFC-20261221-02）。
+
+    - `entries is None`（非 split 落点模式）：骨架只写一次，已存在则跳过；
+    - `entries` 非空（split 模式）：按 split.md 派生视图重写机器行，
+      保留人工追加行/豁免标记/表外文本；解析失败或表结构不符则不覆盖 + WARN。
     """
     path = task_dir / REQUIREMENT_ITEMS_FILE
-    if path.exists():
+    if entries is None:
+        if path.exists():
+            return path
+        path.write_text("\n".join([
+            f"# 需求条目领取表 — {task['title']}",
+            "",
+            f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{requirement_root_rel}/items.md`；"
+            "本卡**不复制正文**，只写领取引用行。",
+            "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
+            "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
+            "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
+            "",
+            "| ID | 来源 |",
+            "|---|---|",
+            "",
+            "领取条目数：待填",
+            "",
+        ]), encoding="utf-8")
         return path
-    path.write_text("\n".join([
-        f"# 需求条目领取表 — {task['title']}",
-        "",
-        f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{requirement_root_rel}/items.md`；"
-        "本卡**不复制正文**，只写领取引用行。",
-        "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
-        "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
-        "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
-        "",
-        "| ID | 来源 |",
-        "|---|---|",
-        "",
-        "领取条目数：待填",
-        "",
-    ]), encoding="utf-8")
+
+    count_re = re.compile(r"^(\s*领取条目数\s*[：:]\s*)(?:待填|\d+)")
+
+    def _count_line(n: int) -> str:
+        return f"领取条目数：{n}"
+
+    if not path.exists():
+        lines = [
+            f"# 需求条目领取表 — {task['title']}",
+            "",
+            f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{requirement_root_rel}/items.md`；"
+            "本卡**不复制正文**，只写领取引用行。",
+            "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
+            "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
+            "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
+            "",
+            "| ID | 来源 |",
+            "|---|---|",
+        ]
+        lines += [f"| {eid} | {requirement_root_rel}#{eid} |" for eid in entries]
+        lines += ["", _count_line(len(entries)), ""]
+        path.write_text("\n".join(lines), encoding="utf-8")
+        return path
+
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        print(f"WARN: 领取表不可读，保留原文件不重写：{path}（{exc}）", file=sys.stderr)
+        return path
+    lines = raw.splitlines()
+    header_idx = None
+    for idx, line in enumerate(lines):
+        cells = _claim_table_cells(line)
+        if cells and len(cells) >= 2 and cells[0] == "ID" and "来源" in cells[1]:
+            header_idx = idx
+            break
+    if header_idx is None or header_idx + 1 >= len(lines):
+        print(f"WARN: {path.name} 表结构不符（缺 | ID | 来源 | 表），保留原文件不重写",
+              file=sys.stderr)
+        return path
+    row_idx = header_idx + 1
+    sep_cells = _claim_table_cells(lines[row_idx]) or []
+    if sep_cells and all(set(c) <= set("-: ") for c in sep_cells):
+        row_idx += 1
+    existing: list[tuple[str, str, str]] = []
+    j = row_idx
+    while j < len(lines):
+        cells = _claim_table_cells(lines[j])
+        if cells is None:
+            break
+        if not cells or not cells[0].strip():
+            break
+        src = cells[1].strip() if len(cells) > 1 else ""
+        existing.append((cells[0].strip(), src, lines[j]))
+        j += 1
+    row_end = j
+    manual_rows: list[tuple[str, str]] = []
+    manual_by_id: dict[str, str] = {}
+    for rid, src, raw_line in existing:
+        cells = _claim_table_cells(raw_line) or []
+        is_machine = (len(cells) == 2 and src == f"{requirement_root_rel}#{rid}")
+        if is_machine:
+            continue
+        manual_rows.append((rid, raw_line))
+        if rid not in manual_by_id:
+            manual_by_id[rid] = raw_line
+    new_rows: list[str] = []
+    used_manual: set[str] = set()
+    for eid in entries:
+        if eid in manual_by_id:
+            new_rows.append(manual_by_id[eid])
+            used_manual.add(eid)
+        else:
+            new_rows.append(f"| {eid} | {requirement_root_rel}#{eid} |")
+    for rid, raw_line in manual_rows:
+        if rid in used_manual or rid in entries:
+            continue
+        new_rows.append(raw_line)
+    suffix = lines[row_end:]
+    count_updated = False
+    new_suffix: list[str] = []
+    for ln in suffix:
+        if count_re.match(ln) and CLAIM_NONE_MARKER not in ln:
+            new_suffix.append(count_re.sub(lambda m: m.group(1) + str(len(new_rows)), ln))
+            count_updated = True
+        else:
+            new_suffix.append(ln)
+    out_lines = lines[:header_idx + 2] + new_rows + new_suffix
+    if not count_updated:
+        k = len(out_lines)
+        while k > 0 and out_lines[k - 1].strip() == "":
+            k -= 1
+        out_lines.insert(k, _count_line(len(new_rows)))
+    text_out = "\n".join(out_lines)
+    if raw.endswith("\n"):
+        text_out += "\n"
+    path.write_text(text_out, encoding="utf-8")
     return path
 
 
@@ -1398,11 +1651,9 @@ def write_task_card(task_dir: Path, task: dict, *,
     """写入单个任务卡目录（包含 prd.md 与 task.json）。
 
     重跑 plan 不得把已推进的状态打回 `todo`（状态机单调：todo < in_progress < completed）；
-    已有 task.json 时沿用其 status 与 created_at。
-    `with_requirement_items=True`（plan 显式给了 `--requirement`）时同步写需求条目表与
-    条目覆盖矩阵骨架（#71/#72/#73：需求原文入库 → 条目枚举 → 覆盖对账）；
-    `requirement_root_rel` 非空 ⇒ 落点模式（RFC-20261122-03）：卡条目表写**领取引用表**
-    （正文唯一住址在落点），并把落点路径记入 task.json。
+    已有 task.json 时沿用其 status / created_at / paths / verify_attempts_tier；
+    split 模式（RFC-20261221-02）写 split_group/split_entries 并在漂移时 WARN；
+    非 split 重跑沿用既有 split_group/split_entries 与 details 组行（并 WARN）。
     """
     if task.get("id") == ARCHIVE_DIR:
         raise PlanError(f"任务标识 {ARCHIVE_DIR!r} 与归档目录保留名冲突")
@@ -1421,7 +1672,11 @@ def write_task_card(task_dir: Path, task: dict, *,
     effective_root = requirement_root_rel or (
         prev_root if isinstance(prev_root, str) and prev_root else None)
     if effective_root and not requirement_root_rel:
-        task = {**task, "details": requirement_pointer_text(effective_root)}
+        details = requirement_pointer_text(effective_root)
+        if isinstance(prev, dict) and prev.get("split_group"):
+            old_title = prev.get("title") if isinstance(prev.get("title"), str) else ""
+            details += f"\n> 拆分声明组：{prev['split_group']}（{old_title or task.get('title', '')}）"
+        task = {**task, "details": details}
     prd_text = render_prd_markdown(task)
     prd_path.write_text(prd_text, encoding="utf-8")
 
@@ -1438,6 +1693,10 @@ def write_task_card(task_dir: Path, task: dict, *,
         meta["paths"] = list(task["paths"])
     if task.get("verify_attempts_tier"):
         meta["verify_attempts_tier"] = task["verify_attempts_tier"]
+    if task.get("split_group"):
+        meta["split_group"] = task["split_group"]
+    if isinstance(task.get("split_entries"), list):
+        meta["split_entries"] = list(task["split_entries"])
     if effective_root:
         meta["requirement_root"] = effective_root
     if isinstance(prev, dict):
@@ -1445,12 +1704,32 @@ def write_task_card(task_dir: Path, task: dict, *,
             meta["status"] = prev["status"]
         if isinstance(prev.get("created_at"), str) and prev["created_at"]:
             meta["created_at"] = prev["created_at"]
-        # 重跑 plan（含 `atlas workflow run`）未显式给 --paths 时沿用已存路径，
-        # 否则派工单的最小注入会退回 tour 兜底（状态机可重放的前提）。
         if "paths" not in meta and isinstance(prev.get("paths"), list):
             meta["paths"] = prev["paths"]
-        # 非 todo 卡的依赖或标题被重跑改写时响亮提示：序号承载依赖语义后，
-        # 缩组/扩组重编号可让既有约束改靶，必须可见而非静默落盘。
+        prev_tier = prev.get("verify_attempts_tier")
+        task_tier = task.get("verify_attempts_tier")
+        if isinstance(prev_tier, str) and prev_tier and not task_tier:
+            meta["verify_attempts_tier"] = prev_tier
+            if prev.get("status") != "todo":
+                print(f"WARN: 卡 {task['id']} 已推进，本轮未声明档位，"
+                      f"沿用既有 verify_attempts_tier={prev_tier}", file=sys.stderr)
+        elif (isinstance(task_tier, str) and task_tier
+              and isinstance(prev_tier, str) and prev_tier
+              and task_tier != prev_tier and prev.get("status") != "todo"):
+            print(f"WARN: 卡 {task['id']} 已推进，重跑 plan 改写 verify_attempts_tier："
+                  f"{prev_tier} → {task_tier}", file=sys.stderr)
+        old_split = (prev.get("split_group"), prev.get("split_entries"))
+        if meta.get("split_group") is None and prev.get("split_group"):
+            meta["split_group"] = prev["split_group"]
+            if isinstance(prev.get("split_entries"), list):
+                meta["split_entries"] = list(prev["split_entries"])
+            print(f"WARN: 卡 {task['id']} 本轮无 split.md 声明，"
+                  f"沿用既有拆分归属 {prev['split_group']}", file=sys.stderr)
+        new_split = (meta.get("split_group"), meta.get("split_entries"))
+        if (old_split[0] is not None or new_split[0] is not None) and old_split != new_split:
+            print(f"WARN: 卡 {task['id']} 的拆分声明归属被重跑 plan 改写："
+                  f"{old_split[0]}/{old_split[1]} → {new_split[0]}/{new_split[1]}",
+                  file=sys.stderr)
         if prev.get("status") != "todo" and (
                 prev.get("depends_on") != meta["depends_on"]
                 or prev.get("title") != meta["title"]):
@@ -1460,7 +1739,8 @@ def write_task_card(task_dir: Path, task: dict, *,
     atomic_write_json(task_json_path, meta)
     if with_requirement_items or effective_root:
         if effective_root:
-            write_claim_items(task_dir, task, effective_root)
+            write_claim_items(task_dir, task, effective_root,
+                              entries=task.get("split_entries"))
         else:
             write_requirement_items(task_dir, task)
         write_coverage_matrix(task_dir, task)

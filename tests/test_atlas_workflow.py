@@ -48,10 +48,31 @@ def make_clean_project(root: Path) -> Path:
     return root
 
 
-def write_tasks(root: Path, text: str, name: str = "tasks.md") -> str:
-    """写任务清单文件（#87：多卡只认行首 `- [ ]` 条目），返回相对 root 的路径。"""
-    (root / name).write_text(text, encoding="utf-8")
-    return name
+def write_split(req_dir: Path, rows: list[tuple[str, str, str, str]],
+                name: str = "split.md") -> Path:
+    """写需求节点拆分声明 split.md（RFC-20261221-02；4 列：组 | 条目 | 依赖 | 标题）。"""
+    path = req_dir / name
+    lines = ["# 拆分声明", "", "| 组 | 条目 | 依赖 | 标题 |", "|---|---|---|---|"]
+    lines += [f"| {g} | {e} | {d} | {t} |" for g, e, d, t in rows]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def make_split_root(root: Path, *, slug: str = "demo-req",
+                    item_ids: tuple[str, ...] = ("R-01", "R-02"),
+                    item_texts: dict[str, str] | None = None,
+                    body: list[str] | None = None) -> Path:
+    """需求落点夹具（元数据齐全、无 WARN），可按需覆盖 items.md 原文列。"""
+    req = make_requirement_root(
+        root, slug=slug, status="已确认", item_ids=item_ids,
+        metadata={"primary_domain": "demo", "affected_domains": "demo",
+                  "fact_snapshot": "demo → 事实路径"}, body=body)
+    if item_texts:
+        lines = ["# 落点条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
+        for i in item_ids:
+            lines.append(f"| {i} | p1 | §2 | {item_texts.get(i, f'条目原文 {i}')} |")
+        (req / "items.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return req
 
 
 def test_plan_creates_task_card_and_meta(tmp_path: Path) -> None:
@@ -75,58 +96,57 @@ def test_plan_creates_task_card_and_meta(tmp_path: Path) -> None:
 
 def test_plan_decomposes_multiple_tasks(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：改动接口 AC-HOME-001
-修改首页接口字段
-
-- [ ] 步骤二：前端展示
-页面挂载组件并增加单元测试""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "步骤一：改动接口 AC-HOME-001"),
+        ("G2", "R-02", "—", "步骤二：前端展示"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
 
     t1_dir = root / ".atlas" / "tasks" / "T-02-01"
     t2_dir = root / ".atlas" / "tasks" / "T-02-02"
     assert t1_dir.is_dir() and t2_dir.is_dir()
 
-    # 多小项拆解默认各卡独立（可并行派发）；先后关系只由「依赖：」行显式声明
     meta1 = json.loads((t1_dir / "task.json").read_text(encoding="utf-8"))
     meta2 = json.loads((t2_dir / "task.json").read_text(encoding="utf-8"))
     assert meta1["depends_on"] == []
     assert meta2["depends_on"] == []
+    assert meta1["split_group"] == "G1" and meta1["split_entries"] == ["R-01"]
+    assert meta1["acs"] == ["AC-HOME-001"]
+    claims1 = (t1_dir / "requirement-items.md").read_text(encoding="utf-8")
+    assert "| R-01 | product/requirements/demo-req#R-01 |" in claims1
+    assert "领取条目数：1" in claims1
+    prd1 = (t1_dir / "prd.md").read_text(encoding="utf-8")
+    assert "拆分声明组：G1" in prd1
 
 
 def test_plan_explicit_dependency_gates_dispatch(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：建数据表
-创建表结构
-
-- [ ] 步骤二：接入接口
-读写新表
-依赖：01
-
-- [ ] 步骤三：前端联调
-依赖：T-02-01""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [
+        ("G1", "R-01", "—", "步骤一：建数据表"),
+        ("G2", "R-02", "G1", "步骤二：接入接口"),
+        ("G3", "R-03", "G1", "步骤三：前端联调"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
 
     base = root / ".atlas" / "tasks"
     meta2 = json.loads((base / "T-02-02" / "task.json").read_text(encoding="utf-8"))
     meta3 = json.loads((base / "T-02-03" / "task.json").read_text(encoding="utf-8"))
-    # 组内序号与完整任务号两种写法等价
     assert meta2["depends_on"] == ["T-02-01"]
     assert meta3["depends_on"] == ["T-02-01"]
 
-    # 组派发取首个依赖已满足的 todo（T-02-01 独立，先落派工单）
     p_pick = run(root, "dispatch", "--unit", "T-02")
     assert p_pick.returncode == 0, p_pick.stdout + p_pick.stderr
     assert (base / "T-02-01" / "dispatch.md").is_file()
     assert not (base / "T-02-02" / "dispatch.md").exists()
 
-    # 前置未完成 ⇒ 显式派发被拦（前置不满足 = 用法/流程错，exit 2 不扣预算）
     p_blocked = run(root, "dispatch", "--unit", "T-02-02")
     assert p_blocked.returncode == 2
     assert "前置依赖未完成" in p_blocked.stderr
 
-    # 前置完成后即可正常派发
     t1_file = base / "T-02-01" / "task.json"
     t1_meta = json.loads(t1_file.read_text(encoding="utf-8"))
     t1_meta["status"] = "completed"
@@ -138,26 +158,25 @@ def test_plan_explicit_dependency_gates_dispatch(tmp_path: Path) -> None:
 
 def test_plan_rejects_unresolvable_dependency(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：建数据表
-创建表结构
-
-- [ ] 步骤二：接入接口
-依赖：Redis 缓存先行""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "步骤一：建数据表"),
+        ("G2", "R-02", "Redis 缓存先行", "步骤二：接入接口"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2
-    assert "无法解析" in p.stderr and "依赖" in p.stderr
-    # 拒解 ⇒ 不落任何卡（fail-closed，不留半套卡）
+    assert "依赖" in p.stderr and "不在本表声明的组中" in p.stderr
     assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
 
 
 def test_plan_rejects_dependency_cycle(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-依赖：02
-
-- [ ] 步骤二：B
-依赖：01""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "G2", "A"),
+        ("G2", "R-02", "G1", "B"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2
     assert "成环" in p.stderr
     assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
@@ -165,27 +184,28 @@ def test_plan_rejects_dependency_cycle(tmp_path: Path) -> None:
 
 def test_plan_rejects_self_dependency(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-依赖：01
-
-- [ ] 步骤二：B
-独立项""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "G1", "A"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2
     assert "不能依赖自身" in p.stderr
     assert not (root / ".atlas" / "tasks" / "T-02-01").exists()
 
 
 def test_plan_rejects_out_of_range_index(tmp_path: Path) -> None:
+    """split 依赖列只收组 id：未知组 ⇒ PlanError（原越界序号概念消失）。"""
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-依赖：03
-
-- [ ] 步骤二：B
-依赖：00""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "G9", "A"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2
-    assert "不在本次拆解出的组内任务中" in p.stderr
+    assert "不在本表声明的组中" in p.stderr
 
 
 def test_plan_rejects_dependency_declaration_in_single_card(tmp_path: Path) -> None:
@@ -193,51 +213,37 @@ def test_plan_rejects_dependency_declaration_in_single_card(tmp_path: Path) -> N
     p = run(root, "plan", "--unit", "T-01", "--requirement", "单卡任务\n依赖：01")
     assert p.returncode == 2
     assert "单卡模式不支持" in p.stderr
-    assert "--tasks" in p.stderr  # #87：单卡拒收依赖时给出拆卡通道
+    assert "split.md" in p.stderr
     assert not (root / ".atlas" / "tasks" / "T-01").exists()
-
-
-def test_plan_rejects_empty_dependency_line(tmp_path: Path) -> None:
-    root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-创建表
-
-- [ ] 步骤二：B
-依赖：""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
-    assert p.returncode == 2
-    assert "依赖行无值" in p.stderr
 
 
 def test_plan_parses_multi_value_dependency_line(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-- [ ] 步骤二：B
-- [ ] 步骤三：C
-依赖：02，01 02""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [
+        ("G1", "R-01", "—", "A"),
+        ("G2", "R-02", "—", "B"),
+        ("G3", "R-03", "G2，G1 G2", "C"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     meta3 = json.loads(
         (root / ".atlas" / "tasks" / "T-02-03" / "task.json").read_text(encoding="utf-8"))
-    # 声明顺序保留、重复引用去重（中英分隔符混用）
     assert meta3["depends_on"] == ["T-02-02", "T-02-01"]
 
 
 def test_plan_forward_dependency_gates_dispatch(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：收尾
-依赖：03
-
-- [ ] 步骤二：独立项
-不依赖别人
-
-- [ ] 步骤三：先行项
-最先做""")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [
+        ("G1", "R-01", "G3", "步骤一：收尾"),
+        ("G2", "R-02", "—", "步骤二：独立项"),
+        ("G3", "R-03", "—", "步骤三：先行项"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     base = root / ".atlas" / "tasks"
 
-    # 组派发跳过被 03 阻住的 01，取首个依赖已满足的 02
     p_pick = run(root, "dispatch", "--unit", "T-02")
     assert p_pick.returncode == 0, p_pick.stdout + p_pick.stderr
     assert (base / "T-02-02" / "dispatch.md").is_file()
@@ -250,16 +256,19 @@ def test_plan_forward_dependency_gates_dispatch(tmp_path: Path) -> None:
 
 def test_plan_rerun_preserves_status_and_rewrites_deps(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一：A
-- [ ] 步骤二：B
-依赖：01""")
-    assert run(root, "plan", "--unit", "T-02", "--tasks", tasks).returncode == 0
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "A"),
+        ("G2", "R-02", "G1", "B"),
+    ])
+    assert run(root, "plan", "--unit", "T-02", "--requirement",
+               "product/requirements/demo-req").returncode == 0
     run(root, "dispatch", "--unit", "T-02-01")
 
     t1_file = root / ".atlas" / "tasks" / "T-02-01" / "task.json"
-    p_rerun = run(root, "plan", "--unit", "T-02", "--tasks", tasks)
+    p_rerun = run(root, "plan", "--unit", "T-02", "--requirement",
+                  "product/requirements/demo-req")
     assert p_rerun.returncode == 0, p_rerun.stdout + p_rerun.stderr
-    # 同文本重跑：依赖解析幂等（无 WARN），在途状态不被打回 todo
     meta1 = json.loads(t1_file.read_text(encoding="utf-8"))
     assert meta1["status"] == "in_progress"
     assert meta1["depends_on"] == []
@@ -268,18 +277,21 @@ def test_plan_rerun_preserves_status_and_rewrites_deps(tmp_path: Path) -> None:
 
 def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks1 = write_tasks(root, """- [ ] 步骤一：A
-- [ ] 步骤二：B""", name="tasks1.md")
-    assert run(root, "plan", "--unit", "T-02", "--tasks", tasks1).returncode == 0
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "A"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    assert run(root, "plan", "--unit", "T-02", "--requirement",
+               "product/requirements/demo-req").returncode == 0
     run(root, "dispatch", "--unit", "T-02-01")
 
-    tasks2 = write_tasks(root, """- [ ] 步骤一：A
-依赖：02
-
-- [ ] 步骤二：B""", name="tasks2.md")
-    p = run(root, "plan", "--unit", "T-02", "--tasks", tasks2)
+    write_split(req, [
+        ("G1", "R-01", "G2", "A"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    p = run(root, "plan", "--unit", "T-02", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
-    # 在途卡依赖被改写 ⇒ 响亮 WARN；状态仍单调保留
     assert "WARN" in p.stderr and "T-02-01" in p.stderr
     meta1 = json.loads(
         (root / ".atlas" / "tasks" / "T-02-01" / "task.json").read_text(encoding="utf-8"))
@@ -391,12 +403,12 @@ def test_replan_preserves_advanced_status(tmp_path: Path) -> None:
 
 def test_dispatch_group_prefix_resolves_first_subtask(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """- [ ] 步骤一 AC-HOME-001
-改接口
-
-- [ ] 步骤二
-改页面""")
-    run(root, "plan", "--unit", "T-09", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "步骤一 AC-HOME-001"),
+        ("G2", "R-02", "—", "步骤二"),
+    ])
+    run(root, "plan", "--unit", "T-09", "--requirement", "product/requirements/demo-req")
     p = run(root, "dispatch", "--unit", "T-09")
     assert p.returncode == 0, p.stdout + p.stderr
 
@@ -731,19 +743,25 @@ def test_run_dry_run_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_plan_prunes_orphan_subcards(tmp_path: Path) -> None:
-    """默认只报告不删；`--prune-orphans` 显式才清理（#87 评审 B1）。"""
+    """默认只报告不删；`--prune-orphans` 显式才清理（#87 评审 B1 / RFC-20261221-02）。"""
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, "- [ ] A AC-HOME-001\n- [ ] B\n")
-    run(root, "plan", "--unit", "T-15", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "A AC-HOME-001"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    run(root, "plan", "--unit", "T-15", "--requirement", "product/requirements/demo-req")
+    assert (root / ".atlas/tasks/T-15-01").is_dir()
     assert (root / ".atlas/tasks/T-15-02").is_dir()
-    p = run(root, "plan", "--unit", "T-15", "--requirement", "落实 AC-HOME-001")
+    (req / "split.md").unlink()
+    p = run(root, "plan", "--unit", "T-15", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     assert (root / ".atlas/tasks/T-15-01").is_dir() and (root / ".atlas/tasks/T-15-02").is_dir()
     assert "未删除" in p.stderr and "T-15-02" in p.stderr
-    p_json = run(root, "plan", "--unit", "T-15", "--requirement", "落实 AC-HOME-001",
+    p_json = run(root, "plan", "--unit", "T-15", "--requirement", "product/requirements/demo-req",
                  "--json")
     assert set(json.loads(p_json.stdout)["orphans"]) == {"T-15-01", "T-15-02"}
-    p_prune = run(root, "plan", "--unit", "T-15", "--requirement", "落实 AC-HOME-001",
+    p_prune = run(root, "plan", "--unit", "T-15", "--requirement", "product/requirements/demo-req",
                   "--prune-orphans")
     assert p_prune.returncode == 0, p_prune.stdout + p_prune.stderr
     assert not (root / ".atlas/tasks/T-15-01").exists()
@@ -1387,7 +1405,7 @@ def test_plan_requirement_root_template_body_single_card(tmp_path: Path) -> None
     assert (root / ".atlas" / "tasks" / "T-87").is_dir()
     assert not (root / ".atlas" / "tasks" / "T-87-01").exists()
     assert "生成 1 个工作单元" in p.stdout
-    assert "9 处排版标记" in p.stderr and "--tasks" in p.stderr
+    assert "9 处排版标记" in p.stderr and "split.md" in p.stderr
 
 
 def test_plan_requirement_doc_checkboxes_do_not_split(tmp_path: Path) -> None:
@@ -1403,95 +1421,328 @@ def test_plan_requirement_doc_checkboxes_do_not_split(tmp_path: Path) -> None:
     assert "3 处排版标记" in p.stderr
 
 
-def test_plan_tasks_file_splits_with_deps_and_tier(tmp_path: Path) -> None:
-    """清单只认勾选框：`###` 标题与编号列表是正文；标题去 Markdown 装饰。"""
+def test_plan_split_file_splits_with_deps(tmp_path: Path) -> None:
+    """split.md 4 列表：组/条目/依赖/标题；标题去 Markdown 装饰；split_source=split_file。"""
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, """## 任务清单（标题不是任务）
-- [ ] **接口层** `AC-HOME-001`
-  档位：常规
-- [ ] 页面层
-  依赖：01
-
-1. 这条编号不是任务
-""")
-    p = run(root, "plan", "--unit", "T-89", "--tasks", tasks, "--json")
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [
+        ("G1", "R-01", "—", "**接口层** `AC-HOME-001`"),
+        ("G2", "R-02", "G1", "页面层"),
+    ])
+    p = run(root, "plan", "--unit", "T-89", "--requirement",
+            "product/requirements/demo-req", "--json")
     assert p.returncode == 0, p.stdout + p.stderr
     payload = json.loads(p.stdout)
-    assert payload["split_source"] == "tasks_file"
+    assert payload["split_source"] == "split_file"
     assert [t["id"] for t in payload["tasks"]] == ["T-89-01", "T-89-02"]
     base = root / ".atlas" / "tasks"
     meta1 = json.loads((base / "T-89-01" / "task.json").read_text(encoding="utf-8"))
     meta2 = json.loads((base / "T-89-02" / "task.json").read_text(encoding="utf-8"))
     assert meta1["title"] == "接口层 AC-HOME-001"
-    assert meta1.get("verify_attempts_tier") == "常规"
+    assert meta1["acs"] == ["AC-HOME-001"]
+    assert meta1.get("verify_attempts_tier") is None
     assert meta2["depends_on"] == ["T-89-01"]
 
 
-def test_plan_tasks_file_single_item_single_card(tmp_path: Path) -> None:
+def test_plan_split_single_group_single_card(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, "- [ ] 只有一个任务\n档位：小修\n")
-    p = run(root, "plan", "--unit", "T-90", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01",))
+    write_split(req, [("G1", "R-01", "—", "只有一个任务")])
+    p = run(root, "plan", "--unit", "T-90", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     assert (root / ".atlas" / "tasks" / "T-90" / "task.json").is_file()
     assert not (root / ".atlas" / "tasks" / "T-90-01").exists()
     meta = json.loads((root / ".atlas" / "tasks" / "T-90" / "task.json")
                       .read_text(encoding="utf-8"))
-    assert meta.get("verify_attempts_tier") == "小修"
+    assert meta["split_group"] == "G1"
+    assert meta.get("verify_attempts_tier") is None
 
 
-def test_plan_tasks_file_zero_items_fail_closed(tmp_path: Path) -> None:
+def test_plan_split_empty_table_fail_closed(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, "### 任务一\n1. 任务二\n")
-    p = run(root, "plan", "--unit", "T-91", "--tasks", tasks)
+    req = make_split_root(root)
+    (req / "split.md").write_text("| 组 | 条目 | 依赖 | 标题 |\n|---|---|---|---|\n",
+                                  encoding="utf-8")
+    p = run(root, "plan", "--unit", "T-91", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2
-    assert "未识别到条目" in p.stderr and "- [ ]" in p.stderr
+    assert "无数据行" in p.stderr
     assert not (root / ".atlas" / "tasks" / "T-91").exists()
 
 
-def test_plan_tasks_file_unreadable_fail_closed(tmp_path: Path) -> None:
+def test_plan_split_unreadable_symlink_dir_fail_closed(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-92", "--tasks", "no-such-tasks.md")
-    assert p.returncode == 2 and "任务清单不可读" in p.stderr
-    (root / "tasks-dir").mkdir()
-    p2 = run(root, "plan", "--unit", "T-92", "--tasks", "tasks-dir")
-    assert p2.returncode == 2 and "是目录" in p2.stderr
-    (root / "bad.md").write_bytes(b"\xff\xfe\x00bad")
-    p3 = run(root, "plan", "--unit", "T-92", "--tasks", "bad.md")
-    assert p3.returncode == 2 and "任务清单不可读" in p3.stderr
+    req = make_split_root(root)
+    target = tmp_path / "elsewhere.md"
+    target.write_text("| 组 | 条目 | 依赖 | 标题 |\n|---|---|---|---|\n| G1 | R-01 | — | A |\n",
+                      encoding="utf-8")
+    (req / "split.md").symlink_to(target)
+    p = run(root, "plan", "--unit", "T-92", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2 and "symlink" in p.stderr
+    (req / "split.md").unlink()
+    (req / "split.md").mkdir()
+    p2 = run(root, "plan", "--unit", "T-92", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 2 and "不是普通文件" in p2.stderr
+    (req / "split.md").rmdir()
+    (req / "split.md").write_bytes(b"\xff\xfe\x00bad")
+    p3 = run(root, "plan", "--unit", "T-92", "--requirement", "product/requirements/demo-req")
+    assert p3.returncode == 2 and "不可读" in p3.stderr
     assert "Traceback" not in (p3.stdout + p3.stderr)
 
 
-def test_plan_tasks_file_is_requirement_doc_fail_closed(tmp_path: Path) -> None:
+def test_plan_split_malformed_and_multi_table_fail_closed(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    make_requirement_root(root)
-    p = run(root, "plan", "--unit", "T-93", "--requirement",
-            "product/requirements/demo-req",
-            "--tasks", "product/requirements/demo-req/requirement.md")
-    assert p.returncode == 2 and "不能是需求确认稿本身" in p.stderr
+    req = make_split_root(root)
+    (req / "split.md").write_text("| 组 | 条目 | 标题 |\n|---|---|---|\n| G1 | R-01 | A |\n",
+                                  encoding="utf-8")
+    p = run(root, "plan", "--unit", "T-93", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2 and "缺表头" in p.stderr
+    (req / "split.md").write_text(
+        "| 组 | 条目 | 依赖 | 标题 |\n|---|---|---|---|\n| G1 | R-01 | — | A |\n"
+        "| 组 | 条目 | 依赖 | 标题 |\n|---|---|---|---|\n| G2 | R-02 | — | B |\n",
+        encoding="utf-8")
+    p2 = run(root, "plan", "--unit", "T-93", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 2 and "只能有一张" in p2.stderr
 
 
-def test_plan_tasks_file_acs_union_and_unclaimed_warn(tmp_path: Path) -> None:
+def test_plan_split_acs_and_unclaimed_warn(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     (root / "product" / "facts" / "home-facts.md").write_text(
         "# PRD\n| AC-HOME-001 | a |\n| AC-HOME-002 | b |\n", encoding="utf-8")
-    tasks = write_tasks(root, "- [ ] 只认第一条 AC-HOME-001\n")
-    p = run(root, "plan", "--unit", "T-94", "--requirement", "覆盖 AC-HOME-002 的上下文",
-            "--tasks", tasks)
+    req = make_split_root(
+        root, item_ids=("R-01",), item_texts={"R-01": "只认第一条 AC-HOME-001"},
+        body=["## Scope", "覆盖 AC-HOME-002 的上下文"])
+    write_split(req, [("G1", "R-01", "—", "组标题")])
+    p = run(root, "plan", "--unit", "T-94", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas" / "tasks" / "T-94" / "task.json")
                       .read_text(encoding="utf-8"))
     assert meta["acs"] == ["AC-HOME-001"]
-    assert "AC-HOME-002" in p.stderr and "未被任何条目声明" in p.stderr
+    assert "AC-HOME-002" in p.stderr and "未被任何组认领" in p.stderr
+
+
+def test_plan_split_rejects_ghost_item(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root)
+    write_split(req, [("G1", "R-99", "—", "A")])
+    p = run(root, "plan", "--unit", "T-95", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2
+    assert "不在本节点 items.md" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-95").exists()
+
+
+def test_plan_split_rejects_cross_node_item(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root)
+    make_requirement_root(root, slug="demo-req/changes/CHG-20261202-01",
+                          kind="需求变更", related="demo-req#R-01", item_ids=("R-09",))
+    write_split(req, [("G1", "R-09", "—", "A")])
+    p = run(root, "plan", "--unit", "T-96", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2
+    assert "跨节点" in p.stderr and "R-09" in p.stderr
+
+
+def test_plan_split_rejects_duplicate_group_empty_entries_single_dep(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root)
+    write_split(req, [("G1", "R-01", "—", "A"), ("G1", "R-02", "—", "B")])
+    p = run(root, "plan", "--unit", "T-97", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2 and "组 id 重复" in p.stderr
+    write_split(req, [("G1", "—", "—", "A")])
+    p2 = run(root, "plan", "--unit", "T-97", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 2 and "条目列为空" in p2.stderr
+    write_split(req, [("G1", "R-01", "G1", "A")])
+    p3 = run(root, "plan", "--unit", "T-97", "--requirement", "product/requirements/demo-req")
+    assert p3.returncode == 2 and "只有 1 组" in p3.stderr
+
+
+def test_plan_split_unreferenced_items_warn(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A")])
+    p = run(root, "plan", "--unit", "T-98", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "未被任何组引用" in p.stderr and "R-02" in p.stderr
+
+
+def test_plan_split_claim_rewrite_preserves_manual_rows(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [
+        ("G1", "R-01", "—", "A"),
+        ("G2", "R-02", "—", "B"),
+    ])
+    run(root, "plan", "--unit", "T-99", "--requirement", "product/requirements/demo-req")
+    claim = root / ".atlas" / "tasks" / "T-99-01" / "requirement-items.md"
+    with claim.open("a", encoding="utf-8") as fh:
+        fh.write("| R-03 | manual |\n\n人工备注：保留这一行\n")
+    write_split(req, [
+        ("G1", "R-01, R-02", "—", "A"),
+        ("G2", "R-03", "—", "B"),
+    ])
+    p = run(root, "plan", "--unit", "T-99", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "WARN" in p.stderr and "T-99-01" in p.stderr
+    text = claim.read_text(encoding="utf-8")
+    assert "| R-01 | product/requirements/demo-req#R-01 |" in text
+    assert "| R-02 | product/requirements/demo-req#R-02 |" in text
+    assert "| R-03 | manual |" in text
+    assert "人工备注：保留这一行" in text
+
+
+def test_plan_split_guard_no_requirement_and_n1(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    run(root, "plan", "--unit", "T-GUARD", "--requirement", "product/requirements/demo-req")
+    p = run(root, "plan", "--unit", "T-GUARD")
+    assert p.returncode == 2 and "重跑请带 --requirement" in p.stderr
+    p_dry = run(root, "plan", "--unit", "T-GUARD", "--dry-run")
+    assert p_dry.returncode == 2
+    req1 = make_split_root(tmp_path / "n1", item_ids=("R-01",))
+    write_split(req1, [("G1", "R-01", "—", "A")])
+    run(tmp_path / "n1", "plan", "--unit", "T-N1", "--requirement", "product/requirements/demo-req")
+    p_n1 = run(tmp_path / "n1", "plan", "--unit", "T-N1")
+    assert p_n1.returncode == 2 and "重跑请带 --requirement" in p_n1.stderr
+
+
+def test_plan_split_archived_skip_and_mismatch(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    run(root, "plan", "--unit", "T-ARC", "--requirement", "product/requirements/demo-req")
+    src = root / ".atlas" / "tasks" / "T-ARC-01"
+    dest = root / ".atlas" / "tasks" / "archive" / "2026-11" / "T-ARC-01"
+    dest.parent.mkdir(parents=True)
+    meta = json.loads((src / "task.json").read_text(encoding="utf-8"))
+    meta["status"] = "completed"
+    (src / "task.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    src.rename(dest)
+    p = run(root, "plan", "--unit", "T-ARC", "--requirement",
+            "product/requirements/demo-req", "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    assert payload["archived_skipped"] == ["T-ARC-01"]
+    assert not (root / ".atlas" / "tasks" / "T-ARC-01").exists()
+    assert (root / ".atlas" / "tasks" / "T-ARC-02").is_dir()
+    write_split(req, [("G2", "R-02", "—", "B"), ("G1", "R-01", "—", "A")])
+    p2 = run(root, "plan", "--unit", "T-ARC", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 2 and "属组" in p2.stderr
+    write_split(req, [("G1", "R-01, R-02", "—", "A"), ("G2", "R-02", "—", "B")])
+    p3 = run(root, "plan", "--unit", "T-ARC", "--requirement", "product/requirements/demo-req")
+    assert p3.returncode == 0, p3.stdout + p3.stderr
+    assert "split_entries 与本轮不同" in p3.stderr
+
+
+def test_plan_split_all_archived_zero_cards_and_n1_archived(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    run(root, "plan", "--unit", "T-ZERO", "--requirement", "product/requirements/demo-req")
+    for tid in ("T-ZERO-01", "T-ZERO-02"):
+        src = root / ".atlas" / "tasks" / tid
+        dest = root / ".atlas" / "tasks" / "archive" / "2026-11" / tid
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        meta = json.loads((src / "task.json").read_text(encoding="utf-8"))
+        meta["status"] = "completed"
+        (src / "task.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        src.rename(dest)
+    p = run(root, "plan", "--unit", "T-ZERO", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 2 and "本轮产出 0 卡" in p.stderr
+    root2 = tmp_path / "n1"
+    req2 = make_split_root(root2, item_ids=("R-01",))
+    write_split(req2, [("G1", "R-01", "—", "A")])
+    run(root2, "plan", "--unit", "T-N1A", "--requirement", "product/requirements/demo-req")
+    src = root2 / ".atlas" / "tasks" / "T-N1A"
+    dest = root2 / ".atlas" / "tasks" / "archive" / "2026-11" / "T-N1A"
+    dest.parent.mkdir(parents=True)
+    src.rename(dest)
+    p2 = run(root2, "plan", "--unit", "T-N1A", "--requirement",
+             "product/requirements/demo-req")
+    assert p2.returncode == 2 and "归档命名空间" in p2.stderr
+
+
+def test_plan_split_base_card_orphan_prune_and_protect(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    run(root, "plan", "--unit", "T-BASE", "--requirement", "product/requirements/demo-req")
+    write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    p = run(root, "plan", "--unit", "T-BASE", "--requirement",
+            "product/requirements/demo-req", "--prune-orphans")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-BASE").exists()
+    assert (root / ".atlas" / "tasks" / "T-BASE-01").is_dir()
+    root2 = tmp_path / "prot"
+    req2 = make_split_root(root2, item_ids=("R-01", "R-02"))
+    run(root2, "plan", "--unit", "T-BASE2", "--requirement", "product/requirements/demo-req")
+    cov = root2 / ".atlas" / "tasks" / "T-BASE2" / "coverage-matrix.md"
+    cov.write_text(cov.read_text(encoding="utf-8") + "| R-01 | 覆盖 | 不涉及 | 覆盖 | 不涉及 |\n",
+                   encoding="utf-8")
+    write_split(req2, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    p2 = run(root2, "plan", "--unit", "T-BASE2", "--requirement",
+             "product/requirements/demo-req", "--prune-orphans")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert (root2 / ".atlas" / "tasks" / "T-BASE2").is_dir()
+    assert "保留未删" in p2.stderr and "coverage-matrix.md 人工覆盖" in p2.stderr
+
+
+def test_plan_split_no_split_hint_all_modes(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    p = run(root, "plan", "--unit", "T-HINT", "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    json.loads(p.stdout)
+    assert "split.md" in p.stderr and "改用 --requirement" in p.stderr
+    req = make_split_root(root)
+    p2 = run(root, "plan", "--unit", "T-HINT2", "--requirement",
+             "product/requirements/demo-req")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert "在本节点写 split.md" in p2.stderr
+
+
+def test_plan_split_ignores_tier_line_and_inherits_prev_tier(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    req = make_split_root(root, item_ids=("R-01",), body=["## Scope", "档位：常规"])
+    p = run(root, "plan", "--unit", "T-TIER", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/T-TIER/task.json").read_text(encoding="utf-8"))
+    assert meta.get("verify_attempts_tier") == "常规"
+    write_split(req, [("G1", "R-01", "—", "A")])
+    (req / "requirement.md").write_text(
+        (req / "requirement.md").read_text(encoding="utf-8") + "\n档位：非法值\n",
+        encoding="utf-8")
+    p2 = run(root, "plan", "--unit", "T-TIER", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert "忽略 requirement.md 行首「档位：」行" in p2.stderr
+    meta2 = json.loads((root / ".atlas/tasks/T-TIER/task.json").read_text(encoding="utf-8"))
+    assert meta2.get("verify_attempts_tier") == "常规"
+
+
+def test_plan_split_ac_filters_invalid_solution_and_truncated(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    (root / "product" / "facts" / "home-facts.md").write_text(
+        "# PRD\n| AC-HOME-001 | a |\n| AC-HOME-01 | b |\n| AC-HOME-0012 | c |\n"
+        "| AC-SOLUTION-001 | d |\n| AC-2FA-001 | e |\n", encoding="utf-8")
+    req = make_split_root(root, item_ids=("R-01",))
+    write_split(req, [("G1", "R-01", "—",
+                       "组 AC-HOME-001 AC-HOME-01 AC-HOME-0012 AC-SOLUTION-001 AC-2FA-001")])
+    p = run(root, "plan", "--unit", "T-AC", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/T-AC/task.json").read_text(encoding="utf-8"))
+    assert meta["acs"] == ["AC-HOME-001"]
+    assert "词形非法或不在" in p.stderr
+    assert "方案层 AC" in p.stderr
+    assert "AC-HOME-0012" in p.stderr
 
 
 def test_plan_prune_orphans_keeps_cards_with_user_content(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, "- [ ] A AC-HOME-001\n- [ ] B\n")
-    run(root, "plan", "--unit", "T-95", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A AC-HOME-001"), ("G2", "R-02", "—", "B")])
+    run(root, "plan", "--unit", "T-95", "--requirement", "product/requirements/demo-req")
     work = root / ".atlas" / "tasks" / "T-95-02" / "work"
     work.mkdir()
     (work / "需求PDF-全文.md").write_text("原文\n", encoding="utf-8")
-    p = run(root, "plan", "--unit", "T-95", "--requirement", "落实 AC-HOME-001",
+    (req / "split.md").unlink()
+    p = run(root, "plan", "--unit", "T-95", "--requirement", "product/requirements/demo-req",
             "--prune-orphans")
     assert p.returncode == 0, p.stdout + p.stderr
     assert not (root / ".atlas" / "tasks" / "T-95-01").exists()
@@ -1553,29 +1804,29 @@ def test_fact_snapshot_and_preview_accept_bare_slug(tmp_path: Path) -> None:
     assert "无法解析" not in (p_snap.stdout + p_snap.stderr)
 
 
-def test_run_forwards_tasks_and_reports_rerun_flags(tmp_path: Path) -> None:
+def test_run_forwards_requirement_and_reports_rerun_flags(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
-    tasks = write_tasks(root, "- [ ] A AC-HOME-001\n- [ ] B\n")
-    p = run(root, "run", "--unit", "T-99", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A AC-HOME-001"), ("G2", "R-02", "—", "B")])
+    p = run(root, "run", "--unit", "T-99", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 2, p.stdout + p.stderr
     assert "暂存区为空" in p.stdout
-    assert '--tasks "tasks.md"' in p.stdout
+    assert '--requirement "product/requirements/demo-req"' in p.stdout
     assert (root / ".atlas" / "tasks" / "T-99-01").is_dir()
 
 
-def test_plan_requirement_root_with_tasks_keeps_pointer_and_list_line(tmp_path: Path) -> None:
-    """落点 + 清单：卡正文仍是指针（不复制需求正文），并标注清单条目。"""
+def test_plan_requirement_root_split_keeps_pointer_and_group_line(tmp_path: Path) -> None:
+    """落点 + split.md：卡正文仍是指针（不复制需求正文），并标注拆分声明组。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root)
-    tasks = write_tasks(root, "- [ ] 第一件事\n- [ ] 第二件事\n")
-    p = run(root, "plan", "--unit", "T-101", "--requirement",
-            "product/requirements/demo-req", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "第一件事"), ("G2", "R-02", "—", "第二件事")])
+    p = run(root, "plan", "--unit", "T-101", "--requirement", "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
     prd = (root / ".atlas" / "tasks" / "T-101-01" / "prd.md").read_text(encoding="utf-8")
-    assert "唯一住址" in prd and "任务清单条目：第一件事" in prd
+    assert "唯一住址" in prd and "拆分声明组：G1（第一件事）" in prd
     assert "事项甲" not in prd
     meta = json.loads((root / ".atlas" / "tasks" / "T-101-01" / "task.json")
                       .read_text(encoding="utf-8"))
@@ -4258,20 +4509,18 @@ def test_unit_attempts_limit_tier_chain(tmp_path: Path) -> None:
 
 
 def test_plan_tier_line_writes_card_field(tmp_path: Path) -> None:
-    """plan 需求小项「档位：」保留行 → task.json `verify_attempts_tier`
-    （多小项走 --tasks 清单；单卡档位仍合法，词表闭集 = workflow_causes.TIER_VALUES）。"""
+    """单卡正文「档位：」保留 → verify_attempts_tier；split 组卡不写 tier（4 列固定）。"""
     root = make_clean_project(tmp_path)
-    tasks = write_tasks(root, "- [ ] 实现第一件事\n  档位：常规\n- [ ] 实现第二件事\n  档位：小修\n")
-    p = run(root, "plan", "--unit", "T-TIER", "--tasks", tasks)
-    assert p.returncode == 0, p.stdout + p.stderr
-    meta1 = json.loads((root / ".atlas/tasks/T-TIER-01/task.json").read_text(encoding="utf-8"))
-    meta2 = json.loads((root / ".atlas/tasks/T-TIER-02/task.json").read_text(encoding="utf-8"))
-    assert meta1.get("verify_attempts_tier") == "常规"
-    assert meta2.get("verify_attempts_tier") == "小修"
     p = run(root, "plan", "--unit", "T-TIER1", "--requirement", "落实单卡\n档位：大特性\n")
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/T-TIER1/task.json").read_text(encoding="utf-8"))
     assert meta.get("verify_attempts_tier") == "大特性"
+    req = make_split_root(root, item_ids=("R-01",))
+    write_split(req, [("G1", "R-01", "—", "实现")])
+    p2 = run(root, "plan", "--unit", "T-TIER2", "--requirement", "product/requirements/demo-req")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    meta2 = json.loads((root / ".atlas/tasks/T-TIER2/task.json").read_text(encoding="utf-8"))
+    assert meta2.get("verify_attempts_tier") is None
 
 
 def test_plan_tier_line_fail_closed(tmp_path: Path) -> None:
@@ -4333,8 +4582,9 @@ def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> Non
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
-    tasks = write_tasks(root, "- [ ] A AC-HOME-001\n- [ ] B\n")
-    run(root, "plan", "--unit", "T-77", "--tasks", tasks)
+    req = make_split_root(root, item_ids=("R-01", "R-02"))
+    write_split(req, [("G1", "R-01", "—", "A AC-HOME-001"), ("G2", "R-02", "—", "B")])
+    run(root, "plan", "--unit", "T-77", "--requirement", "product/requirements/demo-req")
     subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
 
     p = run(root, "verify", "--unit", "T-77")
@@ -4346,3 +4596,5 @@ def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> Non
     assert f.returncode == 2, f.stdout + f.stderr
     assert "任务组标识" in f.stderr, f.stderr
     assert "T-77-01" in f.stderr, f.stderr
+
+

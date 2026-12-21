@@ -590,6 +590,52 @@
       },
       "status": "dropped",
       "reason": "明确不做（RFC-20261221-01 §2.4）。A1 的三条硬边界落指针段与 quick-start，不进 apply 环。"
+    },
+    {
+      "id": "DEF-20261222-01",
+      "title": "split.md 档位列（多卡按卡判档通道）",
+      "why_not_now": "RFC-20261221-02 §2.1.2/§2.4：维护者拍板 split.md 固定 4 列（组/条目/依赖/标题），单卡正文「档位：」保留；多卡按卡判档通道随旧自由勾选清单通道废除明确作废，新建 split 组卡预算回落全局缺省 2，在途旧卡 verify_attempts_tier 由 write_task_card 继承保留",
+      "created_at": "2026-12-22",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "规则",
+        "输入链"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "明确不做（RFC-20261221-02）：split.md 固定 4 列（维护者拍板），单卡「档位：」保留；多卡按卡判档通道随旧自由勾选清单通道删除作废。"
+    },
+    {
+      "id": "DEF-20261222-02",
+      "title": "同树多卡暂存面隔离 / verify 按卡作用域",
+      "why_not_now": "RFC-20261221-02 §2.2/§2.4：维护者拍板本轮不改 verify/finish 按卡闸门与 freshness 作用域；约定同树全部写完→统一暂存→逐卡交错 verify→finish（每卡审全暂存区、跨卡污染/扣本卡预算/同树写锁），不承诺逐卡独立审查",
+      "created_at": "2026-12-22",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "门",
+        "输入链"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "明确不做（RFC-20261221-02）：维护者拍板本轮不改 verify/finish 按卡闸门与 freshness 作用域；约定同树统一暂存后逐卡交错 verify→finish，不承诺逐卡独立审查。"
     }
   ]
 }

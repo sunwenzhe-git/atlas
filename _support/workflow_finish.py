@@ -819,6 +819,8 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
     """
     if not UNIT_RE.match(t_id):
         raise FinishError(f"非法任务标识：{t_id!r}", cause="no_task_card")
+    if t_dir.is_symlink():
+        raise FinishError(f"源任务目录为 symlink，拒绝归档：{t_dir}", cause="environment")
     root = root.resolve()
     if archive_month(t_dir, tasks_root, t_id) is not None:
         return {"status": "already", "path": str(t_dir.resolve().relative_to(root))}

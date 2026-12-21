@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from _support.layout import load_layout
@@ -28,17 +29,28 @@ class DispatchError(ValueError):
 
 
 def get_next_runnable_task(tasks_root: Path) -> dict | None:
-    """寻找下一个可执行的任务（状态为 todo 且其依赖均已 completed）。"""
-    tasks = load_tasks(tasks_root)
-    completed_ids = {t["id"] for t in tasks if t.get("status") == "completed"}
+    """寻找下一个可执行的任务（状态为 todo 且其依赖均已 completed）。
+
+    completed 集含归档任务（归档卡依赖可满足）；候选只取活跃卡。
+    归档区账本损坏时回落仅活跃集 + stderr WARN（不令自动派发从可用变 die）。
+    """
+    try:
+        all_tasks = load_tasks(tasks_root, include_archived=True)
+    except PlanError as exc:
+        print(f"WARN: 归档/任务账本损坏或存在重复 ID，自动派发回落仅活跃集"
+              f"（{exc}）；`dispatch --unit` 同样受归档坏账影响，请先修归档区"
+              "（`atlas workflow status --all` 可复现）", file=sys.stderr)
+        all_tasks = load_tasks(tasks_root)
+    completed_ids = {t["id"] for t in all_tasks if t.get("status") == "completed"}
+    active = [t for t in all_tasks if not t.get("_archived")]
 
     # 优先找已在 in_progress 的任务
-    for t in tasks:
+    for t in active:
         if t.get("status") == "in_progress":
             return t
 
     # 寻找首个依赖全部满足的 todo 任务
-    for t in tasks:
+    for t in active:
         if t.get("status") == "todo":
             deps = t.get("depends_on") or []
             if all(d in completed_ids for d in deps):
