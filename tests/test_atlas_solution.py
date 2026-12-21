@@ -698,15 +698,15 @@ def load_task_core():
 task_core = load_task_core()
 
 PRD_AC = (
-    "---\ndomain: solution\ndate: 2026-12-07\n---\n\n"
+    "---\ndomain: solution\nprd_schema: 2\ndate: 2026-12-07\n---\n\n"
     "# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
     "| AC-DEMO-001 | Given / When / Then | DEMO-R-001 |\n"
+    "\n#### §五-b 字段契约 AC\n\n| 契约AC | 字段 | 类型 | 必填 | 异常码 | 关联AC |\n"
+    "|---|---|---|---|---|---|\n| AC-CONTRACT-001 | id | string | 是 | 400 | AC-DEMO-001 |\n"
 )
 
 def first_definition(day: str) -> str:
-    return (PRD_AC.replace("date: 2026-12-07", f"domain_code: SOLUTION\nprd_schema: 2\ndate: {day}")
-            + "\n#### §五-b 字段契约 AC\n\n| 契约AC | 字段 | 类型 | 必填 | 异常码 | 关联AC |\n"
-            "|---|---|---|---|---|---|\n| AC-CONTRACT-001 | id | string | 是 | 400 | AC-DEMO-001 |\n")
+    return PRD_AC.replace("date: 2026-12-07", f"domain_code: SOLUTION\ndate: {day}")
 
 
 AC_REQ = {"id": "REQ-001", "acs": ["AC-DEMO-001"], "member": "web",
@@ -781,7 +781,7 @@ def test_c_assets_root_mismatch_is_source_unavailable(tmp_path: Path) -> None:
 def test_d_zero_ac_definitions_is_source_unavailable(tmp_path: Path) -> None:
     make_ac_solution(
         tmp_path,
-        prd="# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n")
+        prd="---\nprd_schema: 2\n---\n\n# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n")
     report = core.check_solution(tmp_path)
     assert report["overall"] == "FAIL"
     detail = "\n".join(c["detail"] for c in ac_fails(report))
@@ -799,8 +799,11 @@ def test_k_check_and_task_status_share_one_guard(tmp_path: Path) -> None:
 
 
 def test_r1_backticked_and_padded_ac_rows_pass(tmp_path: Path) -> None:
-    prd = ("# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
-           "|  `AC-DEMO-001`  | Given | DEMO-R-001 |\n")
+    prd = ("---\nprd_schema: 2\n---\n\n# solution\n\n"
+           "| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
+           "|  `AC-DEMO-001`  | Given | DEMO-R-001 |\n"
+           "\n#### §五-b 字段契约 AC\n\n| 契约AC | 字段 | 类型 | 必填 | 异常码 | 关联AC |\n"
+           "|---|---|---|---|---|---|\n| AC-CONTRACT-001 | id | string | 是 | 400 | AC-DEMO-001 |\n")
     make_ac_solution(tmp_path, prd=prd)
     report = core.check_solution(tmp_path)
     assert not ac_fails(report)
@@ -1783,8 +1786,8 @@ def test_b_v13_v16_init_040_writes_v2_with_commit_null_then_pending_warn(
         tmp_path: Path, monkeypatch) -> None:
     """V-13 + V-16：0.4.0 `init` 写 v2 + definition；首锁 commit=null，check 只 WARN。
 
-    另：模板 `prd_schema: 1` 且 Assumptions 表尚无证据列 ⇒ 按 §1.5 只报
-    `evidence_deadline_approaching` WARN（不是 FAIL），与 V-16 的放行口径一致。
+    另：模板 `prd_schema: 2` 且 Assumptions 表自带证据两列 ⇒ 「PRD 证据列」行 PASS，
+    与 V-16 的放行口径一致。
     """
     stub_reader_version(monkeypatch, tmp_path)
     make_repo(tmp_path / "web")
@@ -2890,22 +2893,36 @@ def test_b_v1_init_rejects_anchor_review_without_v2(
     assert not (root / core.CONFIG_NAME).exists()
 
 
-def test_b_prd_schema_gate_unarmed_warns(tmp_path: Path, monkeypatch) -> None:
-    """`PRD_SCHEMA_2_FROM` 两侧各验一次：填了日期不出 WARN，未填才出。
+def test_b_prd_schema_too_low_fails_in_check(tmp_path: Path, monkeypatch) -> None:
+    """定义源 front matter 的 `prd_schema` 降到 1 ⇒ `solution check` 的「PRD 证据列」行 FAIL。
 
-    先设明确日期、再设回 `None`，让两次赋值都真正改变状态——否则「设回默认 None」
-    打不中也不红，等于没验（2026-11-17 审计）。两侧都有区分度，互不重复。
+    基线（档位 2）这一行只有 PASS；判据不依赖发布日锚点，任何运行都不出现
+    `prd_schema_gate_unarmed`。
     """
     root = _refreshed_root(tmp_path, monkeypatch)
+    prd = root / "product" / "facts" / "solution-facts.md"
+    original = prd.read_text(encoding="utf-8")
 
-    monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", "2026-11-11")
+    def evidence_rows() -> list[dict]:
+        return [c for c in core.check_solution(root)["checks"]
+                if c["check"] == "PRD 证据列"]
+
+    baseline = evidence_rows()
+    assert baseline and all(r["status"] == "PASS" for r in baseline), baseline
+
+    assert original.count("prd_schema: 2\n") == 1
+    prd.write_text(original.replace("prd_schema: 2\n", "prd_schema: 1\n"),
+                   encoding="utf-8")
+    assert prd.read_text(encoding="utf-8") != original
+    rows = evidence_rows()
+    assert len(rows) == 1 and rows[0]["status"] == "FAIL", rows
+    assert "prd_schema_too_low" in rows[0]["detail"]
     assert not [c for c in core.check_solution(root)["checks"]
                 if "prd_schema_gate_unarmed" in c["detail"]]
 
-    monkeypatch.setattr(core, "PRD_SCHEMA_2_FROM", None)
-    rows = [c for c in core.check_solution(root)["checks"]
-            if "prd_schema_gate_unarmed" in c["detail"]]
-    assert len(rows) == 1 and rows[0]["status"] == "WARN", rows
+    prd.write_text(original, encoding="utf-8")
+    assert prd.read_text(encoding="utf-8") == original
+    assert all(r["status"] == "PASS" for r in evidence_rows())
 
 
 def test_b_shallow_repo_is_chain_unverifiable_hard_fail(

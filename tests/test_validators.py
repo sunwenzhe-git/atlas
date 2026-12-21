@@ -85,7 +85,7 @@ INDEX_GOOD = """
 """
 
 
-FM_DOMAIN = "---\ndoc: demo-prd\ndomain: demo\ndomain_name: 演示域\ndomain_code: DEMO\nversion: 1.0\ndate: 2026-09-25\nstatus: final\n---\n\n"
+FM_DOMAIN = "---\ndoc: demo-prd\ndomain: demo\ndomain_name: 演示域\ndomain_code: DEMO\nversion: 1.0\nprd_version: 1\nprd_schema: 2\ndate: 2026-09-25\nstatus: final\n---\n\n"
 FM_GLOBAL = "---\ndoc: prd\nproduct: demo\nversion: 1.0\ndate: 2026-09-25\nstatus: final\n---\n\n"
 def mk_stub(root: Path) -> None:
     """实现期薄桩（契约 §4.1）：`validate_testids` 要求它存在 —— 由生成器产出。"""
@@ -347,7 +347,9 @@ def _six_as_disposal(text: str) -> str:
 
 ADOPT_FM_DOMAIN = (
     "---\ndoc: prd-domain\ndomain: \"{slug}\"\ndomain_name: \"{name}\"\n"
-    "domain_code: \"{code}\"\nversion: 0.1.0\ndate: 2026-09-27\nstatus: draft\n"
+    "domain_code: \"{code}\"\nversion: 0.1.0\n"
+    "prd_version: 1\nprd_schema: 2\n"
+    "date: 2026-09-27\nstatus: draft\n"
     "depends_on: []\n---\n\n"
 )
 

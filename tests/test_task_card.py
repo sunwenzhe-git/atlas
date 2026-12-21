@@ -49,7 +49,7 @@ MINIMAL_CONFIRMED = (
     "| 范围 | 本卡 | verified | PRD@1#AC-SOLUTION-001 |\n")
 
 
-def new_repo(tmp: Path, *, schema: int = 2, acceptance: str | None = None,
+def new_repo(tmp: Path, *, acceptance: str | None = None,
              confirmed: str = MINIMAL_CONFIRMED) -> Path:
     tmp.mkdir(parents=True, exist_ok=True)
     git(tmp, "init", "-q")
@@ -222,30 +222,27 @@ def _warnings(root: Path) -> list[str]:
     return [w["code"] for w in warnings]
 
 
-def test_k_confirmed_columns_missing_schema2(tmp_path: Path) -> None:
+def test_k_confirmed_columns_missing(tmp_path: Path) -> None:
     root = new_repo(tmp_path, confirmed="## 六、Confirmed\n\n无表。\n")
     assert "confirmed_columns_missing" in codes(root)
 
 
-def test_k_confirmed_columns_missing_schema1_is_warn(tmp_path: Path) -> None:
+def test_k_confirmed_columns_missing_ignores_facts_tier(tmp_path: Path) -> None:
+    """Confirmed 证据列不分产品事实档位：事实写 `prd_schema: 1` 也不降级成 WARN。"""
     root = new_repo(tmp_path, confirmed="## 六、Confirmed\n\n无表。\n")
     write(root, SCHEMA_2_FACTS, "---\nprd_schema: 1\n---\n")
     git(root, "add", "-A")
     git(root, "-c", "user.email=a@b", "-c", "user.name=a",
         "commit", "-qm", "schema1")
     errors, warnings = card.validate(root, today=PASS_DATE)
-    assert "confirmed_columns_missing" not in [e["code"] for e in errors]
-    assert "confirmed_columns_missing" in [w["code"] for w in warnings]
-
-
-def test_k_confirmed_schema1_after_deadline_is_fail(tmp_path: Path) -> None:
-    root = new_repo(tmp_path, confirmed="## 六、Confirmed\n\n无表。\n")
-    write(root, SCHEMA_2_FACTS, "---\nprd_schema: 1\n---\n")
-    git(root, "add", "-A")
-    git(root, "-c", "user.email=a@b", "-c", "user.name=a",
-        "commit", "-qm", "schema1")
-    errors, _ = card.validate(root, today=date(2027, 7, 1))
     assert "confirmed_columns_missing" in [e["code"] for e in errors]
+    assert "confirmed_columns_missing" not in [w["code"] for w in warnings]
+
+
+def test_k_task_card_has_no_prd_schema_tier_probe() -> None:
+    """档位探测与缓冲截止日随判据一并退役：模块不得再有 `prd_schema` / `SCHEMA_RE`。"""
+    assert not hasattr(card, "prd_schema")
+    assert not hasattr(card, "SCHEMA_RE")
 
 
 def test_i6_card_absent_is_warn_on_member_side(tmp_path: Path) -> None:

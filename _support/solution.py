@@ -52,15 +52,10 @@ CONFIG_NAME = "atlas.config.yaml"
 SCHEMA_VERSION = 1
 # B 批起 v2 清单的首锁升 2（带 definition / acceptance_cutover）；v1 清单的锁仍是 1。
 LOCK_SCHEMA_VERSION = 2
-# PRD front matter 的结构档位（RFC §1.5 / §5.2 第 10 条）：2 起立即要求 Assumptions
-# 证据两列；1 只享受截止日前的 WARN 缓冲。
+# 产品事实 front matter 的结构档位：`PRD_SCHEMA_VERSION` 是唯一受支持档位。声明低于它
+# （含未写，按 1）⇒ `prd_schema_too_low` FAIL，高于它 ⇒ `prd_schema_unsupported` FAIL；
+# 判据只读 front matter 的声明本身。
 PRD_SCHEMA_VERSION = 2
-# `prd_schema: 1` 的证据列缓冲截止日：2027-06-30（含）前 WARN，2027-07-01 起 FAIL。
-EVIDENCE_COLUMNS_DEADLINE = "2027-06-30"
-# `prd_schema_too_low` 的锚点：0.4.0 的发布日期（含），填 YYYY-MM-DD。
-# 0.4.0 未发布前为 None ⇒ 不判（发布前任何 PRD 的首次提交都早于发布点，本就该走缓冲）；
-# **0.4.0 发布时必须填成实际日期**，否则该判据永远不触发。
-PRD_SCHEMA_2_FROM: str | None = None
 EVIDENCE_COLUMNS = ("证据状态", "证据指针")
 # B 批的验收切点与 v2 最低工具版本：`init` 与 `migrate` 共用。
 # CLI 覆盖走 `--cutover`（见 `resolve_cutover`），不要手改清单后再 lock：两边值不等
@@ -1177,51 +1172,15 @@ def _assumption_table_header(text: str) -> list[str] | None:
     return None
 
 
-def _first_commit_date(root: Path, rel: str) -> str | None:
-    """文件首次被 add 的提交时间（`%aI`，ISO8601），取最早一条；未提交 ⇒ None。"""
-    lines = _git_lines(root, "log", "--diff-filter=A", "--format=%aI", "--", rel)
-    if not lines:
-        return None
-    return lines[-1].strip() or None
+def prd_schema_findings(text: str, rel: str) -> list[tuple[str, str]]:
+    """`prd_schema` 档位与 Assumptions 证据列的谓词（`RFC-20261111-03` §1.5）。
 
-
-def prd_schema_too_low(root: Path, rel: str, text: str) -> str | None:
-    """按**首次提交时间**判 `prd_schema: 1` 是否已过期（RFC §1.5 / E-03）。
-
-    0.4.0 发布后才首次提交的 PRD 若仍写 `1`，是想靠存量缓冲绕过证据列（新 PRD 必须
-    自带证据列）⇒ `prd_schema_too_low` FAIL。首次提交早于发布点的存量 PRD 继续走
-    WARN 缓冲（`prd_schema_findings`）。
-
-    锚点 `PRD_SCHEMA_2_FROM` 为 `None` 时**不判**：0.4.0 尚未发布，任何 PRD 的首提交
-    都早于发布点，不判即正确（不是 fail-open）。发布时把常量填成实际日期。
-    """
-    if PRD_SCHEMA_2_FROM is None:
-        return None
-    fm = _front_matter_of(text)
-    try:
-        schema = _positive_int(fm.get("prd_schema") or 1, "prd_schema")
-    except SolutionError:
-        return None
-    if schema != 1:
-        return None
-    first = _first_commit_date(root, rel)
-    if first is None or first[:10] <= PRD_SCHEMA_2_FROM:
-        return None
-    return (f"prd_schema_too_low: {rel} 首次提交于 {first[:10]}（晚于 0.4.0 发布点 "
-            f"{PRD_SCHEMA_2_FROM}）却声明 prd_schema: 1；0.4.0 起新建 PRD 必须写 2")
-
-
-def prd_schema_findings(text: str, rel: str, today: date | None = None
-                        ) -> list[tuple[str, str]]:
-    """`prd_schema` 与 Assumptions 证据列的谓词（RFC §1.5 / E-03 / E-08）。
-
-    - `prd_schema: 2`（及以上）：**立即**要求 `证据状态` / `证据指针` 两列，缺列 ⇒ FAIL，
-      不享受缓冲；
-    - `prd_schema: 1`（或未写，按 1）：缺列在 `2027-06-30`（含）前 WARN
-      `evidence_deadline_approaching`，`2027-07-01` 起 FAIL；
+    - 只支持 `PRD_SCHEMA_VERSION`（当前 2）一档：声明低于它（含未写，按 1）⇒ FAIL
+      `prd_schema_too_low`，高于它 ⇒ FAIL `prd_schema_unsupported`；
+    - 2 的 Assumptions 表必须含 `证据状态` / `证据指针` 两列，缺列 ⇒ FAIL
+      `evidence_columns_missing`；
     - 无 Assumptions 表（既有惯例写「无」或开户最小集整节缺席）：没有证据行可挂，
-      不判缺列（C-05/E-05 的「旧四列」只针对存在表头的表）；
-    - 高于工具支持档位 ⇒ FAIL `prd_schema_unsupported`。
+      不判缺列（C-05/E-05 的「旧四列」只针对存在表头的表）。
     """
     fm = _front_matter_of(text)
     try:
@@ -1231,6 +1190,12 @@ def prd_schema_findings(text: str, rel: str, today: date | None = None
     if schema > PRD_SCHEMA_VERSION:
         return [("FAIL", f"prd_schema_unsupported: {rel} 的 prd_schema={schema} "
                          f"高于工具支持的 {PRD_SCHEMA_VERSION}")]
+    if schema < PRD_SCHEMA_VERSION:
+        undeclared = "" if fm.get("prd_schema") else "（未写，按 1）"
+        return [("FAIL", f"prd_schema_too_low: {rel} 的 prd_schema={schema}{undeclared}；"
+                         f"只支持 {PRD_SCHEMA_VERSION}：把 front matter 改成 "
+                         f"prd_schema: {PRD_SCHEMA_VERSION}，并给 Assumptions 表补上 "
+                         f"{' / '.join(EVIDENCE_COLUMNS)} 两列")]
     header = _assumption_table_header(text)
     if header is None:
         return [("PASS", f"{rel} 未声明 Assumptions 表（无证据行，跳过证据列判据）")]
@@ -1238,16 +1203,8 @@ def prd_schema_findings(text: str, rel: str, today: date | None = None
     if not missing:
         return [("PASS", f"{rel} 的 Assumptions 表含 {' / '.join(EVIDENCE_COLUMNS)}")]
     columns = " / ".join(missing)
-    if schema >= 2:
-        return [("FAIL", f"evidence_columns_missing: {rel} 的 prd_schema={schema} "
-                         f"立即要求证据两列，缺 {columns}（无缓冲）")]
-    day = date.today() if today is None else today
-    deadline = date.fromisoformat(EVIDENCE_COLUMNS_DEADLINE)
-    if day <= deadline:
-        return [("WARN", f"evidence_deadline_approaching: {rel} 缺 {columns}；"
-                         f"{EVIDENCE_COLUMNS_DEADLINE}（含）前只 WARN，次日 2027-07-01 起 FAIL")]
-    return [("FAIL", f"evidence_columns_missing: {rel} 缺 {columns}；"
-                     f"prd_schema: 1 的缓冲已于 {EVIDENCE_COLUMNS_DEADLINE} 到期")]
+    return [("FAIL", f"evidence_columns_missing: {rel} 的 prd_schema={schema} "
+                     f"要求证据两列，缺 {columns}")]
 
 
 def _definition_lock_fields(root: Path, definition: dict) -> dict:
@@ -2582,6 +2539,8 @@ def migrate_manifest(root: Path, to: int = 2,
     changed = new_text != text
     # PRD front matter 同步补 prd_version / prd_schema（§5.2 第 6/10 条）：
     # 已有值一律不动；这是 migrate 的第二类「补缺」，与清单分开统计。
+    # `prd_schema` 补**受支持档位**（只支持 2，补 1 等于写出一个会被 `prd_schema_too_low`
+    # 判红的值）；证据列是否齐全由 check 另判。
     # **先算两份新内容并校验（UTF-8 / front matter 形态），再一起落盘**：
     # 旧实现先 replace 清单再读 PRD，PRD 非 UTF-8 会 exit 2 而清单已被改。
     prd_text: str | None = None
@@ -2589,7 +2548,7 @@ def migrate_manifest(root: Path, to: int = 2,
     if definition:
         prd_path = root / definition["path"]
         prd_text, prd_added = _prd_front_matter_patch(
-            prd_path, {"prd_version": "1", "prd_schema": "1"})
+            prd_path, {"prd_version": "1", "prd_schema": str(PRD_SCHEMA_VERSION)})
     if changed:
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(new_text, encoding="utf-8")
@@ -3823,22 +3782,12 @@ def check_solution(root: Path, strict: bool = False,
             if item.get("detail") is not None:
                 row["detail"] = item["detail"]
             target.append(row)
-    # 注入点武装检查：读者已 ≥0.4.0 但 `PRD_SCHEMA_2_FROM` 仍为 None ⇒ 该判据永不触发，
-    # 必须可见（发版门另有一条「tag 日期与常量一致」）。
-    reader = reader_version(root)
-    if reader and not semver_lt(reader, (0, 4, 0)) and PRD_SCHEMA_2_FROM is None:
-        add("PRD 证据列", "WARN",
-            "prd_schema_gate_unarmed: 读者 ≥0.4.0 但 `PRD_SCHEMA_2_FROM` 未填，"
-            "prd_schema_too_low 不会触发；发版时把常量填成 0.4.0 发布日期")
-    # 定义源 PRD 的 prd_schema 档位与证据列（§1.5）：2 立即 FAIL，1 缓冲到 2027-06-30。
+    # 注入点：定义源产品事实的 prd_schema 档位与证据列（§1.5）——只支持 2，低于即 FAIL。
     if data.get("definition"):
         rel = data["definition"]["path"]
         prd_file = root / rel
         if prd_file.is_file():
             prd_text = prd_file.read_text(encoding="utf-8")
-            too_low = prd_schema_too_low(root, rel, prd_text)
-            if too_low:
-                add("PRD 证据列", "FAIL", too_low)
             for status, detail in prd_schema_findings(prd_text, rel):
                 add("PRD 证据列", status, detail)
     # D 批：crosswalk 检查族 + §五-b 契约 AC + 被引用成员 PRD 的证据列（§1.5 第 7 条、§2.1）。

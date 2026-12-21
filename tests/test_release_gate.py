@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
-"""RFC §6 B / D-40（v19/重要 3、v20/重要 5）：发版门。
+"""发版门：`SEAL_UPSTREAM_BIND_FROM` ⇔ D 批首个 tag 的 UTC 日期（RFC-20261111-03 D-48）。
 
-`PRD_SCHEMA_2_FROM` 是 `prd_schema_too_low` 的锚点常量，必须等于 0.4.0 发布 tag
-的 UTC 日期。skip 语义写死：
-
-- 无 `GITHUB_REF_TYPE` / 不是 `tag` ⇒ skip（未在发布 tag 上运行）；
-- `GITHUB_REF_NAME` 不是 `v0.4.0*` ⇒ skip（不是 0.4.0 发版）；
-- `PRD_SCHEMA_2_FROM is None` ⇒ skip（常量未武装）；
-- 仅 `tag` 且名字匹配 `v0.4.0*` 时断言：常量非 None 且等于 tag 的 UTC 日期。
+skip 语义写死：无 `GITHUB_REF_TYPE` / 不是 `tag`、常量 `None`、找不到写入常量值的提交、
+该提交尚未被任何 tag 包含 ⇒ skip；否则取**最早包含该提交的 tag** 并断言 UTC 日期相等。
 
 另含发版提交白名单门（2026-11-21 复盘 R5，`scripts/release.py
 check_release_commit_scope`）：`chore(release)` 提交只准含版本落点——治 G1
@@ -77,21 +72,6 @@ def test_seal_upstream_bind_constant_matches_first_d_tag() -> None:
     assert core.SEAL_UPSTREAM_BIND_FROM == expected, (
         f"SEAL_UPSTREAM_BIND_FROM={core.SEAL_UPSTREAM_BIND_FROM!r} 与 D 批首个 tag "
         f"{first} 的 UTC 日期 {expected!r} 不一致")
-
-
-def test_prd_schema_constant_matches_release_tag() -> None:
-    ref_type = os.environ.get("GITHUB_REF_TYPE")
-    ref_name = os.environ.get("GITHUB_REF_NAME", "")
-    if ref_type != "tag":
-        pytest.skip("未在发布 tag 上运行（GITHUB_REF_TYPE != tag）")
-    if not ref_name.startswith("v0.4.0"):
-        pytest.skip(f"不是 0.4.0 发版（GITHUB_REF_NAME={ref_name!r}）")
-    if core.PRD_SCHEMA_2_FROM is None:
-        pytest.skip("PRD_SCHEMA_2_FROM 未武装（发布时必须填发布日）")
-    expected = tag_utc_date(os.environ.get("GITHUB_SHA") or f"refs/tags/{ref_name}")
-    assert core.PRD_SCHEMA_2_FROM == expected, (
-        f"PRD_SCHEMA_2_FROM={core.PRD_SCHEMA_2_FROM!r} 与 tag {ref_name} 的 UTC 日期 "
-        f"{expected!r} 不一致")
 
 
 # ── 发版提交白名单（复盘 R5；判据与反例见模块 docstring）───────────────────────

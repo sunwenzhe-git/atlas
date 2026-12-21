@@ -5,6 +5,8 @@ domain_name: 首页
 domain_code: HOME
 product: 验收靶场
 version: 0.1.0
+prd_version: 1
+prd_schema: 2
 date: "2026-10-25"
 status: draft
 depends_on: 无

@@ -1,8 +1,8 @@
 {
   "baselines": {
     "macos": {
-      "accepted_skips": 13,
-      "collected": 3486,
+      "accepted_skips": 12,
+      "collected": 3485,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -11,13 +11,12 @@
         "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag"
       ]
     },
     "ubuntu-posix": {
-      "accepted_skips": 13,
-      "collected": 3486,
+      "accepted_skips": 12,
+      "collected": 3485,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -26,13 +25,12 @@
         "tests/test_guarded_continuation.py::test_gc_bun_fake_host_full_loop",
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
-        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag"
+        "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag"
       ]
     },
     "windows-git-bash": {
-      "accepted_skips": 28,
-      "collected": 3486,
+      "accepted_skips": 27,
+      "collected": 3485,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -42,14 +40,13 @@
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
         "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
         "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
         "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
       ]
     },
     "windows-native": {
-      "accepted_skips": 33,
-      "collected": 3486,
+      "accepted_skips": 32,
+      "collected": 3485,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -59,7 +56,6 @@
         "tests/test_guarded_continuation_p2.py::test_p2_bun_fake_host_write_chain_and_security",
         "tests/test_nested_repo_gitlink_guard.py::test_real_tree_has_no_gitlink",
         "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
-        "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
         "tests/test_guarded_continuation.py::test_p1_readonly_git_closure_covers_progress_index_judgment",
         "tests/test_guarded_continuation.py::test_progress_falls_back_to_path_level_when_show_is_not_allowlisted"
       ]
@@ -1188,20 +1184,6 @@
       "node": "tests/test_release_gate.py::test_seal_upstream_bind_constant_matches_first_d_tag",
       "owner": "@sunwenzhe",
       "reason": "仅发布 tag ref 执行，非 tag ref 跳过",
-      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
-    },
-    {
-      "expected_on": [
-        "ubuntu-posix",
-        "macos",
-        "windows-git-bash",
-        "windows-native"
-      ],
-      "expires": "2027-01-16",
-      "kind": "runtime_guard",
-      "node": "tests/test_release_gate.py::test_prd_schema_constant_matches_release_tag",
-      "owner": "@sunwenzhe",
-      "reason": "仅 0.4.0 发布 tag ref 执行，非 tag ref 跳过",
       "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-capability-tag"
     },
     {

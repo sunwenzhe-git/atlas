@@ -5,6 +5,8 @@ domain_name: 首页
 domain_code: HOME
 product: 跨平台核心演示
 version: 0.1.0
+prd_version: 1
+prd_schema: 2
 date: "2026-12-19"
 status: draft
 depends_on: 无

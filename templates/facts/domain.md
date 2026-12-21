@@ -4,9 +4,8 @@ domain: "[必填：domain-slug，如 dubbing-config]"
 domain_name: "[必填：中文名]"
 domain_code: "[必填：ID 前缀，如 DUBBING-CONFIG，用于 FN-/R-/AC- 编号]"
 version: 0.1.0
-# prd_version 是整数身份（递增），不是文档 semver；prd_schema 是结构档位。
-# 0.4.0 起新建产品事实直接写 2（Assumptions 表含 证据状态 / 证据指针 两列）；
-# 1 只留给「首次提交早于 0.4.0」的存量产品事实缓冲到 2027-06-30。
+# prd_version 是整数身份（递增），不是文档 semver；prd_schema 是结构档位，只支持 2
+# （低于 2 直接 FAIL；Assumptions 表须含 证据状态 / 证据指针 两列）。
 prd_version: 1
 prd_schema: 2
 date: "[必填：YYYY-MM-DD]"

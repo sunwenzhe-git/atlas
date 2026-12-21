@@ -31,7 +31,6 @@ DOMAIN_AC_TOKEN_RE = re.compile(r"^AC-(?!SOLUTION-|CONTRACT-)[A-Z][A-Z0-9_]*-\d{
 REVIEW_RE = re.compile(r"^REVIEW-\d{8}-\d{2}$")
 FENCE_RE = re.compile(r"^(```|~~~)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-SCHEMA_RE = re.compile(r"^prd_schema:\s*(\d+)\s*$", re.M)
 ARCHIVE_SKIP_FRESH = {"status": "archived"}
 ARCHIVE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
@@ -117,7 +116,7 @@ def pointer_acs(card_dir: Path) -> list[str]:
 def _prd_ac_tokens(root: Path) -> set[str]:
     """采纳仓域级 PRD 中出现过的 AC 编号全集（存在性校验数据源）。
 
-    glob 口径与 prd_schema 一致（`facts/*.md` / `prd/*.md` 与 `*/facts/*.md` / `*/prd/*.md`）；全文词匹配
+    glob 口径 = `facts/*.md` / `prd/*.md` 与 `*/facts/*.md` / `*/prd/*.md`；全文词匹配
     （\b 边界），防杜撰编号，不要求特定表格形态。
     """
     tokens: set[str] = set()
@@ -130,16 +129,6 @@ def _prd_ac_tokens(root: Path) -> set[str]:
         for m in re.finditer(r"\bAC-[A-Z][A-Z0-9_]*-\d{3}\b", text):
             tokens.add(m.group(0))
     return tokens
-
-
-def prd_schema(root: Path) -> int:
-    """成员产品事实声明 `prd_schema: 2` ⇒ 2；否则按存量 1（fail-safe）。"""
-    for path in (sorted(root.glob("*/facts/*-facts.md")) + sorted(root.glob("*/prd/*-prd.md"))
-                 + sorted(root.glob("facts/*-facts.md")) + sorted(root.glob("prd/*-prd.md"))):
-        m = SCHEMA_RE.search(path.read_text(encoding="utf-8", errors="replace"))
-        if m and m.group(1) == "2":
-            return 2
-    return 1
 
 
 def _table_after_heading(text: str, needles: tuple[str, ...]) -> list[list[str]] | None:
@@ -209,29 +198,31 @@ def _review_markers(section: str | None) -> list[str]:
         r"confirmed_review:\s*(REVIEW-\d{8}-\d{2})", _strip_ignored(section))]
 
 
-def confirmed_findings(text: str, schema: int, today: date) -> tuple[list[dict], list[dict]]:
-    """Confirmed 表：四列（确认项 / 口径 / 证据状态 / 证据指针）+ 行内标记。"""
+def confirmed_findings(text: str) -> tuple[list[dict], list[dict]]:
+    """Confirmed 表：四列（确认项 / 口径 / 证据状态 / 证据指针）+ 行内标记。
+
+    缺表 / 缺列 / 缺证据指针一律 FAIL，立即要求（不按产品事实档位分档、无缓冲期）。
+    """
     errors: list[dict] = []
     warnings: list[dict] = []
     table = _table_after_heading(text, ("Confirmed", "确认口径"))
-    deadline_over = today >= date(2027, 7, 1)
     if table is None:
         item = {"code": "confirmed_columns_missing",
                 "message": "缺少 Confirmed / 确认口径 表"}
-        (errors if schema == 2 or deadline_over else warnings).append(item)
+        errors.append(item)
         return errors, warnings
     header = table[0]
     if not any("确认项" in c for c in header) or not any("证据状态" in c for c in header):
         item = {"code": "confirmed_columns_missing",
                 "message": f"Confirmed 表头缺 确认项 / 证据状态：{header}"}
-        (errors if schema == 2 or deadline_over else warnings).append(item)
+        errors.append(item)
         return errors, warnings
     state_idx = next(i for i, c in enumerate(header) if "证据状态" in c)
     pointer_idx = next((i for i, c in enumerate(header) if "证据指针" in c), None)
     if pointer_idx is None:
         item = {"code": "confirmed_columns_missing",
                 "message": f"Confirmed 表头缺 证据指针：{header}"}
-        (errors if schema == 2 or deadline_over else warnings).append(item)
+        errors.append(item)
         return errors, warnings
     markers = _review_markers(_section_text(text, ("Confirmed", "确认口径")))
     marker_i = 0
@@ -278,7 +269,6 @@ def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[di
     today = today or date.today()
     errors: list[dict] = []
     warnings: list[dict] = []
-    schema = prd_schema(root)
     cards: list[tuple[Path, str]] = []
     for path in sorted(root.glob(".atlas/tasks/*/prd.md")):
         cards.append((path, "active"))
@@ -360,7 +350,7 @@ def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[di
                 errors.append({"code": "card_acceptance_out_of_scope",
                                "message": f"{rel}: AC 不在该 (req, member) 的 acs 集合内: "
                                           f"{extra}（右集={expected}）"})
-        c_errors, c_warnings = confirmed_findings(text, schema, today)
+        c_errors, c_warnings = confirmed_findings(text)
         errors.extend({"code": e["code"], "message": f"{rel}: {e['message']}"}
                       for e in c_errors)
         warnings.extend({"code": w["code"], "message": f"{rel}: {w['message']}"}

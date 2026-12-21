@@ -115,8 +115,8 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - **无首锁时的骨架识别**（同 R3）：成员仓没提交、`init`/`adopt` 不写首锁时，只要「工作树无锁 ∧ 该仓任何分支历史都无锁 ∧ 清单 v2 且 `definition` 指默认落点 ∧ 文件等于按自身 front matter 重算的骨架 ∧ 非 shallow clone」五条同时成立，仍认作骨架；否则按普通产品事实校验。
 - **全局骨架的 §五 域列带反引号**（同 R2）：`| \`solution\` |` 是 `DOMAIN_SLUG` 认得出的形态。旧形态（不带反引号）继续识别，兼容期到 2027-06-30（`.atlas/deferred.json` 登记）。**改渲染器必须与 `validate_facts` 的 `extra` 判据同批落刀**——反引号会让 `solution` 被识别成「已列」，而域级骨架已从磁盘域列表移除，不豁免就报「清单多=['solution']」。
 - **首次填写**：保留 `domain: solution`、`domain_code: SOLUTION` 和 `prd_version: 1`，填写真实内容、同步全局 §五 与追溯总表，提交产品事实后执行 `atlas solution lock --update`，再提交锁。即使空骨架已提交并刷新过锁，首次填写也不需要评审号。路径变更、版本变化、日期倒退或结构降档不享受此例外。
--产品事实 front matter 的整数 `prd_version` 表示身份（递增），`prd_schema` 表示结构档位；`init` 取域模板的初值（当前为 1、2），`migrate` 对缺失字段补 1。
-- `prd_schema: 2` 起 Assumptions 表**立即**要求 `证据状态` / `证据指针` 两列，缺列 ⇒ `evidence_columns_missing` FAIL；`prd_schema: 1` 享缓冲：`2027-06-30`（含）前只报 `evidence_deadline_approaching` WARN，`2027-07-01` 起 FAIL。无 Assumptions 表（写「无」或开户最小集整节缺席）不判缺列。D 批加证据列时把模板升到 2。
+-产品事实 front matter 的整数 `prd_version` 表示身份（递增），`prd_schema` 表示结构档位；`init` 取域模板的初值（当前 1 / 2），`migrate` 对缺失的 `prd_version` 补 1、`prd_schema` 补 2。
+- `prd_schema` 只支持 2：声明低于 2（含未写，按 1）⇒ `prd_schema_too_low` FAIL，高于 2 ⇒ `prd_schema_unsupported` FAIL；判据只读 front matter 的声明。`prd_schema: 2` 的 Assumptions 表**必须**含 `证据状态` / `证据指针` 两列，缺列 ⇒ `evidence_columns_missing` FAIL。无 Assumptions 表（写「无」或开户最小集整节缺席）不判缺列。
 
 ## 5. 跨仓契约锁
 
