@@ -6,6 +6,15 @@
 
 ---
 
+## [v0.6.0-beta.1] - 2026-12-21
+
+### `prd_schema` 只支持 2：档位判定只读 front matter（issue #109，2026-12-21）
+
+- fix(solution,facts): `prd_schema_too_low` 改为只读 front matter 的声明——`prd_schema` 低于 2（含未写，按 1）即 FAIL，高于 2 仍 `prd_schema_unsupported`。退役按「首次提交日期 vs 手填发布日」判新文件的日期判据、常量 `PRD_SCHEMA_2_FROM`（自引入起为 `None`，判据从未触发，只剩 `prd_schema_gate_unarmed` WARN 空响）、1 档到 2027-06-30 的 `evidence_deadline_approaching` 缓冲，以及发版门 D-40「常量 = 0.4.0 tag 日期」断言。`solution check` 与成员侧 `validate_facts` 共用 `prd_schema_findings(text, rel)` 单源，「PRD schema 档位」独立行并入「PRD 证据列」行（`DESIGN.md` D228）。
+- fix(solution): `migrate --to 2` 对缺失的 `prd_schema` 补 2（原补 1，在新判据下等于写出会被判红的值）；已有值一律不动。**升级影响**：存量产品事实若停在 `prd_schema: 1` 或未写 ⇒ `validate_facts` / `solution check` 报 `prd_schema_too_low`，按提示把 front matter 改成 `prd_schema: 2` 并给 Assumptions 表补 `证据状态` / `证据指针` 两列（没有 Assumptions 表的只需改声明）。
+- fix(task-card): `validators/validate_task_card.py` 的 Confirmed 证据列不再按产品事实 `prd_schema` 档位分档——缺表 / 缺列 / 缺证据指针立即 FAIL（退役 `prd_schema()` 档位探测、`SCHEMA_RE` 与「`prd_schema: 1` 到 2027-06-30 只 WARN」缓冲）。**升级影响**：任务卡 Confirmed 表缺 `确认项` / `证据状态` / `证据指针` 列的，在 `prd_schema: 1` 仓里也从 WARN 变 FAIL。
+- test: `tests/test_prd_schema.py` / `tests/test_atlas_solution.py` 按新判据重钉（无 git 目录下同样判得出 `prd_schema_too_low`、退役符号不存在、注入 1 ⇒ FAIL → 逐字节还原 ⇒ PASS）；四轨 `platform_collected` 按实时 collected 整体重写 3486→3485，`platform_skips.json` 各轨 `accepted_skips` −1。
+
 ## [v0.5.0-beta.23] - 2026-12-20
 
 ### E2E 悬停前置可见性等待 + 真跑环境打通（2026-12-20）

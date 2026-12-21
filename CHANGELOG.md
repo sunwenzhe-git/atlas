@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.6.0-beta.1] - 2026-12-21
 
 ### `prd_schema` 只支持 2：档位判定只读 front matter（issue #109，2026-12-21）
 
