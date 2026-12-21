@@ -4323,3 +4323,26 @@ def test_verify_json_stdout_stays_parseable_with_test_hint(tmp_path: Path, monke
     payload = json.loads(captured.out)          # ← 混进提示行就抛 JSONDecodeError
     assert payload["status"] == "ok"
     assert "项目测试" in captured.err, "提示行必须走 stderr"
+
+
+def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> None:
+    """verify / finish 只认卡 id；传组号要指名组内卡号，而不是只报「任务卡不存在」。"""
+    root = make_clean_project(tmp_path)
+    subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
+    subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
+    (root / "src").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
+    tasks = write_tasks(root, "- [ ] A AC-HOME-001\n- [ ] B\n")
+    run(root, "plan", "--unit", "T-77", "--tasks", tasks)
+    subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
+
+    p = run(root, "verify", "--unit", "T-77")
+    assert p.returncode != 0, p.stdout + p.stderr
+    assert "任务组标识" in p.stderr, p.stderr
+    assert "T-77-01" in p.stderr and "T-77-02" in p.stderr, p.stderr
+
+    f = run(root, "finish", "--unit", "T-77")
+    assert f.returncode == 2, f.stdout + f.stderr
+    assert "任务组标识" in f.stderr, f.stderr
+    assert "T-77-01" in f.stderr, f.stderr

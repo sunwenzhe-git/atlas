@@ -87,6 +87,24 @@ def die(msg: str, code: int = 2) -> int:
     return code
 
 
+def _group_hint(all_tasks: list[dict], unit: str) -> str:
+    """`--unit` 传的是任务组标识而非卡 id 时的补充说明（无子卡则返回空串）。
+
+    verify / finish 只按卡 id 精确匹配，传组号会撞「任务卡不存在」——但组是存在的，
+    那句报错会误导执行器以为卡没了。这里点名组内卡号，让它知道该用哪张。
+    """
+    prefix = f"{unit}-"
+    members = sorted(t["id"] for t in all_tasks
+                     if t["id"].startswith(prefix)
+                     and t["id"][len(prefix):].isdigit()
+                     and not t.get("_archived"))
+    if not members:
+        return ""
+    return ("该 id 是任务组标识而非卡 id，本步骤只认具体卡号；"
+            f"组内卡：{'、'.join(members)}"
+            "（`atlas workflow status` 逐卡给下一步命令）。")
+
+
 def _tasks_root(root: Path) -> Path:
     """Atlas 自有任务账本（`.atlas/tasks`）。"""
     return root / ".atlas" / "tasks"
@@ -753,9 +771,11 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         from _support.docs_governance import DocsGovernanceError, check_docs_for_ids, docs_mode
         from _support.incident import IncidentError, configured_mode as incident_mode, validate_task_incidents
 
-        task = next((item for item in load_tasks(_read_tasks_root(root)) if item.get("id") == args.unit), None)
+        all_tasks = load_tasks(_read_tasks_root(root))
+        task = next((item for item in all_tasks if item.get("id") == args.unit), None)
         if task is None:
-            return die(f"任务卡不存在：{args.unit}", exit_code_for("no_task_card"))
+            return die(f"任务卡不存在：{args.unit}。{_group_hint(all_tasks, args.unit)}",
+                       exit_code_for("no_task_card"))
         governed = []
         try:
             if task.get("resolves_incidents"):
@@ -910,7 +930,8 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
     all_tasks = load_tasks(tasks_dir, include_archived=True)
     target_task = next((t for t in all_tasks if t["id"] == args.unit), None)
     if not target_task:
-        return die(f"未找到任务卡 {args.unit}（不能对账本外任务收口）", code=2)
+        return die(f"未找到任务卡 {args.unit}（不能对账本外任务收口）。"
+                   f"{_group_hint(all_tasks, args.unit)}", code=2)
 
     if args.dry_run:
         print(f"$ # 校验 {args.unit} 的 review.json + E2E 前置 + 结构事实新鲜度，流转 completed 并归档 (dry-run)")

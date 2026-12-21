@@ -502,6 +502,94 @@
       },
       "status": "open",
       "reason": ""
+    },
+    {
+      "id": "DEF-20261221-01",
+      "title": "B 档：plan 显式声明卡内子步骤 + 依赖图，dispatch 按图发可并行派工单（issue #110）",
+      "why_not_now": "RFC-20261221-01 §2.4 B：① 它要的能力在当前门禁语义下无法安全落地——ANALYSIS-20261212-03 §6 把「worktree 并行跑 ≥2 卡的账本合并对账」列为未决前置（一卡一份按 git 合并 vs 共享一份走 append 通道，两路矛盾，需病案才能定），B 不答这个问题；② rings/facts/reference.md:614 作用域是需求级切片，与卡内表达不同轴；③ ANALYSIS-20261212-03:14,78 判不立项。升格判据 = G1（skills/atlas-ablate/SKILL.md:243）：真实病案 n≥3 或成本份额 >5%。#110 只 1 例、成本份额未估、且形态是单卡内子模块并行而非 worktree 并行跑 ≥2 卡 ⇒ 不构成重开判据，仅作 ANALYSIS-20261212-03:89 §7 留待补评第②项的补证。",
+      "created_at": "2026-12-21",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "门"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "open",
+      "reason": ""
+    },
+    {
+      "id": "DEF-20261221-02",
+      "title": "A2：改 _support/workflow_dispatch.py 派工单 §5（去「进入下一任务」+ 加并行子步骤留痕位）",
+      "why_not_now": "RFC-20261221-01 §2.4 A2：① 该句不是序列化根因（真根因是 verify 审暂存区全集 + finish 全仓新鲜度门）；② 并行子步骤留痕已由 A1 承接（落点 = 任务卡 work/ / deferred.md，这两个面不被 plan/dispatch 重写）；③ 真改触慢车道 + 地图行数锚 docs/map/atlas-map.html:529（199 行）+ tests/test_atlas_workflow.py:302-306 已钉 §5 标题与 verify 指令。",
+      "created_at": "2026-12-21",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "模板"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "明确不做（RFC-20261221-01 §2.4 A2）。真根因在门禁作用域语义而非派工单措辞；留痕诉求已由 A1 的提示面指引承接。"
+    },
+    {
+      "id": "DEF-20261221-03",
+      "title": "域切点正名：把拆分单位改为「需求 × 域」（issue #110）",
+      "why_not_now": "RFC-20261221-01 §2.4：① domains[].globs 是声明式正向映射（scripts/refresh_structure.py:110-111 必填、:252-256 落盘成 domains/<id>.md 的 paths: front-matter），但 plan 侧不消费、无文件级枚举，不能直接当拆卡轴；② 卡侧 affected_domains 由 AC 中段反推（_support/workflow_plan.py:361-368），与 apply/reference.md:116（取自 _meta.json.domains）两套来源，仅有 dispatch 侧 WARN 级对账（_support/recall.py:437-441），无门；③ 升级成拆卡轴线 = 新增域→paths 推导，属 B 档同批；④ 「按域物理嵌套需求」已判否决（RFC-20261128-01-requirement-as-change-package.md:199）。",
+      "created_at": "2026-12-21",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "明确不做（RFC-20261221-01 §2.4）。前提缺口是 plan 侧无域→paths 消费与两套来源无门，不是切点命名问题；要做即新机器面。"
+    },
+    {
+      "id": "DEF-20261221-04",
+      "title": "在 skills/atlas-apply/SKILL.md 加拆卡指引",
+      "why_not_now": "RFC-20261221-01 §2.4：职责面——atlas-apply 是实现前更新应然资产的编排环，不含拆卡派工。apply/reference.md:98-103 四条粒度纪律禁的是子任务树（对 B 档有效），对 A1 的平级卡不构成禁令；不写该文件的理由是职责面而非该纪律。",
+      "created_at": "2026-12-21",
+      "trigger": {
+        "type": "date"
+      },
+      "expires": "2027-06-30",
+      "owner": "@sunwenzhe",
+      "surfaces": [
+        "规则"
+      ],
+      "closeout": {
+        "kind": "accept",
+        "delete_paths": [],
+        "forbid_contains": [],
+        "ref": ""
+      },
+      "status": "dropped",
+      "reason": "明确不做（RFC-20261221-01 §2.4）。A1 的三条硬边界落指针段与 quick-start，不进 apply 环。"
     }
   ]
 }

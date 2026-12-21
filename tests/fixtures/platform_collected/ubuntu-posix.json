@@ -927,6 +927,7 @@
     "tests/test_atlas_workflow.py::test_plan_tier_line_writes_card_field",
     "tests/test_atlas_workflow.py::test_plan_tier_line_fail_closed",
     "tests/test_atlas_workflow.py::test_verify_json_stdout_stays_parseable_with_test_hint",
+    "tests/test_atlas_workflow.py::test_verify_and_finish_point_group_id_at_member_cards",
     "tests/test_backend_abi_v2.py::test_positive_control_passes",
     "tests/test_backend_abi_v2.py::test_empty_declaration_is_na",
     "tests/test_backend_abi_v2.py::test_invalid_json_is_contract_error",
