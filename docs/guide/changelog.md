@@ -6,6 +6,19 @@
 
 ---
 
+## [v0.6.0-beta.2] - 2026-12-21
+
+### 执行层并行边界提示面补齐（issue #110，2026-12-21）
+
+- feat(pointer): `patches/project-wiring/agent-pointer.md` 开工行补 `[--requirement <需求落点>] [--tasks <清单文件>]`，并写进三条硬边界（同一工作树一次只推进一张卡——verify 审整个暂存区、finish 要求全仓无未暂存改动，两卡都暂存后再 verify 会跨卡污染验收范围且门不拦 / 清单定稿后再 plan、在途不插不重排、重跑带上同一份 `--tasks` / 留痕落点 `work/` 或卡内 `deferred.md`，不写 `prd.md` / `dispatch.md`）+ 反向提醒（小需求不硬拆）+ 范围提醒（`plan --paths` 对全组生效，按卡范围在 dispatch 传，且只影响派工最小注入）。**升级影响**：采纳仓须重跑 `atlas init` / `install.py --update` 才咬合。
+- fix(workflow): `verify` / `finish` 收到**任务组标识**（如 `T-15`，组内是 `T-15-01`…）时不再只报「任务卡不存在」，改为点名组内卡号并指向 `atlas workflow status`（`_group_hint`，`scripts/atlas_workflow.py`）。退出码不变（`no_task_card` / 2），不新增判据——组确实存在，旧文案会误导执行器以为卡没了。配套把指针段与 quick-start 里「verify/finish 用具体卡号」那条**删掉**（已由工具 carry），`--tasks` 那条压成半句（工具已对孤儿出 WARN）。新增 `tests/test_atlas_workflow.py::test_verify_and_finish_point_group_id_at_member_cards`；平台夹具 3485→3486、门册用例数 235→236、地图行数锚 1440→1461 同批更新。
+- docs(quick-start): 人类面补同一句并行边界与两条配套。
+- docs(runbook): 更正 `RUNBOOK.md` 的假陈述——派工单**不含** `atlas-apply` 的 `apply` 指令（`_support/workflow_dispatch.py` 全文 199 行无该指令），跨环资产更新另由 `atlas-apply` 承接。
+- docs(design): `DESIGN.md` D225 改动面的 `rings/prd/reference.md` §12.3 加更正注——该路径已随 #103 `prd/`→`facts/` 改名迁至 `rings/facts/reference.md`，条款实际落在 `rings/facts/reference.md:538`。
+- chore(golden): 安装器 golden 全量重录（8/8 场景；`--record` 后 `--check` 复校全绿）。载荷变化 = 指针段源副本与装配副本、`AGENTS.md` 注入段、`.atlas/MANIFEST.json` 摘要。
+- chore(deferred): 后置三态落账——`DEF-20261221-01`（B 档卡内子步骤依赖图，open，触发器 2027-06-30；G1 未达：病案 1 < n≥3、成本份额未估）/ `DEF-20261221-02`（A2 派工单 §5，dropped）/ `DEF-20261221-03`（域切点正名，dropped）/ `DEF-20261221-04`（atlas-apply 拆卡指引，dropped）。
+- chore(duty-review): `duty-review/QUEUE.md` 观察室并注 #110 = 「并行多会话下的规划文件与账本隔离三例」行的第 2 个同类信号（病案数仍 1），走 `scripts/atlas_ledger.py append` 写通道。
+
 ## [v0.6.0-beta.1] - 2026-12-21
 
 ### `prd_schema` 只支持 2：档位判定只读 front matter（issue #109，2026-12-21）
