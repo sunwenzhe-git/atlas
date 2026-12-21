@@ -6,6 +6,24 @@
 
 ---
 
+## [v0.6.0-beta.3] - 2026-12-22
+
+### 撤回指针段的 `--tasks` 拆卡指引，改一句前馈（issue #110 方向纠正，2026-12-21）
+
+- fix(pointer): 撤掉 v0.6.0-beta.2 写进 `patches/project-wiring/agent-pointer.md` 的 `--tasks` 拆卡指引与三条硬边界（多卡 = 清单每条一张卡 / 清单定稿后再 plan / 留痕落点 `work/` 等），开工行恢复原样；只留一句前馈：「大的需求里如果有**能独立验证**的部分，拆开并行做（子 agent / 多会话都行），别串行硬扛；小需求别硬拆。」——维护者判定：要的不是一个需求拆多张平级卡（`--tasks` 是与 `--requirement` 平级的人工旁路，违 `single-source.md` §1/§45/§76 的单源原则），而是**一个需求一张卡、拆在卡内、能独立验证的部分并行做**；且不要机制、不要反馈。
+- docs(quick-start): 删掉 v0.6.0-beta.2 补的那段并行边界。
+- chore(duty-review): `QUEUE.md` 观察室那条 #110 并注移入归档区并标撤回（观察室行不删）。
+- chore(golden): 安装器 golden 重录 8/8（指针段再变）。
+- 未撤：`scripts/atlas_workflow.py` 的 `_group_hint`（`verify` / `finish` 收到组号时点名组内卡号）——与方向无关的独立报错修正，保留。
+
+### 需求拆分声明 `split.md` 取代 `--tasks` 清单（RFC-20261221-02，2026-12-21）
+
+- feat(workflow): `atlas workflow plan --requirement <落点>` 支持需求节点同目录 `split.md` 拆分声明（表 `| 组 | 条目 | 依赖 | 标题 |`，4 列固定）：条目只引用本节点 `items.md` 的 ID（同节点校验；幽灵/跨节点/空条目/重复组 id/依赖未知/自依赖/成环/畸形表/symlink/不可读/多候选表 ⇒ exit 2）；≥2 组按行序建 `<ID>-01..NN` 平级卡、1 组 `<ID>`；依赖列映射 `depends_on`（复用环检测与 dispatch 依赖门）；每卡 `acs` = 组标题 + 引用条目 `items.md` 原文列命中的域级 AC（`AC-<DOMAIN>-NNN` 且 ∈ `scan_known_acs`；非法词形/方案层/截断 token 过滤 + 双源 WARN；AC 须写进组标题，AC-less 组卡在成员仓不可用）、`affected_domains` 由 AC 反推；卡 `requirement-items.md` 由 plan 预填并刷新机器行（人工行/豁免行保留；解析失败不覆盖）；`split_source` 闭集改为 `unit|requirement|split_file`；无 split.md 时 plan 收尾无条件 stderr 提示（覆盖 `--json`）入口；重跑漂移/组序插组/同落点其他 unit/无 `--requirement` 遇 split 组卡（exit 2）/已归档组卡按 `split_group`+`split_entries` 跳过（`archived_skipped`；N==1 撞归档 exit 2；全归档 0 卡 exit 2 先于写卡与 prune）/孤儿扫描含 base 卡且只删纯机器骨架（人工领取行、覆盖矩阵数据、既有守卫、跨需求 requirement_root 归一不同 ⇒ 保护）；`dispatch --unit` 组优先仅当与 base 卡归一 requirement_root 相同（不同 die 点名）；`cmd_archive` 补 `_reindex_archived_card` 索引跟迁、`archive_task` 补源目录 symlink 断言；`get_next_runnable_task` completed 集含归档并坏归档回落活跃集；AC 候选 `AC_RE` 加 token 边界防截断（跨模式收紧）。
+- **破坏性变更**：删除 `plan --tasks` / `run --tasks` 参数、`_load_tasks_file`、`scan_task_items` / `TASK_ITEM_RE` / `_parse_dep_tokens` / `_resolve_depends_on`；旧清单不再消费（传 `--tasks` ⇒ argparse unrecognized arguments exit 2）；无自动迁移。**升级须知**：把旧清单改写为需求节点 `split.md` 再重跑 `plan --requirement <落点>`（重跑必须带 `--requirement`）；单卡正文「档位：」保留，多卡按档位通道随旧清单删除（新建 split 组卡回落全局缺省 2，在途旧卡已写 `verify_attempts_tier` 由 `write_task_card` 继承保留，非 todo 改 tier 打 WARN；split 模式忽略 requirement.md 行首「档位：」行并 WARN，单卡仍 fail-closed）；组标题写 AC（`AC-<DOMAIN>-NNN` 且已沉淀产品事实；非法词形/方案层/截断 AC 被过滤出 acs + WARN，逃生口 = 条目不领 / 先迁移产品事实 AC 编号 / 深层 facts 抄进 `facts/*.md` / 退回单卡仅规避 split 过滤不规避校验器词形判据）；`split.md` 定稿后再 plan、在途不插组不重排（位置 id 复用会就地覆写）；已废清单通道归档卡撞 id 换 `--unit`；旧 base 卡残留分节点处置（初始需求 `finish --force`；变更/缺陷原地 `status=completed` 后 `atlas workflow archive --unit <ID>`，必须 mv 不得 cp，先清同 ID 双份卡）。
+- docs(contracts): `shared/single-source.md` §1/§4 登记 `split.md`；`rings/facts/reference.md` §12.1/§12.2⑤/§12.3③④⑤/§12.4① 更新；`DESIGN.md` 新增 D229 并注 D221/D225；`docs/guide/quick-start.md` / `RUNBOOK.md` / `docs/map/cli.md` / `docs/map/atlas-map.html` 改写；`tests/test_canonical_consistency.py` 否决词登记（仅 DESIGN D229 与 VETO_WORDS；扫面文档禁用该连续串）。
+- chore(deferred): `atlas defer` 新增 dropped 条目（split 档位列 / 多卡按卡判档通道；同树多卡暂存面隔离 / verify 按卡作用域）。
+- chore(golden): 安装器 golden 全量重录（8/8）；平台夹具四轨按实时 collected 重写；门册用例数与地图四处行数锚同批更新。
+
 ## [v0.6.0-beta.2] - 2026-12-21
 
 ### 执行层并行边界提示面补齐（issue #110，2026-12-21）
