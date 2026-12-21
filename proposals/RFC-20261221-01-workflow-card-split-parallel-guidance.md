@@ -287,6 +287,8 @@ python3 scripts/atlas_check.py --fast
 
 ## 8. 落刀记录（2026-12-21，维护者放行后）
 
+**提交与发版**：落刀批 `9bdfbfd`；发版 `01b73a9 chore(release): v0.6.0-beta.2`（tag `v0.6.0-beta.2`）。发版闸四轨全量 CI 全绿（run `50813131048`）+ push workflows 校验通过；npm `atlas-project-harness@0.6.0-beta.2` 已生效（dist-tag `latest` + `beta`）。本核销行写在落刀批提交之后，不写在批内（避免 sha 自指）。
+
 **A1 三个提示面文件**
 
 - `patches/project-wiring/agent-pointer.md`：开工行补 `[--requirement <需求落点>] [--tasks <清单文件>]` + 三条硬边界 + 留痕指引（落点 `work/` / `deferred.md`）+ 反向提醒 + 范围提醒 + `atlas workflow status` / `progress` 指引
