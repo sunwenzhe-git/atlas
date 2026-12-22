@@ -283,7 +283,16 @@ python3 scripts/atlas_eval.py gate --ledger /tmp/atlas-eval-goal/ledger.json
 | `atlas_defer.py report` | open 10 / 到期 0 / 临期 0 / dropped 8（含本批 `DEF-20261222-01/02` dropped） |
 | 连带面 | 四轨夹具 `collected=3497` 重写、`baselines.collected` 对齐、`shared/gates.md` `用例数.test_atlas_workflow.py=247`、地图四处行数锚（plan/dispatch/finish/cli）同步 |
 | `--tasks` sweep（`git grep --untracked -n -- '--tasks'`） | 活语境清零；仅历史锚保留：`CHANGELOG.md`（8）、`docs/guide/changelog.md` 镜像（4）、`DESIGN.md`（3 历史决策行）、`duty-review/QUEUE.md`（2 冻结账本行）、`proposals/**`（历史 RFC/评审）；本 RFC 含旧参数名叙述 |
-| 两卡交错实跑（§4 追加项） | 未在本轮实跑（以单测 + eval host Tier A 为准；属 §2.2 已知边界观测，未宣称验证） |
+| 两卡交错实跑（§4 追加项） | **PASS**（2026-12-22 补跑；证据见下） |
+
+**两卡交错实跑证据（2026-12-22 补跑，落刀后验证）**：
+
+- 沙箱：`/tmp/atlas-split-e2e-20261222`，真实 git 仓（`main` 基线 + `src/alpha.py`/`src/beta.py`），跑源仓 `scripts/atlas_workflow.py`（`f643bf6` 代码）；沙箱仅用于本轮验证，不入仓。
+- `plan --unit T-01 --requirement product/requirements/demo-req` 按 `split.md` 生成两卡：`T-01-01`（G1 / R-01 / AC-HOME-001）、`T-01-02`（G2 / R-02 / AC-HOME-002）；两卡 `depends_on` 均为空，`dispatch` 后同时 `in_progress`（并行实现面成立）。
+- 两文件统一 `git add` 后逐卡交错：`verify T-01-01` **PASS**（round 1 / reviewed 2；`review_scope.files` = `src/alpha.py` + `src/beta.py`，含另一卡路径）→ `finish T-01-01` **completed / 归档**（1/2；两文件仍在暂存区）→ `verify T-01-02` **PASS**（round 1 / reviewed 2；scope 同为两文件）→ `finish T-01-02` **completed / 归档**（2/2，`all_done=true`）；`status --all` 两卡均 `completed [archived]`，暂存区仍是两文件（统一提交面未被破坏）。
+- 两卡都真实走“会话执行器 → fresh-context 子代理审查 → `cli.json` → `review.json`”链路（不是手写 PASS；子代理为独立上下文）。
+- 边界观察：B 卡首轮审查把共用暂存区中 A 卡的文件登记为 medium（越界），并指出 B 卡 `paths`/`coverage-matrix` 未给实现映射；补齐 `paths=["src/beta.py"]` 与 R-02→`src/beta.py:1` 的覆盖矩阵、并在审查范围中声明统一暂存约定后，B 卡复审 `comments=[]` 通过。**共用暂存面会被审查者看见、且卡级映射需要 `paths`/覆盖矩阵自证**——这是 §2.2 已声明“不承诺逐卡独立审查”的可感知边界，不是本轮实现缺陷；严格逐卡隔离仍不在本轮范围（`DEF-20261222-02` 已 dropped，如需要另案重开）。
+- 未宣称：变更/缺陷节点“先全量 verify 再逐个 finish ⇒ `scope_stale`”次序负判据未跑（需变更节点自动暂存回推产物，本轮沙箱不是变更/缺陷节点）；沙箱未开户 E2E/结构/worktree 治理，相关门均为 `SKIP`，本轮只验证卡拆分、暂存作用域与交错收口机械。
 
 ### 6.2 发版核销（2026-12-22）
 
