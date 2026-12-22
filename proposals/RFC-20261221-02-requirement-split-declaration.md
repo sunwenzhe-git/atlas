@@ -284,3 +284,12 @@ python3 scripts/atlas_eval.py gate --ledger /tmp/atlas-eval-goal/ledger.json
 | 连带面 | 四轨夹具 `collected=3497` 重写、`baselines.collected` 对齐、`shared/gates.md` `用例数.test_atlas_workflow.py=247`、地图四处行数锚（plan/dispatch/finish/cli）同步 |
 | `--tasks` sweep（`git grep --untracked -n -- '--tasks'`） | 活语境清零；仅历史锚保留：`CHANGELOG.md`（8）、`docs/guide/changelog.md` 镜像（4）、`DESIGN.md`（3 历史决策行）、`duty-review/QUEUE.md`（2 冻结账本行）、`proposals/**`（历史 RFC/评审）；本 RFC 含旧参数名叙述 |
 | 两卡交错实跑（§4 追加项） | 未在本轮实跑（以单测 + eval host Tier A 为准；属 §2.2 已知边界观测，未宣称验证） |
+
+### 6.2 发版核销（2026-12-22）
+
+- **落刀批**：`ded4198`（feat(workflow): 需求拆分声明 split.md 按组拆卡；废除 --tasks）
+- **发版 commit / tag**：`20a89c5` `chore(release): v0.6.0-beta.3` · tag `v0.6.0-beta.3`
+- **四轨全量 CI**：run `50859689333` **全绿**（POSIX preflight / Windows native / Windows Git Bash / macOS），full-suite artifact & junit 校验通过，push workflows（tests.yml / deploy.yml）通过
+- **npm**：`atlas-project-harness@0.6.0-beta.3` 已生效（dist-tag `latest` + `beta`），GitHub Release `v0.6.0-beta.3`（prerelease）已建
+- **发版后复跑**：`pytest tests/test_canonical_consistency.py tests/test_sync_automation.py -q` → **50 passed**（镜像已重生成，判据⑦绿）
+- 本核销行写在发版提交之后的另一次提交里（避免 sha 自指）。
