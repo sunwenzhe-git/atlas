@@ -6,6 +6,25 @@
 
 ---
 
+## [v0.6.0-beta.4] - 2026-12-22
+
+### 增量复审的内容封口继承：全暂存区封口不再误杀前轮已审未变化文件（issue #112，2026-12-22）
+
+- fix(review): round ≥ 2 会话复审只审上轮问题文件（探索预算增量限制）时，未变化且前轮已审的暂存文件按「路径 + 当前内容摘要 == 前轮记录」自动继承进本轮 v4 内容封口（条目带 `review_round` 来源轮次，同路径取最新轮），`workflow finish` / `verify` 的全暂存区封口不再把首轮已审文件当新增范围判 `scope_stale` 扣重试额度；轮间已改且本轮未审的暂存文件仍 fail-closed（继承跳过 ⇒ 封口红点名）。
+- feat(review): round ≥ 2 派工包新增「增量复审覆盖」节——上轮 findings 涉及文件（探索预算禁读历史轮产物，焦点由派工单点名）/ 本轮必审（暂存面较上轮新增或已变化，须全部列入 `coverage.selected[]`）/ 自动继承（上轮已审且未变化，转换时并入封口，无需重审）。
+- fix(review): 转换器核验继承来源——`review_round` 标记条目必须在对应轮 `findings/<unit>.r<轮>.json` 的 `review_scope.files` 有同内容记录，未审路径不得借继承混进封口；本轮实审计数与 `reviewed_files` 对账只数本轮条目（形态门 `review_policy` 同口径，「继承条目按来源轮另计」）。
+- test: `tests/test_atlas_review.py` +2（round 2 增量继承后全暂存区封口 PASS / 轮间已改未审仍 `scope_stale`）、`tests/test_cli_review_convert.py` +3（伪造继承拒收 / 合法继承保留来源轮 / 越界来源轮拒收）、`tests/test_review_report.py` +1（形态层本轮对账与来源轮越界）；变异 **M357**（撤掉继承）/ **M358**（撤掉继承来源核验）四段对拍咬合。
+- chore(golden): 安装器 golden 重录（源包脚本变化）。
+- chore(test): 平台夹具四轨按实时 collected 重写（3497→3503）；门册用例数、地图行数锚与变异编号上限同批更新。
+
+### 指针段并行前馈补可执行收口形态（issue #113，2026-12-22）
+
+- fix(pointer): 指针段「拆开并行做」前馈追加两条子弹：① 多卡收口次序固定——全部写完 → 统一暂存 → 逐卡交错 `verify A → finish A → verify B → finish B`，别先全量 verify 再逐个 finish（变更/缺陷节点 verify / finish 会自动暂存产物，早先的 verify 会撞 `scope_stale` 判红扣预算）；② 每张卡 verify 审的是**整个暂存区**——`review_scope.files` 含其他卡的改动，门不拦，全绿不等于只审过本卡，卡自带 `paths` / 覆盖矩阵才把审查对到本卡。治 issue #113 报的「前馈放开并行、门禁未同口径表述」design-conflict；门禁面零改动（`DEF-20261222-02` 拍板不变）。**升级影响**：采纳仓须重跑 `atlas init` / `install.py --update` 才咬合。
+- docs(quick-start): 收口条同口径补多卡收口次序与审查面一句。
+- test(wiring): `test_snippet_exists` 措辞钉「逐卡交错」「整个暂存区」（两句被改写时必须显式动测试）。
+- docs(design): `DESIGN.md` 新增 D230 决策行。
+- chore(golden): 安装器 golden 重录（指针段源副本与装配副本 sha256 变化），8/8 复校全绿。
+
 ## [v0.6.0-beta.3] - 2026-12-22
 
 ### 撤回指针段的 `--tasks` 拆卡指引，改一句前馈（issue #110 方向纠正，2026-12-21）
