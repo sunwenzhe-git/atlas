@@ -1100,8 +1100,8 @@ def write_requirement_root_files(root: Path, slug: str, doc_text: str,
     tmp_dir = tmp_root / f"{slug}.{uuid.uuid4().hex[:8]}"
     try:
         tmp_dir.mkdir(exist_ok=False)
-        (tmp_dir / REQUIREMENT_DOC_FILE).write_text(doc_text, encoding="utf-8")
-        (tmp_dir / "items.md").write_text(items_text, encoding="utf-8")
+        (tmp_dir / REQUIREMENT_DOC_FILE).write_bytes(doc_text.encode("utf-8"))
+        (tmp_dir / "items.md").write_bytes(items_text.encode("utf-8"))
         if target.exists() or target.is_symlink():
             raise PlanError(f"需求落点已存在或为 symlink：{req_rel}（拒绝覆盖）")
         os.rename(tmp_dir, target)
@@ -1176,8 +1176,8 @@ def create_requirement_root(root: Path, slug: str, *, text: str,
     tmp_dir = tmp_root / f"{slug}.{uuid.uuid4().hex[:8]}"
     try:
         tmp_dir.mkdir(exist_ok=False)
-        (tmp_dir / REQUIREMENT_DOC_FILE).write_text(doc_text, encoding="utf-8")
-        (tmp_dir / "items.md").write_text(items_text, encoding="utf-8")
+        (tmp_dir / REQUIREMENT_DOC_FILE).write_bytes(doc_text.encode("utf-8"))
+        (tmp_dir / "items.md").write_bytes(items_text.encode("utf-8"))
         if target.exists() or target.is_symlink():
             raise PlanError(
                 f"需求落点已存在或为 symlink：{req_rel}（拒绝覆盖）")

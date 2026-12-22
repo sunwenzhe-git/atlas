@@ -16,6 +16,7 @@
 - docs(contracts): `shared/single-source.md`、`rings/facts/reference.md`、`shared/gates.md`、`shared/layout.md`、`patches/project-wiring/agent-pointer.md`、`skills/atlas-change/SKILL.md`、`skills/atlas-structure/references/spec-task-planning.md`、`docs/guide/quick-start.md`、`RUNBOOK.md`、`README.md`、`bin/atlas.js` 同步 requirement 模式；DESIGN 新增 D232 并作废 D215 直填部分。
 - feat(solution): solution 跨仓需求分层（RFC-20261222-02，同批）：父完整需求标准落点 + 成员 `跨仓子需求` 落点（`跨仓来源` 12 键）；清单 `requirements[].scope` 废弃改必填 `requirement_root`；新增 `atlas solution requirement create`（宽松读清单 + 父/成员落点 + `(id,member)` 行级保字节回填 + 合法已存在 `backfill` + 写后复解析回滚）；`solution task create` 成员 AC 推导/状态门/旧卡 `action=migrate`（封条父仓路径判据 + `seal reanchor` 指引）；`solution check` 新 FAIL/WARN code 全套 + `lock --update` 前置校验；`validate_task_card._prd_ac_tokens` layout-aware 同源；父仓窄写边界扩至成员 `requirements/<task_slug>/`。
 - test: 新增 `tests/test_requirement_only_mode.py`、`tests/test_solution_requirement_create.py`；迁移 `tests/test_atlas_workflow.py` / `tests/test_solution_task.py` / `tests/test_atlas_solution.py` / `tests/test_task_acceptance_backfill.py` / 进度·状态·上下文夹具；平台四轨夹具/基线、门册用例数、地图锚、installer golden 同批更新；DESIGN 新增 D233。
+- fix(workflow): requirement 落点（`requirement.md`/`items.md`）改为精确 UTF-8 字节写入，修复 Windows 换行翻译导致 `migrate-legacy` 幂等 `repair` 误报内容不一致。
 
 ---
 
