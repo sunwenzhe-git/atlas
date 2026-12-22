@@ -14,6 +14,8 @@
 
 - 开工：`atlas workflow plan --unit <ID> [--paths <glob...>]` → `atlas workflow dispatch [--paths <file...>]`
   - 大的需求里如果有**能独立验证**的部分，拆开并行做（子 agent / 多会话都行），别串行硬扛；小需求别硬拆。
+  - 多卡收口次序固定：全部写完 → 统一暂存 → 逐卡交错 `verify A → finish A → verify B → finish B`；别先全量 verify 再逐个 finish——变更/缺陷节点 verify / finish 会自动暂存产物，早先的 verify 会撞 `scope_stale` 判红扣预算。
+  - 每张卡 verify 审的是**整个暂存区**：`review_scope.files` 含其他卡的改动，门不拦，全绿 ≠ 只审过本卡；卡自带 `paths` / 覆盖矩阵，独立审查才能把改动对到本卡（拆卡与验收全口径见 `.atlas/rings/facts/reference.md` §12.3）。
 - 口头报缺陷：先判有无父级需求落点——有 ⇒ `atlas change --unit <落点slug> --requirement <base#R-NN> --report <报告.md> --stage prod|integration|test`；无 ⇒ `atlas workflow plan --unit <任务卡ID>` 直填建卡（不建变更/缺陷落点，证据写任务卡 产品事实）
 - 提交前：`atlas workflow verify --unit <ID>`（未通过不得提交或收口）
 - 收口：`atlas workflow finish --unit <ID>`（读独立审查 PASS + 本任务 AC 关联的 E2E 结论：`red` 阻断，缺数据显式 `SKIP`；完成后任务移入 `.atlas/tasks/archive/<YYYY-MM>/`）

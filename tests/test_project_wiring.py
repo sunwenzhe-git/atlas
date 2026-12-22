@@ -55,6 +55,9 @@ def test_snippet_exists() -> None:
     # §15 自感知上报的出口必须在指针段里 —— 它是该契约在真实项目里**唯一的常在交付面**
     # （只写在 `.atlas/shared/global-rules.md` 里时，流程中段等不到提醒）。
     assert "atlas report" in body and "§15" in body, "指针段缺 §15 上报出口"
+    # issue #113：并行前馈必须携带可执行收口形态（前馈与门禁同口径）——
+    # 收口次序与审查面两句被改写时必须显式动这里，不许悄悄丢（措辞钉不构成行为证明）。
+    assert "逐卡交错" in body and "整个暂存区" in body, "指针段缺多卡收口次序/审查面口径"
 
 
 def test_agents_injects_at_head_and_idempotent() -> None:
