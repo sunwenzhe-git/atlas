@@ -69,6 +69,9 @@ CAUSES: dict[str, bool] = {
     "topology_unverified": False,
     "receipt_unverified": False,
     "calibration_unverified": False,
+    "requirement_mode_required": False,     # verify/finish/plan：活跃旧直填卡缺 requirement_root
+    "requirement_unconfirmed": False,       # 状态门 A：候选/缺状态/非法（plan 含已收口）
+    "requirement_root_unresolvable": False, # requirement_root 不可解析（越界/多命中/坏归档）
     "staged_empty": False,           # verify：实现未暂存（前置态）
     "worktree_dirty": False,         # verify：工作树存在未暂存改动（前置态）
     "bug_backflow_missing": False,    # finish：缺陷未执行 atlas bug / 缺台账

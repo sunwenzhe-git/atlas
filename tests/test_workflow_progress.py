@@ -43,6 +43,18 @@ def make_clean_project(root: Path) -> Path:
     return root
 
 
+def make_req(root: Path, slug: str = "auto-req") -> str:
+    req = root / "product" / "requirements" / slug
+    req.mkdir(parents=True, exist_ok=True)
+    (req / "requirement.md").write_text(
+        "# 需求\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\n"
+        "落实 AC-HOME-001\n", encoding="utf-8")
+    (req / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | — | — | 落实 AC-HOME-001 |\n\n条目总数：1\n", encoding="utf-8")
+    return f"product/requirements/{slug}"
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=str(root), check=True, capture_output=True)
 
@@ -51,10 +63,10 @@ def make_in_progress(root: Path, unit: str = "T-P1",
                      paths: list[str] | None = None) -> Path:
     """plan + dispatch 到 in_progress（不需要 git）。"""
     if paths:
-        run(root, "plan", "--unit", unit, "--requirement", "落实 AC-HOME-001",
+        run(root, "plan", "--unit", unit, "--requirement", make_req(root),
             "--paths", *paths)
     else:
-        run(root, "plan", "--unit", unit, "--requirement", "落实 AC-HOME-001")
+        run(root, "plan", "--unit", unit, "--requirement", make_req(root))
     p = run(root, "dispatch", "--unit", unit)
     assert p.returncode == 0, p.stdout + p.stderr
     return root / ".atlas" / "tasks" / unit
@@ -163,7 +175,7 @@ def test_json_output_machine_readable(tmp_path: Path) -> None:
 
 def test_todo_and_completed_cards_show_guidance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-P2", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-P2", "--requirement", make_req(root))
     p = run(root, "progress", "--unit", "T-P2")
     assert "未派工" in p.stdout and "dispatch" in p.stdout
 
@@ -362,8 +374,8 @@ def test_next_action_review_scope_staleness_and_paths_isolation(tmp_path: Path) 
 
 def test_next_action_blocked_todo_residual_dispatch_archive_and_planning(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-DEP", "--requirement", "前置任务")
-    run(root, "plan", "--unit", "T-SUB", "--requirement", "依赖前置")
+    run(root, "plan", "--unit", "T-DEP", "--requirement", make_req(root, "req-dep"))
+    run(root, "plan", "--unit", "T-SUB", "--requirement", make_req(root, "req-sub"))
     sub_meta = root / ".atlas" / "tasks" / "T-SUB" / "task.json"
     d = json.loads(sub_meta.read_text(encoding="utf-8"))
     d["depends_on"] = ["T-DEP"]

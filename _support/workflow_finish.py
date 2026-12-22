@@ -47,7 +47,7 @@ from _support.workflow_plan import (
     atomic_write_json, lineage_status, normalize_requirement_ref,
     requirement_lineage_base, requirement_relation_findings,
     requirement_type, resolve_requirement_root, strip_fences, UNIT_RE,
-    read_requirement_fields, _parse_domain_list,
+    read_requirement_fields, _parse_domain_list, requirement_card_gate,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
 from _support.workflow_verify import SOURCE_REF_RE, first_table
@@ -963,7 +963,7 @@ def requirement_closeout(root: Path, req_root_rel: str) -> dict:
                       t.get("_archived") and t.get("status") == "completed" for t in related))
     if not all_closed:
         writeback = "pending"
-    elif kind == "缺陷":
+    elif kind in ("缺陷", "跨仓子需求"):
         writeback = "conditional"
     else:
         writeback = "required"
@@ -1075,6 +1075,10 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
                            mutate_topology: bool = True) -> dict:
     """共享 finish 门判定核心（预检只读模式与真实收口复用同一契约）。"""
     t_id = str(task.get("id") or "")
+    if not task.get("_archived"):
+        req_gate = requirement_card_gate(root, task, phase="finish")
+        if not req_gate["ok"]:
+            raise FinishError(req_gate["message"], cause=req_gate["cause"])
     if require_full_onboarding:
         if force:
             raise FinishError("P2 写链禁止 --force 绕过人工审查", cause="review_not_passed")
@@ -1094,6 +1098,8 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
             raise FinishError(f"任务 {t_id} 已归档，不能重复收口", cause="state_transition")
 
     bug_check = validate_backflow(root, task)
+    for warning in bug_check.get("warnings") or []:
+        print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
     if bug_check["findings"]:
         raise FinishError(f"任务 {t_id} 无法收口：{'；'.join(bug_check['findings'])}",
                           cause=bug_check["cause"])
@@ -1115,6 +1121,8 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
         except (OSError, ValueError) as exc:
             raise FinishError(f"变更/缺陷审查锚不可读：{exc}", cause="environment")
         anchored = validate_backflow(root, task, review_data)
+        for warning in anchored.get("warnings") or []:
+            print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
         if anchored["findings"]:
             raise FinishError(f"任务 {t_id} 无法收口：{'；'.join(anchored['findings'])}",
                               cause=anchored["cause"])
@@ -1386,6 +1394,10 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
                 _lock_held: bool = False) -> dict:
     """完成单个任务的收口流转。"""
     root, t_id, tasks_root, t_dir = _resolve_task_scope(root, task)
+    if not task.get("_archived"):
+        req_gate = requirement_card_gate(root, task, phase="finish")
+        if not req_gate["ok"]:
+            raise FinishError(req_gate["message"], cause=req_gate["cause"])
     from contextlib import nullcontext
     try:
         lock_ctx = nullcontext() if _lock_held else WriteLock(root, holder="cli-finish", unit=t_id)

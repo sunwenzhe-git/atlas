@@ -28,20 +28,21 @@ contracts:
     consumer: <成员标识>
     consumer_path: <消费文件相对成员仓路径>
 
-# 跨仓需求 → 成员任务卡（Phase 1 增量；atlas solution task create 读取）。
-# 每个成员一条；AC 正文只在 solution-prd.md，这里只存引用与本地 scope。
+# 跨仓需求 → 成员任务卡（Phase 1 增量；atlas solution requirement create / task create 读取）。
+# 每个成员一条；父 AC 只在 solution-facts.md（服务父跨仓 E2E/crosswalk），成员需求正文住成员仓
+# requirements/<task_slug>/（类型：跨仓子需求）；本清单 scope 已废弃，只写 requirement_root 引用成员落点。
 # requirements:
 #   - id: REQ-001
 #     acs: AC-SOLUTION-001,AC-SOLUTION-002
 #     member: <成员标识>
 #     task_slug: req-001-api
-#     scope: "实现跨仓同步 API"
+#     requirement_root: product/requirements/req-001-api  # 成员项目根相对路径；末段 == task_slug
 #     case_ids: E2E-SOLUTION-001,E2E-SOLUTION-002  # 父仓跨仓 E2E 选择器；多成员需求必填
 #     assignee: <可选；缺省 = 成员 .atlas/.developer>
 #   - id: REQ-001
 #     acs: AC-SOLUTION-001
 #     member: <另一成员标识>
 #     task_slug: req-001-ui
-#     scope: "接入同步入口"
+#     requirement_root: product/requirements/req-001-ui
 #     # cross_repo_e2e: none  # 仅单成员需求可声明「无跨仓 E2E」；与 case_ids 互斥
 # requirements: []

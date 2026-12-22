@@ -50,7 +50,7 @@ python3 patches/project-wiring/apply-wiring.py --target <项目根> --apply
 
 ## 3. 接需求（需求式增量）
 
-走 Atlas 执行层：`atlas workflow plan --unit <需求ID> [--requirement <需求落点或文本>] [--paths <glob...>]` 建卡（默认一需求一卡；需求节点有 `split.md` 拆分声明时按组分卡：≥2 组 ⇒ `<需求ID>-01..NN`、1 组仍单卡 `<需求ID>`，条目只引用本节点 `items.md` 的 ID、依赖列写组 id），`atlas workflow dispatch` 出派工单（派工单只含任务卡 / AC / 受影响域 / 最小结构上下文与执行指令，**不含** `atlas-apply` 的 `apply` 指令）；跨环资产更新另由 `atlas-apply` 承接：
+走 Atlas 执行层：先 `atlas workflow requirement --slug <slug> --text <需求正文>`（或 `--from-file`）建需求落点并置 `**状态**：已确认`，再 `atlas workflow plan --unit <需求ID> --requirement <需求落点> [--paths <glob...>]` 建卡（requirement 模式唯一入口：`--requirement` 必填且只收落点；默认一需求一卡；需求节点有 `split.md` 拆分声明时按组分卡：≥2 组 ⇒ `<需求ID>-01..NN`、1 组仍单卡 `<需求ID>`，条目只引用本节点 `items.md` 的 ID、依赖列写组 id），`atlas workflow dispatch` 出派工单（派工单只含任务卡 / AC / 受影响域 / 最小结构上下文与执行指令，**不含** `atlas-apply` 的 `apply` 指令）；跨环资产更新另由 `atlas-apply` 承接：
 
 读需求卡 → 推导影响面 → 按 `facts → e2e` 增量更新 → 跑机器校验 → 写 `.atlas/tasks/<需求ID>/atlas-apply.md`。
 

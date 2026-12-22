@@ -76,9 +76,19 @@ def _init_onboarded_repo(
     for pycache in (atlas / "_support").rglob("__pycache__"):
         shutil.rmtree(pycache)
 
+    req_slug = "req-" + re.sub(r"[^A-Za-z0-9._-]", "-", unit).lower()
+    req_dir = root / "product" / "requirements" / req_slug
+    req_dir.mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\nx\n",
+        encoding="utf-8")
+    (req_dir / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | — | — | x |\n\n条目总数：1\n", encoding="utf-8")
     (atlas / "config.yaml").write_text("workflow:\n  receipt_mode: shadow\n", encoding="utf-8")
     (atlas / "tasks" / unit / "task.json").write_text(
-        json.dumps({"id": unit, "title": "P2 task", "status": "in_progress", "acs": ["AC-1"]}, indent=2) + "\n",
+        json.dumps({"id": unit, "title": "P2 task", "status": "in_progress", "acs": ["AC-1"],
+                    "requirement_root": f"product/requirements/{req_slug}"}, indent=2) + "\n",
         encoding="utf-8",
     )
     (atlas / "tasks" / unit / "notes.txt").write_text("extra card note\n", encoding="utf-8")

@@ -52,7 +52,7 @@ from _support.bug_backflow import (  # noqa: E402
 )
 from _support.bug_record import atomic_write_bytes, read_record  # noqa: E402
 from _support.workflow_causes import exit_code_for  # noqa: E402
-from _support.workflow_plan import load_tasks  # noqa: E402
+from _support.workflow_plan import load_tasks, requirement_card_gate  # noqa: E402
 
 stack_profile = load_module("stack_profile")
 
@@ -626,6 +626,8 @@ def seal_bug_anchor(root: Path, unit: str, outdir: Path) -> None:
     if not task or not task.get("requirement_root"):
         return
     checked = validate_backflow(root, task)
+    for warning in checked.get("warnings") or []:
+        print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
     if not checked["applicable"]:
         return
     if checked["findings"]:
@@ -692,6 +694,17 @@ def main() -> int:
             return die("--from 与 --to 必填（或传 --staged）")
     if args.round < 1:
         return die("round 必须 ≥ 1")
+    task_file = root / ".atlas" / "tasks" / args.unit / "task.json"
+    if task_file.is_file():
+        try:
+            active_task = json.loads(task_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            return die(f"任务卡损坏或不可读：{task_file}（{exc}）", code=2)
+        if not (isinstance(active_task, dict) and isinstance(active_task.get("id"), str)):
+            return die(f"任务卡缺少合法字符串 id：{task_file}", code=2)
+        gate = requirement_card_gate(root, active_task, phase="verify")
+        if not gate["ok"]:
+            return die(gate["message"], code=2)
     impl = load_impl_review(root)
     executor, cli, why = resolve_executor(impl, args.cli)
     if executor == "cli" and impl.get("llm") is None:

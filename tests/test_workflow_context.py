@@ -40,6 +40,18 @@ def make_specs(tmp: Path) -> None:
     write_spec(tmp, ".atlas/spec/structure/global/routes.md", [], "# 路由\n（无 paths）")
 
 
+def make_req(root: Path, slug: str = "auto-req") -> str:
+    req = root / "product" / "requirements" / slug
+    req.mkdir(parents=True, exist_ok=True)
+    (req / "requirement.md").write_text(
+        "# 需求\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\n"
+        "调整前端页面\n", encoding="utf-8")
+    (req / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | — | — | 调整前端页面 |\n\n条目总数：1\n", encoding="utf-8")
+    return f"product/requirements/{slug}"
+
+
 def test_only_matching_specs_are_selected(tmp_path: Path) -> None:
     make_specs(tmp_path)
     picked = select_specs(tmp_path, paths=["apps/web/src/page.tsx"])
@@ -120,7 +132,7 @@ def test_plan_paths_persist_and_dispatch_uses_them(tmp_path: Path) -> None:
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin:/usr/local/bin"}
     p = subprocess.run(
         [sys.executable, str(ROOT / "scripts/atlas_workflow.py"), "plan",
-         "--root", str(tmp_path), "--unit", "T-1", "--requirement", "调整前端页面",
+         "--root", str(tmp_path), "--unit", "T-1", "--requirement", make_req(tmp_path),
          "--paths", "apps/web/src/a.ts"],
         capture_output=True, text=True, env=env,
     )
@@ -143,7 +155,7 @@ def test_replan_without_paths_preserves_them(tmp_path: Path) -> None:
     (tmp_path / ".atlas/tasks").mkdir(parents=True)
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/bin:/bin:/usr/local/bin"}
     cmd = [sys.executable, str(ROOT / "scripts/atlas_workflow.py"), "plan",
-           "--root", str(tmp_path), "--unit", "T-1", "--requirement", "调整前端页面"]
+           "--root", str(tmp_path), "--unit", "T-1", "--requirement", make_req(tmp_path)]
     assert subprocess.run(cmd + ["--paths", "apps/web/src/a.ts"],
                           capture_output=True, text=True, env=env).returncode == 0
     assert subprocess.run(cmd, capture_output=True, text=True, env=env).returncode == 0

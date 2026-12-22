@@ -140,7 +140,7 @@ Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
 Agent 全量串行初始化 `structure → facts → e2e`。
 
 ### 场景 C：日常迭代提需求（100% 自动无感）
-你**无需手工拼装校验流程**，只需通过内置工作流创建任务（如 `atlas workflow plan --unit OPT-01 --requirement "优化配音列表"`）：
+你**无需手工拼装校验流程**，只需先建需求落点再创建任务（如 `atlas workflow requirement --slug opt-01 --text "优化配音列表"` → 置 `**状态**：已确认` → `atlas workflow plan --unit OPT-01 --requirement product/requirements/opt-01`）：
 * 工作流在 Phase 1.6 **自动调度 Agent 执行** `atlas-apply <需求ID>` 技能完成应然资产编译；
 * 需求要拆成多张**互相独立**的任务卡时，在需求节点写拆分声明 `split.md`（与 `requirement.md` / `items.md` 同目录；表 `| 组 | 条目 | 依赖 | 标题 |`，条目列只写本节点 `items.md` 的条目 ID，依赖列写组 id、空 / `—` 表示独立可并行），再跑 `atlas workflow plan --unit <ID> --requirement <落点>`：≥2 组生成 `<ID>-01..NN` 平级卡、1 组仍是 `<ID>` 单卡，每张卡预填该组 `requirement-items.md` 领取引用行；幽灵 ID / 跨节点 ID / 依赖成环等直接报错（exit 2），条目未被任何组引用只 WARN；AC 写进组标题（`AC-<DOMAIN>-NNN` 且已沉淀产品事实）；重跑 plan 按当前声明重写机器行并保留人工行，改动了已推进卡的依赖、标题或拆分组时命令行会 WARN 提示；不再生成的纯机器骨架子卡默认只报告、不删除，确认后加 `--prune-orphans` 清理；
 * 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 时没刷新就退回，拒收没刷新的收口）；多张卡并行时收口次序固定：全部写完 → 统一暂存 → 逐卡交错 `verify A → finish A → verify B → finish B`（别先全量 verify 再逐个 finish——变更/缺陷节点会被自动暂存的产物判 `scope_stale`），每张卡 verify 审的是**整个暂存区**（`review_scope.files` 含其他卡改动，门不拦，全绿不等于只审过本卡；卡自带 `paths` / 覆盖矩阵才把审查对到本卡）。
@@ -186,7 +186,9 @@ atlas solution lock --update
 
 跨仓需求派单（Phase 1 增量）：
 ```bash
-# 在 atlas.solution.yaml 写 requirements[]，并在 solution-facts.md 写 AC
+# 在 atlas.solution.yaml 写 requirements[]（requirement_root 引用成员落点，scope 已废弃），并在 solution-facts.md 写 AC
+atlas solution requirement create --id REQ-001 --text "父完整需求" --member web=@slice.md --apply
+# 成员/父落点置 已确认 后建卡（旧跨仓卡原地 migrate）
 atlas solution task create --requirement REQ-001 --apply
 atlas solution task status --requirement REQ-001
 ```

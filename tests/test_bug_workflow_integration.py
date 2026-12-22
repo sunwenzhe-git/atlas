@@ -155,7 +155,7 @@ def _make_bug_fixture(tmp_path: Path, *, delete_impl: bool = False,
     fixture = BugFixture(root, req_root, record, artifacts)
     checked = validate_backflow(root, fixture.task)
     assert checked == {
-        "applicable": True, "findings": [], "cause": "",
+        "applicable": True, "findings": [], "warnings": [], "cause": "",
         "artifacts": checked["artifacts"],
     }
     assert set(checked["artifacts"]) == artifacts
@@ -473,7 +473,8 @@ def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path)
     git(root, "commit", "-qm", "init")
     (root / IMPL).write_text("print('feature')\n", encoding="utf-8")
     git(root, "add", "--", IMPL)
-    _make_claim_card(root, "T-NORMAL", "", [])
+    make_requirement_root(root, slug="normal-req", status="已确认")
+    _make_claim_card(root, "T-NORMAL", "product/requirements/normal-req", [])
 
     manifest = scope_core.build_manifest(
         root, [IMPL], base="HEAD", head="INDEX", hash_source="index")
@@ -486,7 +487,7 @@ def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path)
     })
     task = load_tasks(root / ".atlas/tasks")[0]
     assert validate_backflow(root, task) == {
-        "applicable": False, "findings": [], "cause": "", "artifacts": {},
+        "applicable": False, "findings": [], "warnings": [], "cause": "", "artifacts": {},
     }
     result = workflow_run(root, "finish", "--unit", "T-NORMAL", "--json")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -774,7 +775,9 @@ def test_bug_bootstrap_error_names_parentless_direct_fill_route(tmp_path: Path) 
     assert p.returncode != 0
     err = p.stdout + p.stderr
     assert "--requirement <slug#R-NN>" in err
-    assert "atlas workflow plan --unit" in err and "直填" in err
+    assert "atlas workflow requirement --slug" in err
+    assert "atlas workflow plan --unit" in err
+    assert "record.json" in err
     assert "任务卡ID" in err
 
 

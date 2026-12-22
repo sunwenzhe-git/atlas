@@ -907,40 +907,54 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -
     root = Path(root).resolve()
     req_ref = task.get("requirement_root")
     if not req_ref:
-        return {"applicable": False, "findings": [], "cause": "", "artifacts": {}}
+        return {"applicable": False, "findings": [], "warnings": [], "cause": "",
+                "artifacts": {}}
     req_root = resolve_defect_root(root, str(req_ref))
     if req_root is None:
-        return {"applicable": True, "findings": ["需求落点无法解析"], "cause": "bug_backflow_missing",
-                "artifacts": {}}
+        return {"applicable": True, "findings": ["需求落点无法解析"], "warnings": [],
+                "cause": "bug_backflow_missing", "artifacts": {}}
     fields, field_findings = strict_requirement_fields(req_root)
     declared = fields.get("类型")
     if declared and declared not in REQUIREMENT_TYPES:
         return {"applicable": True, "findings": [f"需求类型非法：{declared!r}"],
-                "cause": "bug_backflow_invalid", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
     if declared not in CHANGE_TYPES:
+        record_present = ((req_root / RECORD_FILE).is_file()
+                          or (req_root / RECORD_FILE).is_symlink())
+        if declared in ("初始需求", "跨仓子需求") and not record_present:
+            warnings: list[str] = []
+            if defect_intent(req_root):
+                warnings.append(
+                    f"落点类型为「{declared}」但存在缺陷/变更报告文件："
+                    "无父级缺陷不建台账，证据请写 requirement.md 正文或 work/ 其它文件名"
+                    "（不阻断；record.json 仍按类型非法 FAIL）")
+            return {"applicable": False, "findings": [], "warnings": warnings,
+                    "cause": "", "artifacts": {}}
         if defect_intent(req_root):
-            return {"applicable": True, "findings": ["record/变更或缺陷报告存在但类型不是需求变更/缺陷"],
-                    "cause": "bug_backflow_invalid", "artifacts": {}}
-        return {"applicable": False, "findings": [], "cause": "", "artifacts": {}}
+            return {"applicable": True,
+                    "findings": ["record/变更或缺陷报告存在但类型不是需求变更/缺陷"],
+                    "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
+        return {"applicable": False, "findings": [], "warnings": [], "cause": "",
+                "artifacts": {}}
     findings = list(field_findings)
     record = read_record(req_root)
     if record is None:
         return {"applicable": True, "findings": [f"{declared}未执行 atlas change：缺 record.json"],
-                "cause": "bug_backflow_missing", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_missing", "artifacts": {}}
     findings.extend(validate_record(record, requirement_root=req_root, root=root))
     findings.extend(dedupe_findings(root, record, req_root))
     if findings:
-        return {"applicable": True, "findings": findings, "cause": "bug_backflow_invalid",
-                "artifacts": {}}
+        return {"applicable": True, "findings": findings, "warnings": [],
+                "cause": "bug_backflow_invalid", "artifacts": {}}
     if record["backflow_status"] in ("pending", "needs_decision"):
         return {"applicable": True, "findings": [f"{declared}回推待完成或待签字"],
-                "cause": "bug_backflow_pending", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_pending", "artifacts": {}}
     if record["backflow_status"] == "not_applicable":
         return {"applicable": True, "findings": ["not_applicable 不得用于任务卡收口"],
-                "cause": "bug_backflow_invalid", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
     if record["source"]["mode"] != "staged":
         return {"applicable": True, "findings": ["range 回推记录不能用于 finish，请 --from staged 重跑"],
-                "cause": "bug_backflow_mode_not_finish_ready", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_mode_not_finish_ready", "artifacts": {}}
     artifacts = artifact_paths(root, req_root, record)
     legacy_implementation_artifacts = {
         item["path"] for item in record["source"].get("implementation_files", [])
@@ -950,35 +964,36 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -
         snapshot = source_snapshot(root, "staged", None,
                                    artifacts - legacy_implementation_artifacts)
     except BackflowError as exc:
-        return {"applicable": True, "findings": [str(exc)], "cause": exc.cause,
-                "artifacts": {}}
+        return {"applicable": True, "findings": [str(exc)], "warnings": [],
+                "cause": exc.cause, "artifacts": {}}
     if snapshot["sha256"] != record["source"]["sha256"]:
         return {"applicable": True, "findings": ["实现 diff 已变化，回推记录过期"],
-                "cause": "bug_backflow_stale", "artifacts": {}}
+                "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
     findings.extend(index_worktree_findings(root, snapshot, artifacts))
     if findings:
-        return {"applicable": True, "findings": findings,
+        return {"applicable": True, "findings": findings, "warnings": [],
                 "cause": "bug_backflow_worktree_diverged", "artifacts": {}}
     staged = staged_paths(root)
     required = required_staged_paths(root, req_root, record)
     missing_staged = sorted(required - staged)
     if missing_staged:
-        return {"applicable": True, "findings": ["回推产物未暂存：" + "、".join(missing_staged)],
-                "cause": "bug_backflow_unstaged", "artifacts": {}}
+        return {"applicable": True,
+                "findings": ["回推产物未暂存：" + "、".join(missing_staged)],
+                "warnings": [], "cause": "bug_backflow_unstaged", "artifacts": {}}
     for document in record["documents"]:
         path = root / document["path"]
         if not path.is_file() or sha256_bytes(path.read_bytes()) != document["after_sha256"]:
             return {"applicable": True, "findings": [f"回推文档已变化：{document['path']}"],
-                    "cause": "bug_backflow_stale", "artifacts": {}}
+                    "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
         if document.get("change_ref") and document["change_ref"] not in path.read_text(encoding="utf-8"):
             return {"applicable": True, "findings": [f"回推变更记录缺失：{document['path']}"],
-                    "cause": "bug_backflow_invalid", "artifacts": {}}
+                    "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
     if review_data is not None:
         findings.extend(validate_review_anchor(review_data, root, req_root, record))
         if findings:
-            return {"applicable": True, "findings": findings,
+            return {"applicable": True, "findings": findings, "warnings": [],
                     "cause": "bug_backflow_stale", "artifacts": {}}
-    return {"applicable": True, "findings": [], "cause": "",
+    return {"applicable": True, "findings": [], "warnings": [], "cause": "",
             "artifacts": {rel: sha256_bytes((root / rel).read_bytes()) for rel in sorted(artifacts)}}
 
 

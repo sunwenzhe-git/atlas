@@ -69,6 +69,15 @@ def make_repo(tmp_path: Path, *, with_meta: bool = True) -> tuple[Path, str]:
     if with_meta:
         (structure / "_meta.json").write_text(
             json.dumps({"domains": [{"id": "home", "globs": ["src/**"]}]}), encoding="utf-8")
+    for unit in ("T-01", "T-02"):
+        req_dir = root / "product" / "requirements" / f"req-{unit.lower()}"
+        req_dir.mkdir(parents=True, exist_ok=True)
+        (req_dir / "requirement.md").write_text(
+            f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\nx\n",
+            encoding="utf-8")
+        (req_dir / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-01 | — | — | x |\n\n条目总数：1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "base")
     return root, _git(root, "rev-parse", "HEAD")
@@ -78,7 +87,8 @@ def make_task(root: Path, unit: str = "T-01", *,
               paths: list[str] | None = None) -> dict:
     task = {"id": unit, "title": "召回接线", "acs": [], "affected_domains": ["home"],
             "paths": paths if paths is not None else ["src/b.py", "src/cold.py"],
-            "status": "todo", "depends_on": []}
+            "status": "todo", "depends_on": [],
+            "requirement_root": f"product/requirements/req-{unit.lower()}"}
     t_dir = root / ".atlas" / "tasks" / unit
     t_dir.mkdir(parents=True)
     (t_dir / "task.json").write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")

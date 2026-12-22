@@ -40,6 +40,47 @@ core = load_core()
 e2e_kernel = load_e2e_kernel()
 
 
+def seed_requirement_roots(root: Path, data: dict) -> None:
+    """为清单中带 requirement_root 的需求行建父/成员落点（类型/状态/跨仓来源合法）。"""
+    solution = data.get("solution") or "demo"
+    members = {str(m.get("name")): root / str(m.get("path"))
+               for m in (data.get("members") or []) if isinstance(m, dict)}
+    seen_parents: set[str] = set()
+    for req in data.get("requirements") or []:
+        if not isinstance(req, dict):
+            continue
+        rid = str(req.get("id") or "").strip()
+        if not rid:
+            continue
+        if rid not in seen_parents:
+            seen_parents.add(rid)
+            pdir = root / "product" / "requirements" / rid
+            if not pdir.exists():
+                pdir.mkdir(parents=True)
+                (pdir / "requirement.md").write_text(
+                    f"# {rid}\n\n**类型**：初始需求\n**状态**：已确认\n\n"
+                    "## 1. 背景与目标\n\nx\n", encoding="utf-8")
+                (pdir / "items.md").write_text(
+                    "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+                    "| R-01 | — | — | x |\n\n条目总数：1\n", encoding="utf-8")
+        root_rel = req.get("requirement_root")
+        member_name = str(req.get("member") or "").strip()
+        if not root_rel or member_name not in members:
+            continue
+        mdir = members[member_name]
+        target = mdir / str(root_rel)
+        if target.exists():
+            continue
+        target.mkdir(parents=True)
+        (target / "requirement.md").write_text(
+            f"# {req.get('task_slug') or rid}\n\n**类型**：跨仓子需求\n"
+            f"**状态**：已确认\n**跨仓来源**：{solution}#{rid}\n\n"
+            "## 1. 背景与目标\n\nx\n", encoding="utf-8")
+        (target / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-01 | — | — | x |\n\n条目总数：1\n", encoding="utf-8")
+
+
 def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -315,7 +356,7 @@ def test_adopt_unavailable_member_does_not_create_lock(tmp_path: Path) -> None:
 @pytest.mark.parametrize("refresh_template", [False, True])
 def test_adopt_first_definition_then_replacement(tmp_path: Path, refresh_template: bool) -> None:
     git(tmp_path, "init", "-q")
-    make_repo(tmp_path / "web", {"atlas.config.yaml": "version: 1\n"})
+    make_repo(tmp_path / "web", {"atlas.config.yaml": "version: 1\nlayout:\n  assets_root: product\n"})
     core.adopt_solution(tmp_path, "demo", assets_root="docs", install=False)
     path = tmp_path / "docs/facts/solution-facts.md"
     initial = core.read_lock(tmp_path)
@@ -710,7 +751,8 @@ def first_definition(day: str) -> str:
 
 
 AC_REQ = {"id": "REQ-001", "acs": ["AC-DEMO-001"], "member": "web",
-          "task_slug": "req-001", "scope": "实现 demo", "cross_repo_e2e": "none"}
+          "task_slug": "req-001", "requirement_root": "product/requirements/req-001",
+          "cross_repo_e2e": "none"}
 
 
 def make_ac_solution(tmp_path: Path, acs=("AC-DEMO-001",), prd: str | None = PRD_AC) -> dict:
@@ -728,6 +770,8 @@ def make_ac_solution(tmp_path: Path, acs=("AC-DEMO-001",), prd: str | None = PRD
         prd_path.unlink()
     else:
         prd_path.write_text(prd, encoding="utf-8")
+    data = core.load_manifest(tmp_path)
+    seed_requirement_roots(tmp_path, data)
     return core.load_manifest(tmp_path)
 
 
@@ -837,6 +881,9 @@ def test_r2_defined_acs_pass_default_and_strict(tmp_path: Path) -> None:
         [("web", "web", "frontend", "https://example.com/web.git")],
         install=False, requirements=[AC_REQ],
     )
+    seed_requirement_roots(tmp_path, core.load_manifest(tmp_path))
+    git(member, "add", "-A")
+    git(member, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "roots")
     (tmp_path / ".atlas").mkdir()
     # 首次填写沿用开户首锁与当天日期。
     day = core.read_lock(tmp_path)["definition"]["prd_date"]
@@ -920,12 +967,18 @@ def build_raw_solution(tmp_path: Path, req_text: str, members=("web",),
         prd_path.unlink(missing_ok=True)
     else:
         prd_path.write_text(prd, encoding="utf-8")
+    try:
+        raw = core.parse_manifest_text(text)
+    except core.SolutionError:
+        raw = {}
+    if raw:
+        seed_requirement_roots(tmp_path, raw)
     return manifest
 
 
 REQ_RAW = (
     "  - id: REQ-001\n"
-    "    scope: 实现 demo   # 自定义键序\n"
+    "    requirement_root: product/requirements/req-001   # 自定义键序\n"
     "    acs: AC-DEMO-001,AC-DEMO-999  # 说明\n"
     "    member: web\n"
     "    task_slug: req-001\n"
@@ -951,12 +1004,12 @@ def test_b1_same_requirement_id_across_members_keeps_both_findings(tmp_path: Pat
         "    acs: AC-DEMO-001,AC-DEMO-999\n"
         "    member: web\n"
         "    task_slug: req-001\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001\n"
         "  - id: REQ-001\n"
         "    acs: AC-DEMO-001,AC-DEMO-999\n"
         "    member: api\n"
         "    task_slug: req-001-api\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001-api\n"
     )
     build_raw_solution(tmp_path, req, members=("web", "api"))
     report = core.check_solution(tmp_path)
@@ -981,7 +1034,7 @@ def test_e1a_duplicate_acs_key_refuses_without_writing(tmp_path: Path) -> None:
         "    acs: AC-DEMO-001,AC-DEMO-999\n"
         "    member: web\n"
         "    task_slug: req-001\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001\n"
         "    cross_repo_e2e: none\n"
     )
     manifest = build_raw_solution(tmp_path, req)
@@ -998,13 +1051,13 @@ def test_e1b_same_id_on_two_members_refuses_without_writing(tmp_path: Path) -> N
         "    acs: AC-DEMO-001,AC-DEMO-999\n"
         "    member: web\n"
         "    task_slug: req-001\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001\n"
         "    cross_repo_e2e: none\n"
         "  - id: REQ-001\n"
         "    acs: AC-DEMO-001,AC-DEMO-999\n"
         "    member: api\n"
         "    task_slug: req-001-api\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001-api\n"
     )
     manifest = build_raw_solution(tmp_path, req, members=("web", "api"))
     before = manifest.read_bytes()
@@ -1029,7 +1082,7 @@ def test_f_fix_acs_preserves_other_bytes_and_comment(tmp_path: Path) -> None:
     assert "# 说明".encode() in after  # 行尾注释保留
     assert b"AC-DEMO-999" not in after
     # 自定义键序不被重排：scope 仍在 acs 前
-    assert after.index(b"scope:") < after.index(b"acs:")
+    assert after.index(b"requirement_root:") < after.index(b"acs:")
 
 
 def test_f2_fix_acs_preserves_crlf_line_endings(tmp_path: Path) -> None:
@@ -1078,7 +1131,7 @@ def test_i_last_token_refuses_and_keeps_bytes(tmp_path: Path) -> None:
         "    acs: AC-DEMO-999  # 说明\n"
         "    member: web\n"
         "    task_slug: req-001\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001\n"
         "    cross_repo_e2e: none\n"
     )
     manifest = build_raw_solution(tmp_path, req)
@@ -1105,7 +1158,7 @@ def test_j_write_success_but_gate_still_red_exits_1(tmp_path: Path) -> None:
         "    acs: AC-DEMO-001,AC-DEMO-777\n"
         "    member: web\n"
         "    task_slug: req-002\n"
-        "    scope: 另一条需求\n"
+        "    requirement_root: product/requirements/req-002\n"
         "    cross_repo_e2e: none\n"
     )
     manifest = build_raw_solution(tmp_path, req)
@@ -1136,7 +1189,7 @@ def test_r7_flow_and_block_lists_exit_2(tmp_path: Path) -> None:
         "      - AC-DEMO-999\n"
         "    member: web\n"
         "    task_slug: req-001\n"
-        "    scope: 实现 demo\n"
+        "    requirement_root: product/requirements/req-001\n"
     ))
     res = check_cli(other, "--fix-acs", "--apply")
     assert res.returncode == 2, res.stdout + res.stderr

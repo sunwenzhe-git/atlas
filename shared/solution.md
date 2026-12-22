@@ -1,6 +1,6 @@
 # atlas 共享契约 — 多仓方案层（solution，Phase 1）
 
-> **状态**：Phase 1（2026-11-04）+ solution task 增量（2026-11-05）+ 可复现锁 / `check --strict` 增量（2026-11-07，`[Unreleased]`）。父级只做只读整合与**窄写成员任务卡**（`.atlas/tasks`）；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / `targets[]`、跨仓影响面与图谱、成员拆分导出属 Phase 4 可选增强，见源包提案 RFC-20261104-02 / RFC-20261105-02（装配态无 proposals）。
+> **状态**：Phase 1（2026-11-04）+ solution task 增量（2026-11-05）+ 可复现锁 / `check --strict` 增量（2026-11-07，`[Unreleased]`）。父级只做只读整合与**窄写成员任务卡**（`.atlas/tasks`）与成员 `requirements/<task_slug>/`（不写成员产品事实/代码）；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / `targets[]`、跨仓影响面与图谱、成员拆分导出属 Phase 4 可选增强，见源包提案 RFC-20261104-02 / RFC-20261105-02（装配态无 proposals）。
 >
 > 本层不复制成员产品事实/ 域事实 / 成员 E2E；父仓持有跨仓 E2E，成员保留本地 E2E。父仓跨仓 E2E 的清单选择器是 `requirements[].case_ids`：**多成员需求必须有 `case_ids`（禁止 `cross_repo_e2e: none`）**；单成员需求 `case_ids` 或 `cross_repo_e2e: none` 二选一，两者都无 ⇒ `solution check` FAIL。资产归属的单源是 `atlas.solution.yaml` 的 `members[].assets`。
 
@@ -12,8 +12,9 @@
 ├── atlas.solution.yaml          # 本契约：members / mode / assets / contracts
 ├── atlas.solution.lock.json     # 成员 url/branch/commit + 契约指纹；被父仓 Git 跟踪，作为可复现基线
 ├── .atlas/                      # solution 层 Atlas 装配（Phase 1 只读检查所需）
-├── <assets_root>/               # 父级产品事实/ E2E / solution stack-profile
+├── <assets_root>/               # 父级产品事实/ E2E / solution stack-profile / 完整需求落点
 │   ├── stack-profile.yaml
+│   ├── requirements/<REQ-id>/       # 父完整需求（初始需求；requirement.md + items.md，人工确认）
 │   ├── facts/facts.md               # 产品级需求源
 │   ├── facts/solution-facts.md      # 跨仓域级产品事实（完整域形态）
 │   └── facts/README.md            # 追溯总表（含 solution 行）
@@ -44,11 +45,11 @@
 | `contracts[].id` | 否 | 唯一 |
 | `contracts[].producer` / `consumer` | 否 | 必须是 members 名称 |
 | `contracts[].producer_path` / `consumer_path` | 否 | 相对各自成员仓的文件路径 |
-| `requirements[].id` | 否 | 父级需求 ID；与 `member` 组合唯一 |
-| `requirements[].acs` | 否 | 父级 AC ID，顿号/逗号分隔；必须是定义源产品事实的 AC 定义行——方案 AC 写 `AC-SOLUTION-*`（§五 表），字段契约写 `AC-CONTRACT-*`（§五-b 表）；契约 AC 不参与方案 AC 定义校验 |
-| `requirements[].member` | 否 | 必须是 members 名称 |
-| `requirements[].task_slug` | 否 | 任务 slug；不含路径分隔符 / `..` / `MM-DD-` 前缀；创建后冻结 |
-| `requirements[].scope` | 否 | 单行本地 scope；含 `#` 时必须加引号；只在成员任务 `solution.md` 中展开 |
+| `requirements[].id` | 是 | 父级需求 ID（需求 slug 语法 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`）；与 `member` 组合唯一；对应父完整需求落点 `<solution assets>/requirements/<REQ-id>/` |
+| `requirements[].acs` | 是 | 父级 AC ID（`AC-SOLUTION-*` / `AC-CONTRACT-*`；服务父跨仓 E2E / crosswalk，**不写入成员卡 acs**）；必须是定义源产品事实的 AC 定义行 |
+| `requirements[].member` | 是 | 必须是 members 名称 |
+| `requirements[].task_slug` | 是 | 任务 slug；`[A-Za-z0-9][A-Za-z0-9._-]{0,57}`（**最长 58**，`MM-DD-` + 58 ≤ `UNIT_RE` 64）；不含 `MM-DD-` 前缀；`(member, task_slug)` 全局唯一；创建后冻结 |
+| `requirements[].requirement_root` | 是 | 成员项目根相对路径（如 `product/requirements/<task_slug>`）；引用成员仓 `跨仓子需求` 落点（须在 `<member assets_root>/requirements/` 下且末段 == `task_slug`）；**旧 `scope` 已废弃**（残留含空值行 ⇒ `solution check` FAIL code `scope_deprecated`；行级回填由 `atlas solution requirement create --apply` 完成） |
 | `requirements[].assignee` | 否 | 可选；缺省 = 成员 `.atlas/.developer` |
 | `requirements[].case_ids` | 否 | 父仓跨仓 E2E 的**需求级选择器**，逗号/顿号分隔；用例 ID 文法见 `rings/e2e/reference.md` §5.3。同一 `requirement.id` 最多一行携带；不得与 `cross_repo_e2e` 同时出现 |
 | `requirements[].cross_repo_e2e` | 否 | 唯一合法值 `none`；只允许**单成员需求**用它声明「没有跨仓 E2E」。同一 `requirement.id` 最多一行携带 |
@@ -60,6 +61,8 @@
 - `case_ids` 是唯一选例真相；索引的 `需求` / `关联AC` 列只做追溯与人读。
 - `关联AC` 一格可写多值（分隔符 `、` / `,` / `，`，逐 token 去首尾空白、逐 token 判 `AC-<CODE>-NNN`）；父仓 AC 挂靠统计按 token 拆分后求交（RFC-20261111-03 §1.6）。
 - 父仓资产落点与入口见 `rings/e2e/reference.md` §10.1；`atlas solution e2e init` 幂等补 `e2e-index.md` 骨架，`--migrate` 为存量用例批量补 `成员依赖:`。
+
+**跨仓子需求落点**（`RFC-20261222-02`）：成员仓 `<member assets_root>/requirements/<task_slug>/` 是成员那份需求的唯一正文源，`requirement.md` 写 `**类型**：跨仓子需求` + `**状态**`（四态）+ `**跨仓来源**：<solution>#<REQ-id>`（放在整个 `fact_snapshot` 段之后），`items.md` 四列表；父仓 `requirements[].requirement_root` 引用该成员项目根相对路径。成员卡 `acs` 从成员需求内容（`requirement.md` 正文 + `items.md` 原文列）命中成员仓已知域级 AC 推导（如 `AC-WEB-001`，≥1 fail-closed；父 `AC-SOLUTION-*` 只服务父跨仓 E2E / crosswalk，不写成成员卡 acs）。父仓完整需求落 `<solution assets>/requirements/<REQ-id>/`（初始需求）；solution 根不建 `.atlas/tasks`，`atlas workflow plan`/`run` 在 solution 根显式拒绝。`solution check` 新语义 FAIL code：`requirement_root_missing` / `requirement_root_invalid` / `scope_deprecated` / `requirement_id_invalid` / `task_slug_invalid` / `task_slug_duplicate` / `requirement_type_invalid` / `requirement_source_mismatch` / `parent_requirement_missing` / `parent_requirement_invalid`；父落点候选给 `awaiting_confirmation` WARN（入 `warnings[]`）。
 
 模板：`templates/atlas.solution.yaml`（字段样板；运行期解析以本契约为准，模板不参与判定）。
 
@@ -79,8 +82,9 @@ atlas solution check --allow-unverifiable-chain                     # 窄开关�
 atlas solution migrate --to 2 [--definition-path <路径>]              # 清单 v1 → v2：只补缺，不自动 lock
 atlas solution migrate --check-members                              # 只读：逐成员打印卡片 git add -f（active 与 archive）
 atlas solution lock --update                                        # 人工刷新锁（拒绝 detached HEAD）
-atlas solution task create --requirement <REQ> [--dry-run|--apply]   # 父级需求 → 成员任务卡
-atlas solution task status [--requirement <REQ>]                     # 只读对账
+atlas solution requirement create --id <REQ> (--text <正文>|--from-file <文件>) --member <name>=@<文件>|<文本> [--member ...] [--title <标题>] [--dry-run|--apply]  # 父/成员落点 + 清单行级回填（默认 dry-run）
+atlas solution task create --requirement <REQ> [--dry-run|--apply]   # 父级需求 → 成员任务卡（requirement 模式；旧跨仓卡 action=migrate）
+atlas solution task status [--requirement <REQ>]                     # 只读对账（含 member_acs / requirement_root / legacy_missing_root / member_onboarding）
 ```
 
 - `init` / `adopt` 写清单前执行 `git ls-files -s`：成员路径已被父仓跟踪（普通文件或 `160000` gitlink）直接拒绝，并给出 `git rm --cached` / 移除 `.gitmodules` 的修复指引；不再降级为 WARN。
@@ -92,7 +96,8 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - `check --strict` 把以下升为 `FAIL` 并返回 exit 1：锁缺失、锁未被父仓跟踪或与父仓 `HEAD` 不一致、锁↔清单 `url/path` 不一致、成员 dirty 或 dirty 无法判断、缺 URL、成员/契约版本漂移；`requirements[].acs` 引用方案产品事实中不存在的 AC 定义行**默认即 FAIL**（宽限旗标 `--allow-dangling-acs` 已于 0.5.0 移除；产品事实缺失 / 路径不匹配 / 零定义共用空集 guard ⇒ FAIL，同口径）。除 AC 定义行外，其余默认仍为 WARN。采纳仓不跑 `solution check --strict` 就等于没有这道门（最小 CI 样例见 §5.1）。
 - `--lenient` 只放宽「成员工作区缺席」一项（记 `SKIP`，`member_workspace_absent`）；仓内存在任一封条（`<assets_root>/reviews/apply/**/*.seal.json`）即**拒绝执行**（exit 2，首行 `[FAIL] --lenient 仅限无封条`）。只有锁、没有封条时（fresh clone）允许执行。
 - `migrate --to 2` 只补缺（`definition` / `acceptance_cutover` / `min_atlas`，以及产品事实 front matter 的 `prd_version` / `prd_schema`），已有字段一律不动，**不自动 `lock`**；B-0 的 `definition.path` 白名单只接受 `<assets_root>/facts/solution-facts.md`，非默认名 ⇒ 拒绝且不写任何文件。`--check-members` 只读打印逐成员卡片的 `git add -f` 命令（含 archive 实际路径）。
-- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：固定 `--no-start`（不领取）、用 `--meta solution/requirement/member` 做幂等、写 `solution.md` 指针并 `add-context`；不写代码/资产/产品事实，不自动 commit。重复/失败显式报告；`--resume`/`--update` 只处理已有任务。
+- `requirement create` 默认 dry-run、`--apply` 才写：宽松读清单（`parse_manifest_text`，跳过 `validate_manifest`）定位该 `id` 全部成员行；写父完整需求落点（初始需求/候选）与成员 `跨仓子需求` 落点（候选、`跨仓来源: <solution>#<REQ-id>`）；`atlas.solution.yaml` 按 `(id, member)` 行级保字节回填 `requirement_root`（`scope:` 恰 1 条原位替换；无 scope 则唯一 `task_slug:` 后插入）；落点已存在且合法但清单缺 root ⇒ `action=backfill` 不覆写落点；输出提交顺序：成员提交落点 → 父提交完整需求/清单 → `solution check`（非 strict）→ `lock --update` 并提交锁 → `check --strict`。
+- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：父/成员落点状态须 ∈ {已确认, 已拆}（门 A）；成员卡 `acs` 从成员需求 content（需在成员正文/条目点名成员仓已知域级 AC，≥1 fail-closed；父 AC-SOLUTION-* 不进卡）；新卡走 requirement 模式（`requirement_root` + `meta.solution/requirement/member` + `assignee` 原子写）；旧活跃成员卡（`meta.solution`、无 `requirement_root`）`--apply` 原地 `action=migrate`（task.json merge 只增 root/更新 acs/affected_domains、prd 仅 §1 局部替换 + ATLAS/Confirmed AC 行定向同步、不删卡；父仓已有封条时拒迁并指引 `atlas solution seal reanchor --review ... --from-a ...`）；不写代码/资产/产品事实，不自动 commit；提交前按 `card_tracking_commands` 口径 `git add -f`。
 - `commit` 入口保留给 Phase 2；Phase 1 调用时显式报「未交付」。
 - **`adopt` / `init` 交尾**（2026-12-14，`RFC-20261214-02` R6a）：成功后在 stdout 打印固定摘要——父仓持有什么、成员持有什么、两类预期提醒（`未装线束` / `已装线束·未开户`）、三条下一步命令。文案单源在本节，`scripts/atlas_solution.py` 只渲染（`render_adopt_epilogue`）；`--json` 形态不打印。
 
@@ -127,7 +132,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - 默认 `check` 只对漂移发 WARN，不判断语义兼容；跨仓契约的语义兼容归人工/独立评审。
 - 成员内部改动不改变 solution 根 `git status`；Phase 2 的 baseline/freshness 必须把成员 HEAD + dirty 纳入。
 - URL 安全：只接受 `http/https/ssh/git/file` 或 `user@host:path`；http(s) userinfo、任意形式的密码、token/签名查询参数一律拒绝写入清单与锁（避免凭据落盘）。
-- 父仓只存清单、锁与父级产品事实/骨架；成员代码与成员 Atlas 资产留在成员仓，不迁移（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
+- 父仓只存清单、锁与父级产品事实/骨架；成员代码与成员产品事实资产留在成员仓，不迁移；父仓仅窄写成员任务卡与成员 `requirements/<task_slug>/`（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
 - `--allow-unverifiable-chain` 是**窄开关**：只把「锁里声明的 `definition.commit` 提交对象在本地缺失」这一类 `definition_commit_unverifiable` 降为 WARN；不降「已首次刷新后又被改回 null」，也不复用 `--lenient`。
 - 锁版本：v1 清单写 `schema_version: 1`；v2 清单首次 `lock --update` 写 `2`（`LOCK_SCHEMA_VERSION`，以清单 v2 为准，与 `init` 的 `reader_version` 分支在 0.3.x/0.4.0 上等价）。
 - **定义源锁**（v2）：锁 `definition` 记录 `domain / path / prd_version / prd_schema / prd_date / sha256 / blob / commit`；`sha256` 按 CRLF 归一后计算，`blob` 为 `git hash-object` 结果。原始骨架额外保存 `skeleton_sha256`，首次填写后移除。旧锁按方案名、日期和域模板复算；内容、已提交的文件或锁历史无法证明是同一骨架时，仍执行正常变更检查。
@@ -170,10 +175,11 @@ atlas solution check --strict
 - `unified`（Phase 2）：solution 拥有唯一资产集、成员只提供代码根；需要 baseline v2 + 成员 SHA 向量 + 多根 freshness / impact / closeout。
 - `solution_commit --member`（Phase 2）：按成员仓提交代码。
 - `import` / `export`（Phase 3）：成员资产迁移；旧源删除，历史归 git。
-- solution 根不创建 `.atlas/tasks`（成员各自持有）；`check` 若发现 `.atlas/config.yaml`，只做成员 `path` 文本校验（不校验 `git: true`）。
+- solution 根不创建 `.atlas/tasks`（成员各自持有）；`atlas workflow plan`/`run` 在检测到 solution 根（存在 `atlas.solution.yaml`）时显式拒绝（exit 2，指引 `atlas solution task create --requirement <REQ> --apply`）；`check` 若发现 `.atlas/config.yaml`，只做成员 `path` 文本校验（不校验 `git: true`）。
 - Phase 4（可选增强）：多 host / `targets[]`、跨仓影响面与代码图谱、成员拆分导出、更多宿主集成；不在当前 Phase 1–3 的交付范围。
 - 自动领取/自动启动不在本层：`task create` 只创建任务卡；成员仍需 `atlas workflow dispatch` 选择任务。
-- 父级 `task create` 是 Phase 1 的唯一窄写例外：只写成员 `.atlas/tasks`（任务卡/指针/context），不写成员代码/资产/产品事实。
+- 父级窄写边界 = 成员 `.atlas/tasks`（任务卡/指针/context）+ 成员 `requirements/<task_slug>/`（`跨仓子需求` 落点）；不写成员产品事实/代码。
+- **升级须知（0.7.0，`RFC-20261222-02`）**：`requirements[].scope` 退役、`requirement_root` 运行期必填；`id`/`task_slug` 收紧（`task_slug` ≤58）且 `(member,task_slug)` 唯一；旧清单先跑 `atlas solution requirement create --id <REQ> ... --apply` 写父/成员落点并回填清单（旧清单先修 `id`/`task_slug` 合法化）→ 成员提交落点 → 父提交清单 → `solution check`（非 strict）→ `lock --update`（先做只读新语义校验，FAIL 拒写锁）并提交锁 → `check --strict`；父/成员落点置 `已确认` 后 `atlas solution task create --requirement <REQ> --apply` 建卡/迁移旧卡；`requirements_digest` 五键不变（不含 root/scope），改 `id` 走 `lock --update`。
 
 ### 6.1 父仓只读聚合视图（二期，2026-11-08，`RFC-20261108-02`）
 

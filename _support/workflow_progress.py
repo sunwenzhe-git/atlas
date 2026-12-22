@@ -64,7 +64,7 @@ def _classify_matrix(task_dir: Path) -> dict:
     path = task_dir / MATRIX_FILE
     if not path.is_file():
         return {"present": False, "rows": 0, "columns": {},
-                "note": "无矩阵（plan 未带 --requirement 的非需求驱动卡，不判）"}
+                "note": "无矩阵（旧非需求驱动卡，不判）"}
     rows = first_table(path.read_text(encoding="utf-8", errors="replace"), MATRIX_COLUMNS)
     if rows is None:
         return {"present": True, "rows": 0, "columns": {},
@@ -367,8 +367,8 @@ def progress_snapshot(root: Path, unit: str) -> dict:
             "status": "missing",
             "next_step": {
                 "stage": "plan",
-                "command": f"atlas workflow plan --unit {unit}",
-                "summary": "未找到任务卡，请先规划拆卡",
+                "command": f"atlas workflow plan --unit {unit} --requirement <需求落点>",
+                "summary": "未找到任务卡，请先建需求落点并 plan 拆卡",
             },
         }
 
@@ -407,7 +407,7 @@ def render_progress(snap: dict) -> str:
     """终端四格渲染（--json 走 cmd 层直出 snapshot）。"""
     unit, status = snap["unit"], snap["status"]
     if status == "missing":
-        return f"progress @ {unit}: 未找到任务卡（先 `atlas workflow plan`）"
+        return f"progress @ {unit}: 未找到任务卡（先 `atlas workflow requirement` 建落点，再 `atlas workflow plan --requirement <落点>`）"
     if status == "group":
         members = "、".join(snap.get("members") or [])
         return (f"progress @ {unit}: 组标识（plan 拆出成员卡），请给精确 ID。\n"

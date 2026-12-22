@@ -17,7 +17,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
+import uuid
 from datetime import date, datetime
 from pathlib import Path
 
@@ -399,12 +401,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
         _reject_dependency_line(text)
         known_acs = scan_known_acs(root)
         mentioned_acs = _mentioned_acs(text, known_acs)
-        lines = text.splitlines()
-        if root_mode:
-            title = _heading_title(text) or unit
-        else:
-            first_line = lines[0].strip().lstrip("#").strip() if lines else unit
-            title = first_line or unit
+        title = _heading_title(text) or unit
         details = text
         item_acs = mentioned_acs
         single_task = {
@@ -563,7 +560,7 @@ REQUIREMENT_ITEMS_FILE = "requirement-items.md"
 COVERAGE_MATRIX_FILE = "coverage-matrix.md"
 # 需求落点（RFC-20261122-03）：`<assets_root>/requirements/<slug>/`
 REQUIREMENT_DOC_FILE = "requirement.md"
-REQUIREMENT_TYPES = ("初始需求", "需求变更", "缺陷")
+REQUIREMENT_TYPES = ("初始需求", "需求变更", "缺陷", "跨仓子需求")
 # 增量节点容器（RFC-20261202-01）：changes/ = 需求变更，bugs/ = 缺陷。
 INCREMENT_CONTAINERS = ("changes", "bugs")
 NODE_ID_PATTERNS = {
@@ -651,6 +648,7 @@ REQUIREMENT_FIELD_KEYS = (
     "类型", "关联需求", "状态", "结论", "证据",
     "primary_domain", "affected_domains", "affects_global_fact",
     "fact_snapshot", "parent_requirement", "slice_disposition",
+    "跨仓来源",
 )
 GLOBAL_FACT_KEY = "__global__"
 GLOBAL_FACT_FLAG_VALUES = ("是", "否")
@@ -658,7 +656,7 @@ SLICE_DISPOSITIONS = ("active", "cancelled", "superseded")
 # 状态门控（坑一：存量/新建机器不可区分 ⇒ 判据只能状态门控）。
 # plan 含已拆 = 有意加严（已拆态重拆卡是常见路径），超出矩阵存量行字面处如实声明。
 PLAN_GATE_STATUSES = ("已确认", "已拆")
-VERIFY_GATE_STATUSES = ("已拆",)
+VERIFY_GATE_STATUSES = ("已确认", "已拆")
 
 
 def _global_fact_snapshot_segment(text: str) -> str:
@@ -718,6 +716,8 @@ def requirement_change_package_findings(root: Path, req_root: Path,
         return []
     gate = PLAN_GATE_STATUSES if phase == "plan" else VERIFY_GATE_STATUSES
     if status not in gate:
+        return []
+    if fields.get("类型") == "跨仓子需求":
         return []
     defect = fields.get("类型") == "缺陷"
     findings: list[str] = []
@@ -917,6 +917,286 @@ def write_requirements_index(root: Path) -> str | None:
     except OSError as exc:
         return f"需求索引刷新失败（不阻断 plan）：{exc}"
     return None
+
+
+REQUIREMENT_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RESERVED_REQUIREMENT_SLUGS = frozenset({"archive", "changes", "bugs"})
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)、]\s+)(.+?)\s*$")
+
+
+def _is_table_separator(cells: list[str] | None) -> bool:
+    if not cells:
+        return False
+    return all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in cells)
+
+
+def _extract_requirement_entries(text: str, *, allow_zero: bool = False) -> list[dict]:
+    """从需求正文提取条目（RFC-20261222-01：四列表 `ID | 页码 | 章节 | 原文`）。
+
+    提取顺序：Markdown 表格数据行 → 列表/编号行；两者皆无时按正文非标题非空行逐行。
+    单行即条目（不跨行折叠）；无来源列值写 `—`；原文含未转义 `|` ⇒ 整条拒绝。
+    条目数为 0（除非 allow_zero）或 >999 ⇒ PlanError。
+    """
+    lines = strip_fences(str(text or "")).splitlines()
+    raw: list[dict] = []
+    structured = False
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith("|"):
+            j = i
+            block_lines: list[str] = []
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                block_lines.append(lines[j])
+                j += 1
+            rows = [_split_md_row(b) for b in block_lines]
+            rows = [r for r in rows if r is not None]
+            header: list[str] | None = None
+            data_rows: list[list[str]] = []
+            if len(rows) >= 2 and _is_table_separator(rows[1]):
+                header = rows[0]
+                data_rows = [r for r in rows[2:] if not _is_table_separator(r)]
+            else:
+                data_rows = [r for r in rows if not _is_table_separator(r)]
+            if data_rows:
+                structured = True
+            orig_idx = page_idx = section_idx = None
+            if header is not None:
+                orig_idx = next((k for k, c in enumerate(header) if "原文" in c), None)
+                page_idx = next((k for k, c in enumerate(header) if "页码" in c), None)
+                section_idx = next((k for k, c in enumerate(header) if "章节" in c), None)
+            for row in data_rows:
+                if not row:
+                    continue
+                if orig_idx is not None and orig_idx < len(row):
+                    entry_text = row[orig_idx].strip()
+                    page = (row[page_idx].strip() if page_idx is not None
+                            and page_idx < len(row) else "") or "—"
+                    section = (row[section_idx].strip() if section_idx is not None
+                               and section_idx < len(row) else "") or "—"
+                elif len(row) >= 4:
+                    page = row[1].strip() or "—"
+                    section = row[2].strip() or "—"
+                    entry_text = row[3].strip()
+                else:
+                    entry_text = " ".join(c.strip() for c in row if c.strip())
+                    page = section = "—"
+                if not entry_text:
+                    continue
+                raw.append({"page": page, "section": section, "text": entry_text})
+            i = j
+            continue
+        m = _LIST_ITEM_RE.match(lines[i])
+        if m and m.group(1).strip():
+            structured = True
+            raw.append({"page": "—", "section": "—", "text": m.group(1).strip()})
+        i += 1
+    if not structured:
+        for line in lines:
+            s = line.strip()
+            if not s:
+                continue
+            if re.match(r"^#{1,6}\s", s):
+                continue
+            if re.match(r"^\*\*[^*]+\*\*[：:]", s):
+                continue
+            if re.fullmatch(r"[-*_—\s]{3,}", s):
+                continue
+            raw.append({"page": "—", "section": "—", "text": s})
+    items: list[dict] = []
+    for entry in raw:
+        entry_text = entry["text"]
+        if "|" in entry_text:
+            raise PlanError(
+                "需求条目原文含未转义 `|`：表格解析不支持转义竖线，禁止破坏逐字真源；"
+                "请改写该条或拆分条目后重试")
+        if "\n" in entry_text or "\r" in entry_text:
+            raise PlanError("需求条目原文不得跨行（单行即条目）")
+        items.append(entry)
+    if not items and not allow_zero:
+        raise PlanError("未能从需求正文提取任何条目（至少 1 条；列表/编号/表格行或正文行）")
+    if len(items) > 999:
+        raise PlanError(f"需求条目数 {len(items)} 超过上限 999（ID 词形 R-\\d{{2,3}}）")
+    for idx, entry in enumerate(items, 1):
+        entry["id"] = f"R-{idx:02d}"
+    return items
+
+
+def extract_requirement_entries(text: str) -> list[dict]:
+    """公开提取入口：返回带 `id` 的标准条目列表（RFC-20261222-01）。"""
+    return _extract_requirement_entries(text)
+
+
+def render_requirement_items_md(items: list[dict]) -> str:
+    lines = ["# 需求条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
+    for item in items:
+        lines.append(
+            f"| {item['id']} | {item.get('page') or '—'} | "
+            f"{item.get('section') or '—'} | {item['text']} |")
+    lines += ["", f"条目总数：{len(items)}", ""]
+    return "\n".join(lines)
+
+
+def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
+                           extra_fields: dict[str, str] | None = None) -> str:
+    lines = [f"# {title}", "", f"**类型**：{kind}", f"**状态**：{status}"]
+    extras = dict(extra_fields or {})
+    ordered: list[tuple[str, str]] = []
+    if "fact_snapshot" in extras:
+        ordered.append(("fact_snapshot", extras.pop("fact_snapshot")))
+    tail = extras.pop("跨仓来源", None)
+    ordered.extend(extras.items())
+    if tail is not None:
+        ordered.append(("跨仓来源", tail))
+    for key, value in ordered:
+        value_lines = str(value).splitlines() or [""]
+        lines.append(f"**{key}**：{value_lines[0]}")
+        lines.extend(value_lines[1:])
+    lines += ["", "## 1. 背景与目标", ""]
+    body_text = str(body or "").rstrip("\n")
+    if body_text:
+        lines.extend(body_text.splitlines())
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_requirement_root_files(root: Path, slug: str, doc_text: str,
+                                 items_text: str, *, dry_run: bool = False) -> dict:
+    """原子写入已渲染好的 `requirement.md` + `items.md`（供迁移工具复用同卷临时目录）。"""
+    root = Path(root).resolve()
+    slug = str(slug or "").strip()
+    if not REQUIREMENT_SLUG_RE.fullmatch(slug):
+        raise PlanError(
+            f"需求 slug 非法：{slug!r}（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}）")
+    if slug in RESERVED_REQUIREMENT_SLUGS:
+        raise PlanError(f"需求 slug 为保留名：{slug!r}（archive/changes/bugs 不可用）")
+    try:
+        base = _requirements_base(root)
+    except (LayoutError, OSError) as exc:
+        raise PlanError(f"需求落点布局不可读：{exc}") from exc
+    if base.is_symlink():
+        raise PlanError(f"requirements 目录不得为 symlink：{base}")
+    if base.exists() and not base.is_dir():
+        raise PlanError(f"requirements 不是目录：{base}")
+    target = base / slug
+    if target.exists() or target.is_symlink():
+        raise PlanError(f"需求落点已存在或为 symlink：{target.relative_to(root).as_posix()}")
+    try:
+        collisions = _archived_slug_collisions(base, slug)
+    except (LayoutError, OSError) as exc:
+        raise PlanError(f"归档区不可读：{exc}") from exc
+    if collisions:
+        raise PlanError(
+            "需求 slug 与归档同名（slug 不复用）："
+            + "、".join(c.relative_to(root).as_posix() for c in collisions))
+    req_rel = target.relative_to(root).as_posix()
+    result = {"status": "ok", "slug": slug, "requirement_root": req_rel,
+              "written": False}
+    if dry_run:
+        return result
+    base.mkdir(parents=True, exist_ok=True)
+    tmp_root = base / ".tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp_dir = tmp_root / f"{slug}.{uuid.uuid4().hex[:8]}"
+    try:
+        tmp_dir.mkdir(exist_ok=False)
+        (tmp_dir / REQUIREMENT_DOC_FILE).write_text(doc_text, encoding="utf-8")
+        (tmp_dir / "items.md").write_text(items_text, encoding="utf-8")
+        if target.exists() or target.is_symlink():
+            raise PlanError(f"需求落点已存在或为 symlink：{req_rel}（拒绝覆盖）")
+        os.rename(tmp_dir, target)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            tmp_root.rmdir()
+        except OSError:
+            pass
+        raise
+    try:
+        tmp_root.rmdir()
+    except OSError:
+        pass
+    result["written"] = True
+    return result
+
+
+def create_requirement_root(root: Path, slug: str, *, text: str,
+                            title: str | None = None,
+                            kind: str = "初始需求",
+                            status: str = "候选",
+                            extra_fields: dict[str, str] | None = None,
+                            dry_run: bool = False,
+                            allow_empty_items: bool = False,
+                            refresh_index: bool = False) -> dict:
+    """原子创建需求落点 `<assets_root>/requirements/<slug>/`（RFC-20261222-01）。
+
+    返回 `{status, slug, requirement_root, items, written}`；dry-run 不写盘、不持锁。
+    临时目录复用 `<requirements>/.tmp/<slug>.<rand>/` 同卷容器；rename 前复检碰撞。
+    """
+    root = Path(root).resolve()
+    slug = str(slug or "").strip()
+    if not REQUIREMENT_SLUG_RE.fullmatch(slug):
+        raise PlanError(
+            f"需求 slug 非法：{slug!r}（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}）")
+    if slug in RESERVED_REQUIREMENT_SLUGS:
+        raise PlanError(f"需求 slug 为保留名：{slug!r}（archive/changes/bugs 不可用）")
+    try:
+        base = _requirements_base(root)
+    except (LayoutError, OSError) as exc:
+        raise PlanError(f"需求落点布局不可读：{exc}") from exc
+    if base.is_symlink():
+        raise PlanError(f"requirements 目录不得为 symlink：{base}")
+    if base.exists() and not base.is_dir():
+        raise PlanError(f"requirements 不是目录：{base}")
+    target = base / slug
+    if target.exists() or target.is_symlink():
+        raise PlanError(f"需求落点已存在或为 symlink：{target.relative_to(root).as_posix()}")
+    try:
+        collisions = _archived_slug_collisions(base, slug)
+    except (LayoutError, OSError) as exc:
+        raise PlanError(f"归档区不可读：{exc}") from exc
+    if collisions:
+        raise PlanError(
+            "需求 slug 与归档同名（slug 不复用）："
+            + "、".join(c.relative_to(root).as_posix() for c in collisions))
+    entries = _extract_requirement_entries(text, allow_zero=allow_empty_items)
+    resolved_title = (title or "").strip() or _heading_title(str(text or "")) or slug
+    req_rel = target.relative_to(root).as_posix()
+    doc_text = render_requirement_doc(
+        kind=kind, status=status, title=resolved_title, body=str(text or ""),
+        extra_fields=extra_fields)
+    items_text = render_requirement_items_md(entries)
+    result = {"status": "ok", "slug": slug, "requirement_root": req_rel,
+              "items": len(entries), "written": False}
+    if dry_run:
+        return result
+    base.mkdir(parents=True, exist_ok=True)
+    tmp_root = base / ".tmp"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp_dir = tmp_root / f"{slug}.{uuid.uuid4().hex[:8]}"
+    try:
+        tmp_dir.mkdir(exist_ok=False)
+        (tmp_dir / REQUIREMENT_DOC_FILE).write_text(doc_text, encoding="utf-8")
+        (tmp_dir / "items.md").write_text(items_text, encoding="utf-8")
+        if target.exists() or target.is_symlink():
+            raise PlanError(
+                f"需求落点已存在或为 symlink：{req_rel}（拒绝覆盖）")
+        os.rename(tmp_dir, target)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            tmp_root.rmdir()
+        except OSError:
+            pass
+        raise
+    try:
+        tmp_root.rmdir()
+    except OSError:
+        pass
+    if refresh_index:
+        result["index_warn"] = write_requirements_index(root)
+    result["written"] = True
+    return result
 
 
 def _requirement_item_exists(req_root: Path, item_id: str) -> bool:
@@ -1364,6 +1644,14 @@ def requirement_relation_findings(root: Path, req_root: Path, *,
         return [f"需求类型非法：{declared_type!r}（允许：{'/'.join(REQUIREMENT_TYPES)}）"]
     kind = declared_type or "初始需求"
     findings: list[str] = []
+    if kind == "跨仓子需求":
+        source = fields.get("跨仓来源")
+        if not source:
+            findings.append("跨仓子需求缺「**跨仓来源**：<solution>#<REQ-id>」")
+        elif re.fullmatch(r"[^\s#]+#[A-Za-z0-9][A-Za-z0-9._-]{0,63}", source) is None:
+            findings.append(
+                f"跨仓来源格式非法：{source!r}（须为 <solution>#<REQ-id>）")
+        return findings
     if kind in ("缺陷", "需求变更") and require_report:
         # 报告路径单源在 bug_record（本模块被其顶层引用，故惰性导入防循环）。
         from _support.bug_record import REPORT_PATH_CHOICES
@@ -1433,6 +1721,71 @@ def requirement_relation_findings(root: Path, req_root: Path, *,
         seen.append(key)
         current = next_root
     return findings
+
+
+PLAN_ALLOWED_STATUSES = ("已确认", "已拆")
+VERIFY_ALLOWED_STATUSES = ("已确认", "已拆", "已收口")
+
+
+def requirement_card_gate(root: Path, task: dict, *, phase: str) -> dict:
+    """活跃任务卡 requirement 门（RFC-20261222-01）：返回 `{ok,cause,message,root}`。
+
+    phase ∈ `plan|verify|finish`：先解析 requirement_root（归档唯一回落可；越界/多命中/
+    坏归档 ⇒ requirement_root_unresolvable），再判状态（plan 门 A 含已收口；verify/finish
+    只硬拒 候选/缺状态/非法，已收口与归档回落放行）。归档旧卡由调用方跳过。
+    """
+    def fail(cause: str, message: str, req_root: Path | None = None) -> dict:
+        return {"ok": False, "cause": cause, "message": message, "root": req_root}
+
+    raw = task.get("requirement_root")
+    meta = task.get("meta") if isinstance(task.get("meta"), dict) else {}
+    if not isinstance(raw, str) or not raw.strip():
+        if meta.get("solution"):
+            hint = ("旧跨仓成员卡不再支持运行时双轨：运行 `atlas solution task create "
+                    f"--requirement {meta.get('requirement') or '<REQ>'} --apply` 原地迁移")
+        else:
+            hint = ("旧活跃直填卡不再支持运行时双轨：运行 `atlas workflow migrate-legacy "
+                    f"--unit {task.get('id') or '<ID>'} --apply` 原地迁移")
+        return fail("requirement_mode_required",
+                    f"任务卡 {task.get('id')} 缺 requirement_root（requirement 模式必填）；{hint}")
+    try:
+        resolved = resolve_requirement_root(root, raw.strip())
+    except (LayoutError, OSError) as exc:
+        return fail("requirement_root_unresolvable",
+                    f"任务卡 {task.get('id')} 的 requirement_root 无法解析：{raw}（{exc}）")
+    if resolved is None:
+        return fail("requirement_root_unresolvable",
+                    f"任务卡 {task.get('id')} 的 requirement_root 无法解析为唯一合法落点：{raw}"
+                    "（越界 / 多命中 / 坏归档）")
+    status = read_requirement_fields(resolved).get("状态")
+    allowed = PLAN_ALLOWED_STATUSES if phase == "plan" else VERIFY_ALLOWED_STATUSES
+    if status in allowed:
+        return {"ok": True, "cause": "", "message": "", "root": resolved}
+    if phase == "plan":
+        if status == "已收口":
+            return fail(
+                "requirement_unconfirmed",
+                f"需求落点 {raw} 状态 = 已收口：已收口节点不再拆卡；"
+                "已有在途卡按 verify/finish 正常推进，收口由 finish 收口门统一推进",
+                resolved)
+        if status == "候选":
+            return fail(
+                "requirement_unconfirmed",
+                f"需求落点 {raw} 状态 = 候选（未确认）：补全确认稿并置 **状态**：已确认 后再 plan",
+                resolved)
+        return fail(
+            "requirement_unconfirmed",
+            f"需求落点 {raw} 状态 = {status or '缺失'}（须为 已确认/已拆）："
+            "补全确认稿并置 **状态**：已确认 后再 plan", resolved)
+    if status == "候选":
+        return fail(
+            "requirement_unconfirmed",
+            f"需求落点 {raw} 状态 = 候选（未确认）：补全确认稿并置 **状态**：已确认（或已拆）"
+            f" 后再 {phase}", resolved)
+    return fail(
+        "requirement_unconfirmed",
+        f"需求落点 {raw} 状态 = {status or '缺失'} 非法（{phase} 要求 已确认/已拆/已收口）："
+        "先修 requirement.md 状态行", resolved)
 
 
 def requirement_pointer_text(requirement_root_rel: str) -> str:
@@ -1592,36 +1945,6 @@ def write_claim_items(task_dir: Path, task: dict,
     return path
 
 
-def write_requirement_items(task_dir: Path, task: dict) -> Path:
-    """需求条目表骨架（#72 开工前置产物）：先枚举再动手。
-
-    无外部需求原件的卡显式声明豁免（`条目总数：0（本卡无外部需求原件）`）；
-    已存在则跳过——重跑 plan 不覆盖已填内容。
-    """
-    path = task_dir / REQUIREMENT_ITEMS_FILE
-    if path.exists():
-        return path
-    path.write_text("\n".join([
-        f"# 需求条目表 — {task['title']}",
-        "",
-        "> 开工前置产物（#72）：本卡承接的需求条目逐条枚举，**开工前完成**；"
-        "原文逐字不改写，限定语（如「实际以接口为准」）必须保留。",
-        "> 需求原件（PDF / 图片）先转成带页码锚的 Markdown 落本卡 `work/需求PDF-全文.md`"
-        "（页码锚 `<!-- page N -->`，空白页保留裸锚，正文逐字可回查）；「页码」列对齐该锚。",
-        "> 表格类需求按行拼接为一句，不改措辞；文末声明条目总数与页码分布，"
-        "表行数必须等于声明总数。",
-        "> 本卡确无外部需求原件时写：`条目总数：0（本卡无外部需求原件）`。",
-        "",
-        "| ID | 页码 | 章节 | 原文 |",
-        "|---|---|---|---|",
-        "",
-        "条目总数：待填",
-        "页码分布：待填",
-        "",
-    ]), encoding="utf-8")
-    return path
-
-
 def write_coverage_matrix(task_dir: Path, task: dict) -> Path:
     """需求条目覆盖矩阵骨架（#73）：行 = 条目 ID，列 = 四个资产面。
 
@@ -1645,18 +1968,99 @@ def write_coverage_matrix(task_dir: Path, task: dict) -> Path:
     return path
 
 
-def write_task_card(task_dir: Path, task: dict, *,
-                    with_requirement_items: bool = False,
-                    requirement_root_rel: str | None = None) -> Path:
-    """写入单个任务卡目录（包含 prd.md 与 task.json）。
+def update_prd_markdown(existing: str, task: dict) -> str:
+    """已有任务卡 `prd.md` 局部更新（RFC-20261222-01/02）。
 
-    重跑 plan 不得把已推进的状态打回 `todo`（状态机单调：todo < in_progress < completed）；
-    已有 task.json 时沿用其 status / created_at / paths / verify_attempts_tier；
-    split 模式（RFC-20261221-02）写 split_group/split_entries 并在漂移时 WARN；
-    非 split 重跑沿用既有 split_group/split_entries 与 details 组行（并 WARN）。
+    只更新 header 机器行（任务编号 / 前置依赖 / 影响业务域）、ATLAS 标记区内
+    `atlas-acceptance:` 行与 §1 正文；§2 Confirmed 表、§3 与人工新增节逐字节保留。
+    """
+    acs = list(task.get("acs") or [])
+    acs_str = ", ".join(acs) if acs else "none"
+    deps = ", ".join(task.get("depends_on") or []) or "无"
+    domains = ", ".join(task.get("affected_domains") or []) or "通用"
+    details = task.get("details") or "根据需求完成相应模块改动及验收测试。"
+    eol = "\r\n" if "\r\n" in existing else "\n"
+    lines = existing.splitlines(keepends=True)
+    sec1 = next((i for i, ln in enumerate(lines)
+                 if re.match(r"^##\s+1\.", ln.rstrip("\r\n"))), None)
+    header_end = sec1 if sec1 is not None else len(lines)
+    new_header: list[str] = []
+    for ln in lines[:header_end]:
+        stripped = ln.rstrip("\r\n")
+        if stripped.startswith("**任务编号**："):
+            new_header.append(f"**任务编号**：`{task['id']}`  {eol}")
+        elif stripped.startswith("**前置依赖**："):
+            new_header.append(f"**前置依赖**：`{deps}`  {eol}")
+        elif stripped.startswith("**影响业务域**："):
+            new_header.append(f"**影响业务域**：`{domains}`{eol}")
+        else:
+            new_header.append(ln)
+    found_acceptance = False
+    in_atlas = False
+    updated_header: list[str] = []
+    for ln in new_header:
+        stripped = ln.strip()
+        if stripped == "<!-- ATLAS:START -->":
+            in_atlas = True
+            updated_header.append(ln)
+            continue
+        if stripped == "<!-- ATLAS:END -->":
+            if in_atlas and not found_acceptance:
+                updated_header.append(f"atlas-acceptance: {acs_str}{eol}")
+                found_acceptance = True
+            in_atlas = False
+            updated_header.append(ln)
+            continue
+        if in_atlas and stripped.startswith("atlas-acceptance:"):
+            updated_header.append(f"atlas-acceptance: {acs_str}{eol}")
+            found_acceptance = True
+            continue
+        updated_header.append(ln)
+    if not found_acceptance:
+        if updated_header and updated_header[-1].strip():
+            updated_header.append(eol)
+        updated_header += [
+            f"<!-- ATLAS:START -->{eol}",
+            f"atlas-acceptance: {acs_str}{eol}",
+            f"<!-- ATLAS:END -->{eol}",
+            eol,
+        ]
+    body_lines = [eol] + [line + eol for line in details.splitlines()] + [eol]
+    if sec1 is not None:
+        heading = lines[sec1]
+        if not heading.endswith(("\n", "\r\n")):
+            heading += eol
+        end = len(lines)
+        for idx in range(sec1 + 1, len(lines)):
+            if re.match(r"^##\s", lines[idx].rstrip("\r\n")):
+                end = idx
+                break
+        return "".join(updated_header + [heading] + body_lines + lines[end:])
+    heading = f"## 1. 任务背景与目标{eol}"
+    if updated_header and updated_header[-1].strip():
+        updated_header.append(eol)
+    return "".join(updated_header + [heading] + body_lines)
+
+
+def write_task_card(task_dir: Path, task: dict, *,
+                    with_requirement_items: bool | None = None,
+                    requirement_root_rel: str | None = None,
+                    extra_meta: dict | None = None,
+                    assignee: str | None = None) -> Path:
+    """写入单个任务卡目录（prd.md 与 task.json 增量 merge 写，RFC-20261222-01）。
+
+    - `requirement_root_rel` 必填（requirement 模式：无 root 不写新卡）；
+    - 已有 `task.json` 采用增量 merge：只更新本卡已知键，保留未知键（meta / assignee /
+      治理键等）；新卡写全量；
+    - 已有 `prd.md` 局部更新（header / ATLAS 区 `atlas-acceptance:` / §1 正文），
+      §2 Confirmed 表、§3 与人工新增节逐字节保留；
+    - `extra_meta` 原子写入 `meta` 嵌套键，`assignee` 原子写入顶层（供 solution task 用）。
     """
     if task.get("id") == ARCHIVE_DIR:
         raise PlanError(f"任务标识 {ARCHIVE_DIR!r} 与归档目录保留名冲突")
+    if not isinstance(requirement_root_rel, str) or not requirement_root_rel.strip():
+        raise PlanError("任务卡必须提供 requirement_root（requirement 模式：无根不写卡）")
+    requirement_root_rel = requirement_root_rel.strip()
     task_dir.mkdir(parents=True, exist_ok=True)
     prd_path = task_dir / "prd.md"
     task_json_path = task_dir / "task.json"
@@ -1664,52 +2068,33 @@ def write_task_card(task_dir: Path, task: dict, *,
     prev = None
     if task_json_path.is_file():
         try:
-            prev = json.loads(task_json_path.read_text(encoding="utf-8"))
+            loaded = json.loads(task_json_path.read_text(encoding="utf-8"))
+            prev = loaded if isinstance(loaded, dict) else None
         except (OSError, json.JSONDecodeError):
             prev = None
 
-    prev_root = prev.get("requirement_root") if isinstance(prev, dict) else None
-    effective_root = requirement_root_rel or (
-        prev_root if isinstance(prev_root, str) and prev_root else None)
-    if effective_root and not requirement_root_rel:
-        details = requirement_pointer_text(effective_root)
-        if isinstance(prev, dict) and prev.get("split_group"):
-            old_title = prev.get("title") if isinstance(prev.get("title"), str) else ""
-            details += f"\n> 拆分声明组：{prev['split_group']}（{old_title or task.get('title', '')}）"
-        task = {**task, "details": details}
-    prd_text = render_prd_markdown(task)
-    prd_path.write_text(prd_text, encoding="utf-8")
-
-    meta = {
-        "id": task["id"],
-        "title": task["title"],
-        "status": "todo",
-        "depends_on": task["depends_on"],
-        "affected_domains": task["affected_domains"],
-        "acs": task["acs"],
-        "created_at": date.today().isoformat(),
-    }
-    if task.get("paths"):
-        meta["paths"] = list(task["paths"])
-    if task.get("verify_attempts_tier"):
-        meta["verify_attempts_tier"] = task["verify_attempts_tier"]
-    if task.get("split_group"):
-        meta["split_group"] = task["split_group"]
-    if isinstance(task.get("split_entries"), list):
-        meta["split_entries"] = list(task["split_entries"])
-    if effective_root:
-        meta["requirement_root"] = effective_root
     if isinstance(prev, dict):
-        if prev.get("status") in ("todo", "in_progress", "completed"):
-            meta["status"] = prev["status"]
-        if isinstance(prev.get("created_at"), str) and prev["created_at"]:
-            meta["created_at"] = prev["created_at"]
-        if "paths" not in meta and isinstance(prev.get("paths"), list):
-            meta["paths"] = prev["paths"]
+        meta = dict(prev)
+        meta["id"] = task["id"]
+        meta["title"] = task["title"]
+        meta["status"] = (prev.get("status")
+                          if prev.get("status") in ("todo", "in_progress", "completed")
+                          else "todo")
+        meta["depends_on"] = task["depends_on"]
+        meta["affected_domains"] = task["affected_domains"]
+        meta["acs"] = task["acs"]
+        if not (isinstance(prev.get("created_at"), str) and prev["created_at"]):
+            meta["created_at"] = date.today().isoformat()
+        meta["requirement_root"] = requirement_root_rel
+        if task.get("paths"):
+            meta["paths"] = list(task["paths"])
         prev_tier = prev.get("verify_attempts_tier")
         task_tier = task.get("verify_attempts_tier")
-        if isinstance(prev_tier, str) and prev_tier and not task_tier:
+        if isinstance(task_tier, str) and task_tier:
+            meta["verify_attempts_tier"] = task_tier
+        elif isinstance(prev_tier, str) and prev_tier:
             meta["verify_attempts_tier"] = prev_tier
+        if isinstance(prev_tier, str) and prev_tier and not task_tier:
             if prev.get("status") != "todo":
                 print(f"WARN: 卡 {task['id']} 已推进，本轮未声明档位，"
                       f"沿用既有 verify_attempts_tier={prev_tier}", file=sys.stderr)
@@ -1718,6 +2103,10 @@ def write_task_card(task_dir: Path, task: dict, *,
               and task_tier != prev_tier and prev.get("status") != "todo"):
             print(f"WARN: 卡 {task['id']} 已推进，重跑 plan 改写 verify_attempts_tier："
                   f"{prev_tier} → {task_tier}", file=sys.stderr)
+        if task.get("split_group"):
+            meta["split_group"] = task["split_group"]
+            if isinstance(task.get("split_entries"), list):
+                meta["split_entries"] = list(task["split_entries"])
         old_split = (prev.get("split_group"), prev.get("split_entries"))
         if meta.get("split_group") is None and prev.get("split_group"):
             meta["split_group"] = prev["split_group"]
@@ -1736,14 +2125,48 @@ def write_task_card(task_dir: Path, task: dict, *,
             print(f"WARN: 卡 {task['id']} 已推进（{prev.get('status')}），"
                   "重跑 plan 改写了其依赖或标题；请核对该卡的派发约束是否仍符预期",
                   file=sys.stderr)
+    else:
+        meta = {
+            "id": task["id"],
+            "title": task["title"],
+            "status": "todo",
+            "depends_on": task["depends_on"],
+            "affected_domains": task["affected_domains"],
+            "acs": task["acs"],
+            "created_at": date.today().isoformat(),
+            "requirement_root": requirement_root_rel,
+        }
+        if task.get("paths"):
+            meta["paths"] = list(task["paths"])
+        if task.get("verify_attempts_tier"):
+            meta["verify_attempts_tier"] = task["verify_attempts_tier"]
+        if task.get("split_group"):
+            meta["split_group"] = task["split_group"]
+        if isinstance(task.get("split_entries"), list):
+            meta["split_entries"] = list(task["split_entries"])
+
+    if extra_meta is not None:
+        existing_meta = meta.get("meta") if isinstance(meta.get("meta"), dict) else {}
+        merged = dict(existing_meta)
+        merged.update({k: v for k, v in extra_meta.items() if v is not None})
+        meta["meta"] = merged
+    if assignee is not None:
+        meta["assignee"] = assignee
+
+    if prd_path.is_file():
+        try:
+            existing_prd = prd_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            existing_prd = None
+        prd_text = (update_prd_markdown(existing_prd, task)
+                    if existing_prd is not None else render_prd_markdown(task))
+    else:
+        prd_text = render_prd_markdown(task)
+    prd_path.write_text(prd_text, encoding="utf-8")
     atomic_write_json(task_json_path, meta)
-    if with_requirement_items or effective_root:
-        if effective_root:
-            write_claim_items(task_dir, task, effective_root,
-                              entries=task.get("split_entries"))
-        else:
-            write_requirement_items(task_dir, task)
-        write_coverage_matrix(task_dir, task)
+    write_claim_items(task_dir, task, requirement_root_rel,
+                      entries=task.get("split_entries"))
+    write_coverage_matrix(task_dir, task)
     return task_dir
 
 

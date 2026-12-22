@@ -85,6 +85,8 @@ description: >
 
 ## 5. 与既有面的关系
 
+- 需求落点（`RFC-20261222-01/02`）：需求起手对齐后、拆卡前先建需求落点（`atlas workflow requirement --slug ... --text ... --from-file`），确认稿置 `已确认` 后才 `plan --requirement`；跨仓需求走 `atlas solution requirement create`（父完整需求 + 成员 `跨仓子需求` 落点 + 清单 `requirement_root` 回填）。
+
 - Atlas 仓内：`independent-review.md` 骨架管「意见怎么产生」，本协议管
   「意见进来之后怎么处置」——叠加不替代；`atlas review` 编排器照旧。
 - 起案落笔前的澄清节（RFC-20261114-05 §0）：对齐门问题集覆盖四必须

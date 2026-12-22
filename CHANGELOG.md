@@ -4,6 +4,19 @@
 
 ---
 
+## [Unreleased]
+
+### 执行层只保留 requirement 模式（issue #114，RFC-20261222-01，2026-12-22）
+
+- feat(workflow): `atlas workflow plan`/`run` 的 `--requirement` 必填且只收需求落点（普通文本/普通文件/无参占位/无参重跑保指针全部退役 exit 2）；新增 `atlas workflow requirement --slug <slug> (--text|--from-file)` 原子建落点（四列表 `ID|页码|章节|原文` + `条目总数：N`，0/>999/含未转义 `|` 拒绝）；`split_source` 收窄为 `requirement|split_file`。
+- feat(workflow)+feat(schema): `write_task_card` 必填 `requirement_root` 并改增量 merge 写（保留未知键/治理键/`meta`/`assignee`；新增 `extra_meta`/`assignee` 原子写）；已有卡 `prd.md` 局部更新（header/ATLAS `atlas-acceptance:`/§1；§2/§3/人工节逐字节保留）；新增 `atlas workflow migrate-legacy` 一次性转换旧活跃直填卡（默认 dry-run、`--apply` 才写且才持锁；merge 写保留全部键、旧表另存 `requirement-items.legacy.md`、豁免零条不伪造 R-01、`repair` 幂等、不删卡不改状态）。
+- fix(workflow): 状态门 A 分层（plan 只放行已确认/已拆，候选/缺/非法/已收口 exit2，归档回落同样过门 A；verify/finish 只硬拒候选/缺/非法，放行已收口与归档回落）；活跃无根旧卡在 verify/finish/plan 硬拒（`requirement_mode_required`/`requirement_unconfirmed`/`requirement_root_unresolvable`，均 `charged=False` uncharged rc2，`--force` 不绕；卡不存在不记账、dry-run 不记账）；`coverage_matrix_findings` 三态（旧直填四列表 WARN 指引 migrate-legacy 并短路）；`validate_backflow` 增 `warnings` 通道，无父级缺陷落点报告文件只出 `WARN（缺陷意图）`，`record.json` 仍按类型非法 charged FAIL。
+- docs(contracts): `shared/single-source.md`、`rings/facts/reference.md`、`shared/gates.md`、`shared/layout.md`、`patches/project-wiring/agent-pointer.md`、`skills/atlas-change/SKILL.md`、`skills/atlas-structure/references/spec-task-planning.md`、`docs/guide/quick-start.md`、`RUNBOOK.md`、`README.md`、`bin/atlas.js` 同步 requirement 模式；DESIGN 新增 D232 并作废 D215 直填部分。
+- feat(solution): solution 跨仓需求分层（RFC-20261222-02，同批）：父完整需求标准落点 + 成员 `跨仓子需求` 落点（`跨仓来源` 12 键）；清单 `requirements[].scope` 废弃改必填 `requirement_root`；新增 `atlas solution requirement create`（宽松读清单 + 父/成员落点 + `(id,member)` 行级保字节回填 + 合法已存在 `backfill` + 写后复解析回滚）；`solution task create` 成员 AC 推导/状态门/旧卡 `action=migrate`（封条父仓路径判据 + `seal reanchor` 指引）；`solution check` 新 FAIL/WARN code 全套 + `lock --update` 前置校验；`validate_task_card._prd_ac_tokens` layout-aware 同源；父仓窄写边界扩至成员 `requirements/<task_slug>/`。
+- test: 新增 `tests/test_requirement_only_mode.py`、`tests/test_solution_requirement_create.py`；迁移 `tests/test_atlas_workflow.py` / `tests/test_solution_task.py` / `tests/test_atlas_solution.py` / `tests/test_task_acceptance_backfill.py` / 进度·状态·上下文夹具；平台四轨夹具/基线、门册用例数、地图锚、installer golden 同批更新；DESIGN 新增 D233。
+
+---
+
 ## [v0.6.0-beta.4] - 2026-12-22
 
 ### 增量复审的内容封口继承：全暂存区封口不再误杀前轮已审未变化文件（issue #112，2026-12-22）

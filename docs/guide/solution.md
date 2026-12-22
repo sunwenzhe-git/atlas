@@ -12,7 +12,7 @@
 
 1. **只读整合**：把各成员仓的状态聚到父仓看（`status` / `diff` / `check`）；
 2. **钉基线**：锁文件记录每个成员的 commit，CI 按锁还原、版本对不上直接红；
-3. **窄写派工**：父级需求 → 各成员的任务卡（`task create`），只写任务卡，不写业务代码。
+3. **窄写派工**：父级完整需求 + 成员 `跨仓子需求` 落点（`solution requirement create`）→ 各成员任务卡（`task create`）；只窄写成员 `.atlas/tasks` 与 `requirements/<task_slug>/`，不写成员产品事实/业务代码。
 
 ## 二、职责矩阵
 
@@ -25,6 +25,8 @@
 | 结构事实 / E2E 用例 | 只持跨仓 E2E | 持有本地 E2E |
 | 跑 `atlas check` | 父仓门禁 | 各仓门禁 |
 | 跑 `solution check` | 只读聚合 | — |
+| 父完整需求落点 | `<assets_root>/requirements/<REQ-id>/`（初始需求，人工确认） | — |
+| 成员需求落点 | 窄写成员 `requirements/<task_slug>/`（`跨仓子需求`，唯一正文源） | 持有并确认 |
 | 需求任务卡 | 窄写成员 `.atlas/tasks` | 领取并实现 |
 
 **一句话**：父仓只做跨仓整合与派工，成员仓各管各的资产与代码。
@@ -128,28 +130,41 @@ requirements:
     acs: AC-SOLUTION-001
     member: web
     task_slug: req-001-web
-    scope: "web 侧提交入口"
+    requirement_root: product/requirements/req-001-web
     case_ids: E2E-SOLUTION-001     # 只写在这一行
     assignee: dev
   - id: REQ-001
     acs: AC-SOLUTION-001
     member: api
     task_slug: req-001-api
-    scope: "api 侧查询接口"
+    requirement_root: product/requirements/req-001-api
     # case_ids 不重复写：同一需求只在其中一行写（多写会报「选择器歧义」）
     assignee: dev
 ```
 
+> `scope` 已废弃；清单 `requirements[].requirement_root` 必填（成员项目根相对路径，末段 == `task_slug`）。
+> 成员 `requirements/<task_slug>/` 由父仓 `solution requirement create` 写入，类型 `跨仓子需求`，
+> `**跨仓来源**：<solution>#<REQ-id>`；成员卡 `acs` 用成员自己的 AC（`AC-WEB-001` 等），父 AC 只服务父跨仓 E2E/crosswalk。
+
 > 多成员需求**必须**有 `case_ids`；单成员需求可用 `cross_repo_e2e: none` 代替。
 
-### 然后建卡
+### 然后建落点、回填清单、建卡
 
 ```bash
-atlas solution check                              # 应无 FAIL
+# 父完整需求 + 成员切片 → 父/成员落点 + 清单行级回填（默认 dry-run；--apply 才写）
+atlas solution requirement create --id REQ-001 \
+  --text "父完整需求正文" \
+  --member web=@slices/web.md --member "api=api 侧查询接口" --apply
+# 各成员提交落点 → 父提交完整需求/清单 → check（非 strict）→ lock --update → check --strict
+atlas solution check
+atlas solution lock --update
+atlas solution check --strict
+
+# 人工确认：父/成员落点 **状态** 置 已确认（或 已拆）；成员需求正文/条目点名成员 AC
 atlas solution task create --requirement REQ-001 --apply
 # → [create] web: <成员仓>/.atlas/tasks/<slug>
 # → [create] api: <成员仓>/.atlas/tasks/<slug>
-# → 任务已创建但未 start；请在成员仓用 atlas workflow dispatch 领取
+# → 旧跨仓卡原地 action=migrate（封条存在先 seal reanchor）
 ```
 
 成员仓接卡后：`atlas workflow dispatch` 领取 → 实现 → `verify` → `finish`。

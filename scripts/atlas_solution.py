@@ -107,6 +107,7 @@ def _run_task_acceptance_backfill(root: Path, data: dict, task_core, *,
     """§1.3.7 / K-11：从指针 `acs:` 回填专用行；已存在即拒绝、不覆盖。"""
     plans: list[dict] = []
     warnings: list[str] = []
+    errors: list[str] = []
     refused: list[str] = []
     by_name = {m["name"]: m for m in data.get("members") or []}
     for req in data.get("requirements") or []:
@@ -133,12 +134,22 @@ def _run_task_acceptance_backfill(root: Path, data: dict, task_core, *,
         if _card_has_acceptance(text):
             refused.append(str(card.relative_to(root)))
             continue
-        acs = sorted(set(_pointer_acs(found[0] / "solution.md")))
+        pointer_text = (found[0] / "solution.md").read_text(encoding="utf-8", errors="replace") \
+            if (found[0] / "solution.md").is_file() else ""
+        m_root = re.search(r"^[ \t]*-[ \t]*requirement_root:[ \t]*(\S+)\s*$",
+                           pointer_text, re.M)
+        if m_root is None:
+            errors.append(
+                f"{req.get('id')}/{member_name}: 旧指针缺 requirement_root 行；"
+                f"先迁移任务：atlas solution task create --requirement "
+                f"{req.get('id')} --apply")
+            continue
+        req_root_rel = m_root.group(1).strip()
+        acs = sorted(set(task_core.member_acs_for_requirement(member_dir, req_root_rel)))
         if not acs:
-            acs = sorted({str(ac).strip() for ac in req.get("acs") or []
-                          if str(ac).strip()})
+            acs = sorted(set(_pointer_acs(found[0] / "solution.md")))
         if not acs:
-            warnings.append(f"{req.get('id')}/{member_name}: requirements.acs 为空"
+            warnings.append(f"{req.get('id')}/{member_name}: 成员需求/指针无可用成员 AC"
                             "（不写 none，跳过）")
             continue
         line = "atlas-acceptance: " + ",".join(acs)
@@ -148,7 +159,7 @@ def _run_task_acceptance_backfill(root: Path, data: dict, task_core, *,
         plans.append({"card": str(card.relative_to(root)), "line": line,
                       "written": apply})
     return {"apply": apply, "plans": plans, "warnings": warnings,
-            "refused": refused}
+            "refused": refused, "errors": errors}
 
 
 def _load_solution_e2e():
@@ -281,6 +292,20 @@ def build_parser(version: str | None = None) -> argparse.ArgumentParser:
     p_commit.add_argument("--member", required=True)
     p_commit.add_argument("--paths", nargs="*", default=[])
 
+    p_req = sub.add_parser("requirement", help="父级完整需求落点 / 成员跨仓子需求落点")
+    req_sub = p_req.add_subparsers(dest="requirement_cmd", required=True)
+    p_rc = req_sub.add_parser("create", help="创建父/成员需求落点并回填清单（默认 dry-run）")
+    _add_common(p_rc)
+    p_rc.add_argument("--id", required=True, dest="req_id", help="requirements[].id（父需求 ID）")
+    src = p_rc.add_mutually_exclusive_group(required=True)
+    src.add_argument("--text", help="父完整需求正文")
+    src.add_argument("--from-file", help="从文件读取父完整需求正文")
+    p_rc.add_argument("--member", action="append", default=[],
+                      help="<name>=@<文件> 或 <name>=<成员切片文本>；须覆盖该 id 全部成员行")
+    p_rc.add_argument("--title", default=None, help="父需求标题（缺省取正文首个标题或 id）")
+    p_rc.add_argument("--dry-run", action="store_true", help="预演（默认行为）")
+    p_rc.add_argument("--apply", action="store_true", help="真正写父/成员落点与清单回填")
+
     p_task = sub.add_parser("task", help="父级 requirement → 成员执行层任务卡（Phase 1 增量）")
     task_sub = p_task.add_subparsers(dest="task_cmd", required=True)
     p_tc = task_sub.add_parser("create", help="创建成员任务卡（默认 dry-run）")
@@ -354,6 +379,31 @@ def _emit_internal_error(core_mod, root: Path, exc: BaseException, as_json: bool
         print(f"[FAIL] internal_error: {report['errors'][0]['message']}", file=sys.stderr)
         print("未执行: " + "、".join(report["not_run"]), file=sys.stderr)
     return 2
+
+
+def _render_solution_error_guide(core, root, exc) -> None:
+    """SolutionError 统一出口：渲染固定迁移指引块（违规行号 + 命令），仍 exit 2。"""
+    print(f"[FAIL] {exc}", file=sys.stderr)
+    print("迁移指引（RFC-20261222-02）：", file=sys.stderr)
+    try:
+        manifest = core.manifest_path(root)
+        if manifest.is_file():
+            lines = manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+            for no, line in enumerate(lines, 1):
+                code = line.split("#", 1)[0].rstrip()
+                if re.match(r"^\s*scope\s*:", code):
+                    print(f"  - 第 {no} 行残留已废弃 scope：改用 requirement_root 引用成员落点",
+                          file=sys.stderr)
+                if re.match(r"^\s*requirement_root\s*:\s*$", code):
+                    print(f"  - 第 {no} 行 requirement_root 为空：补成员项目根相对路径",
+                          file=sys.stderr)
+    except OSError:
+        pass
+    print("  - 缺 requirement_root / 残留 scope / 非法 id 或 task_slug / 父落点缺失："
+          "先运行 `atlas solution requirement create --id <REQ> ... --apply` 回填清单，"
+          "再运行 `atlas solution check`", file=sys.stderr)
+    print("  - 旧跨仓成员卡：`atlas solution task create --requirement <REQ> --apply` "
+          "（action=migrate，原地迁移）", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -537,6 +587,13 @@ def main(argv: list[str] | None = None) -> int:
                       else f"[OK] {core.LOCK_NAME} 已存在（{lock.get('locked_at')}）")
                 return 0
             data = core.load_manifest(root)
+            pre_errors = core.requirement_layer_errors(root, data)
+            if pre_errors:
+                detail = "；".join(
+                    f"{item['code']}: {item['detail']}" for item in pre_errors)
+                raise core.SolutionError(
+                    "lock --update 前置新语义校验 FAIL（先修清单/落点并运行 "
+                    "`atlas solution requirement create --id <REQ> ... --apply`）：" + detail)
             before = core.read_lock(root)
             path = core.write_lock(root, data, require_clean=True,
                                    assets_root=args.assets_root,
@@ -562,6 +619,90 @@ def main(argv: list[str] | None = None) -> int:
                   if args.json else "\n".join(f"{k}: {v}" for k, v in result.items()))
             return 0
 
+        if args.cmd == "requirement":
+            if args.requirement_cmd != "create":
+                raise core.SolutionError(f"未知 requirement 子命令：{args.requirement_cmd}")
+            if args.apply and args.dry_run:
+                raise core.SolutionError("--apply 与 --dry-run 不能同时使用")
+            if args.from_file is not None:
+                fpath = Path(args.from_file)
+                if not fpath.is_absolute():
+                    fpath = root / fpath
+                try:
+                    req_text = fpath.read_text(encoding="utf-8")
+                except (OSError, UnicodeError) as exc:
+                    raise core.SolutionError(f"需求文件不可读：{args.from_file}（{exc}）") from exc
+            else:
+                req_text = args.text or ""
+            specs: list[tuple[str, str]] = []
+            for raw in args.member:
+                if "=" not in raw:
+                    raise core.SolutionError(
+                        f"--member 必须是 <name>=@<文件> 或 <name>=<文本>: {raw!r}")
+                name, value = raw.split("=", 1)
+                if not name.strip() or not value:
+                    raise core.SolutionError(f"--member 的 name/文本 不能为空: {raw!r}")
+                if value.startswith("@"):
+                    mpath = Path(value[1:])
+                    if not mpath.is_absolute():
+                        mpath = root / mpath
+                    try:
+                        mtext = mpath.read_text(encoding="utf-8")
+                    except (OSError, UnicodeError) as exc:
+                        raise core.SolutionError(
+                            f"--member {name.strip()} 文件不可读：{value[1:]}（{exc}）") from exc
+                else:
+                    mtext = value
+                specs.append((name.strip(), mtext))
+            result = core.create_requirement_layer(
+                root, req_id=args.req_id, text=req_text, members=specs,
+                title=args.title, apply=bool(args.apply) and not bool(args.dry_run))
+            plan = result.pop("_plan", {})
+            for warning in plan.get("warnings") or []:
+                print(f"[WARN] {warning}", file=sys.stderr)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                if not result.get("written"):
+                    print("[DRY-RUN] 未写盘；确认后加 --apply")
+                    print(f"  [{'create' if plan.get('parent_action') == 'create' else 'backfill'}] "
+                          f"{result['id']}: {result['parent_root']}（条目 {plan.get('parent_items', 0)}）")
+                    for row in result["members"]:
+                        print(f"  [{row['action']}] {row['member']}: "
+                              f"{row['requirement_root']}（条目 {row['items']}）")
+                    for note in plan.get("manifest_notes") or []:
+                        print(f"  清单回填：{note}")
+                else:
+                    print(f"[OK] 需求落点已创建/回填: {result['id']}")
+                    print(f"  父落点：{result['parent_root']}")
+                    for row in result["members"]:
+                        print(f"  [{row['action']}] {row['member']}: "
+                              f"{row['requirement_root']}（条目 {row['items']}）")
+                    if result.get("manifest_changed"):
+                        print(f"  清单已回填：{core.MANIFEST_NAME}")
+                    for note in plan.get("manifest_notes") or []:
+                        print(f"  清单回填：{note}")
+                    for warning in plan.get("index_warnings") or []:
+                        print(f"[WARN] {warning}", file=sys.stderr)
+                    # 提交指引（父仓工具不自动 commit）
+                    raw_members = {m["name"]: m["path"] for m in
+                                   (core.load_manifest_lenient(root).get("members") or [])
+                                   if isinstance(m, dict) and m.get("name")}
+                    print("  提交指引：")
+                    for row in result["members"]:
+                        mrel = raw_members.get(row["member"], row["member"])
+                        print(f"    (cd {mrel} && git add {row['requirement_root']}/requirement.md "
+                              f"{row['requirement_root']}/items.md && git commit -m \"docs(req): "
+                              f"{result['id']} {row['member']}\")")
+                    print(f"    git add {result['parent_root']}/requirement.md "
+                          f"{result['parent_root']}/items.md {core.MANIFEST_NAME} && "
+                          f"git commit -m \"docs(req): {result['id']}\"")
+                    print("    atlas solution check  # 非 strict：确认新判据通过")
+                    print("    atlas solution lock --update && git add "
+                          f"{core.LOCK_NAME} && git commit -m \"chore: update solution lock\"")
+                    print("    atlas solution check --strict")
+            return 0
+
         if args.cmd == "task":
             task_core = _load_solution_task()
             data = core.load_manifest(root)
@@ -578,10 +719,14 @@ def main(argv: list[str] | None = None) -> int:
                 elif not result["apply"]:
                     print("[DRY-RUN] 未写盘；确认后加 --apply")
                     for plan in result["plans"]:
-                        print(f"  [{plan['action']}] {plan['member']} {plan.get('task_slug', '')}")
+                        print(f"  [{plan['action']}] {plan['member']} "
+                              f"{plan.get('task_slug', '')} "
+                              f"{plan.get('requirement_root', '')}".rstrip())
                 else:
                     for item in result["done"]:
                         print(f"[{item['action']}] {item['member']}: {item['task']}")
+                        if item.get("git_add"):
+                            print(f"  {item['git_add']}")
                     print("任务已创建但未 start；请在成员仓用 atlas workflow dispatch 领取。")
                 return 0
             if args.task_cmd == "acceptance":
@@ -590,10 +735,12 @@ def main(argv: list[str] | None = None) -> int:
                     requirement=args.requirement,
                     members=args.member or [],
                     apply=args.apply)
-                if result["refused"]:
+                if result["refused"] or result.get("errors"):
                     for item in result["refused"]:
                         print(f"[FAIL] 已存在 atlas-acceptance 行，拒绝覆盖: {item}",
                               file=sys.stderr)
+                    for item in result.get("errors") or []:
+                        print(f"[FAIL] {item}", file=sys.stderr)
                     if args.json:
                         print(json.dumps(result, ensure_ascii=False, indent=2))
                     return 2
@@ -699,7 +846,7 @@ def main(argv: list[str] | None = None) -> int:
                   "Phase 1 不修改成员仓。", file=sys.stderr)
             return 2
     except core.SolutionError as exc:
-        print(f"[FAIL] {exc}", file=sys.stderr)
+        _render_solution_error_guide(core, root, exc)
         return 2
     except ValueError as exc:
         print(f"[FAIL] {exc}", file=sys.stderr)

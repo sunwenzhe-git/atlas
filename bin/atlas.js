@@ -24,7 +24,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
 核心日常命令:
   init      一键初始化并装配 Atlas 工作流到当前项目（或指定目录）
   check     运行项目级资产与门禁全套检查（并给出当前阶段与下一步引导）
-  workflow  自建全流程执行层调度（plan / dispatch / context / verify / finish / status / archive / run）
+  workflow  自建全流程执行层调度（requirement / plan / migrate-legacy / dispatch / context / verify / finish / status / archive / run）
   defer     通用后置项账本：add / list / close / drop / report / scan
   change    需求变更/缺陷 canonical 落点、自动 diff 回推台账与反向查询
   bug       change 的缺陷兼容别名
@@ -34,7 +34,7 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   upgrade   自动拉取 npm 最新全局包升级全局 Atlas CLI
 
 多仓与迁移命令:
-  solution  多仓方案层：init / adopt / status / check / lock / task（Phase 1 仅 federated）
+  solution  多仓方案层：init / adopt / status / check / lock / requirement / task（Phase 1 仅 federated）
   migrate   迁移旧工具文档为代码事实代际；migrate facts 迁移旧产品事实目录（预览/--apply）
   e2e       一次性人工登录入口：atlas e2e login（写出 .atlas-auth/state.json）
 
@@ -61,7 +61,8 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   atlas init --assets-root docs  # 首次装配指定项目级资产根（默认 product）
   atlas init --profile=audit --dry-run  # 体检档：只展开旗标、不写盘
   atlas check --fast          # 运行快速门禁体检（并提示当前阶段与下一步）
-  atlas workflow plan --unit REQ-001 --requirement "需求说明"
+  atlas workflow requirement --slug req-001 --text "需求说明"
+  atlas workflow plan --unit REQ-001 --requirement product/requirements/req-001
   atlas update                # 刷新当前项目的工程线束与资产
   atlas update --dry-run      # 预览项目更新改动
   atlas upgrade               # 升级全局 CLI 至最新发布版
@@ -76,7 +77,8 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   atlas solution check --allow-dangling-acs # 临时宽限（仅 A 类；0.4.0 移除 / 最迟 2026-12-31）
   atlas solution lock --update
   atlas solution migrate --to 2             # 清单 v1 → v2（只补缺；不自动 lock）
-  atlas solution task create --requirement REQ-001 --apply  # 父级需求 → 成员任务卡
+  atlas solution requirement create --id REQ-001 --text "父需求" --member web=@slice.md --apply
+  atlas solution task create --requirement REQ-001 --apply  # 父级需求 → 成员任务卡（旧卡 migrate）
   atlas solution task status --requirement REQ-001
   atlas review --unit <ID> --from main --to HEAD  # 实例⑤独立审查一键走全
   atlas eval run --cases cases.json --base <sha> --candidate <sha>  # 同仓消融对照跑分

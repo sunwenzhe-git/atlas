@@ -237,8 +237,20 @@ def _scalar(raw: str):
 
 # 基础路径助手（2026-11-17 P4/X1）：被 §2 自身与后续各节共用。放在 §2 顶部，
 # 使 §2 不再反向调用 §6/§9；后续节的调用属于向下依赖，不再是分层倒置。
+_REQ_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_TASK_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,57}$")
+
+
+def _valid_req_id(rid: str) -> bool:
+    """父级需求 ID：需求 slug 语法（RFC-20261222-02）。"""
+    return isinstance(rid, str) and _REQ_ID_RE.fullmatch(rid) is not None
+
+
 def _valid_task_slug(slug: str) -> bool:
-    if not slug or "/" in slug or "\\" in slug or ".." in slug:
+    """成员任务 slug：同需求 slug 语法但最长 58（MM-DD- + 58 = 64 ≤ UNIT_RE）。"""
+    if not isinstance(slug, str):
+        return False
+    if _TASK_SLUG_RE.fullmatch(slug) is None:
         return False
     if re.match(r"^\d{2}-\d{2}-", slug):
         return False
@@ -415,12 +427,14 @@ def parse_manifest_text(text: str) -> dict:
                 "members": ("name", "path", "url", "assets", "kind", "stack_profile"),
                 "contracts": ("id", "producer", "producer_path", "consumer", "consumer_path"),
                 "requirements": ("id", "acs", "member", "task_slug", "assignee", "scope",
-                                 "case_ids", "cross_repo_e2e"),
+                                 "requirement_root", "case_ids", "cross_repo_e2e"),
             }[section]
             if key not in known:
                 cur.setdefault("unknown", []).append(key)
                 continue
             cur[key] = _scalar(val)
+            if section == "requirements" and key in ("requirement_root", "scope"):
+                cur[key + "_present"] = True
             continue
         # requirements：Phase 1 只登记存在性，不解析。
         if section == "requirements":
@@ -655,11 +669,8 @@ def validate_manifest(data: dict, root: Path, phase1: bool = True, *,
             if not _AC_TOKEN_RE.match(ac):
                 raise SolutionError(f"requirement {rid} 的 AC ID 非法: {ac!r}")
         slug = str(item.get("task_slug") or "").strip()
-        if not _valid_task_slug(slug):
-            raise SolutionError(f"requirement {rid} 的 task_slug 非法: {slug!r}")
         scope = str(item.get("scope") or "").strip()
-        if not scope:
-            raise SolutionError(f"requirement {rid} 缺少 scope")
+        requirement_root = str(item.get("requirement_root") or "").strip() or None
         assignee = str(item.get("assignee") or "").strip()
         if assignee:
             _validate_name(assignee, "requirements[].assignee")
@@ -696,6 +707,10 @@ def validate_manifest(data: dict, root: Path, phase1: bool = True, *,
             "task_slug": slug,
             "assignee": assignee or None,
             "scope": scope,
+            "scope_present": bool(item.get("scope_present") or "scope" in item),
+            "requirement_root": requirement_root,
+            "requirement_root_present": bool(
+                item.get("requirement_root_present") or "requirement_root" in item),
             "case_ids": case_ids,
             "case_ids_present": case_ids_present,
             "cross_repo_e2e": cross_repo_e2e,
@@ -835,23 +850,25 @@ def _atlas_baseline(member: Path) -> str | None:
 
 
 def _member_assets_root(member: Path) -> str:
-    """成员仓自己的资产根（读它的 `atlas.config.yaml`，缺省 `product`）。
+    """成员仓自己的资产根（单源 = `_support.layout.load_layout`）。
 
-    不得写死 `product/`——自定义资产根的成员会被误判成「未开户」（RFC-20261214-02 R6b，
-    评审 A 的发现 + 沙箱实证）。
+    `atlas.config.yaml` 缺失 ⇒ load_layout 返回默认 `product`；坏 config / 逃逸 /
+    非目录 ⇒ LayoutError ⇒ SolutionError 指引 `atlas init`。
     """
-    config = member / CONFIG_NAME
-    if config.is_file():
-        try:
-            for raw in config.read_text(encoding="utf-8", errors="replace").splitlines():
-                line = raw.split("#", 1)[0].strip()
-                if line.startswith("assets_root:"):
-                    value = line.split(":", 1)[1].strip().strip("'\"")
-                    if value:
-                        return value
-        except OSError:
-            pass
-    return "product"
+    member = Path(member)
+    if not (member / CONFIG_NAME).is_file():
+        return "product"
+    try:
+        lay = _LAYOUT.load_layout(member)
+    except _LAYOUT.LayoutError as exc:
+        raise SolutionError(
+            f"成员 {member.name or member} 的 {CONFIG_NAME} 布局非法：{exc}；"
+            "先在成员仓运行 atlas init 修复布局配置") from exc
+    try:
+        return lay.assets_root.resolve().relative_to(member.resolve()).as_posix()
+    except ValueError as exc:
+        raise SolutionError(
+            f"成员 {member.name or member} 的资产根逃出成员仓：{exc}") from exc
 
 
 def _has_atlas_assets(member: Path) -> bool:
@@ -1997,9 +2014,11 @@ def _member_entries(members: list[tuple], root: Path | None = None) -> list[dict
 
 
 def _yaml_value(value: str) -> str:
-    """清单值：含 `#` 时加引号，避免被行内注释截断。"""
+    """清单值：含 `#` / 空白时加引号，避免被行内注释截断或丢空白。"""
     s = str(value)
-    return f'"{s}"' if "#" in s else s
+    if "#" in s or any(ch.isspace() for ch in s):
+        return f'"{s}"'
+    return s
 
 
 def _manifest_text(name: str, members: list[dict], contracts: list[dict] | None = None,
@@ -2061,8 +2080,9 @@ def _manifest_text(name: str, members: list[dict], contracts: list[dict] | None 
                 f"    acs: {','.join(acs)}",
                 f"    member: {r['member']}",
                 f"    task_slug: {r['task_slug']}",
-                f"    scope: {_yaml_value(r['scope'])}",
             ]
+            if r.get("requirement_root"):
+                lines.append(f"    requirement_root: {_yaml_value(r['requirement_root'])}")
             if r.get("assignee"):
                 lines.append(f"    assignee: {r['assignee']}")
             case_ids = r.get("case_ids") or []
@@ -3592,6 +3612,734 @@ def _crosswalk_and_contract_checks(root: Path, data: dict) -> list[dict]:
     return out
 
 
+REQUIREMENT_LAYER_FAIL_CODES = frozenset({
+    "requirement_root_missing", "requirement_root_invalid", "scope_deprecated",
+    "requirement_id_invalid", "task_slug_invalid", "task_slug_duplicate",
+    "requirement_type_invalid", "requirement_source_mismatch",
+    "parent_requirement_missing", "parent_requirement_invalid",
+})
+
+
+def _wf_plan_layer():
+    return _load_sibling("workflow_plan", "_atlas_solution_workflow_plan_layer")
+
+
+def load_manifest_lenient(root: Path) -> dict:
+    """宽松读（`parse_manifest_text` 直读，跳过 validate_manifest）：迁移/回填入口用。"""
+    path = manifest_path(Path(root))
+    if not path.is_file():
+        raise SolutionError(f"未找到 {MANIFEST_NAME}: {path}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SolutionError(f"清单不可读: {exc}") from exc
+    data = parse_manifest_text(text)
+    if not isinstance(data.get("solution"), str) or not data["solution"].strip():
+        raise SolutionError(f"清单缺 solution: {path}")
+    if not data.get("members"):
+        raise SolutionError(f"清单 members 缺失或为空: {path}；先运行 atlas solution init/adopt")
+    return data
+
+
+def validate_requirement_layer(root: Path, data: dict) -> list[dict]:
+    """清单 `requirements[]` 新语义判据（RFC-20261222-02）：FAIL + WARN。
+
+    返回 `[{code, level, detail, path, requirement, member}]`；FAIL 入 `errors[]`，
+    WARN（`awaiting_confirmation`）入 `warnings[]`。parse 层只识别，语义全在 check。
+    """
+    root = Path(root).resolve()
+    wf = _wf_plan_layer()
+    try:
+        parent_lay = _LAYOUT.load_layout(root)
+    except _LAYOUT.LayoutError as exc:
+        raise SolutionError(f"solution 根布局非法：{exc}（先运行 atlas init）") from exc
+    parent_assets_rel = parent_lay.assets_root.resolve().relative_to(root).as_posix()
+    reqs = [r for r in (data.get("requirements") or []) if isinstance(r, dict)]
+    members = [m for m in (data.get("members") or []) if isinstance(m, dict)]
+    member_paths = {str(m.get("name") or "").strip(): root / str(m.get("path") or "")
+                    for m in members}
+    findings: list[dict] = []
+
+    def add(code: str, level: str, detail: str, *, path: str = MANIFEST_NAME,
+            requirement: str = "", member: str = "") -> None:
+        findings.append({"code": code, "level": level, "detail": detail,
+                         "path": path, "requirement": requirement, "member": member})
+
+    slug_counts: dict[tuple[str, str], int] = {}
+    for req in reqs:
+        member = str(req.get("member") or "").strip()
+        task_slug = str(req.get("task_slug") or "").strip()
+        slug_counts[(member, task_slug)] = slug_counts.get((member, task_slug), 0) + 1
+
+    seen_parents: set[str] = set()
+    for req in reqs:
+        rid = str(req.get("id") or "").strip()
+        member = str(req.get("member") or "").strip()
+        task_slug = str(req.get("task_slug") or "").strip()
+        if not _valid_req_id(rid):
+            add("requirement_id_invalid", "FAIL",
+                f"requirement id 非法：{rid!r}（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}）"
+                f"；改 id 后同步父落点目录名、meta.requirement、E2E 索引需求列、"
+                "ac-crosswalk 需求列，再 lock --update",
+                requirement=rid, member=member)
+        if not _valid_task_slug(task_slug):
+            add("task_slug_invalid", "FAIL",
+                f"requirement {rid}/{member} 的 task_slug 非法：{task_slug!r}"
+                "（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{0,57}，最长 58 且不得 MM-DD- 前缀）",
+                requirement=rid, member=member)
+        if slug_counts.get((member, task_slug), 0) > 1:
+            add("task_slug_duplicate", "FAIL",
+                f"requirement {rid}/{member} 的 (member, task_slug) 不唯一：{member}/{task_slug}"
+                "（全局唯一；改 task_slug 并同步成员落点目录/meta.requirement）",
+                requirement=rid, member=member)
+        if req.get("scope_present"):
+            add("scope_deprecated", "FAIL",
+                f"requirement {rid}/{member} 残留已废弃字段 scope（含空值行）："
+                "改为 requirement_root 引用成员落点；运行 "
+                f"`atlas solution requirement create --id {rid} ... --apply` 行级回填",
+                requirement=rid, member=member)
+        root_rel = req.get("requirement_root")
+        root_rel = str(root_rel).strip() if isinstance(root_rel, str) else ""
+        if not root_rel:
+            add("requirement_root_missing", "FAIL",
+                f"requirement {rid}/{member} 缺 requirement_root（必填，引用成员项目根相对路径 "
+                f"<成员 assets_root>/requirements/{task_slug or '<task_slug>'}）；运行 "
+                f"`atlas solution requirement create --id {rid} ... --apply` 迁移",
+                requirement=rid, member=member)
+        else:
+            member_dir = member_paths.get(member)
+            if member_dir is None or not member_dir.is_dir():
+                # 缺席成员沿用 member_workspace_absent 口径，不误判落点缺失
+                pass
+            else:
+                try:
+                    member_lay = _LAYOUT.load_layout(member_dir)
+                    member_assets_rel = member_lay.assets_root.resolve().relative_to(
+                        member_dir.resolve()).as_posix()
+                except (ValueError, _LAYOUT.LayoutError) as exc:
+                    add("requirement_root_invalid", "FAIL",
+                        f"requirement {rid}/{member} 成员布局不可解析：{exc}；"
+                        "先在成员仓运行 atlas init", requirement=rid, member=member)
+                    member_assets_rel = None
+                if member_assets_rel is not None:
+                    prefix = f"{member_assets_rel}/requirements/"
+                    rel_norm = root_rel.replace("\\", "/")
+                    parts = PurePosixPath(rel_norm).parts if rel_norm else ()
+                    valid_lexical = (
+                        not PurePosixPath(rel_norm).is_absolute()
+                        and ".." not in parts and rel_norm.startswith(prefix)
+                        and len(parts) == len(PurePosixPath(prefix).parts)
+                        + (1 if task_slug else 0)
+                        and rel_norm == f"{prefix}{task_slug}")
+                    if not valid_lexical:
+                        add("requirement_root_invalid", "FAIL",
+                            f"requirement {rid}/{member} 的 requirement_root 非法：{root_rel!r}"
+                            f"（须在成员 `{prefix}` 下且末段 == task_slug {task_slug!r}）",
+                            requirement=rid, member=member)
+                    else:
+                        try:
+                            resolved = wf.resolve_requirement_root(member_dir, rel_norm)
+                        except (_LAYOUT.LayoutError, OSError):
+                            resolved = None
+                        if resolved is None:
+                            add("requirement_root_invalid", "FAIL",
+                                f"requirement {rid}/{member} 的 requirement_root 无法解析为唯一合法落点："
+                                f"{rel_norm}（检查目录存在/唯一归档回落/归档歧义）",
+                                requirement=rid, member=member)
+                        else:
+                            fields = wf.read_requirement_fields(resolved)
+                            kind = fields.get("类型") or "初始需求"
+                            if kind != "跨仓子需求" or kind not in wf.REQUIREMENT_TYPES:
+                                add("requirement_type_invalid", "FAIL",
+                                    f"requirement {rid}/{member} 成员落点类型须为「跨仓子需求」："
+                                    f"实际 {kind!r}（{rel_norm}）",
+                                    requirement=rid, member=member)
+                            expected_source = f"{data.get('solution')}#{rid}"
+                            if fields.get("跨仓来源") != expected_source:
+                                add("requirement_source_mismatch", "FAIL",
+                                    f"requirement {rid}/{member} 成员落点「跨仓来源」须为 "
+                                    f"{expected_source!r}：实际 {fields.get('跨仓来源')!r}",
+                                    requirement=rid, member=member)
+        if rid and rid not in seen_parents:
+            seen_parents.add(rid)
+            parent_rel = f"{parent_assets_rel}/requirements/{rid}"
+            parent_abs = root / parent_rel
+            try:
+                parent_resolved = wf.resolve_requirement_root(root, parent_rel)
+            except (_LAYOUT.LayoutError, OSError):
+                parent_resolved = None
+            if parent_resolved is None:
+                if parent_abs.exists() or parent_abs.is_symlink():
+                    add("parent_requirement_invalid", "FAIL",
+                        f"父完整需求落点非法：{parent_rel}（目录在但非合法需求落点）",
+                        path=parent_rel, requirement=rid)
+                else:
+                    add("parent_requirement_missing", "FAIL",
+                        f"父完整需求落点缺失：{parent_rel}（运行 "
+                        f"`atlas solution requirement create --id {rid} ... --apply`）",
+                        path=parent_rel, requirement=rid)
+            else:
+                pfields = wf.read_requirement_fields(parent_resolved)
+                pkind = pfields.get("类型") or "初始需求"
+                if pkind != "初始需求" or pkind not in wf.REQUIREMENT_TYPES:
+                    add("parent_requirement_invalid", "FAIL",
+                        f"父完整需求落点类型须为「初始需求」：{parent_rel} 实际 {pkind!r}",
+                        path=parent_rel, requirement=rid)
+                pstatus = pfields.get("状态")
+                if pstatus == "候选":
+                    add("awaiting_confirmation", "WARN",
+                        f"父需求落点 {parent_rel} 状态=候选，等待人工确认（置 已确认 后可建卡）",
+                        path=parent_rel, requirement=rid)
+                elif pstatus not in (None, "已确认", "已拆", "已收口"):
+                    add("parent_requirement_invalid", "FAIL",
+                        f"父完整需求落点状态非法：{parent_rel} 状态={pstatus!r}",
+                        path=parent_rel, requirement=rid)
+    return findings
+
+
+def requirement_layer_errors(root: Path, data: dict) -> list[dict]:
+    return [f for f in validate_requirement_layer(root, data) if f.get("level") == "FAIL"]
+
+
+# ---------------------------------------------------------------- manifest backfill
+
+def _manifest_requirement_blocks(text: str) -> tuple[list[str], list[dict]]:
+    """按需求块（`- id:` 项）切分 requirements 段，保留原始行与键位置（行级保字节）。"""
+    lines = text.splitlines(keepends=True)
+    blocks: list[dict] = []
+    in_req = False
+    cur: dict | None = None
+    for idx, raw in enumerate(lines):
+        no_eol = raw.rstrip("\r\n")
+        if no_eol and not no_eol[:1].isspace():
+            stripped = strip_inline_comment(no_eol).strip()
+            if stripped == "requirements:" or stripped.startswith("requirements:"):
+                in_req = True
+                cur = None
+                continue
+            if in_req and stripped:
+                if cur is not None:
+                    blocks.append(cur)
+                    cur = None
+                in_req = False
+                continue
+        if not in_req:
+            continue
+        code = strip_inline_comment(no_eol)
+        if not code.strip():
+            continue
+        indent = len(code) - len(code.lstrip())
+        stripped = code.strip()
+        if stripped.startswith("- "):
+            if cur is not None:
+                blocks.append(cur)
+            cur = {"indent": indent, "keys": [], "start": idx}
+        if cur is None:
+            continue
+        m = re.match(r"^(\s*)(- )?([A-Za-z0-9_]+)\s*:(.*)$", no_eol)
+        if m:
+            key = m.group(3)
+            rest = m.group(4)
+            parsed = _scalar(strip_inline_comment(rest))
+            cur["keys"].append({
+                "idx": idx, "key": key, "indent": len(m.group(1)),
+                "dash": bool(m.group(2)), "raw": raw, "value": parsed,
+            })
+    if cur is not None:
+        blocks.append(cur)
+    for block in blocks:
+        vals: dict[str, object] = {}
+        for item in block["keys"]:
+            vals.setdefault(item["key"], item["value"])
+        block["id"] = str(vals.get("id") or "").strip()
+        block["member"] = str(vals.get("member") or "").strip()
+        block["task_slug"] = str(vals.get("task_slug") or "").strip()
+    return lines, blocks
+
+
+def apply_manifest_requirement_roots(text: str, updates: list[tuple[str, str, str]]) -> tuple[str, list[str]]:
+    """行级保字节回填 `requirement_root`（RFC-20261222-02）：支持多成员同 id。
+
+    `updates` = `[(id, member, requirement_root)]`。规则：
+    - 按 `(id, member)` 唯一块定位；0/多命中 ⇒ 拒写；
+    - 已有 `requirement_root` ⇒ 拒写（不得写重复键）；
+    - `scope:` 恰 1 条 ⇒ 原位替换（带行内注释/引号 ⇒ 拒写）；≥2 ⇒ 拒写；
+    - 无 `scope:` ⇒ 在唯一 `task_slug:` 行后插入同缩进 `requirement_root:`；0/≥2 ⇒ 拒写。
+    """
+    lines, blocks = _manifest_requirement_blocks(text)
+    indexed: dict[tuple[str, str], list[dict]] = {}
+    for block in blocks:
+        indexed.setdefault((block["id"], block["member"]), []).append(block)
+    replacements: dict[int, str] = {}
+    insertions: dict[int, list[str]] = {}
+    notes: list[str] = []
+    seen_targets: set[tuple[str, str]] = set()
+    for rid, member, new_root in updates:
+        key = (rid, member)
+        if key in seen_targets:
+            continue
+        seen_targets.add(key)
+        matches = indexed.get(key, [])
+        if len(matches) != 1:
+            got = "、".join(f"第 {m['start'] + 1} 行" for m in matches) or "0 条"
+            raise SolutionError(
+                f"清单 requirements 中 ({rid}, {member}) 块定位不唯一（命中 {got}）；"
+                "拒绝回填，请手工核对后重试")
+        block = matches[0]
+        root_keys = [k for k in block["keys"] if k["key"] == "requirement_root"]
+        if root_keys:
+            raise SolutionError(
+                f"清单 requirement {rid}/{member} 已有 requirement_root 行"
+                f"（第 {root_keys[0]['idx'] + 1} 行）：拒绝写重复键，请人工核对清单")
+        scope_keys = [k for k in block["keys"] if k["key"] == "scope"]
+        if len(scope_keys) >= 2:
+            raise SolutionError(
+                f"清单 requirement {rid}/{member} 有 {len(scope_keys)} 条 scope 行；"
+                "拒绝回填，请手工合并为 requirement_root: " + new_root)
+        if len(scope_keys) == 1:
+            item = scope_keys[0]
+            raw = item["raw"]
+            body = raw.rstrip("\r\n")
+            eol = raw[len(body):] or "\n"
+            rest_after = body.split(":", 1)[1] if ":" in body else ""
+            if "#" in rest_after or '"' in rest_after or "'" in rest_after:
+                raise SolutionError(
+                    f"清单 requirement {rid}/{member} 的 scope 行"
+                    f"（第 {item['idx'] + 1} 行）带行内注释或引号：拒绝改写以免丢注释，"
+                    f"请手工把该行改为 `requirement_root: {new_root}`")
+            m = re.match(r"^(\s*)(- )?scope\s*:", body)
+            prefix = (m.group(1) if m else "") + ("- " if (m and m.group(2)) else "")
+            replacements[item["idx"]] = f"{prefix}requirement_root: {_yaml_value(new_root)}{eol}"
+            notes.append(f"第 {item['idx'] + 1} 行 scope → requirement_root")
+        else:
+            slug_keys = [k for k in block["keys"] if k["key"] == "task_slug"]
+            if len(slug_keys) != 1:
+                raise SolutionError(
+                    f"清单 requirement {rid}/{member} 的 task_slug 行数={len(slug_keys)}"
+                    "（须恰 1 条才可定位插入点）；请手工在 task_slug 后补 "
+                    f"`requirement_root: {new_root}`")
+            item = slug_keys[0]
+            raw = item["raw"]
+            body = raw.rstrip("\r\n")
+            eol = raw[len(body):] or "\n"
+            child_indent = " " * (item["indent"] + (2 if item["dash"] else 0))
+            insertions.setdefault(item["idx"], []).append(
+                f"{child_indent}requirement_root: {_yaml_value(new_root)}{eol}")
+            notes.append(f"第 {item['idx'] + 2} 行插入 requirement_root")
+    out: list[str] = []
+    for idx, raw in enumerate(lines):
+        out.append(replacements.get(idx, raw))
+        for extra in insertions.get(idx, []):
+            out.append(extra)
+    return "".join(out), notes
+
+
+def verify_manifest_requirement_backfill(
+    old_text: str, new_text: str, updates: list[tuple[str, str, str]],
+) -> None:
+    """写后复解析逐键比对（RFC-20261222-02 R4）：不一致 ⇒ SolutionError 触发回滚。"""
+    old = parse_manifest_text(old_text)
+    new = parse_manifest_text(new_text)
+    for key in ("version", "solution", "mode", "definition", "acceptance_cutover",
+                "acceptance_cutover_review", "min_atlas", "members", "contracts",
+                "requirements_present", "unknown"):
+        if old.get(key) != new.get(key):
+            raise SolutionError(f"清单回填后复解析不一致（{key}）；已拒绝写入")
+    upd_map = {(rid, member): root for rid, member, root in updates}
+    old_rows = old.get("requirements") or []
+    new_rows = new.get("requirements") or []
+    if len(old_rows) != len(new_rows):
+        raise SolutionError("清单回填后 requirements 行数变化；已拒绝写入")
+    for old_row, new_row in zip(old_rows, new_rows):
+        pair = (str(old_row.get("id") or "").strip(),
+                str(old_row.get("member") or "").strip())
+        if pair in upd_map:
+            if new_row.get("requirement_root") != upd_map[pair]:
+                raise SolutionError(
+                    f"清单回填后复解析 ({pair[0]}, {pair[1]}) requirement_root 不一致")
+            if new_row.get("scope_present"):
+                raise SolutionError(
+                    f"清单回填后复解析 ({pair[0]}, {pair[1]}) 仍残留 scope")
+            oc = {k: v for k, v in old_row.items()
+                  if k not in ("scope", "scope_present", "requirement_root",
+                               "requirement_root_present")}
+            nc = {k: v for k, v in new_row.items()
+                  if k not in ("scope", "scope_present", "requirement_root",
+                               "requirement_root_present")}
+            if oc != nc:
+                raise SolutionError(
+                    f"清单回填后复解析 ({pair[0]}, {pair[1]}) 其他键被改写；已拒绝写入")
+        elif old_row != new_row:
+            raise SolutionError(
+                f"清单回填误改非目标行 ({pair[0]}, {pair[1]})；已拒绝写入")
+
+
+def _items_md_legal(path: Path) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    lines = text.splitlines()
+    header_idx = None
+    for idx, line in enumerate(lines):
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if cells == ["ID", "页码", "章节", "原文"]:
+            header_idx = idx
+            break
+    if header_idx is None:
+        return False
+    j = header_idx + 1
+    if j >= len(lines):
+        return False
+    sep = [c.strip() for c in lines[j].strip().strip("|").split("|")] if lines[j].strip().startswith("|") else []
+    if not (sep and all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in sep)):
+        return False
+    j += 1
+    rows = 0
+    while j < len(lines) and lines[j].strip().startswith("|"):
+        cells = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+        if len(cells) != 4:
+            return False
+        rows += 1
+        j += 1
+    total = None
+    for line in lines[j:]:
+        m = re.match(r"^条目总数[：:]\s*(\d+)\s*$", line.strip())
+        if m:
+            total = int(m.group(1))
+            break
+    return total is not None and total == rows
+
+
+def _classify_requirement_target(target: Path, base: Path, slug: str,
+                                 expected_kind: str, expected_source: str | None,
+                                 expected_doc: str, expected_items: str,
+                                 wf) -> tuple[str, str | None]:
+    """判定目标落点：`create` / `backfill`（合法已存在）或抛错（冲突/非法）。"""
+    rel = target.name
+    target_symlink = target.is_symlink()
+    if target_symlink:
+        raise SolutionError(f"需求落点 {target} 是 symlink；拒绝写入")
+    try:
+        collisions = wf._archived_slug_collisions(base, slug)
+    except (wf.LayoutError, OSError) as exc:
+        raise SolutionError(f"归档区不可读：{exc}") from exc
+    if collisions:
+        raise SolutionError(
+            f"需求 slug {slug!r} 与归档同名（slug 不复用）："
+            + "、".join(str(c) for c in collisions))
+    if not target.exists():
+        return "create", None
+    if not target.is_dir():
+        raise SolutionError(f"需求落点已存在但不是目录：{target}")
+    if not wf._valid_requirement_dir(target, base, slug):
+        raise SolutionError(
+            f"需求落点已存在但不合法：{target}（需 requirement.md + 合法 items.md）；"
+            "拒绝覆写，请手工核对后重试")
+    fields = wf.read_requirement_fields(target)
+    kind = fields.get("类型") or "初始需求"
+    if kind != expected_kind:
+        raise SolutionError(
+            f"需求落点 {target} 类型须为「{expected_kind}」：实际 {kind!r}；拒绝覆写")
+    if expected_source is not None and fields.get("跨仓来源") != expected_source:
+        raise SolutionError(
+            f"需求落点 {target} 的「跨仓来源」须为 {expected_source!r}："
+            f"实际 {fields.get('跨仓来源')!r}；拒绝覆写")
+    if not _items_md_legal(target / "items.md"):
+        raise SolutionError(
+            f"需求落点 {target} 的 items.md 非法（须为四列表且条目总数==行数）；拒绝覆写")
+    doc_bytes = (target / wf.REQUIREMENT_DOC_FILE).read_bytes()
+    items_bytes = (target / "items.md").read_bytes()
+    if doc_bytes == expected_doc.encode("utf-8") and items_bytes == expected_items.encode("utf-8"):
+        return "backfill", None
+    return "backfill", (
+        f"落点 {target} 已存在且合法但内容与本次源文本不同：不覆写落点，只回填清单")
+
+
+def create_requirement_layer(root: Path, *, req_id: str, text: str,
+                             members: list[tuple[str, str]], title: str | None = None,
+                             apply: bool = False) -> dict:
+    """`atlas solution requirement create` 内核（RFC-20261222-02）。
+
+    父完整需求落点 + 各成员 `跨仓子需求` 落点 + 清单行级保字节回填；默认 dry-run。
+    """
+    root = Path(root).resolve()
+    wf = _wf_plan_layer()
+    if not _valid_req_id(req_id):
+        raise SolutionError(
+            f"--id 非法：{req_id!r}（须匹配 [A-Za-z0-9][A-Za-z0-9._-]{{0,63}}）")
+    manifest_file = manifest_path(root)
+    if not manifest_file.is_file():
+        raise SolutionError(f"未找到 {MANIFEST_NAME}: {manifest_file}")
+    try:
+        manifest_text = manifest_file.read_text(encoding="utf-8")
+        raw = parse_manifest_text(manifest_text)
+    except (OSError, SolutionError) as exc:
+        raise SolutionError(f"清单宽松读失败：{exc}") from exc
+    solution_name = str(raw.get("solution") or "").strip()
+    if not solution_name:
+        raise SolutionError("清单缺 solution；无法写跨仓来源")
+    raw_members = {}
+    for m in raw.get("members") or []:
+        if not isinstance(m, dict):
+            continue
+        name = str(m.get("name") or "").strip()
+        path = str(m.get("path") or "").strip()
+        if name:
+            raw_members[name] = path
+    rows_all = [r for r in raw.get("requirements") or [] if isinstance(r, dict)]
+    rows = [r for r in rows_all if str(r.get("id") or "").strip() == req_id]
+    if not rows:
+        raise SolutionError(
+            f"清单 requirements[] 未声明 id={req_id!r} 的成员行；先在 "
+            f"{MANIFEST_NAME} 写明 id / member / task_slug / acs / case_ids 后再运行")
+    expected_names = [str(r.get("member") or "").strip() for r in rows]
+    supplied: dict[str, str] = {}
+    for name, mtext in members:
+        name = str(name or "").strip()
+        if not name:
+            raise SolutionError("--member 名称不能为空")
+        if name in supplied:
+            raise SolutionError(f"--member 重复：{name}")
+        supplied[name] = mtext
+    missing = [n for n in expected_names if n not in supplied]
+    extra = [n for n in supplied if n not in expected_names]
+    if missing or extra:
+        raise SolutionError(
+            f"--member 集合须恰好覆盖 id={req_id} 的全部成员行："
+            f"缺 {missing or '无'}，多 {extra or '无'}")
+    for row in rows:
+        member = str(row.get("member") or "").strip()
+        slug = str(row.get("task_slug") or "").strip()
+        if not _valid_task_slug(slug):
+            raise SolutionError(
+                f"requirement {req_id}/{member} 的 task_slug 非法：{slug!r}"
+                "（须 ≤58、匹配 [A-Za-z0-9][A-Za-z0-9._-]{0,57} 且不得 MM-DD- 前缀）；"
+                "先改清单并同步相关落点目录/meta.requirement")
+        if sum(1 for r in rows_all
+               if str(r.get("member") or "").strip() == member
+               and str(r.get("task_slug") or "").strip() == slug) > 1:
+            raise SolutionError(
+                f"(member, task_slug) 不唯一：{member}/{slug}；先修清单")
+        if "requirement_root" in row or row.get("requirement_root_present"):
+            raise SolutionError(
+                f"清单 requirement {req_id}/{member} 已有 requirement_root；"
+                "已合法完成或已迁移（拒绝覆写）；请人工核对")
+        if member not in raw_members or not raw_members[member]:
+            raise SolutionError(f"成员 {member!r} 不在清单 members 中")
+    try:
+        parent_lay = _LAYOUT.load_layout(root)
+    except _LAYOUT.LayoutError as exc:
+        raise SolutionError(f"solution 根布局非法：{exc}（先运行 atlas init）") from exc
+    parent_assets_rel = parent_lay.assets_root.resolve().relative_to(root).as_posix()
+    parent_base = parent_lay.assets_root.resolve() / "requirements"
+    parent_target = parent_base / req_id
+    try:
+        parent_entries = wf.extract_requirement_entries(text)
+        parent_title = (title or "").strip() or wf._heading_title(text) or req_id
+        parent_doc = wf.render_requirement_doc(
+            kind="初始需求", status="候选", title=parent_title, body=text)
+        parent_items = wf.render_requirement_items_md(parent_entries)
+    except (wf.PlanError, ValueError) as exc:
+        raise SolutionError(f"父完整需求正文/条目提取失败：{exc}") from exc
+    parent_action, parent_warn = _classify_requirement_target(
+        parent_target, parent_base, req_id, "初始需求", None,
+        parent_doc, parent_items, wf)
+    warnings: list[str] = []
+    if parent_warn:
+        warnings.append(parent_warn)
+    member_plans: list[dict] = []
+    for row in rows:
+        member = str(row.get("member") or "").strip()
+        slug = str(row.get("task_slug") or "").strip()
+        rel_path = raw_members[member]
+        member_dir = (root / rel_path).resolve()
+        if not member_dir.is_dir():
+            raise SolutionError(f"成员 {member} 路径不存在：{rel_path}")
+        if not (member_dir / CONFIG_NAME).is_file():
+            raise SolutionError(
+                f"成员 {member} 缺 {CONFIG_NAME}（未装线束）；先在成员仓运行 atlas init")
+        try:
+            member_lay = _LAYOUT.load_layout(member_dir)
+        except _LAYOUT.LayoutError as exc:
+            raise SolutionError(
+                f"成员 {member} 布局配置非法：{exc}；先在成员仓运行 atlas init") from exc
+        member_assets_rel = member_lay.assets_root.resolve().relative_to(
+            member_dir.resolve()).as_posix()
+        member_base = member_lay.assets_root.resolve() / "requirements"
+        member_target = member_base / slug
+        mtext = supplied[member]
+        expected_source = f"{solution_name}#{req_id}"
+        try:
+            entries = wf.extract_requirement_entries(mtext)
+            mtitle = (title or "").strip() or wf._heading_title(mtext) or f"{req_id}（{member}）"
+            mdoc = wf.render_requirement_doc(
+                kind="跨仓子需求", status="候选", title=mtitle, body=mtext,
+                extra_fields={"跨仓来源": expected_source})
+            mitems = wf.render_requirement_items_md(entries)
+        except (wf.PlanError, ValueError) as exc:
+            raise SolutionError(f"成员 {member} 切片正文/条目提取失败：{exc}") from exc
+        action, warn = _classify_requirement_target(
+            member_target, member_base, slug, "跨仓子需求", expected_source,
+            mdoc, mitems, wf)
+        if warn:
+            warnings.append(warn)
+        member_root_rel = member_target.relative_to(member_dir).as_posix()
+        member_plans.append({
+            "member": member, "task_slug": slug,
+            "requirement_root": member_root_rel,
+            "items": len(entries), "action": action,
+            "_member_dir": member_dir, "_member_text": mtext,
+            "_member_title": mtitle, "_extra_source": expected_source,
+        })
+    updates = [(req_id, p["member"], p["requirement_root"]) for p in member_plans]
+    try:
+        new_manifest_text, manifest_notes = apply_manifest_requirement_roots(
+            manifest_text, updates)
+        verify_manifest_requirement_backfill(manifest_text, new_manifest_text, updates)
+    except SolutionError:
+        raise
+    result = {
+        "status": "ok",
+        "id": req_id,
+        "parent_root": f"{parent_assets_rel}/requirements/{req_id}",
+        "members": [
+            {k: p[k] for k in ("member", "task_slug", "requirement_root", "items", "action")}
+            for p in member_plans
+        ],
+        "manifest_changed": new_manifest_text != manifest_text,
+        "written": False,
+    }
+    plan_info = {
+        "parent_action": parent_action,
+        "parent_items": len(parent_entries),
+        "parent_title": parent_title,
+        "parent_text": text,
+        "warnings": warnings,
+        "manifest_notes": manifest_notes,
+        "new_manifest_text": new_manifest_text,
+        "members": member_plans,
+    }
+    if not apply:
+        result["_plan"] = plan_info
+        return result
+    # 写盘：先落点（create），再清单原子写；backfill 不覆写落点
+    try:
+        if parent_action == "create":
+            wf.create_requirement_root(
+                root, req_id, text=text, title=parent_title,
+                kind="初始需求", status="候选", refresh_index=False)
+        for plan in member_plans:
+            if plan["action"] == "create":
+                wf.create_requirement_root(
+                    plan["_member_dir"], plan["task_slug"],
+                    text=plan["_member_text"], title=plan["_member_title"],
+                    kind="跨仓子需求", status="候选",
+                    extra_fields={"跨仓来源": plan["_extra_source"]},
+                    refresh_index=False)
+    except wf.PlanError as exc:
+        raise SolutionError(f"落点写入失败：{exc}") from exc
+    if new_manifest_text != manifest_text:
+        write_manifest_text_atomic(root, new_manifest_text)
+    index_warnings: list[str] = []
+    for target_root in [root] + [p["_member_dir"] for p in member_plans]:
+        try:
+            warn = wf.write_requirements_index(target_root)
+            if warn:
+                index_warnings.append(warn)
+        except Exception as exc:  # noqa: BLE001 - 索引非真相源，尽力刷新
+            index_warnings.append(f"需求索引刷新失败（{target_root}）：{exc}")
+    plan_info["index_warnings"] = index_warnings
+    result["written"] = True
+    result["_plan"] = plan_info
+    return result
+
+
+def write_manifest_text_atomic(root: Path, text: str) -> Path:
+    path = manifest_path(Path(root))
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise SolutionError(f"清单写入失败：{exc}") from exc
+    return path
+
+
+def _parent_closable_ids(root: Path, data: dict) -> list[str]:
+    """父落点关联成员卡全部归档且 completed ⇒ 可人工置已收口（只提示不写）。"""
+    wf = _wf_plan_layer()
+    try:
+        parent_base = _LAYOUT.load_layout(Path(root)).assets_root / "requirements"
+    except _LAYOUT.LayoutError:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for req in data.get("requirements") or []:
+        rid = str(req.get("id") or "").strip()
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        parent_rel = None
+        try:
+            parent_abs = _LAYOUT.load_layout(Path(root)).assets_root / "requirements" / rid
+            parent_rel = parent_abs.relative_to(Path(root).resolve()).as_posix()
+            resolved = wf.resolve_requirement_root(Path(root), parent_rel)
+        except (ValueError, _LAYOUT.LayoutError, OSError):
+            resolved = None
+        if resolved is None:
+            continue
+        fields = wf.read_requirement_fields(resolved)
+        if fields.get("状态") == "已收口":
+            continue
+        cards_expected = [r for r in data.get("requirements") or []
+                          if str(r.get("id") or "").strip() == rid]
+        all_done = True
+        found_any = False
+        for row in cards_expected:
+            member_name = str(row.get("member") or "").strip()
+            member_dir = next((Path(root) / m["path"] for m in data.get("members") or []
+                               if m.get("name") == member_name), None)
+            if member_dir is None or not member_dir.is_dir():
+                all_done = False
+                continue
+            tasks_root = member_dir / ".atlas" / "tasks"
+            matched: list[tuple[Path, dict]] = []
+            if tasks_root.is_dir():
+                for p in sorted(tasks_root.rglob("task.json")):
+                    try:
+                        meta = json.loads(p.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(meta, dict):
+                        continue
+                    nested = meta.get("meta") if isinstance(meta.get("meta"), dict) else {}
+                    if (nested.get("solution") == data.get("solution")
+                            and nested.get("requirement") == rid
+                            and nested.get("member") == member_name):
+                        matched.append((p.parent, meta))
+            if not matched:
+                all_done = False
+                continue
+            found_any = True
+            for card_dir, meta in matched:
+                archived = wf.is_archived_task_dir(tasks_root, card_dir)
+                if not (archived and meta.get("status") == "completed"):
+                    all_done = False
+        if found_any and all_done:
+            out.append(rid)
+    return out
+
+
 def check_solution(root: Path, strict: bool = False,
                    lenient: bool = False,
                    allow_unverifiable_chain: bool = False) -> dict:
@@ -3631,6 +4379,21 @@ def check_solution(root: Path, strict: bool = False,
                 "e2e": None}
 
     add("清单 schema", "PASS", f"{data['solution']} / {data['mode']} / {len(data['members'])} 成员")
+    if data.get("requirements"):
+        for item in validate_requirement_layer(root, data):
+            add("跨仓需求", item["level"], item["detail"])
+            row = {"code": item["code"], "message": item["detail"],
+                   "path": item.get("path")}
+            if item["level"] == "FAIL":
+                errors.append(row)
+            elif item["level"] == "WARN":
+                warnings.append(row)
+        try:
+            for rid in _parent_closable_ids(root, data):
+                add("父需求", "WARN",
+                    f"父需求 {rid} 关联成员卡已全部归档且 completed，可人工置父落点状态为「已收口」")
+        except Exception:  # noqa: BLE001 - 提示性检查不咬主判据
+            pass
     if not _is_git(root):
         add("solution 根", level, "不是 git 仓；成员 untracked 没有基线，建议先 git init")
     rc, cfg_out, _ = _git(root, "config", "--get", "status.showUntrackedFiles")

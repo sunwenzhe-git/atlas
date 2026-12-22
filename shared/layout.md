@@ -124,8 +124,8 @@ layout:
 ├── atlas.config.yaml
 ├── atlas.solution.yaml          # members / mode / assets / contracts
 ├── atlas.solution.lock.json
-├── .atlas/                      # solution 层检查与任务编排（task create 只窄写成员任务卡）
-├── <assets_root>/               # 父级产品事实/ E2E / stack-profile
+├── .atlas/                      # solution 层检查与任务编排（父级只读整合 + 窄写成员 .atlas/tasks 与成员 requirements/<task_slug>/）
+├── <assets_root>/               # 父级产品事实/ E2E / stack-profile / 完整需求落点 requirements/<REQ-id>/
 └── <member>/                    # 成员仓：untracked、不 ignore、保留自己的 .git
 ```
 

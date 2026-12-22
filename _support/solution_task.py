@@ -2,12 +2,13 @@
 """atlas solution task —— 父级 requirement → 成员执行层任务卡（Phase 1 增量）。
 
 边界：
-- 只在成员仓 `.atlas/tasks/` 创建任务卡 / `solution.md` 指针 / curated context；
+- 只在成员仓 `.atlas/tasks/` 创建/迁移任务卡 / `solution.md` 指针 / curated context；
 - **不** start、**不** commit、**不**写代码/资产/PRD；
 - 不创建父级 `.atlas`；父级 AC 正文仍在方案产品事实文件（`solution-facts.md`；旧仓 `solution-prd.md`）。
 
-任务卡原生写入（`_support/workflow_plan.write_task_card`），不再依赖宿主的
-`task.py`。契约正文见 `shared/solution.md`。
+RFC-20261222-02：成员卡走 requirement 模式（`requirement_root` 指向成员 `跨仓子需求` 落点），
+`acs` 取成员自己的 AC（父 AC-SOLUTION-* 不进成员卡）；旧跨仓卡由本模块 `action=migrate`
+原地迁移（task.json merge 写、prd 仅 §1 局部替换 + 机器区/Confirmed AC 行定向同步）。
 """
 from __future__ import annotations
 
@@ -17,10 +18,11 @@ import re
 import subprocess
 import sys
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 AC_RE = re.compile(r"AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}")
 SLUG_BAD = re.compile(r"[/\\]|\.\.")
+TASK_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,57}$")
 
 
 class TaskError(ValueError):
@@ -43,8 +45,8 @@ def _tasks_root(member: Path) -> Path:
     return member / ".atlas" / "tasks"
 
 
-def _write_task_card(task_dir: Path, card: dict) -> None:
-    """按文件路径加载同仓内核，兼容源包态 / 装配态 / 独立加载。"""
+def _wf_plan():
+    """按文件路径加载同仓 workflow_plan 内核（兼容源包态 / 装配态 / 独立加载）。"""
     import importlib.util
 
     key = "_atlas_solution_workflow_plan"
@@ -57,7 +59,22 @@ def _write_task_card(task_dir: Path, card: dict) -> None:
         mod = importlib.util.module_from_spec(spec)
         sys.modules[key] = mod
         spec.loader.exec_module(mod)
-    mod.write_task_card(task_dir, card)
+    return mod
+
+
+def _write_task_card(task_dir: Path, card: dict, *, requirement_root_rel: str,
+                     extra_meta: dict | None = None,
+                     assignee: str | None = None) -> None:
+    mod = _wf_plan()
+    try:
+        mod.write_task_card(
+            task_dir, card,
+            requirement_root_rel=requirement_root_rel,
+            extra_meta=extra_meta,
+            assignee=assignee,
+        )
+    except mod.PlanError as exc:
+        raise TaskError(str(exc)) from exc
 
 
 def _task_json(member: Path) -> list[tuple[Path, dict]]:
@@ -93,7 +110,9 @@ def find_task(member: Path, solution: str, requirement: str,
 
 
 def _slug_ok(slug: str) -> bool:
-    return bool(slug) and not SLUG_BAD.search(slug) and not re.match(r"^\d{2}-\d{2}-", slug)
+    if not isinstance(slug, str) or TASK_SLUG_RE.fullmatch(slug) is None:
+        return False
+    return not re.match(r"^\d{2}-\d{2}-", slug)
 
 
 def _slug_collision(member: Path, slug: str) -> Path | None:
@@ -139,9 +158,10 @@ def _ensure_context(member: Path, task_dir: Path, rel: str) -> None:
             json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _facts_paths(assets_root: Path):
+def _layout_mod():
     """按文件路径加载布局内核（真实 CLI 的 sys.path 只有 scripts/，不能包导入）。"""
     import importlib.util
+
     key = "_atlas_solution_task_layout"
     mod = sys.modules.get(key)
     if mod is None:
@@ -152,7 +172,53 @@ def _facts_paths(assets_root: Path):
         mod = importlib.util.module_from_spec(spec)
         sys.modules[key] = mod
         spec.loader.exec_module(mod)
-    return mod.facts_paths(assets_root)
+    return mod
+
+
+def _facts_paths(assets_root: Path):
+    return _layout_mod().facts_paths(assets_root)
+
+
+def _member_assets_root(member: Path) -> str:
+    """成员自己的资产根（单源 = layout.load_layout；缺 config 默认 product）。"""
+    lay_mod = _layout_mod()
+    try:
+        lay = lay_mod.load_layout(Path(member))
+    except lay_mod.LayoutError as exc:
+        raise TaskError(
+            f"成员 {member.name or member} 布局配置非法：{exc}；"
+            "先在成员仓运行 atlas init") from exc
+    try:
+        return lay.assets_root.resolve().relative_to(Path(member).resolve()).as_posix()
+    except ValueError as exc:
+        raise TaskError(f"成员 {member.name or member} 资产根越界：{exc}") from exc
+
+
+def _onboarding_status(member: Path) -> str:
+    """成员开户三态（与 solution.member_onboarding 同口径，布局走 load_layout）。"""
+    lay_mod = _layout_mod()
+    try:
+        lay = lay_mod.load_layout(Path(member))
+    except lay_mod.LayoutError:
+        return "partial"
+    assets_root_rel = None
+    try:
+        assets_root_rel = lay.assets_root.resolve().relative_to(Path(member).resolve()).as_posix()
+    except ValueError:
+        assets_root_rel = None
+    has_assets = (
+        (Path(member) / "atlas.config.yaml").exists()
+        or (Path(member) / _member_assets_root(member) / "stack-profile.yaml").exists()
+        or (Path(member) / ".atlas" / "spec" / "structure" / "_meta.json").exists()
+    )
+    if not has_assets:
+        return "none"
+    try:
+        has_prd = _facts_paths(lay.assets_root).global_file.is_file()
+    except Exception:  # noqa: BLE001
+        has_prd = False
+    has_structure = (Path(member) / ".atlas" / "spec" / "structure" / "_meta.json").is_file()
+    return "done" if has_prd and has_structure else "partial"
 
 
 def _ac_prd(root: Path, data: dict, assets_root: str | None = None) -> Path:
@@ -259,7 +325,9 @@ def task_findings(root: Path, data: dict, requirement: str | None = None) -> lis
     return findings
 
 
-def _pointer(root: Path, member: Path, data: dict, req: dict, assets_root: str) -> str:
+def _pointer(root: Path, member: Path, data: dict, req: dict, assets_root: str,
+             *, requirement_root: str | None = None,
+             acs: list[str] | None = None) -> str:
     member_name = req["member"]
     manifest = Path(os.path.relpath(Path(root) / "atlas.solution.yaml", member)).as_posix()
     prd = Path(os.path.relpath(_ac_prd(root, data, assets_root), member)).as_posix()
@@ -267,6 +335,8 @@ def _pointer(root: Path, member: Path, data: dict, req: dict, assets_root: str) 
         c["id"] for c in data.get("contracts") or []
         if c.get("producer") == member_name or c.get("consumer") == member_name
     ]
+    root_rel = requirement_root or req.get("requirement_root") or ""
+    member_acs = acs if acs is not None else list(req.get("acs") or [])
     lines = [
         "# 跨仓任务指针",
         "",
@@ -274,12 +344,12 @@ def _pointer(root: Path, member: Path, data: dict, req: dict, assets_root: str) 
         f"- parent_manifest: {manifest}",
         f"- parent_prd: {prd}",
         f"- requirement: {req['id']}",
-        f"- acs: {','.join(req['acs'])}",
+        f"- requirement_root: {root_rel}",
+        f"- acs: {','.join(member_acs)}",
         f"- member: {req['member']}",
-        f"- scope: {req['scope']}",
         f"- contracts: {', '.join(contracts) if contracts else '—'}",
         "",
-        "> 父级 AC 正文只在 parent_prd；本文件只放指针与本地 scope，不复制需求。",
+        "> 父级 AC 正文只在 parent_prd；本文件只放指针与本地需求落点，不复制需求正文。",
         "",
     ]
     return "\n".join(lines)
@@ -332,6 +402,291 @@ def _select(data: dict, requirement: str, members: list[str] | None) -> list[dic
     return reqs
 
 
+# ---------------------------------------------------------------- requirement layer helpers
+
+def member_requirement_text(req_root: Path) -> str:
+    """成员需求内容 = `requirement.md` 正文 + `items.md` 原文列（剥离围栏）。"""
+    wf = _wf_plan()
+    parts: list[str] = []
+    req_md = Path(req_root) / wf.REQUIREMENT_DOC_FILE
+    if req_md.is_file() and not req_md.is_symlink():
+        try:
+            parts.append(wf.strip_fences(req_md.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            pass
+    items = Path(req_root) / "items.md"
+    if items.is_file() and not items.is_symlink():
+        try:
+            text = wf.strip_fences(items.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            text = ""
+        lines = text.splitlines()
+        header_idx = None
+        header: list[str] = []
+        for idx, line in enumerate(lines):
+            s = line.strip()
+            if not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if any("原文" in c for c in cells):
+                header_idx = idx
+                header = cells
+                break
+        if header_idx is not None:
+            orig_idx = next((i for i, c in enumerate(header) if "原文" in c), None)
+            j = header_idx + 1
+            if j < len(lines):
+                sep = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+                if all(re.fullmatch(r":?-{1,}:?", c or "") for c in sep):
+                    j += 1
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                cells = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+                if orig_idx is not None and len(cells) > orig_idx:
+                    parts.append(cells[orig_idx])
+                j += 1
+    return "\n".join(parts)
+
+
+def derive_member_acs(member: Path, req_root: Path) -> list[str]:
+    """从成员需求内容推导成员 AC：命中成员 `scan_known_acs` 且过域级词形。"""
+    wf = _wf_plan()
+    known = wf.scan_known_acs(Path(member))
+    text = member_requirement_text(req_root)
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in wf.AC_LOOSE_RE.findall(text):
+        if tok in seen:
+            continue
+        if wf.AC_DOMAIN_CARD_RE.fullmatch(tok) and tok in known:
+            seen.add(tok)
+            out.append(tok)
+    return out
+
+
+def member_acs_for_requirement(member: Path, requirement_root_rel: str) -> list[str]:
+    """按成员项目根相对落点路径推导成员 AC（供 acceptance backfill 复用）。"""
+    wf = _wf_plan()
+    try:
+        resolved = wf.resolve_requirement_root(Path(member), requirement_root_rel)
+    except Exception:  # noqa: BLE001
+        return []
+    if resolved is None:
+        return []
+    return derive_member_acs(Path(member), resolved)
+
+
+def _infer_domains(acs: list[str]) -> list[str]:
+    domains: set[str] = set()
+    for ac in acs:
+        parts = ac.split("-")
+        if len(parts) >= 3:
+            domains.add(parts[1].lower())
+    return sorted(domains)
+
+
+def _validate_parent_requirement(root: Path, data: dict, req_id: str) -> None:
+    wf = _wf_plan()
+    lay_mod = _layout_mod()
+    try:
+        lay = lay_mod.load_layout(root)
+    except lay_mod.LayoutError as exc:
+        raise TaskError(f"solution 根布局非法：{exc}；先运行 atlas init") from exc
+    parent_rel = (lay.assets_root.resolve() / "requirements" / req_id).relative_to(
+        Path(root).resolve()).as_posix()
+    try:
+        resolved = wf.resolve_requirement_root(root, parent_rel)
+    except Exception:  # noqa: BLE001
+        resolved = None
+    if resolved is None:
+        raise TaskError(
+            f"父完整需求落点缺失/非法：{parent_rel}；先运行 "
+            f"`atlas solution requirement create --id {req_id} ... --apply`")
+    fields = wf.read_requirement_fields(resolved)
+    kind = fields.get("类型") or "初始需求"
+    if kind != "初始需求":
+        raise TaskError(f"父完整需求落点类型须为「初始需求」：{parent_rel} 实际 {kind!r}")
+    status = fields.get("状态")
+    if status == "候选":
+        raise TaskError(
+            f"父需求落点 {parent_rel} 状态=候选；补全确认稿并置 **状态**：已确认 后再建卡")
+    if status == "已收口":
+        raise TaskError(f"父需求落点 {parent_rel} 已收口；已收口节点不再建新卡")
+    if status not in ("已确认", "已拆"):
+        raise TaskError(
+            f"父需求落点 {parent_rel} 状态非法（{status or '缺失'}）；须为 已确认/已拆")
+
+
+def _validate_member_requirement(root: Path, data: dict, req: dict,
+                                 member: Path) -> tuple[Path, str]:
+    wf = _wf_plan()
+    root_rel = req.get("requirement_root")
+    if not isinstance(root_rel, str) or not root_rel.strip():
+        if req.get("scope_present") or "scope" in req:
+            raise TaskError(
+                f"requirement {req['id']}/{req['member']} 仍是旧 scope 清单字段；先运行 "
+                f"`atlas solution requirement create --id {req['id']} ... --apply` 迁移清单")
+        raise TaskError(
+            f"requirement {req['id']}/{req['member']} 缺 requirement_root；先运行 "
+            f"`atlas solution requirement create --id {req['id']} ... --apply`")
+    root_rel = root_rel.strip()
+    assets_rel = _member_assets_root(member)
+    prefix = f"{assets_rel}/requirements/"
+    norm = root_rel.replace("\\", "/")
+    parts = PurePosixPath(norm).parts if norm else ()
+    if (PurePosixPath(norm).is_absolute() or ".." in parts
+            or not norm.startswith(prefix)
+            or len(parts) != len(PurePosixPath(prefix).parts) + 1
+            or norm != f"{prefix}{req.get('task_slug')}"):
+        raise TaskError(
+            f"成员 {req['member']} 的 requirement_root 非法：{root_rel!r}"
+            f"（须为 `{prefix}{req.get('task_slug')}`）；先运行 solution requirement create")
+    try:
+        resolved = wf.resolve_requirement_root(member, norm)
+    except Exception:  # noqa: BLE001
+        resolved = None
+    if resolved is None:
+        raise TaskError(
+            f"成员 {req['member']} 需求落点无法解析为唯一合法落点：{norm}")
+    fields = wf.read_requirement_fields(resolved)
+    kind = fields.get("类型") or "初始需求"
+    if kind != "跨仓子需求":
+        raise TaskError(
+            f"成员 {req['member']} 需求落点类型须为「跨仓子需求」：{norm} 实际 {kind!r}")
+    expected_source = f"{data['solution']}#{req['id']}"
+    if fields.get("跨仓来源") != expected_source:
+        raise TaskError(
+            f"成员 {req['member']} 需求落点「跨仓来源」须为 {expected_source!r}："
+            f"实际 {fields.get('跨仓来源')!r}")
+    status = fields.get("状态")
+    if status == "候选":
+        raise TaskError(
+            f"成员 {req['member']} 需求落点 {norm} 状态=候选；补全确认稿并置 "
+            "**状态**：已确认 后再建卡/迁移")
+    if status == "已收口":
+        raise TaskError(f"成员 {req['member']} 需求落点 {norm} 已收口；不再建新卡")
+    if status not in ("已确认", "已拆"):
+        raise TaskError(
+            f"成员 {req['member']} 需求落点 {norm} 状态非法（{status or '缺失'}）；"
+            "须为 已确认/已拆")
+    onboarding = _onboarding_status(member)
+    if onboarding != "done":
+        raise TaskError(
+            f"成员 {req['member']} 尚未开户（member_onboarding={onboarding}）；"
+            "先在成员仓完成开户（atlas-apply adopt）后重试")
+    return resolved, norm
+
+
+# ---------------------------------------------------------------- migration
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _sync_confirmed_acceptance_rows(text: str, member_acs: list[str]) -> str:
+    if not member_acs:
+        return text
+    acs_str = ", ".join(member_acs)
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    in_confirmed = False
+    for raw in lines:
+        stripped = raw.strip()
+        if re.match(r"^#{1,6}\s", stripped):
+            in_confirmed = ("Confirmed" in stripped or "确认口径" in stripped)
+            out.append(raw)
+            continue
+        if in_confirmed and stripped.startswith("|") and "AC-SOLUTION-" in raw:
+            new_raw = re.sub(r"验收基准\s+AC-SOLUTION-\d{3}", f"验收基准 {acs_str}", raw, count=1)
+            out.append(new_raw)
+        else:
+            out.append(raw)
+    return "".join(out)
+
+
+def _migrate_legacy_card(root: Path, data: dict, req: dict, task_dir: Path,
+                         existing_data: dict, member: Path, member_root_rel: str,
+                         member_acs: list[str], assignee: str,
+                         assets_root: str) -> dict:
+    wf = _wf_plan()
+    member_name = req["member"]
+    # 封条判据在父仓：<assets_root>/reviews/apply/<member>/<task-id>.seal.json
+    lay_mod = _layout_mod()
+    try:
+        parent_assets = lay_mod.load_layout(root).assets_root
+    except lay_mod.LayoutError as exc:
+        raise TaskError(f"solution 根布局非法：{exc}") from exc
+    seal_path = parent_assets / "reviews" / "apply" / member_name / f"{task_dir.name}.seal.json"
+    if seal_path.exists() or seal_path.is_symlink():
+        raise TaskError(
+            f"旧卡 {task_dir.name} 已存在封条 {seal_path}：拒绝迁移；"
+            "先确认封条前置后执行 `atlas solution seal reanchor --review "
+            "REVIEW-YYYYMMDD-NN --from-a <SHA>`（旧首签 commit），再重跑迁移")
+    task_json = task_dir / "task.json"
+    prd_path = task_dir / "prd.md"
+    pointer_path = task_dir / "solution.md"
+    items_path = task_dir / "requirement-items.md"
+    old_task_bytes = task_json.read_bytes() if task_json.is_file() else None
+    old_prd_bytes = prd_path.read_bytes() if prd_path.is_file() else None
+    old_pointer_bytes = pointer_path.read_bytes() if pointer_path.is_file() else None
+    old_items_bytes = items_path.read_bytes() if items_path.is_file() else None
+    had_items = items_path.is_file()
+    meta = dict(existing_data)
+    meta["requirement_root"] = member_root_rel
+    meta["acs"] = list(member_acs)
+    meta["affected_domains"] = _infer_domains(member_acs)
+    task_view = {
+        "id": meta.get("id") or task_dir.name,
+        "title": meta.get("title") or task_dir.name,
+        "depends_on": meta.get("depends_on") or [],
+        "affected_domains": meta.get("affected_domains") or [],
+        "acs": list(member_acs),
+        "details": wf.requirement_pointer_text(member_root_rel),
+    }
+    try:
+        if prd_path.is_file():
+            existing_prd = prd_path.read_text(encoding="utf-8")
+            new_prd = wf.update_prd_markdown(existing_prd, task_view)
+            new_prd = _sync_confirmed_acceptance_rows(new_prd, member_acs)
+        else:
+            new_prd = wf.render_prd_markdown(task_view)
+        task_json.write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        prd_path.write_text(new_prd, encoding="utf-8")
+        if not had_items:
+            wf.write_claim_items(task_dir, task_view, member_root_rel, entries=None)
+        pointer_path.write_text(
+            _pointer(root, member, data, req, assets_root,
+                     requirement_root=member_root_rel, acs=member_acs),
+            encoding="utf-8")
+        rel = task_dir.relative_to(member).as_posix()
+        _ensure_context(member, task_dir, rel)
+    except Exception:
+        # 写失败回滚已写文件（保留原证据）
+        try:
+            if old_task_bytes is not None:
+                task_json.write_bytes(old_task_bytes)
+            if old_prd_bytes is not None:
+                prd_path.write_bytes(old_prd_bytes)
+            if old_pointer_bytes is not None:
+                pointer_path.write_bytes(old_pointer_bytes)
+            if had_items and old_items_bytes is not None:
+                items_path.write_bytes(old_items_bytes)
+            elif not had_items and items_path.exists():
+                items_path.unlink()
+        except OSError:
+            pass
+        raise
+    return {
+        "member": req["member"], "task": str(task_dir), "action": "migrate",
+        "git_add": f"git -C {data['_member_rel_for_guidance']} add -f "
+                   f".atlas/tasks/{task_dir.name}/",
+    }
+
+
+# ---------------------------------------------------------------- create/update/status
+
 def create_tasks(root: Path, data: dict, requirement: str,
                  members: list[str] | None = None, apply: bool = False,
                  resume: bool = False, update: bool = False) -> dict:
@@ -342,83 +697,169 @@ def create_tasks(root: Path, data: dict, requirement: str,
     by_name = {m["name"]: m for m in data["members"]}
     plans: list[dict] = []
     for req in reqs:
-        member = (root / by_name[req["member"]]["path"]).resolve()
+        member_rel = str(by_name[req["member"]]["path"])
+        member = (root / member_rel).resolve()
         if not member.is_dir():
             raise TaskError(f"{req['member']}: 成员路径不存在")
-        if not _slug_ok(req["task_slug"]):
-            raise TaskError(f"{req['id']}: task_slug 非法: {req['task_slug']!r}")
+        if not _slug_ok(req.get("task_slug", "")):
+            raise TaskError(
+                f"{req['id']}: task_slug 非法: {req.get('task_slug')!r}"
+                "（须 ≤58、匹配 [A-Za-z0-9][A-Za-z0-9._-]{0,57} 且不得 MM-DD- 前缀）")
+        _validate_parent_requirement(root, data, req["id"])
+        member_req_root, member_root_rel = _validate_member_requirement(
+            root, data, req, member)
         missing = [ac for ac in req["acs"] if ac not in defs]
         if missing:
             raise TaskError(f"{req['id']}: AC 定义行不存在: {missing}")
+        member_acs = derive_member_acs(member, member_req_root)
+        if not member_acs:
+            raise TaskError(
+                f"{req['id']}/{req['member']}: 成员需求正文/条目中未找到合法成员 AC"
+                "（须在成员 requirement.md 或 items.md 原文列点名成员仓已知 AC，"
+                "如 AC-WEB-001）；父 AC-SOLUTION-* 不参与")
         assignee = _assignee(member, req)
         existing = find_task(member, data["solution"], req["id"], req["member"])
         if update and not existing:
             raise TaskError(f"{req['member']}: --update 需要已存在的同 requirement 任务")
         if existing:
-            task_dir, _ = existing
+            task_dir, existing_data = existing
             pointer = task_dir / "solution.md"
+            old_root = existing_data.get("requirement_root")
+            legacy_missing_root = not (isinstance(old_root, str) and old_root.strip())
+            if legacy_missing_root:
+                if update:
+                    raise TaskError(
+                        f"{req['member']}: 旧卡 {task_dir.name} 缺 requirement_root；"
+                        "先执行 `atlas solution task create --requirement "
+                        f"{req['id']} --apply` 迁移")
+                plans.append({
+                    "member": req["member"], "member_path": str(member),
+                    "task": str(task_dir), "action": "migrate",
+                    "task_slug": req["task_slug"], "assignee": assignee,
+                    "requirement_root": member_root_rel,
+                    "member_acs": member_acs, "req": req,
+                    "member_rel": member_rel,
+                })
+                continue
             if update:
                 plans.append({"member": req["member"], "member_path": str(member),
                               "task": str(task_dir), "action": "update",
-                              "assignee": assignee, "req": req})
+                              "task_slug": req["task_slug"], "assignee": assignee,
+                              "requirement_root": member_root_rel,
+                              "member_acs": member_acs, "req": req})
                 continue
-            if resume and pointer.is_file() and req["scope"] in pointer.read_text(
-                    encoding="utf-8", errors="replace"):
-                action = "skip" if _context_ok(task_dir) else "repair"
+            if resume:
+                pointer_ok = (pointer.is_file()
+                              and f"- requirement_root: {member_root_rel}" in pointer.read_text(
+                                  encoding="utf-8", errors="replace"))
+                items_ok = (task_dir / "requirement-items.md").is_file()
+                action = ("skip" if pointer_ok and _context_ok(task_dir) and items_ok
+                          else "repair")
                 plans.append({"member": req["member"], "member_path": str(member),
                               "task": str(task_dir), "action": action,
-                              "assignee": assignee, "req": req})
+                              "task_slug": req["task_slug"], "assignee": assignee,
+                              "requirement_root": member_root_rel,
+                              "member_acs": member_acs, "req": req})
                 continue
             raise TaskError(f"{req['member']}: 已存在同 requirement 任务: {task_dir}"
                             "（可用 --resume 修复/跳过，或 --update 只更新指针）")
         collision = _slug_collision(member, req["task_slug"])
         if collision:
             raise TaskError(f"{req['member']}: task_slug 冲突: {collision}")
+        cards_root = _tasks_root(member) / f"{datetime.now().strftime('%m-%d')}-{req['task_slug']}"
+        wf = _wf_plan()
+        if not wf.UNIT_RE.fullmatch(cards_root.name):
+            raise TaskError(f"{req['member']}: 任务卡 ID 非法（UNIT_RE）：{cards_root.name}")
         plans.append({"member": req["member"], "member_path": str(member),
                       "task_slug": req["task_slug"], "assignee": assignee,
-                      "action": "create", "scope": req["scope"], "req": req})
+                      "action": "create", "requirement_root": member_root_rel,
+                      "member_acs": member_acs, "req": req,
+                      "member_rel": member_rel})
     if not apply:
+        # 去掉只有 apply 需要的内部字段，保持 dry-run JSON 稳定（req 保留兼容旧测试）
+        for plan in plans:
+            plan.pop("member_acs", None)
+            plan.pop("member_rel", None)
         return {"apply": False, "plans": plans}
 
     done: list[dict] = []
     for plan in plans:
         req = plan["req"]
         member = Path(plan["member_path"])
-        if plan["action"] in ("update", "repair"):
+        member_root_rel = plan["requirement_root"]
+        member_acs = plan["member_acs"]
+        data_for_guidance = dict(data)
+        data_for_guidance["_member_rel_for_guidance"] = plan.get(
+            "member_rel", str(next((m["path"] for m in data["members"]
+                                    if m["name"] == req["member"]), req["member"])))
+        if plan["action"] in ("update", "repair", "skip"):
             task_dir = Path(plan["task"])
+            if plan["action"] == "skip":
+                done.append({"member": req["member"], "task": str(task_dir),
+                             "action": "skip"})
+                continue
             (task_dir / "solution.md").write_text(
-                _pointer(root, member, data, req, assets_root), encoding="utf-8")
+                _pointer(root, member, data, req, assets_root,
+                         requirement_root=member_root_rel, acs=member_acs),
+                encoding="utf-8")
             rel = task_dir.relative_to(member).as_posix()
             _ensure_context(member, task_dir, rel)
+            if plan["action"] == "repair":
+                items = task_dir / "requirement-items.md"
+                if not items.is_file():
+                    wf = _wf_plan()
+                    wf.write_claim_items(task_dir, {
+                        "id": task_dir.name, "title": task_dir.name,
+                    }, member_root_rel, entries=None)
             done.append({"member": req["member"], "task": str(task_dir),
                          "action": plan["action"]})
             continue
-        if plan["action"] == "skip":
-            done.append({"member": req["member"], "task": plan["task"], "action": "skip"})
+        if plan["action"] == "migrate":
+            task_dir = Path(plan["task"])
+            _, existing_data = next(
+                ((d, data_) for d, data_ in _task_json(member)
+                 if d == task_dir), (task_dir, {}))
+            done.append(_migrate_legacy_card(
+                root, data_for_guidance, req, task_dir, existing_data,
+                member, member_root_rel, member_acs, plan["assignee"], assets_root))
             continue
-        title = f"[{req['acs'][0]}] {req['id']}"
-        pointer = f"跨仓任务 {req['id']} / {','.join(req['acs'])}；详见 solution.md"
+        title = f"[{member_acs[0]}] {req['id']}"
+        pointer = requirement_pointer_text_safe(member_root_rel)
         task_dir = _tasks_root(member) / f"{datetime.now().strftime('%m-%d')}-{req['task_slug']}"
-        _write_task_card(task_dir, {
-            "id": task_dir.name,
-            "title": title,
-            "acs": list(req["acs"]),
-            "depends_on": [],
-            "affected_domains": [],
-            "details": pointer,
-        })
-        task_json = task_dir / "task.json"
-        card = json.loads(task_json.read_text(encoding="utf-8"))
-        card["meta"] = {"solution": data["solution"], "requirement": req["id"],
-                        "member": req["member"]}
-        card["assignee"] = plan["assignee"]
-        task_json.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            _write_task_card(
+                task_dir, {
+                    "id": task_dir.name,
+                    "title": title,
+                    "acs": list(member_acs),
+                    "depends_on": [],
+                    "affected_domains": _infer_domains(member_acs),
+                    "details": pointer,
+                },
+                requirement_root_rel=member_root_rel,
+                extra_meta={"solution": data["solution"], "requirement": req["id"],
+                            "member": req["member"]},
+                assignee=plan["assignee"],
+            )
+        except TaskError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise TaskError(f"{req['member']}: 任务卡写入失败：{exc}") from exc
         (task_dir / "solution.md").write_text(
-            _pointer(root, member, data, req, assets_root), encoding="utf-8")
+            _pointer(root, member, data, req, assets_root,
+                     requirement_root=member_root_rel, acs=member_acs),
+            encoding="utf-8")
         rel = task_dir.relative_to(member).as_posix()
         _ensure_context(member, task_dir, rel)
-        done.append({"member": req["member"], "task": str(task_dir), "action": "create"})
+        done.append({"member": req["member"], "task": str(task_dir),
+                     "action": "create",
+                     "git_add": f"git -C {plan.get('member_rel', req['member'])} "
+                                f"add -f .atlas/tasks/{task_dir.name}/"})
     return {"apply": True, "done": done}
+
+
+def requirement_pointer_text_safe(requirement_root_rel: str) -> str:
+    return _wf_plan().requirement_pointer_text(requirement_root_rel)
 
 
 def task_status(root: Path, data: dict, requirement: str | None = None) -> dict:
@@ -439,10 +880,36 @@ def task_status(root: Path, data: dict, requirement: str | None = None) -> dict:
             [ac for ac in req["acs"] if ac not in defs]
         pointer_ok = bool(found and (found[0] / "solution.md").is_file())
         context_ok = bool(found and _context_ok(found[0]))
-        rows.append({"requirement": req["id"], "member": req["member"],
-                     "task": str(found[0]) if found else None,
-                     "acs": req["acs"], "ac_missing": ac_missing,
-                     "pointer": pointer_ok, "context": context_ok})
+        req_root_rel = req.get("requirement_root")
+        req_root_str = req_root_rel.strip() if isinstance(req_root_rel, str) else None
+        member_acs: list[str] = []
+        if member.is_dir() and req_root_str:
+            try:
+                wf = _wf_plan()
+                resolved = wf.resolve_requirement_root(member, req_root_str)
+                if resolved is not None:
+                    member_acs = derive_member_acs(member, resolved)
+            except Exception:  # noqa: BLE001
+                member_acs = []
+        legacy_missing_root = bool(
+            found and not (isinstance(found[1].get("requirement_root"), str)
+                           and found[1].get("requirement_root", "").strip()))
+        onboarding = "none"
+        if member.is_dir():
+            try:
+                onboarding = _onboarding_status(member)
+            except Exception:  # noqa: BLE001
+                onboarding = "partial"
+        rows.append({
+            "requirement": req["id"], "member": req["member"],
+            "task": str(found[0]) if found else None,
+            "acs": req["acs"], "ac_missing": ac_missing,
+            "member_acs": member_acs,
+            "requirement_root": req_root_str,
+            "legacy_missing_root": legacy_missing_root,
+            "member_onboarding": onboarding,
+            "pointer": pointer_ok, "context": context_ok,
+        })
     warnings = [f["detail"] for f in task_findings(root, data, requirement)]
     return {"requirements": rows, "warnings": warnings, "ok": not warnings}
 

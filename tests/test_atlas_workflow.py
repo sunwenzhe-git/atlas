@@ -11,9 +11,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date
@@ -77,7 +79,7 @@ def make_split_root(root: Path, *, slug: str = "demo-req",
 
 def test_plan_creates_task_card_and_meta(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-01", "--requirement", "请落实 AC-HOME-001 首页标题修改")
+    p = run(root, "plan", "--unit", "T-01", "--requirement", text_req(root, "请落实 AC-HOME-001 首页标题修改"))
     assert p.returncode == 0, p.stdout + p.stderr
 
     task_dir = root / ".atlas" / "tasks" / "T-01"
@@ -210,7 +212,7 @@ def test_plan_rejects_out_of_range_index(tmp_path: Path) -> None:
 
 def test_plan_rejects_dependency_declaration_in_single_card(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-01", "--requirement", "单卡任务\n依赖：01")
+    p = run(root, "plan", "--unit", "T-01", "--requirement", text_req(root, "单卡任务\n依赖：01"))
     assert p.returncode == 2
     assert "单卡模式不支持" in p.stderr
     assert "split.md" in p.stderr
@@ -301,7 +303,7 @@ def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
 
 def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-03", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-03", "--requirement", text_req(root, "落实 AC-HOME-001"))
     p = run(root, "dispatch", "--unit", "T-03")
     assert p.returncode == 0, p.stdout + p.stderr
 
@@ -324,7 +326,7 @@ def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
 
 def test_finish_blocks_without_review(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-04", "--requirement", "普通任务")
+    run(root, "plan", "--unit", "T-04", "--requirement", text_req(root, "普通任务"))
     run(root, "dispatch", "--unit", "T-04")
 
     # 未执行 review，尝试 finish 应被阻断。退出码语义（RFC-20261122-07）：
@@ -339,7 +341,7 @@ def test_finish_blocks_without_review(tmp_path: Path) -> None:
 
 def test_finish_succeeds_with_valid_review(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-05", "--requirement", "测试收口")
+    run(root, "plan", "--unit", "T-05", "--requirement", text_req(root, "测试收口"))
     run(root, "dispatch", "--unit", "T-05")
 
     # 构造与 cli_review_convert 实际产出一致的审查报告（status/ok/checks；无 summary 键）
@@ -374,7 +376,7 @@ def test_finish_succeeds_with_valid_review(tmp_path: Path) -> None:
 
 def test_finish_blocks_warn_report(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-07", "--requirement", "测试 WARN 阻断")
+    run(root, "plan", "--unit", "T-07", "--requirement", text_req(root, "测试 WARN 阻断"))
     run(root, "dispatch", "--unit", "T-07")
 
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-07"
@@ -392,7 +394,7 @@ def test_finish_blocks_warn_report(tmp_path: Path) -> None:
 
 def test_replan_preserves_advanced_status(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    req = "落实 AC-HOME-001"
+    req = text_req(root, "落实 AC-HOME-001")
     run(root, "plan", "--unit", "T-08", "--requirement", req)
     run(root, "dispatch", "--unit", "T-08")
     run(root, "plan", "--unit", "T-08", "--requirement", req)
@@ -423,7 +425,7 @@ def test_run_stops_before_verify_when_index_empty(tmp_path: Path) -> None:
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
 
-    p = run(root, "run", "--unit", "T-10", "--requirement", "落实 AC-HOME-001")
+    p = run(root, "run", "--unit", "T-10", "--requirement", text_req(root, "落实 AC-HOME-001"))
     assert p.returncode == 2
     assert "暂存区为空" in p.stdout
     assert (root / ".atlas" / "tasks" / "T-10" / "dispatch.md").is_file()
@@ -432,7 +434,7 @@ def test_run_stops_before_verify_when_index_empty(tmp_path: Path) -> None:
 def test_plan_writes_atlas_store(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     (root / ".atlas" / "tasks").mkdir(parents=True, exist_ok=True)
-    p = run(root, "plan", "--unit", "T-11", "--requirement", "落实 AC-HOME-001")
+    p = run(root, "plan", "--unit", "T-11", "--requirement", text_req(root, "落实 AC-HOME-001"))
     assert p.returncode == 0, p.stdout + p.stderr
     assert (root / ".atlas" / "tasks" / "T-11" / "task.json").is_file()
 
@@ -445,7 +447,7 @@ def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
-    run(root, "plan", "--unit", "T-12", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-12", "--requirement", text_req(root, "落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-12")
     subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
 
@@ -516,7 +518,7 @@ def test_verify_review_cmd_forwards_escalation_args(tmp_path: Path) -> None:
 
 def test_status_presents_task_list(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-06", "--requirement", "查看状态")
+    run(root, "plan", "--unit", "T-06", "--requirement", text_req(root, "查看状态"))
     p = run(root, "status")
     assert p.returncode == 0
     assert "[T-06]" in p.stdout
@@ -524,9 +526,9 @@ def test_status_presents_task_list(tmp_path: Path) -> None:
 
 def test_finish_does_not_match_longer_unit(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-1", "--requirement", "短 id")
+    run(root, "plan", "--unit", "T-1", "--requirement", text_req(root, "短 id"))
     run(root, "dispatch", "--unit", "T-1")
-    run(root, "plan", "--unit", "T-10", "--requirement", "长 id")
+    run(root, "plan", "--unit", "T-10", "--requirement", text_req(root, "长 id"))
     run(root, "dispatch", "--unit", "T-10")
     reviews = root / "product" / "reviews"
     (reviews / "2026-11-19-impl-review-T-10").mkdir(parents=True)
@@ -540,7 +542,7 @@ def test_finish_does_not_match_longer_unit(tmp_path: Path) -> None:
 
 def test_dispatch_refuses_completed_and_blocked(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-11", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-11", "--requirement", text_req(root, "落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-11")
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-11"
     r_dir.mkdir(parents=True)
@@ -564,7 +566,7 @@ def test_finish_unknown_or_traversal_unit(tmp_path: Path) -> None:
 
 def test_dispatch_paths_persist_to_card(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-12", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-12", "--requirement", text_req(root, "落实 AC-HOME-001"))
     p = run(root, "dispatch", "--unit", "T-12", "--paths", "apps/web/a.ts")
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/T-12/task.json").read_text(encoding="utf-8"))
@@ -597,7 +599,7 @@ def test_m330_plan_ac_match_is_token_exact(tmp_path: Path) -> None:
     prd.write_text(prd.read_text(encoding="utf-8")
                    + "| AC-HOME-01 | 邻号短 AC |\n| AC-HOME-011 | 邻号长 AC |\n",
                    encoding="utf-8")
-    p = run(root, "plan", "--unit", "T-30", "--requirement", "落实 AC-HOME-011")
+    p = run(root, "plan", "--unit", "T-30", "--requirement", text_req(root, "落实 AC-HOME-011"))
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/T-30/task.json").read_text(encoding="utf-8"))
     assert meta["acs"] == ["AC-HOME-011"], meta["acs"]
@@ -606,7 +608,7 @@ def test_m330_plan_ac_match_is_token_exact(tmp_path: Path) -> None:
 def test_m330_finish_ac_match_is_token_exact(tmp_path: Path) -> None:
     """M330：finish 用子串匹配 AC ⇒ 邻号 AC 的 red/green 会误伤或借绿，本用例红。"""
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-31", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-31", "--requirement", text_req(root, "落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-31")
     task_json = root / ".atlas/tasks/T-31/task.json"
     meta = json.loads(task_json.read_text(encoding="utf-8"))
@@ -626,7 +628,7 @@ def test_m330_finish_ac_match_is_token_exact(tmp_path: Path) -> None:
 def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     """#69：本任务 AC 关联的 E2E 用例为 red 时，finish 必须阻断。"""
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-20", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-20", "--requirement", text_req(root, "落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-20")
     _write_pass_review(root, "T-20")
     _write_e2e_index(
@@ -641,7 +643,7 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
 
 def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-21", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-21")
     _write_pass_review(root, "T-21")
     _write_e2e_index(
@@ -661,7 +663,7 @@ def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
 def test_finish_skips_e2e_when_task_acs_unmapped(tmp_path: Path) -> None:
     """任务卡无 AC：E2E 结论无法定位适用面 ⇒ 显式 SKIP，不静默当通过。"""
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-22", "--requirement", "普通任务")
+    run(root, "plan", "--unit", "T-22", "--requirement", text_req(root, "普通任务"))
     run(root, "dispatch", "--unit", "T-22")
     _write_pass_review(root, "T-22")
     _write_e2e_index(
@@ -714,7 +716,7 @@ def test_archive_relocates_legacy_flat_layout(tmp_path: Path) -> None:
 
 def test_archive_refuses_non_completed(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-31", "--requirement", "普通任务")
+    run(root, "plan", "--unit", "T-31", "--requirement", text_req(root, "普通任务"))
     p = run(root, "archive", "--unit", "T-31")
     # 顺序错归「前置不满足」（RFC-20261122-07 退出码语义修正：1→2）
     assert p.returncode == 2 and "尚未 completed" in p.stderr
@@ -723,8 +725,8 @@ def test_archive_refuses_non_completed(tmp_path: Path) -> None:
 
 def test_status_filters_by_unit_and_reports_corrupt_card(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-13", "--requirement", "落实 AC-HOME-001")
-    run(root, "plan", "--unit", "OTHER", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-13", "--requirement", text_req(root, "落实 AC-HOME-001"))
+    run(root, "plan", "--unit", "OTHER", "--requirement", text_req(root, "落实 AC-HOME-001"))
     p = run(root, "status", "--unit", "T-13")
     assert p.returncode == 0
     assert "T-13" in p.stdout and "OTHER" not in p.stdout
@@ -737,7 +739,7 @@ def test_status_filters_by_unit_and_reports_corrupt_card(tmp_path: Path) -> None
 
 def test_run_dry_run_writes_nothing(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    p = run(root, "run", "--unit", "T-14", "--requirement", "落实 AC-HOME-001", "--dry-run")
+    p = run(root, "run", "--unit", "T-14", "--requirement", text_req(root, "落实 AC-HOME-001"), "--dry-run")
     assert p.returncode == 0
     assert not (root / ".atlas/tasks/T-14").exists()
 
@@ -770,7 +772,7 @@ def test_plan_prunes_orphan_subcards(tmp_path: Path) -> None:
 
 def test_verify_refuses_empty_staged(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-16", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-16", "--requirement", text_req(root, "落实 AC-HOME-001"))
     p = run(root, "verify", "--unit", "T-16")
     assert p.returncode == 2 and "暂存区为空" in p.stderr
 
@@ -1109,7 +1111,7 @@ def test_context_unit_matches_dispatch(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     write_spec(root, ".atlas/spec/structure/domains/web.md", ["apps/web/**"], "# 前端规范")
     write_spec(root, ".atlas/spec/structure/domains/api.md", ["apps/api/**"], "# 后端规范")
-    run(root, "plan", "--unit", "T-02", "--requirement", "请落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-02", "--requirement", text_req(root, "请落实 AC-HOME-001"))
     run(root, "dispatch", "--unit", "T-02", "--paths", "apps/web/a.ts")
 
     p = run(root, "context", "--unit", "T-02")
@@ -1130,23 +1132,25 @@ from _support.workflow_verify import coverage_matrix_findings  # noqa: E402
 
 def test_plan_with_requirement_writes_items_and_matrix(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-01", "--requirement", "请落实 AC-HOME-001")
+    p = run(root, "plan", "--unit", "T-01", "--requirement",
+            text_req(root, "请落实 AC-HOME-001"))
     assert p.returncode == 0, p.stdout + p.stderr
     task_dir = root / ".atlas" / "tasks" / "T-01"
     items_text = (task_dir / "requirement-items.md").read_text(encoding="utf-8")
-    assert "| ID | 页码 | 章节 | 原文 |" in items_text
-    assert "条目总数" in items_text
+    assert "| ID | 来源 |" in items_text
+    assert "领取条目数" in items_text
     matrix_text = (task_dir / "coverage-matrix.md").read_text(encoding="utf-8")
     assert "| ID | PRD | 设计文档 | 实现 | E2E |" in matrix_text
 
 
 def test_plan_without_requirement_skips_skeletons(tmp_path: Path) -> None:
+    """requirement 模式唯一入口：缺 --requirement ⇒ exit2，不写任何卡/骨架。"""
     root = make_clean_project(tmp_path)
     p = run(root, "plan", "--unit", "T-03")
-    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.returncode == 2
+    assert "缺少 --requirement" in p.stderr
     task_dir = root / ".atlas" / "tasks" / "T-03"
-    assert not (task_dir / "requirement-items.md").exists()
-    assert not (task_dir / "coverage-matrix.md").exists()
+    assert not task_dir.exists()
 
 
 def test_coverage_matrix_skips_cards_without_items(tmp_path: Path) -> None:
@@ -1154,12 +1158,30 @@ def test_coverage_matrix_skips_cards_without_items(tmp_path: Path) -> None:
 
 
 def _write_items(task_dir: Path, ids: list[str], *, no_req_marker: bool = False) -> None:
-    lines = ["# 需求条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
-    lines += [f"| {i} | p{i} | §1 | 原文 {i} |" for i in ids]
+    """领取引用表夹具（requirement 模式；旧直填四列表由 test_legacy_items_table_short_circuits 单独测）。"""
+    lines = ["# 需求条目领取表", "", "| ID | 来源 |", "|---|---|"]
+    lines += [f"| {i} | product/requirements/demo-req#{i} |" for i in ids]
     if no_req_marker:
-        lines += ["", "条目总数：0（本卡无外部需求原件）"]
+        lines += ["", "领取条目数：0（本卡不承接需求条目）"]
+    else:
+        lines += ["", f"领取条目数：{len(ids)}"]
     (task_dir / "requirement-items.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_legacy_items(task_dir: Path, ids: list[str]) -> None:
+    lines = ["# 需求条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
+    lines += [f"| {i} | p{i} | §1 | 原文 {i} |" for i in ids]
+    (task_dir / "requirement-items.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_legacy_items_table_short_circuits(tmp_path: Path) -> None:
+    """旧直填四列表：WARN 指引 migrate-legacy 并短路（不再做矩阵漏覆盖对账）。"""
+    _write_legacy_items(tmp_path, ["R-001"])
+    findings = coverage_matrix_findings(tmp_path)
+    assert len(findings) == 1
+    assert "旧直填格式已退役" in findings[0] and "migrate-legacy" in findings[0]
 
 
 def _write_matrix(task_dir: Path, rows: list[tuple[str, ...]],
@@ -1179,7 +1201,7 @@ def test_matrix_missing_is_reported(tmp_path: Path) -> None:
 def test_items_zero_rows_undeclared_is_reported(tmp_path: Path) -> None:
     _write_items(tmp_path, [])
     findings = coverage_matrix_findings(tmp_path)
-    assert any("零数据行" in f for f in findings)
+    assert any("零领取行" in f for f in findings)
 
 
 def test_items_zero_rows_declared_only_matrix_missing(tmp_path: Path) -> None:
@@ -1287,6 +1309,28 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
     return req_dir
 
 
+def text_req(root: Path, text: str, *, slug: str | None = None) -> str:
+    """把直填文本转成已确认需求落点（requirement 模式测试夹具）。"""
+    base = slug or ("auto-" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:10])
+    candidate = base
+    idx = 1
+    while True:
+        req_dir = root / "product" / "requirements" / candidate
+        if not req_dir.exists():
+            break
+        doc = req_dir / REQUIREMENT_DOC_FILE
+        try:
+            if doc.is_file() and text in doc.read_text(encoding="utf-8"):
+                return f"product/requirements/{candidate}"
+        except OSError:
+            pass
+        idx += 1
+        candidate = f"{base}-{idx}"
+    make_requirement_root(root, slug=candidate, status="已确认",
+                          body=["", "## 正文", ""] + text.splitlines())
+    return f"product/requirements/{candidate}"
+
+
 def _write_claims(task_dir: Path, ids: list[str], *,
                   root_rel: str = "product/requirements/demo-req",
                   source_cell: str | None = None,
@@ -1354,19 +1398,22 @@ def test_plan_requirement_root_mode_points_not_copies(tmp_path: Path) -> None:
 
 
 def test_plan_requirement_root_unconfirmed_warns_not_blocks(tmp_path: Path) -> None:
+    """状态门 A（plan 硬拒）：候选 / 缺状态 ⇒ exit 2，不写卡。"""
     root = make_clean_project(tmp_path)
     make_requirement_root(root, status="候选")
     p = run(root, "plan", "--unit", "T-11", "--requirement",
             "product/requirements/demo-req")
-    assert p.returncode == 0, p.stdout + p.stderr  # 软校验：WARN 不拦停
-    assert "候选" in p.stderr and "确认门" in p.stderr
+    assert p.returncode == 2
+    assert "候选" in p.stderr and "已确认" in p.stderr
+    assert not (root / ".atlas/tasks/T-11").exists()
 
     root2 = make_clean_project(tmp_path / "s2")
     make_requirement_root(root2, status=None)
     p2 = run(root2, "plan", "--unit", "T-11", "--requirement",
              "product/requirements/demo-req")
-    assert p2.returncode == 0, p2.stdout + p2.stderr
-    assert "状态行" in p2.stderr
+    assert p2.returncode == 2
+    assert "缺失" in p2.stderr
+    assert not (root2 / ".atlas/tasks/T-11").exists()
 
     root3 = make_clean_project(tmp_path / "s3")
     # B2 起已确认缺变更包字段会有字段 WARN（test_plan_change_package_warns_and_json_summary 钉）；
@@ -1595,14 +1642,14 @@ def test_plan_split_guard_no_requirement_and_n1(tmp_path: Path) -> None:
     write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
     run(root, "plan", "--unit", "T-GUARD", "--requirement", "product/requirements/demo-req")
     p = run(root, "plan", "--unit", "T-GUARD")
-    assert p.returncode == 2 and "重跑请带 --requirement" in p.stderr
+    assert p.returncode == 2 and "缺少 --requirement" in p.stderr
     p_dry = run(root, "plan", "--unit", "T-GUARD", "--dry-run")
     assert p_dry.returncode == 2
     req1 = make_split_root(tmp_path / "n1", item_ids=("R-01",))
     write_split(req1, [("G1", "R-01", "—", "A")])
     run(tmp_path / "n1", "plan", "--unit", "T-N1", "--requirement", "product/requirements/demo-req")
     p_n1 = run(tmp_path / "n1", "plan", "--unit", "T-N1")
-    assert p_n1.returncode == 2 and "重跑请带 --requirement" in p_n1.stderr
+    assert p_n1.returncode == 2 and "缺少 --requirement" in p_n1.stderr
 
 
 def test_plan_split_archived_skip_and_mismatch(tmp_path: Path) -> None:
@@ -1688,9 +1735,7 @@ def test_plan_split_base_card_orphan_prune_and_protect(tmp_path: Path) -> None:
 def test_plan_split_no_split_hint_all_modes(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     p = run(root, "plan", "--unit", "T-HINT", "--json")
-    assert p.returncode == 0, p.stdout + p.stderr
-    json.loads(p.stdout)
-    assert "split.md" in p.stderr and "改用 --requirement" in p.stderr
+    assert p.returncode == 2 and "缺少 --requirement" in p.stderr
     req = make_split_root(root)
     p2 = run(root, "plan", "--unit", "T-HINT2", "--requirement",
              "product/requirements/demo-req")
@@ -2145,13 +2190,14 @@ def test_requirement_root_resolves_custom_assets_root_archive(tmp_path: Path) ->
 
 
 def test_replan_without_requirement_preserves_pointer(tmp_path: Path) -> None:
-    """M211：摘除重跑指针保持后，本用例必须红。"""
+    """RFC-20261222-01：无参重跑退役（恒 exit 2），既有指针不被破坏。
+    **M211 语义反转**：旧钉「无参重跑保指针」随无参入口退役；新钉断言缺 --requirement exit2。"""
     root = make_clean_project(tmp_path)
     make_requirement_root(root)
     run(root, "plan", "--unit", "T-19", "--requirement",
         "product/requirements/demo-req")
-    p = run(root, "plan", "--unit", "T-19", "--requirement", "重新拆解")
-    assert p.returncode == 0, p.stdout + p.stderr
+    p = run(root, "plan", "--unit", "T-19")
+    assert p.returncode == 2 and "缺少 --requirement" in p.stderr
     prd = (root / ".atlas" / "tasks" / "T-19" / "prd.md").read_text(encoding="utf-8")
     assert "需求正文唯一住址" in prd
     assert "product/requirements/demo-req" in prd
@@ -2804,14 +2850,14 @@ def test_normalize_requirement_ref_handles_symlink_loop(tmp_path: Path) -> None:
 
 
 def test_plan_keeps_plain_file_direct_mode(tmp_path: Path) -> None:
-    """M236：普通文件直填被路径型入口守卫误拒时，本用例必须红。"""
+    """M236 反转（RFC-20261222-01）：普通文件直填退役 ⇒ exit 2 并指引先建落点。"""
     root = make_clean_project(tmp_path)
     req = root / "req.txt"
     req.write_text("实现首页标题", encoding="utf-8")
     p = run(root, "plan", "--unit", "T-36", "--requirement", "req.txt")
-    assert p.returncode == 0, p.stdout + p.stderr
-    meta = json.loads((root / ".atlas" / "tasks" / "T-36" / "task.json").read_text())
-    assert "requirement_root" not in meta
+    assert p.returncode == 2
+    assert "普通文件" in p.stderr and "直填模式已退役" in p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-36").exists()
 
 
 def test_plan_rejects_missing_absolute_requirement_path(tmp_path: Path) -> None:
@@ -2879,10 +2925,11 @@ def test_finish_closeout_rejects_cross_root_claim(tmp_path: Path) -> None:
 
 
 def test_plan_keeps_slash_text_direct_mode(tmp_path: Path) -> None:
-    """M241：含斜杠普通需求文本不再被误拒时，本用例必须红。"""
+    """M241 反转（RFC-20261222-01）：含斜杠文本同样不是需求落点 ⇒ exit 2。"""
     root = make_clean_project(tmp_path)
     p = run(root, "plan", "--unit", "T-41", "--requirement", "实现 /api/users 接口")
-    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.returncode == 2
+    assert "无法解析" in p.stderr and "已退役" in p.stderr
 
 
 def test_load_tasks_rejects_non_string_id(tmp_path: Path) -> None:
@@ -3168,6 +3215,10 @@ def test_mechanism_glob_engine_agrees_with_context() -> None:
 
 def _mech_gate_project(tmp_path: Path) -> Path:
     root = _git_repo(tmp_path)
+    make_clean_project(root)
+    make_requirement_root(root, status="已确认")
+    run(root, "plan", "--unit", "T-1", "--requirement", "product/requirements/demo-req")
+    run(root, "dispatch", "--unit", "T-1")
     _mech_doc(root, "docs/architecture/trace.md", ["backend/**"])
     (root / "backend" / "svc.py").parent.mkdir(parents=True)
     (root / "backend" / "svc.py").write_text("x = 1\n", encoding="utf-8")
@@ -3228,7 +3279,9 @@ def _write_meta(root: Path, commit: str) -> None:
 
 
 def _plan_and_dispatch(root: Path, unit: str) -> None:
-    run(root, "plan", "--unit", unit, "--requirement", "落实 AC-HOME-001")
+    slug = "req-" + re.sub(r"[^A-Za-z0-9._-]", "-", unit).lower()
+    run(root, "plan", "--unit", unit, "--requirement",
+        text_req(root, "落实 AC-HOME-001", slug=slug))
     run(root, "dispatch", "--unit", unit)
 
 
@@ -3867,7 +3920,7 @@ def test_requirement_fields_superset_backward_compatible(tmp_path: Path) -> None
     assert fields["affected_domains"] == "billing、console"
     assert fields["fact_snapshot"] == "billing → p1"  # 仅键存在语义，值=首行余文
     assert set(fields) <= set(REQUIREMENT_FIELD_KEYS)
-    assert len(REQUIREMENT_FIELD_KEYS) == 11
+    assert len(REQUIREMENT_FIELD_KEYS) == 12
 
 
 def test_requirement_fields_duplicate_takes_first(tmp_path: Path) -> None:
@@ -3887,7 +3940,7 @@ def test_change_package_plan_gating_table(tmp_path: Path) -> None:
     req = make_requirement_root(root)  # 已确认，无变更包字段
     findings = requirement_change_package_findings
     assert len(findings(root, req, "plan")) == 2  # affected_domains + fact_snapshot 键缺
-    assert findings(root, req, "verify") == []  # verify 只对已拆
+    assert len(findings(root, req, "verify")) == 2  # RFC-20261222-01：verify 门控扩为 {已确认,已拆}
     doc = req / REQUIREMENT_DOC_FILE
     doc.write_text("# t\n**状态**：已拆\n## Scope\n", encoding="utf-8")
     assert len(findings(root, req, "plan")) == 2
@@ -4026,18 +4079,17 @@ def test_plan_json_summary_value_empty_is_list(tmp_path: Path) -> None:
     root3 = make_clean_project(tmp_path / "s3")
     p3 = run(root3, "plan", "--unit", "T-P2", "--requirement", "落实 AC-HOME-003",
              "--json")
-    assert "requirement" not in json.loads(p3.stdout)
+    assert p3.returncode == 2  # 直填退役：不再产出无 requirement 的成功 JSON
 
 
 def test_direct_fill_untouched_by_b2(tmp_path: Path) -> None:
-    """直填豁免（坑四）：普通文本引用 ⇒ 零新 WARN、不触 requirements/、
-    人读输出无变更包汇总行——旧行为逐字节不变。"""
+    """直填退役（RFC-20261222-01）：普通文本不再是合法 --requirement ⇒ exit2。"""
     root = make_clean_project(tmp_path)
     p = run(root, "plan", "--unit", "T-D1", "--requirement", "落实 AC-HOME-004")
-    assert p.returncode == 0
-    assert "WARN（需求落点）" not in p.stderr
-    assert "需求变更包：" not in p.stdout
+    assert p.returncode == 2
+    assert "已退役" in p.stderr
     assert not (root / "product" / "requirements").exists()
+    assert not (root / ".atlas/tasks/T-D1").exists()
 
 
 def test_requirements_index_lifecycle(tmp_path: Path) -> None:
@@ -4201,7 +4253,7 @@ def test_verify_json_success_line_requirement_key(tmp_path: Path, monkeypatch,
 
 def test_verify_json_success_line_without_requirement(tmp_path: Path, monkeypatch,
                                                       capsys) -> None:
-    """无落点卡：verify --json 成功行 requirement 键恒缺（与 plan 直填同律）。"""
+    """requirement 模式卡必有 requirement_root：verify JSON 成功行恒有 requirement 键。"""
     import importlib.util
     root = make_clean_project(_git_repo(tmp_path))
     _plan_and_dispatch(root, "T-J2")
@@ -4223,7 +4275,8 @@ def test_verify_json_success_line_without_requirement(tmp_path: Path, monkeypatc
                             resolves=None, round=None, staged=True)
     assert mod.cmd_verify(ns, root) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["status"] == "ok" and "requirement" not in payload
+    assert payload["status"] == "ok"
+    assert payload["requirement"]["slug"] == "req-t-j2"
 
 
 def test_finish_closeout_change_package_report(tmp_path: Path) -> None:
@@ -4511,7 +4564,7 @@ def test_unit_attempts_limit_tier_chain(tmp_path: Path) -> None:
 def test_plan_tier_line_writes_card_field(tmp_path: Path) -> None:
     """单卡正文「档位：」保留 → verify_attempts_tier；split 组卡不写 tier（4 列固定）。"""
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-TIER1", "--requirement", "落实单卡\n档位：大特性\n")
+    p = run(root, "plan", "--unit", "T-TIER1", "--requirement", text_req(root, "落实单卡\n档位：大特性\n"))
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/T-TIER1/task.json").read_text(encoding="utf-8"))
     assert meta.get("verify_attempts_tier") == "大特性"
@@ -4526,9 +4579,9 @@ def test_plan_tier_line_writes_card_field(tmp_path: Path) -> None:
 def test_plan_tier_line_fail_closed(tmp_path: Path) -> None:
     """档位行值域外 / 空值 ⇒ plan 解析期 PlanError（fail-closed，防陌生写法静默吸收）。"""
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-T2", "--requirement", "落实单卡\n档位：微任务\n")
+    p = run(root, "plan", "--unit", "T-T2", "--requirement", text_req(root, "落实单卡\n档位：微任务\n"))
     assert p.returncode != 0 and "不在闭集内" in (p.stdout + p.stderr)
-    p = run(root, "plan", "--unit", "T-T3", "--requirement", "落实单卡\n档位：\n")
+    p = run(root, "plan", "--unit", "T-T3", "--requirement", text_req(root, "落实单卡\n档位：\n"))
     assert p.returncode != 0 and "档位行无值" in (p.stdout + p.stderr)
 
 

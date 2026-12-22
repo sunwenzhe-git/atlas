@@ -5,7 +5,9 @@
   Plan（写卡：无 split.md 时单卡 / 需求节点 split.md 拆分声明拆组卡，RFC-20261221-02）→ Dispatch（最小上下文分发）→ Verify（暂存区独立审查；不跑项目测试，命令见结论面提示）→ Finish（收口归档）
 
 用法：
-  atlas workflow plan --unit <ID> [--requirement <TEXT_OR_FILE|需求落点|slug>] [--paths <glob...>]
+  atlas workflow requirement --slug <slug> (--text <文本> | --from-file <文件>) [--title <标题>] [--dry-run] [--json]
+  atlas workflow plan --unit <ID> --requirement <需求落点|slug> [--paths <glob...>]
+  atlas workflow migrate-legacy [--unit <ID> | --all] [--slug <slug>] [--text <文本> | --from-file <文件>] [--apply] [--json]
   （无 split.md 时单卡默认；需求节点 split.md 表 `| 组 | 条目 | 依赖 | 标题 |` 拆组卡：
    ≥2 组 `<ID>-01..NN`、1 组 `<ID>`，条目只引用本节点 items.md 的 ID；孤儿卡默认只报告，
    `--prune-orphans` 才删纯机器骨架 todo 卡）
@@ -17,7 +19,7 @@
   atlas workflow status [--unit <ID>] [--all]
   atlas workflow progress --unit <ID>   # 只读进度探针（RFC-20261122-02，不写盘不改状态）
   atlas workflow archive [--unit <ID>]
-  atlas workflow run --unit <ID> [--requirement <TEXT_OR_FILE|需求落点>] [--check-cmd <CMD>]
+  atlas workflow run --unit <ID> --requirement <需求落点> [--check-cmd <CMD>]
 
 退出码（封闭分配，RFC-20261122-07，单源 `_support/workflow_causes.py`）：
   0 成功；1 判定失败·门红（扣预算类）；2 用法错误/前置不满足/环境异常/流程顺序（不扣）；
@@ -59,7 +61,12 @@ from _support.workflow_plan import (  # noqa: E402
     count_layout_markers,
     lineage_status, requirement_lineage_base,
     requirement_change_package_findings, requirement_change_package_summary,
-    format_requirement_change_package_summary, write_requirements_index
+    format_requirement_change_package_summary, write_requirements_index,
+    create_requirement_root, requirement_card_gate, write_requirement_root_files,
+    render_requirement_doc, render_requirement_items_md, update_prd_markdown,
+    render_prd_markdown, write_coverage_matrix, atomic_write_json,
+    CLAIM_NONE_MARKER, _valid_requirement_dir, _archived_slug_collisions,
+    read_requirement_fields, _requirements_base, UNIT_RE, COVERAGE_MATRIX_FILE,
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
@@ -240,15 +247,16 @@ def _prune_orphan_cards(tasks_dir: Path, unit: str, keep: set[str], *,
                 status = str(meta.get("status") or "todo")
             except (OSError, json.JSONDecodeError):
                 guards.append("task.json")
-        if norm_current is not None:
-            card_root = meta.get("requirement_root")
-            if isinstance(card_root, str) and card_root.strip():
-                try:
-                    norm_card = normalize_requirement_ref(Path(tasks_dir).parents[1], card_root)
-                except Exception:  # noqa: BLE001
-                    norm_card = card_root
-                if norm_card and norm_card != norm_current:
-                    guards.append("requirement_root 不匹配")
+        card_root = meta.get("requirement_root")
+        if not (isinstance(card_root, str) and card_root.strip()):
+            guards.append("缺 requirement_root")
+        elif norm_current is not None:
+            try:
+                norm_card = normalize_requirement_ref(Path(tasks_dir).parents[1], card_root)
+            except Exception:  # noqa: BLE001
+                norm_card = card_root
+            if norm_card and norm_card != norm_current:
+                guards.append("requirement_root 不匹配")
         if status != "todo" or guards:
             kept.append(d.name)
             protected.append(f"{d.name}（{'/'.join(guards) or status}）")
@@ -270,92 +278,135 @@ def _prune_orphan_cards(tasks_dir: Path, unit: str, keep: set[str], *,
     return kept
 
 
-def cmd_plan(args: argparse.Namespace, root: Path) -> int:
-    req_text = ""
-    req_root: Path | None = None
-    req_rel: str | None = None
-    raw_req = args.requirement
-    if raw_req:
-        # 需求引用解析（D211）：实体路径 / 裸 slug / 裸 CHG-id / BUG-id；
-        # 多命中 ⇒ fail-closed（不静默退成直填文本）。
-        req_root, ref_state, ref_candidates = resolve_requirement_argument(root, raw_req)
-        if ref_state == "ambiguous":
-            return die("需求落点引用有歧义（多个候选）："
-                       + "、".join(c.as_posix() for c in ref_candidates)
-                       + "（请改传完整路径）")
-        if req_root is not None:
-            if "/" not in str(raw_req) and "\\" not in str(raw_req):
-                try:
-                    print(f"需求引用：{raw_req} → "
-                          f"{logical_requirement_root_ref(root, req_root)}"
-                          "（逻辑 slug 解析，D211）", file=sys.stderr)
-                except (LayoutError, OSError):
-                    pass
-            try:
-                if resolve_requirement_root(root, req_root) is None:
-                    return die(f"需求落点路径非法：{req_root}（须位于配置资产根的 requirements/<slug>/）")
-                req_rel = logical_requirement_root_ref(root, req_root)
-                req_text = (req_root / REQUIREMENT_DOC_FILE).read_text(encoding="utf-8")
-                # 确认门软校验（纪律面 WARN，不拦停；状态机：候选→已确认→已拆→已收口）
-                status = read_requirement_status(req_root)
-                relation_findings = requirement_relation_findings(root, req_root)
-            except (LayoutError, OSError) as exc:
-                return die(f"需求落点不可读或布局非法：{exc}")
-            if status is None:
-                print("WARN（需求落点）: requirement.md 缺「**状态**：」状态行——确认门未留痕"
-                      "（RFC-20261122-03）", file=sys.stderr)
-            elif status == "候选":
-                print("WARN（需求落点）: 落点状态 = 候选（未确认先拆）——先过确认门再拆卡",
-                      file=sys.stderr)
-            elif status == "已收口":
-                print("WARN（需求落点）: 落点状态 = 已收口——在已收口节点继续拆卡请确认是否需要",
-                      file=sys.stderr)
-            try:
-                if "archive" in req_root.resolve().relative_to(root.resolve()).parts:
-                    print("WARN（需求落点）: 落点位于 requirements/archive/ 归档区（只读）——"
-                          "在归档节点继续拆卡请确认是否需要", file=sys.stderr)
-            except (ValueError, OSError):
-                pass
-            for finding in relation_findings:
-                print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-            # 变更包字段完整性 + 值面一致性 WARN（RFC-20261128-01-B2，状态门控；
-            # 缺陷豁免仅键缺两条，值面照常；WARN 不入记账、不改退出码）
-            for finding in requirement_change_package_findings(root, req_root, "plan"):
-                print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-        else:
-            p = Path(raw_req)
-            if not p.is_absolute():
-                p = root / p
-            if p.is_file():
-                try:
-                    req_text = p.read_text(encoding="utf-8")
-                except (OSError, UnicodeError) as exc:
-                    return die(f"需求文件不可读：{raw_req}（{exc}）")
-            else:
-                ref_text = str(raw_req).strip()
-                try:
-                    assets_rel = load_layout(root).assets_root.resolve().relative_to(
-                        root.resolve()).as_posix()
-                    requirement_prefix = f"{assets_rel}/requirements/"
-                except (LayoutError, ValueError):
-                    requirement_prefix = "product/requirements/"
-                path_like = (Path(ref_text).is_absolute()
-                             or ref_text.startswith("requirements/")
-                             or ref_text.startswith(requirement_prefix))
-                if path_like:
-                    return die(f"需求落点引用无法解析：{raw_req}")
-                req_text = raw_req
-    else:
-        req_text = f"需求工作单元 {args.unit}"
-
-    split = None
-    if req_root is not None:
+def cmd_requirement(args: argparse.Namespace, root: Path) -> int:
+    """创建需求落点 `<assets_root>/requirements/<slug>/`（RFC-20261222-01）。"""
+    text: str
+    if getattr(args, "from_file", None) is not None:
+        fpath = Path(args.from_file)
+        if not fpath.is_absolute():
+            fpath = root / fpath
         try:
-            split = load_requirement_split(req_root)
-        except PlanError as exc:
-            return die(str(exc))
-        if split is not None and req_rel and re.search(r"[\s#]", req_rel):
-            return die(f"拆分声明预填需要无空白且不含 `#` 的逻辑落点路径：{req_rel!r}")
+            text = fpath.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return die(f"需求文件不可读：{args.from_file}（{exc}）")
+    else:
+        text = args.text or ""
+    try:
+        result = create_requirement_root(
+            root, args.slug, text=text, title=getattr(args, "title", None),
+            dry_run=bool(getattr(args, "dry_run", False)),
+            refresh_index=not bool(getattr(args, "dry_run", False)))
+    except PlanError as exc:
+        return die(str(exc))
+    if result.get("index_warn"):
+        print(f"WARN（需求落点）: {result['index_warn']}", file=sys.stderr)
+    if args.json:
+        payload = {key: result.get(key) for key in
+                   ("status", "slug", "requirement_root", "items", "written")}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        action = "预演（未写盘）" if getattr(args, "dry_run", False) else "已创建"
+        print(f"atlas workflow requirement @ {result['slug']}  {action}："
+              f"{result['requirement_root']}（条目 {result['items']} 条）")
+        if not getattr(args, "dry_run", False):
+            print("  下一步：补全确认稿并把 **状态** 置为「已确认」，再运行 "
+                  f"`atlas workflow plan --unit <ID> --requirement {result['requirement_root']}`")
+    return 0
+
+
+def _solution_root_reject(root: Path, cmd: str) -> int | None:
+    if (root / "atlas.solution.yaml").is_file():
+        return die(
+            f"检测到 solution 根（atlas.solution.yaml）：父仓不执行执行层 `{cmd}`，"
+            "不创建父仓 .atlas/tasks；请在成员仓由父级派工："
+            "`atlas solution task create --requirement <REQ> --apply`", code=2)
+    return None
+
+
+def _resolve_plan_requirement(root: Path, raw_req: str) -> tuple[Path | None, str | None]:
+    """`plan`/`run` 的 `--requirement` 解析：只接受需求落点（RFC-20261222-01）。"""
+    req_root, ref_state, ref_candidates = resolve_requirement_argument(root, raw_req)
+    if ref_state == "ambiguous":
+        return None, ("需求落点引用有歧义（多个候选）："
+                      + "、".join(c.as_posix() for c in ref_candidates)
+                      + "（请改传完整路径）")
+    if req_root is None:
+        p = Path(str(raw_req))
+        candidate = p if p.is_absolute() else root / p
+        if (candidate.is_file() and not candidate.is_symlink()
+                and candidate.name != REQUIREMENT_DOC_FILE):
+            return None, (
+                f"普通文件不再作为需求直填（直填模式已退役）：{raw_req}；"
+                f"先用 `atlas workflow requirement --slug <slug> --from-file {raw_req}` "
+                "建需求落点并置 **状态**：已确认，再 plan --requirement <落点>")
+        ref_text = str(raw_req).strip()
+        try:
+            assets_rel = load_layout(root).assets_root.resolve().relative_to(
+                root.resolve()).as_posix()
+            requirement_prefix = f"{assets_rel}/requirements/"
+        except (LayoutError, ValueError):
+            requirement_prefix = "product/requirements/"
+        path_like = (Path(ref_text).is_absolute()
+                     or ref_text.startswith("requirements/")
+                     or ref_text.startswith(requirement_prefix))
+        if path_like:
+            return None, f"需求落点引用无法解析：{raw_req}"
+        return None, (
+            f"需求落点引用无法解析：{raw_req}（需求直填文本/普通文件通道已退役）；"
+            "先运行 `atlas workflow requirement --slug <slug> --text <文本>` 建需求落点，"
+            "置 **状态**：已确认 后再运行 plan --requirement <落点>")
+    try:
+        if resolve_requirement_root(root, req_root) is None:
+            return None, (
+                f"需求落点路径非法：{req_root}（须位于配置资产根的 requirements/<slug>/）")
+    except (LayoutError, OSError) as exc:
+        return None, f"需求落点不可读或布局非法：{exc}"
+    return req_root, None
+
+
+def cmd_plan(args: argparse.Namespace, root: Path) -> int:
+    sol_rc = _solution_root_reject(root, "plan")
+    if sol_rc is not None:
+        return sol_rc
+    raw_req = getattr(args, "requirement", None)
+    if raw_req is None or not str(raw_req).strip():
+        return die(
+            "缺少 --requirement <需求落点>：每张任务卡必须从需求落点领取（requirement 模式）；"
+            "先运行 `atlas workflow requirement --slug <slug> --text <文本>` 建落点并置 "
+            "**状态**：已确认，再 `atlas workflow plan --unit <ID> --requirement <落点>`",
+            code=2)
+    req_root, req_err = _resolve_plan_requirement(root, str(raw_req))
+    if req_err:
+        return die(req_err)
+    assert req_root is not None
+    if "/" not in str(raw_req) and "\\" not in str(raw_req):
+        try:
+            print(f"需求引用：{raw_req} → "
+                  f"{logical_requirement_root_ref(root, req_root)}"
+                  "（逻辑 slug 解析，D211）", file=sys.stderr)
+        except (LayoutError, OSError):
+            pass
+    try:
+        req_rel = logical_requirement_root_ref(root, req_root)
+        req_text = (req_root / REQUIREMENT_DOC_FILE).read_text(encoding="utf-8")
+        relation_findings = requirement_relation_findings(root, req_root)
+    except (LayoutError, OSError, UnicodeError) as exc:
+        return die(f"需求落点不可读或布局非法：{exc}")
+    gate = requirement_card_gate(
+        root, {"id": args.unit, "requirement_root": req_rel}, phase="plan")
+    if not gate["ok"]:
+        return die(gate["message"], code=2)
+    for finding in relation_findings:
+        print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+    for finding in requirement_change_package_findings(root, req_root, "plan"):
+        print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+
+    try:
+        split = load_requirement_split(req_root)
+    except PlanError as exc:
+        return die(str(exc))
+    if split is not None and req_rel and re.search(r"[\s#]", req_rel):
+        return die(f"拆分声明预填需要无空白且不含 `#` 的逻辑落点路径：{req_rel!r}")
 
     tasks_dir = _tasks_root(root)
     try:
@@ -382,69 +433,60 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
         t["id"] for t in existing_tasks
         if not t.get("_archived")
         and re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"]))
-    if raw_req is None:
-        active_base_split = sorted(
-            t["id"] for t in existing_tasks
-            if not t.get("_archived") and t["id"] == args.unit and t.get("split_group"))
-        archived_group_ids = sorted(
-            t["id"] for t in existing_tasks
-            if t.get("_archived")
-            and re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"]))
-        if active_children or active_base_split or archived_group_ids:
-            return die(
-                f"unit {args.unit} 存在 split 组卡/已归档组卡"
-                f"（活跃子卡：{'、'.join(active_children + active_base_split) or '无'}；"
-                f"归档组卡：{'、'.join(archived_group_ids) or '无'}）；"
-                "重跑请带 --requirement <落点>（split.md 拆卡）")
+    unit_pat = re.compile(rf"^(?:{re.escape(args.unit)}|{re.escape(args.unit)}-\d+)$")
+    legacy_blocking = sorted(
+        t["id"] for t in existing_tasks
+        if not t.get("_archived")
+        and Path(t.get("_dir") or "").parent == tasks_dir
+        and unit_pat.fullmatch(t["id"])
+        and not (isinstance(t.get("requirement_root"), str)
+                 and t.get("requirement_root").strip()))
+    if legacy_blocking:
+        return die(
+            "检测到活跃旧直填卡（缺 requirement_root）：" + "、".join(legacy_blocking)
+            + "；0.7.0 只保留 requirement 模式，请先运行 "
+            "`atlas workflow migrate-legacy --unit <ID> [--apply]` 原地迁移"
+            "（solution 成员卡运行 `atlas solution task create --requirement <REQ> --apply`）",
+            code=2)
 
     try:
         tasks = decompose_requirement(root, req_text, args.unit, split=split,
-                                     root_mode=req_root is not None)
+                                      root_mode=True)
     except PlanError as exc:
         return die(str(exc))
 
     if split is None:
         markers = count_layout_markers(req_text)
-        if req_root is not None and markers:
+        if markers:
             print(f"提示: 需求文本含 {markers} 处排版标记（### / 编号 / 勾选框）；"
                   "如需拆卡，请在本节点写 split.md（表：组 | 条目 | 依赖 | 标题；"
                   "条目只引用本节点 items.md 的 ID）。", file=sys.stderr)
-        elif req_root is not None:
+        else:
             print("提示: 如需拆卡，请在本节点写 split.md（表：组 | 条目 | 依赖 | 标题；"
                   "条目只引用本节点 items.md 的 ID）。", file=sys.stderr)
-        elif markers:
-            print(f"提示: 需求文本含 {markers} 处排版标记（### / 编号 / 勾选框）；"
-                  "如需拆卡，请改用 --requirement <需求落点> 并在该节点写 split.md"
-                  "（表：组 | 条目 | 依赖 | 标题；条目只引用本节点 items.md 的 ID）。",
-                  file=sys.stderr)
-        else:
-            print("提示: 如需拆卡，请改用 --requirement <需求落点> 并在该节点写 split.md"
-                  "（表：组 | 条目 | 依赖 | 标题；条目只引用本节点 items.md 的 ID）。",
-                  file=sys.stderr)
-        if raw_req is not None and active_children:
+        if active_children:
             print(f"WARN（拆分声明）: 本轮只生成单卡 {args.unit}，既有子卡 "
                   f"{'、'.join(active_children)} 将列为孤儿（默认保留）", file=sys.stderr)
     else:
-        if req_root is not None and req_rel is not None:
-            norm_req = normalize_requirement_ref(root, req_rel)
-            new_ids = {t["id"] for t in tasks}
-            others: list[str] = []
-            for t in existing_tasks:
-                if t.get("_archived"):
-                    continue
-                tid = t["id"]
-                if tid in new_ids:
-                    continue
-                if tid == args.unit or re.fullmatch(rf"{re.escape(args.unit)}-\d+", tid):
-                    continue
-                rr = t.get("requirement_root")
-                if (isinstance(rr, str) and rr.strip()
-                        and normalize_requirement_ref(root, rr) == norm_req):
-                    others.append(tid)
-            if others:
-                print("WARN（拆分声明）: 同一需求落点已有其他活跃任务卡："
-                      + "、".join(sorted(others)) + "（同一落点请沿用同一 --unit 重跑）",
-                      file=sys.stderr)
+        norm_req = normalize_requirement_ref(root, req_rel)
+        new_ids = {t["id"] for t in tasks}
+        others: list[str] = []
+        for t in existing_tasks:
+            if t.get("_archived"):
+                continue
+            tid = t["id"]
+            if tid in new_ids:
+                continue
+            if tid == args.unit or re.fullmatch(rf"{re.escape(args.unit)}-\d+", tid):
+                continue
+            rr = t.get("requirement_root")
+            if (isinstance(rr, str) and rr.strip()
+                    and normalize_requirement_ref(root, rr) == norm_req):
+                others.append(tid)
+        if others:
+            print("WARN（拆分声明）: 同一需求落点已有其他活跃任务卡："
+                  + "、".join(sorted(others)) + "（同一落点请沿用同一 --unit 重跑）",
+                  file=sys.stderr)
 
     archived_by_id = {t["id"]: t for t in existing_tasks if t.get("_archived")}
     archived_skipped: list[str] = []
@@ -500,17 +542,15 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
         paths = [str(p) for p in (getattr(args, "paths", None) or []) if str(p).strip()]
         if paths:
             t["paths"] = paths
-        if req_root is not None:
-            assert req_rel is not None
-            details = requirement_pointer_text(req_rel)
-            if t.get("split_group"):
-                details += f"\n> 拆分声明组：{t['split_group']}（{t['title']}）"
-            t["details"] = details
+        details = requirement_pointer_text(req_rel)
+        if t.get("split_group"):
+            details += f"\n> 拆分声明组：{t['split_group']}（{t['title']}）"
+        t["details"] = details
         t_dir = tasks_dir / t["id"]
         if not args.dry_run:
-            write_task_card(t_dir, t, with_requirement_items=bool(raw_req),
-                            requirement_root_rel=req_rel)
-        created.append({"id": t["id"], "title": t["title"], "dir": str(t_dir.relative_to(root))})
+            write_task_card(t_dir, t, requirement_root_rel=req_rel)
+        created.append({"id": t["id"], "title": t["title"],
+                        "dir": str(t_dir.relative_to(root))})
 
     orphans: list[str] = []
     if not args.dry_run:
@@ -518,33 +558,438 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
             tasks_dir, args.unit, {t["id"] for t in created},
             enabled=bool(getattr(args, "prune_orphans", False)),
             requirement_root=req_rel)
-        if req_root is not None:
-            index_warn = write_requirements_index(root)
-            if index_warn:
-                print(f"WARN（需求落点）: {index_warn}", file=sys.stderr)
+        index_warn = write_requirements_index(root)
+        if index_warn:
+            print(f"WARN（需求落点）: {index_warn}", file=sys.stderr)
 
     if args.json:
         payload: dict = {"status": "ok", "unit": args.unit, "tasks": created,
                          "split_source": ("split_file" if split is not None
-                                          else ("requirement" if raw_req else "unit")),
-                         "orphans": orphans, "archived_skipped": archived_skipped}
-        if req_root is not None:
-            payload["requirement"] = requirement_change_package_summary(root, req_root)
+                                          else "requirement"),
+                         "orphans": orphans, "archived_skipped": archived_skipped,
+                         "requirement": requirement_change_package_summary(root, req_root)}
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"atlas workflow plan @ {args.unit}   生成 {len(created)} 个工作单元：")
         for item in created:
             print(f"  - [{item['id']}] {item['title']} -> {item['dir']}")
-        if req_root is not None:
-            if split is not None:
-                print(f"  落点模式（拆分声明）：已按 {req_rel}/split.md 生成/更新组卡；"
-                      "requirement-items.md 已预填领取引用表；"
-                      "开工前补全 coverage-matrix.md 四列覆盖（#73）")
-            else:
-                print(f"  落点模式：条目正文唯一住址 = {req_rel}/items.md；"
-                      "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
-            print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
+        if split is not None:
+            print(f"  落点模式（拆分声明）：已按 {req_rel}/split.md 生成/更新组卡；"
+                  "requirement-items.md 已预填领取引用表；"
+                  "开工前补全 coverage-matrix.md 四列覆盖（#73）")
+        else:
+            print(f"  落点模式：条目正文唯一住址 = {req_rel}/items.md；"
+                  "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
+        print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return 0
+
+
+_REQ_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_RESERVED_REQ_SLUGS = {"archive", "changes", "bugs"}
+
+
+def _prd_section1_body(text: str) -> tuple[str | None, str | None]:
+    lines = text.splitlines()
+    hits = [i for i, line in enumerate(lines)
+            if re.match(r"^##\s+1\.\s*任务背景与目标\s*$", line.strip())]
+    if len(hits) != 1:
+        return None, f"prd.md §1 定位失败（`## 1. 任务背景与目标` 命中 {len(hits)} 次）"
+    start = hits[0] + 1
+    end = len(lines)
+    for i in range(start, len(lines)):
+        if re.match(r"^##\s", lines[i].strip()):
+            end = i
+            break
+    return "\n".join(lines[start:end]).strip(), None
+
+
+def _legacy_items_for_card(card_dir: Path, body: str, title: str) -> tuple[list[dict] | None, bool, bool, str | None]:
+    """读旧卡 `requirement-items.md` 直填四列表；返回 (items, exempt, generated, error)。"""
+    old_path = card_dir / REQUIREMENT_ITEMS_FILE
+    raw = None
+    if old_path.is_file() and not old_path.is_symlink():
+        try:
+            raw = old_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return None, False, False, f"旧 {REQUIREMENT_ITEMS_FILE} 不可读：{exc}"
+    if raw is not None:
+        for line in raw.splitlines():
+            s = line.strip()
+            if s.startswith(">"):
+                continue
+            if s in ("无外部需求原件", "`无外部需求原件`"):
+                return [], True, False, None
+            if "条目总数" in s and "0" in s and "无外部需求原件" in s:
+                return [], True, False, None
+        lines = raw.splitlines()
+        header_idx = None
+        for idx, line in enumerate(lines):
+            s = line.strip()
+            if not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if any("原文" in c for c in cells):
+                header_idx = idx
+                break
+        if header_idx is not None:
+            j = header_idx + 1
+            if j < len(lines):
+                sep = ([c.strip() for c in lines[j].strip().strip("|").split("|")]
+                       if lines[j].strip().startswith("|") else [])
+                if sep and all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in sep):
+                    j += 1
+            rows: list[dict] = []
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                cells = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+                if len(cells) != 4:
+                    return None, False, False, (
+                        f"旧 {REQUIREMENT_ITEMS_FILE} 第 {j + 1} 行列数≠4"
+                        "（原文含未转义 `|` 或畸形表）；不猜改")
+                if all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in cells):
+                    j += 1
+                    continue
+                rid = cells[0].strip()
+                if re.fullmatch(r"R-\d{2,3}", rid) is None:
+                    return None, False, False, (
+                        f"旧 {REQUIREMENT_ITEMS_FILE} 第 {j + 1} 行条目 ID 非法：{rid!r}"
+                        "（须匹配 R-\\d{2,3}）；不猜改")
+                orig = cells[3].strip()
+                if "|" in orig:
+                    return None, False, False, (
+                        f"旧 {REQUIREMENT_ITEMS_FILE} 第 {j + 1} 行原文含未转义 `|`")
+                rows.append({"id": rid, "page": cells[1].strip() or "—",
+                             "section": cells[2].strip() or "—", "text": orig})
+                j += 1
+            if rows:
+                m = re.search(r"^条目总数[：:]\s*(\d+)", raw, re.M)
+                if m and int(m.group(1)) != len(rows):
+                    return None, False, False, (
+                        f"旧 {REQUIREMENT_ITEMS_FILE} 条目总数 {m.group(1)} 与数据行 {len(rows)} 不一致")
+                return rows, False, False, None
+    source = (body or "").strip() or (title or "").strip()
+    if not source:
+        return None, False, False, "无外部需求表且正文/标题为空，无法生成 R-01"
+    source = " ".join(source.splitlines()).strip()
+    if "|" in source:
+        return None, False, False, "生成的 R-01 原文含未转义 `|`（拒绝写表）"
+    return ([{"id": "R-01", "page": "—", "section": "—", "text": source}],
+            False, True, None)
+
+
+def _render_claim_table_migrated(title: str, req_rel: str, items: list[dict], exempt: bool) -> str:
+    lines = [
+        f"# 需求条目领取表 — {title}",
+        "",
+        f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{req_rel}/items.md`；"
+        "本卡**不复制正文**，只写领取引用行。",
+        "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
+        "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
+        "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
+        "",
+        "| ID | 来源 |",
+        "|---|---|",
+    ]
+    for item in items:
+        lines.append(f"| {item['id']} | {req_rel}#{item['id']} |")
+    lines.append("")
+    if exempt or not items:
+        lines.append(f"领取条目数：0（本卡{CLAIM_NONE_MARKER}）")
+    else:
+        lines.append(f"领取条目数：{len(items)}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _write_migrated_card_files(card_dir: Path, meta: dict, req_rel: str,
+                               items: list[dict], exempt: bool, generated: bool,
+                               title: str) -> None:
+    task_json = card_dir / "task.json"
+    prd_path = card_dir / "prd.md"
+    items_path = card_dir / REQUIREMENT_ITEMS_FILE
+    legacy_path = card_dir / "requirement-items.legacy.md"
+    matrix_path = card_dir / COVERAGE_MATRIX_FILE
+    backups = {
+        task_json: task_json.read_bytes() if task_json.is_file() else None,
+        prd_path: prd_path.read_bytes() if prd_path.is_file() else None,
+        items_path: items_path.read_bytes() if items_path.is_file() else None,
+        matrix_path: matrix_path.read_bytes() if matrix_path.is_file() else None,
+        legacy_path: legacy_path.read_bytes() if legacy_path.is_file() else None,
+    }
+    try:
+        new_meta = dict(meta)
+        new_meta["requirement_root"] = req_rel
+        atomic_write_json(task_json, new_meta)
+        task_view = {
+            "id": meta.get("id") or card_dir.name,
+            "title": title,
+            "depends_on": meta.get("depends_on") or [],
+            "affected_domains": meta.get("affected_domains") or [],
+            "acs": meta.get("acs") or [],
+            "details": requirement_pointer_text(req_rel),
+        }
+        if prd_path.is_file():
+            existing_prd = prd_path.read_text(encoding="utf-8")
+            prd_path.write_text(update_prd_markdown(existing_prd, task_view), encoding="utf-8")
+        else:
+            prd_path.write_text(render_prd_markdown(task_view), encoding="utf-8")
+        old_items_text = None
+        if items_path.is_file() and not items_path.is_symlink():
+            try:
+                old_items_text = items_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                old_items_text = None
+        is_claim_old = bool(old_items_text and re.search(
+            r"^\s*\|\s*ID\s*\|\s*来源\s*\|", old_items_text, re.M))
+        if old_items_text is not None and not is_claim_old and not legacy_path.exists():
+            legacy_path.write_text(old_items_text, encoding="utf-8")
+        items_path.write_text(
+            _render_claim_table_migrated(title, req_rel, items, exempt), encoding="utf-8")
+        if not matrix_path.exists():
+            write_coverage_matrix(card_dir, task_view)
+        if generated:
+            text = matrix_path.read_text(encoding="utf-8", errors="replace")
+            for item in items:
+                iid = item["id"]
+                if re.search(rf"^\|\s*{re.escape(iid)}\s*\|", text, re.M):
+                    continue
+                if not text.endswith("\n"):
+                    text += "\n"
+                text += f"| {iid} |  |  |  |  |\n"
+            matrix_path.write_text(text, encoding="utf-8")
+    except Exception:
+        for path, data in backups.items():
+            try:
+                if data is None:
+                    if path.exists():
+                        path.unlink()
+                else:
+                    path.write_bytes(data)
+            except OSError:
+                pass
+        raise
+
+
+def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
+                      slug: str, override_text: str | None, apply: bool) -> dict:
+    unit = card_dir.name
+    base_result = {"unit": unit, "slug": slug, "requirement_root": None}
+
+    def result(status: str, message: str = "", *, req_rel: str | None = None,
+               items: int = 0, exempt: bool = False,
+               generated: bool = False) -> dict:
+        out = dict(base_result)
+        out.update({"status": status, "message": message,
+                    "requirement_root": req_rel, "items": items,
+                    "exempt": exempt, "generated": generated})
+        return out
+
+    raw_root = meta.get("requirement_root")
+    if isinstance(raw_root, str) and raw_root.strip():
+        try:
+            resolved = resolve_requirement_root(root, raw_root)
+        except (LayoutError, OSError):
+            resolved = None
+        if resolved is not None:
+            return result("skipped", "已有合法 requirement_root，跳过",
+                          req_rel=str(raw_root).strip())
+        return result("error",
+                      f"卡已有 requirement_root 但不可解析：{raw_root!r}；拒绝覆盖，请人工处理")
+    nested = meta.get("meta") if isinstance(meta.get("meta"), dict) else {}
+    if nested.get("solution"):
+        return result(
+            "error",
+            "该卡是旧跨仓成员卡，请运行 `atlas solution task create --requirement "
+            f"{nested.get('requirement') or '<REQ>'} --apply` 迁移")
+    if _REQ_SLUG_RE.fullmatch(slug) is None or slug in _RESERVED_REQ_SLUGS:
+        return result("error", f"落点 slug 非法或为保留名：{slug!r}")
+    title = str(meta.get("title") or unit).strip() or unit
+    body = ""
+    if override_text is not None:
+        body = override_text.strip()
+    else:
+        prd_path = card_dir / "prd.md"
+        if not prd_path.is_file() or prd_path.is_symlink():
+            return result("error", "缺 prd.md，无法取 §1 正文（可用 --text/--from-file 覆盖）")
+        try:
+            prd_text = prd_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return result("error", f"prd.md 不可读：{exc}")
+        section, err = _prd_section1_body(prd_text)
+        if err:
+            return result("error", err + "（可用 --text/--from-file 覆盖）")
+        body = (section or "").strip() or title
+    if not body:
+        body = title
+    if not body:
+        return result("error", "正文为空且 title 为空")
+    items, exempt, generated, item_err = _legacy_items_for_card(card_dir, body, title)
+    if item_err:
+        return result("error", item_err)
+    assert items is not None
+    try:
+        base = _requirements_base(root)
+    except (LayoutError, OSError) as exc:
+        return result("error", f"需求落点布局不可读：{exc}")
+    target = base / slug
+    req_rel = target.relative_to(root).as_posix()
+    doc_text = render_requirement_doc(kind="初始需求", status="候选", title=title, body=body)
+    items_text = render_requirement_items_md(items)
+    root_action = "create"
+    if target.is_symlink():
+        return result("error", f"目标落点 {req_rel} 是 symlink；拒绝写入")
+    try:
+        collisions = _archived_slug_collisions(base, slug)
+    except (LayoutError, OSError) as exc:
+        return result("error", f"归档区不可读：{exc}")
+    if collisions:
+        return result("error", "落点 slug 与归档同名（slug 不复用）："
+                      + "、".join(c.relative_to(root).as_posix() for c in collisions))
+    if target.exists():
+        if not target.is_dir():
+            return result("error", f"目标落点 {req_rel} 已存在但不是目录；拒绝覆写")
+        fields = read_requirement_fields(target)
+        kind = fields.get("类型") or "初始需求"
+        doc_ok = ((target / REQUIREMENT_DOC_FILE).is_file()
+                  and not (target / REQUIREMENT_DOC_FILE).is_symlink()
+                  and (target / REQUIREMENT_DOC_FILE).read_bytes() == doc_text.encode("utf-8"))
+        items_ok = ((target / "items.md").is_file()
+                    and not (target / "items.md").is_symlink()
+                    and (target / "items.md").read_bytes() == items_text.encode("utf-8"))
+        if (not _valid_requirement_dir(target, base, slug) or kind != "初始需求"
+                or not doc_ok or not items_ok):
+            return result("error",
+                          f"目标落点 {req_rel} 已存在且内容不一致或非法；拒绝覆写，请手工处理")
+        root_action = "repair"
+    if not apply:
+        status = "repaired" if root_action == "repair" else "created"
+        return result(status, f"可迁移（dry-run：条目 {len(items)} 条"
+                      + ("，豁免" if exempt else "") + ("，生成 R-01" if generated else "") + "）",
+                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+    try:
+        if root_action == "create":
+            write_requirement_root_files(root, slug, doc_text, items_text)
+    except PlanError as exc:
+        return result("error", f"落点创建失败：{exc}")
+    try:
+        _write_migrated_card_files(card_dir, meta, req_rel, items, exempt, generated, title)
+    except Exception as exc:  # noqa: BLE001
+        return result("partial",
+                      f"落点已就绪但卡写失败（已回滚卡文件）：{exc}；重跑本命令按 repair 收敛",
+                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+    status = "repaired" if root_action == "repair" else "created"
+    return result(status, "迁移完成（落点状态=候选：补确认稿并置 已确认 后 plan/verify/finish 生效）",
+                  req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+
+
+def cmd_migrate_legacy(args: argparse.Namespace, root: Path) -> int:
+    """一次性迁移旧活跃直填卡（RFC-20261222-01 §2.1.2）：默认 dry-run，--apply 才写。"""
+    if getattr(args, "apply", False) and getattr(args, "dry_run", False):
+        return die("--apply 与 --dry-run 不能同时使用", code=2)
+    unit = getattr(args, "unit", None)
+    migrate_all = bool(getattr(args, "all", False))
+    slug = getattr(args, "slug", None)
+    text = getattr(args, "text", None)
+    from_file = getattr(args, "from_file", None)
+    if bool(unit) == migrate_all:
+        return die("--unit 与 --all 必须二选一", code=2)
+    if migrate_all and (slug or text is not None or from_file is not None):
+        return die("--all 禁止与 --slug / --text / --from-file / --unit 同用", code=2)
+    if slug and not unit:
+        return die("--slug 只能与 --unit 同用", code=2)
+    if text is not None and from_file is not None:
+        return die("--text 与 --from-file 互斥", code=2)
+    if unit and not UNIT_RE.fullmatch(unit):
+        return die(f"非法 --unit 形态：{unit!r}", code=2)
+    override_text: str | None = None
+    if from_file is not None:
+        fpath = Path(from_file)
+        if not fpath.is_absolute():
+            fpath = root / fpath
+        try:
+            override_text = fpath.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            return die(f"需求文件不可读：{from_file}（{exc}）")
+    elif text is not None:
+        override_text = text
+    apply = bool(getattr(args, "apply", False)) and not bool(getattr(args, "dry_run", False))
+    tasks_dir = _tasks_root(root)
+    if unit:
+        active = tasks_dir / unit
+        task_file = active / "task.json"
+        if not task_file.is_file():
+            archived = sorted(tasks_dir.glob(f"archive/*/{unit}/task.json"))
+            if archived:
+                payload = {"status": "skipped", "unit": unit,
+                           "slug": slug or unit, "requirement_root": None,
+                           "message": "已归档旧卡跳过（历史证据不参与判据）",
+                           "items": 0, "exempt": False, "generated": False}
+                if args.json:
+                    print(json.dumps(payload, ensure_ascii=False, indent=2))
+                else:
+                    print(f"atlas workflow migrate-legacy @ {unit}  SKIP（已归档旧卡跳过）")
+                return 0
+            return die(f"未找到活跃任务卡 {unit}", code=2)
+        try:
+            meta = json.loads(task_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            return die(f"任务卡损坏或不可读：{task_file}（{exc}）", code=2)
+        if not isinstance(meta, dict):
+            return die(f"任务卡格式非法：{task_file}", code=2)
+        res = _migrate_one_card(root, active, meta,
+                                slug=slug or unit, override_text=override_text,
+                                apply=apply)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"atlas workflow migrate-legacy @ {unit}  [{res['status']}] {res['message']}")
+            if res.get("requirement_root"):
+                print(f"  落点：{res['requirement_root']}（条目 {res['items']} 条）")
+            if apply and res["status"] in ("created", "repaired"):
+                print("  下一步：补全确认稿并把 **状态** 置为「已确认」，再运行 plan/verify/finish")
+        return 0 if res["status"] in ("created", "repaired", "skipped") else 2
+    results: list[dict] = []
+    if tasks_dir.is_dir():
+        for child in sorted(tasks_dir.iterdir()):
+            if not child.is_dir() or child.name == ARCHIVE_DIR:
+                continue
+            task_file = child / "task.json"
+            if not task_file.is_file():
+                continue
+            try:
+                meta = json.loads(task_file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                results.append({"unit": child.name, "slug": child.name,
+                                "requirement_root": None, "status": "error",
+                                "message": f"任务卡损坏或不可读：{exc}",
+                                "items": 0, "exempt": False, "generated": False})
+                continue
+            if not isinstance(meta, dict):
+                results.append({"unit": child.name, "slug": child.name,
+                                "requirement_root": None, "status": "error",
+                                "message": "任务卡格式非法",
+                                "items": 0, "exempt": False, "generated": False})
+                continue
+            try:
+                res = _migrate_one_card(root, child, meta, slug=child.name,
+                                        override_text=None, apply=apply)
+            except Exception as exc:  # noqa: BLE001 - 逐卡独立，单卡失败继续
+                res = {"unit": child.name, "slug": child.name,
+                       "requirement_root": None, "status": "error",
+                       "message": f"{type(exc).__name__}: {exc}",
+                       "items": 0, "exempt": False, "generated": False}
+            results.append(res)
+    bad = [r for r in results if r["status"] in ("error", "partial")]
+    overall = "error" if bad else "ok"
+    if args.json:
+        print(json.dumps({"status": overall, "apply": apply, "results": results},
+                         ensure_ascii=False, indent=2))
+    else:
+        print(f"atlas workflow migrate-legacy --all（{'apply' if apply else 'dry-run'}）："
+              f"{len(results)} 张卡，{len(bad)} 张失败")
+        for r in results:
+            print(f"  [{r['status']}] {r['unit']} -> {r.get('requirement_root') or '—'}"
+                  f"：{r['message']}")
+    return 2 if bad else 0
 
 
 def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
@@ -643,8 +1088,9 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
                       f"（来源 = {target_task['requirement_root']}#<ID>，RFC-20261122-03）；"
                       "verify 前补全 coverage-matrix.md 四列覆盖（#73，空格/UNRESOLVED ⇒ WARN）")
             else:
-                print("  开工前：填 requirement-items.md（条目表逐条枚举，#72）；"
-                      "verify 前补全 coverage-matrix.md 四列覆盖（#73，空格/UNRESOLVED ⇒ WARN）")
+                print("  开工前：本卡缺 requirement_root（旧直填卡）——先运行 "
+                      f"`atlas workflow migrate-legacy --unit {target_task['id']} --apply` 迁移，"
+                      "再按 requirement 模式领取条目并补 coverage-matrix.md 四列覆盖")
     return 0
 
 
@@ -748,11 +1194,14 @@ def _change_task(root: Path, unit: str) -> dict | None:
 
 
 def _verify_target_requirement_root(root: Path, unit: str) -> Path | None:
-    """verify 本卡落点解析：无落点/直填卡 ⇒ None（requirement 键恒缺，与 plan 直填同律）。"""
+    """verify 本卡落点解析（门后调用：活跃 requirement 模式卡必有 root 且已通过解析门）。"""
     task = _change_task(root, unit)
     if not task or not task.get("requirement_root"):
         return None
-    return resolve_defect_root(root, str(task["requirement_root"]))
+    try:
+        return resolve_requirement_root(root, str(task["requirement_root"]))
+    except (LayoutError, OSError):
+        return None
 
 
 def _change_kind(root: Path, task: dict | None) -> str | None:
@@ -808,6 +1257,11 @@ def _increment_lineage_failures(root: Path, req_root: Path) -> list[dict]:
     return [item for item in result.checks if item["status"] == "FAIL"]
 
 
+def _print_defect_intent_warnings(checked: dict) -> None:
+    for warning in checked.get("warnings") or []:
+        print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
+
+
 def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | None) -> int | None:
     if args.dry_run:
         return None
@@ -823,6 +1277,8 @@ def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | N
                         item["detail"] for item in failures),
                     code=1)
     if _change_kind(root, task) is None:
+        if task is not None:
+            _print_defect_intent_warnings(validate_backflow(root, task))
         return None
     assert task is not None
     if not args.json:
@@ -839,6 +1295,7 @@ def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | N
         return _change_pause(args, _read_tasks_root(root), args.unit, cmd="verify",
                              cause=cause, message=message, code=rc if rc in (1, 2) else None)
     checked = validate_backflow(root, task)
+    _print_defect_intent_warnings(checked)
     if checked["findings"]:
         cause = checked["cause"] or "bug_backflow_pending"
         message = "；".join(checked["findings"])
@@ -875,12 +1332,67 @@ def build_verify_review_cmd(args: argparse.Namespace, root: Path, round_no: int,
     return cmd
 
 
+def _group_hint_direct(tasks_root: Path, unit: str) -> str:
+    prefix = f"{unit}-"
+    members: list[str] = []
+    if tasks_root.is_dir():
+        for child in sorted(tasks_root.iterdir()):
+            if not child.is_dir() or not child.name.startswith(prefix):
+                continue
+            suffix = child.name[len(prefix):]
+            if suffix.isdigit() and (child / "task.json").is_file():
+                members.append(child.name)
+    if not members:
+        return ""
+    return ("该 id 是任务组标识而非卡 id，本步骤只认具体卡号；"
+            f"组内卡：{'、'.join(members)}"
+            "（`atlas workflow status` 逐卡给下一步命令）。")
+
+
+def _verify_requirement_gate(args: argparse.Namespace, root: Path,
+                             tasks_root: Path) -> int | None:
+    """verify 顶部只读卡解析 + requirement 门（RFC-20261222-01）。
+
+    卡不存在 ⇒ 既有 no_task_card rc2（不记账，不建 attempts/）；账本损坏 ⇒ environment；
+    活跃无根卡 ⇒ requirement_mode_required；状态门/不可解析 ⇒ 对应 uncharged cause。
+    `--dry-run` 只读判不记账并给同一 rc2/JSON。
+    """
+    path = tasks_root / args.unit / "task.json"
+    if not path.is_file():
+        return die(f"任务卡不存在：{args.unit}。{_group_hint_direct(tasks_root, args.unit)}",
+                   exit_code_for("no_task_card"))
+    try:
+        task = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        if not args.dry_run:
+            record_attempt(tasks_root, args.unit, cmd="verify", cause="environment")
+        return _verify_paused(args, args.unit, "environment",
+                              f"任务卡损坏或不可读：{path}（{exc}）")
+    if not (isinstance(task, dict) and isinstance(task.get("id"), str)
+            and task["id"].strip()):
+        if not args.dry_run:
+            record_attempt(tasks_root, args.unit, cmd="verify", cause="environment")
+        return _verify_paused(args, args.unit, "environment",
+                              f"任务卡缺少合法字符串 id：{path}")
+    if task.get("_archived"):
+        return None
+    gate = requirement_card_gate(root, task, phase="verify")
+    if gate["ok"]:
+        return None
+    if not args.dry_run:
+        record_attempt(tasks_root, args.unit, cmd="verify", cause=gate["cause"])
+    return _verify_paused(args, args.unit, gate["cause"], gate["message"])
+
+
 def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not args.unit:
         return die("verify 步骤必须指定 --unit <ID>")
 
     review_script = HERE / "atlas_review.py"
     tasks_root = _read_tasks_root(root)
+    gate_rc = _verify_requirement_gate(args, root, tasks_root)
+    if gate_rc is not None:
+        return gate_rc
     if not args.dry_run and not _has_staged_changes(root):
         # 前置态不扣预算（RFC-20261122-07 双轨），但入记账留观测痕
         record_attempt(tasks_root, args.unit, cmd="verify", cause="staged_empty")
@@ -1063,8 +1575,8 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     # 本命令的退出码契约 = 0/1/2/3；子步的原生码（如 7）归一到 1。
     rc = pr.returncode if pr.returncode in (0, 1, 2, 3) else 1
     if args.json and pr.returncode == 0:
-        # 成功路径 JSON 行（RFC-20261128-01-B2 新增面）：--json 显式启用才输出，
-        # paused/gate_fail 既有 payload 不变。无落点/直填卡 ⇒ requirement 键恒缺。
+        # 成功路径 JSON 行（RFC-20261128-01-B2 新增面）：--json 显式启用才输出；
+        # requirement 模式卡必有 requirement_root 且已过解析门 ⇒ requirement 摘要键恒在。
         payload: dict = {"unit": args.unit, "status": "ok"}
         json_req_root = _verify_target_requirement_root(root, args.unit)
         if json_req_root is not None:
@@ -1093,6 +1605,7 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
     if _change_kind(root, task) is None:
         return None
     checked = validate_backflow(root, task)
+    _print_defect_intent_warnings(checked)
     if not checked["findings"]:
         return None
     if not args.json:
@@ -1109,6 +1622,7 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
         return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
                              cause=cause, message=message, code=rc if rc in (1, 2) else None)
     checked = validate_backflow(root, task)
+    _print_defect_intent_warnings(checked)
     if checked["findings"]:
         cause = checked["cause"] or "bug_backflow_pending"
         return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
@@ -1129,6 +1643,18 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
     if not target_task:
         return die(f"未找到任务卡 {args.unit}（不能对账本外任务收口）。"
                    f"{_group_hint(all_tasks, args.unit)}", code=2)
+
+    if not target_task.get("_archived"):
+        req_gate = requirement_card_gate(root, target_task, phase="finish")
+        if not req_gate["ok"]:
+            if not args.dry_run:
+                record_attempt(tasks_dir, args.unit, cmd="finish", cause=req_gate["cause"])
+            if args.json:
+                print(json.dumps({"unit": args.unit, "status": "paused",
+                                  "paused_reason": req_gate["cause"],
+                                  "message": req_gate["message"]},
+                                 ensure_ascii=False, indent=2))
+            return die(req_gate["message"], code=2)
 
     if args.dry_run:
         print(f"$ # 校验 {args.unit} 的 review.json + E2E 前置 + 结构事实新鲜度，流转 completed 并归档 (dry-run)")
@@ -1481,6 +2007,28 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
     前置：实现已按派工单完成并 `git add` 暂存（Atlas 不写业务实现）。
     暂存区为空时停在 Dispatch 之后，给出下一步指令并返回 2。
     """
+    sol_rc = _solution_root_reject(root, "run")
+    if sol_rc is not None:
+        return sol_rc
+    raw_req = getattr(args, "requirement", None)
+    if raw_req is None or not str(raw_req).strip():
+        return die(
+            "缺少 --requirement <需求落点>：每张任务卡必须从需求落点领取（requirement 模式）；"
+            "先运行 `atlas workflow requirement --slug <slug> --text <文本>` 建落点并置 "
+            "**状态**：已确认，再 `atlas workflow run --unit <ID> --requirement <落点>`",
+            code=2)
+    req_root, req_err = _resolve_plan_requirement(root, str(raw_req))
+    if req_err:
+        return die(req_err)
+    assert req_root is not None
+    try:
+        req_rel = logical_requirement_root_ref(root, req_root)
+    except (LayoutError, OSError) as exc:
+        return die(f"需求落点不可读或布局非法：{exc}")
+    gate = requirement_card_gate(
+        root, {"id": args.unit, "requirement_root": req_rel}, phase="plan")
+    if not gate["ok"]:
+        return die(gate["message"], code=2)
     if args.dry_run:
         print("$ # run dry-run：plan → dispatch → verify → finish（不写盘、不改状态）")
         return 0
@@ -1543,11 +2091,32 @@ def main() -> int:
     p_plan = sub.add_parser("plan", help="根据需求分解任务并生成任务卡 (Task Cards)", parents=[common])
     p_plan.add_argument("--unit", required=True, help="大任务标识")
     p_plan.add_argument("--requirement",
-                        help="需求说明文本或文件路径 / 需求落点（落点节点含 split.md 时按声明拆组卡）")
+                        help="需求落点（必填；实体目录 / requirement.md / 逻辑 slug / 裸 CHG-id/BUG-id / 唯一归档回落；普通文本或普通文件 exit 2）")
     p_plan.add_argument("--prune-orphans", action="store_true",
                         help="删除本轮不再生成的纯机器骨架 todo 孤儿卡（默认只报告；在途/含人工产物/跨需求卡始终保留）")
     p_plan.add_argument("--paths", nargs="+", default=None,
                         help="本次需求涉及的改动路径 glob（写入任务卡，派发时用于最小上下文注入）")
+
+    # requirement（RFC-20261222-01：创建需求落点）
+    p_req = sub.add_parser("requirement", help="创建需求落点（requirements/<slug>/，默认写盘）",
+                           parents=[common])
+    p_req.add_argument("--slug", required=True, help="需求落点 slug")
+    src = p_req.add_mutually_exclusive_group(required=True)
+    src.add_argument("--text", help="需求正文文本")
+    src.add_argument("--from-file", help="从文件读取需求正文")
+    p_req.add_argument("--title", help="确认稿标题（缺省取正文首个标题或 slug）")
+
+    # migrate-legacy（RFC-20261222-01：旧活跃直填卡一次性迁移，默认 dry-run）
+    p_mig = sub.add_parser("migrate-legacy",
+                           help="旧活跃直填卡一次性迁移到 requirement 模式（默认 dry-run；--apply 才写）",
+                           parents=[common])
+    p_mig.add_argument("--unit", help="单张旧卡 ID")
+    p_mig.add_argument("--all", action="store_true", help="迁移全部活跃旧卡（逐卡独立）")
+    p_mig.add_argument("--slug", help="落点 slug（仅 --unit；缺省由 --unit 派生）")
+    src_m = p_mig.add_mutually_exclusive_group()
+    src_m.add_argument("--text", help="覆盖正文源（仅 --unit）")
+    src_m.add_argument("--from-file", help="从文件覆盖正文源（仅 --unit）")
+    p_mig.add_argument("--apply", action="store_true", help="真正写落点并改写卡文件")
 
     # dispatch
     p_disp = sub.add_parser("dispatch", help="提取最小上下文并向执行侧分发任务", parents=[common])
@@ -1599,7 +2168,7 @@ def main() -> int:
     p_run = sub.add_parser("run", help="串联闭环（Plan -> Dispatch -> Verify -> Finish；需先按派工单实现并暂存）", parents=[common])
     p_run.add_argument("--unit", required=True, help="大任务标识")
     p_run.add_argument("--requirement",
-                       help="需求说明文本或文件路径 / 需求落点（落点节点含 split.md 时按声明拆组卡）")
+                       help="需求落点（必填；只收需求落点；普通文本/普通文件 exit 2；落点含 split.md 时按声明拆组卡）")
     p_run.add_argument("--prune-orphans", action="store_true",
                        help="删除本轮不再生成的纯机器骨架 todo 孤儿卡（默认只报告；在途/含人工产物/跨需求卡始终保留）")
     p_run.add_argument("--paths", nargs="+", default=None,
@@ -1627,6 +2196,8 @@ def main() -> int:
 
     dispatch_map = {
         "plan": cmd_plan,
+        "requirement": cmd_requirement,
+        "migrate-legacy": cmd_migrate_legacy,
         "dispatch": cmd_dispatch,
         "context": cmd_context,
         "verify": cmd_verify,
@@ -1642,8 +2213,12 @@ def main() -> int:
     if not handler:
         return die(f"未知子命令：{args.subcommand}")
     try:
-        mutating = args.subcommand in ("plan", "dispatch", "verify", "finish", "archive", "run",
-                                       "fact-snapshot")
+        if args.subcommand == "migrate-legacy":
+            mutating = bool(getattr(args, "apply", False)) and not bool(
+                getattr(args, "dry_run", False))
+        else:
+            mutating = args.subcommand in ("plan", "requirement", "dispatch", "verify", "finish",
+                                           "archive", "run", "fact-snapshot")
         if mutating and not getattr(args, "dry_run", False):
             with WriteLock(root, holder=f"workflow-{args.subcommand}", unit=getattr(args, "unit", None) or ""):
                 args._lock_held = True

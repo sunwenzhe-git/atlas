@@ -15,8 +15,10 @@
 ## 任务卡写法
 
 ```bash
+# 先建需求落点并置 **状态**：已确认（requirement 模式唯一入口）
+atlas workflow requirement --slug spec-<scope> --text "<需求说明；或 --from-file <文件>>"
 atlas workflow plan --unit SPEC-<scope> \
-  --requirement <需求说明文件> \
+  --requirement product/requirements/spec-<scope> \
   --paths <本次要覆盖的真实路径 glob...>
 ```
 

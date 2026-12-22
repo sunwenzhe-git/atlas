@@ -18,6 +18,10 @@ import sys
 from datetime import date
 from pathlib import Path
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _support.layout import LayoutError, load_layout  # noqa: E402
+
 AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
 ACS_POINTER_RE = re.compile(r"^[ \t]*[-*]?[ \t]*acs:[ \t]*(.+?)\s*$", re.M)
 NONE_RE = re.compile(
@@ -116,12 +120,25 @@ def pointer_acs(card_dir: Path) -> list[str]:
 def _prd_ac_tokens(root: Path) -> set[str]:
     """采纳仓域级 PRD 中出现过的 AC 编号全集（存在性校验数据源）。
 
-    glob 口径 = `facts/*.md` / `prd/*.md` 与 `*/facts/*.md` / `*/prd/*.md`；全文词匹配
-    （\b 边界），防杜撰编号，不要求特定表格形态。
+    单源 = `load_layout(root).facts_dir` rglob（与 `workflow_plan.scan_known_acs` 同源，
+    支持自定义 assets_root 与任意子目录 AC 定义）；全文词匹配（\b 边界），防杜撰编号。
     """
     tokens: set[str] = set()
-    for path in (sorted(root.glob("facts/*.md")) + sorted(root.glob("prd/*.md"))
-                 + sorted(root.glob("*/facts/*.md")) + sorted(root.glob("*/prd/*.md"))):
+    root = Path(root)
+    try:
+        lay = load_layout(root)
+        dirs = [lay.facts_dir]
+        legacy = lay.assets_root / "prd"
+        if legacy != lay.facts_dir and legacy.is_dir():
+            dirs.append(legacy)
+        files: list[Path] = []
+        for base in dirs:
+            if base.is_dir():
+                files.extend(sorted(base.rglob("*.md")))
+    except LayoutError:
+        files = (sorted(root.glob("facts/*.md")) + sorted(root.glob("prd/*.md"))
+                 + sorted(root.glob("*/facts/*.md")) + sorted(root.glob("*/prd/*.md")))
+    for path in files:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:

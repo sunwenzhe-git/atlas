@@ -55,7 +55,7 @@
 
 ### 1. CLI 与装配
 
-- `bin/atlas.js`(792 行):命令面 = `init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / defer / change / bug / solution / review / eval / e2e / console / report / apply / version`。`init` 直接调装配器(前置仅 Node.js + Python 3.10+);平台探测拆在 `bin/platform.js`(bash 只认 Git Bash 不回落 WSL 中继壳;Python 按平台探测 `py -3`/`python`/`python3` 并校验 3.10+)。
+- `bin/atlas.js`(794 行):命令面 = `init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / defer / change / bug / solution / review / eval / e2e / console / report / apply / version`。`init` 直接调装配器(前置仅 Node.js + Python 3.10+);平台探测拆在 `bin/platform.js`(bash 只认 Git Bash 不回落 WSL 中继壳;Python 按平台探测 `py -3`/`python`/`python3` 并校验 3.10+)。
 - `install.py`(1064 行):装配单源(`install.sh` 80 行薄 wrapper)。把 `shared/ rings/ apply/ scripts/ templates/ adapters/ validators/ patches/ _support/` 等白名单目录拷入目标仓 `<target>/.atlas/`(RFC-20261114-01 起不含出厂测试目录,历史残留经 MANIFEST 基线闸清理),落 `.atlas/VERSION`(内容摘要戳)+ `.atlas/MANIFEST.json`(逐文件基线);`--update` 刷新、`--dry-run` 干跑零落盘;自带 〔数:自检声明=132〕 条 `c()` 自检声明。
 - `patches/`:`project-wiring`(AGENTS.md 指针 / after_finish hook / pytest 兜底 / `.gitignore` 追加 `.adapter-out/` / pi 扩展五触点)。锚点式版本化补丁,可重放;其余 3 族 workflow 补丁已随执行层退役删除。
 - 对账:`scripts/pkg_digest.py`(摘要算法单点)+ `scripts/backflow.py`(副本⇔源包三态回灌,SOURCE_ONLY 拒绝护栏)。
@@ -102,7 +102,7 @@
 
 ### 11. 执行层 `atlas workflow`
 
-自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`plan`(写卡;`--requirement` 领取模式从需求条目 `requirements/<slug>/` 领取——requirement.md 确认稿 + items.md 正文只此一份 + work/ 原文,状态机 候选→已确认→已拆→已收口,卡条目表=领取引用表不复制正文,RFC-20261122-03)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账、机制文档提示族;`--staged` 暂存区审查)/ `finish`(结构事实「没刷新就退回」 + deferred 台账 + cause 分流退出码)/ `status · archive`。机制文档(`docs/architecture/<机制>.md` + frontmatter `mechanism-paths`)机器面:触及提示 / 疑似死 paths / 单星 glob 拒收(RFC-20261122-04);回收面硬化:预算门 + 失败记账 + causes 39 值域封闭 + 行级锚定六态 WARN(D209 / RFC-20261122-08)。
+自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`requirement`(建需求落点:四列表 strict + 条目总数) / `plan`(写卡;requirement 模式唯一:`--requirement` 必填且只收需求落点,状态门 A 分层,活跃无根卡硬拒 uncharged;RFC-20261222-01) / `migrate-legacy`(旧活跃直填卡一次性迁移,默认 dry-run)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账、机制文档提示族;`--staged` 暂存区审查)/ `finish`(结构事实「没刷新就退回」 + deferred 台账 + cause 分流退出码)/ `status · archive`。机制文档(`docs/architecture/<机制>.md` + frontmatter `mechanism-paths`)机器面:触及提示 / 疑似死 paths / 单星 glob 拒收(RFC-20261122-04);回收面硬化:预算门 + 失败记账 + causes 45 值域封闭 + 行级锚定六态 WARN(D209 / RFC-20261122-08)。
 
 ## 数字快照
 
@@ -110,7 +110,7 @@
 |---|---|---|
 | 校验器 | 〔数:校验器=21〕(`atlas_check.VALIDATORS`) | `scripts/atlas_check.py:15` |
 | 编排门行 | 〔数:编排门行=10〕 类(validators / 对齐测试 / 生成物 / 审查报告 / 执行串行 / 结构漂移 / 装配版本 / 写面残留 / 消融残留 / 仓库面治理 / 后置登记 + E2E 真跑) | `main()`(`scripts/atlas_check.py:1741`) |
-| 出厂测试文件 | 〔数:出厂测试文件=139〕 | `tests/` |
+| 出厂测试文件 | 〔数:出厂测试文件=141〕 | `tests/` |
 | skills | 〔数:skills=9〕 | `skills/` |
 | 环 | 〔数:环=3〕(structure / facts / e2e;原型环 E1 已退役) | `rings/` |
 | 共享契约 | 〔数:共享契约=9〕 份 | `shared/` |

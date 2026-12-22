@@ -34,6 +34,18 @@ def make_project(root: Path) -> Path:
     return root
 
 
+def make_req(root: Path, slug: str = "auto-req") -> str:
+    req = root / "product" / "requirements" / slug
+    req.mkdir(parents=True, exist_ok=True)
+    (req / "requirement.md").write_text(
+        "# 需求\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\n"
+        "落实 AC-HOME-001\n", encoding="utf-8")
+    (req / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | — | — | 落实 AC-HOME-001 |\n\n条目总数：1\n", encoding="utf-8")
+    return f"product/requirements/{slug}"
+
+
 def _set_status(task_dir: Path, status: str) -> None:
     p = task_dir / "task.json"
     meta = json.loads(p.read_text(encoding="utf-8"))
@@ -43,7 +55,7 @@ def _set_status(task_dir: Path, status: str) -> None:
 
 def test_plan_writes_authoritative_todo(tmp_path: Path) -> None:
     root = make_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-01", "--requirement", "落实 AC-HOME-001")
+    p = run(root, "plan", "--unit", "T-01", "--requirement", make_req(root))
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas" / "tasks" / "T-01" / "task.json")
                       .read_text(encoding="utf-8"))
@@ -60,7 +72,7 @@ def test_plan_writes_authoritative_todo(tmp_path: Path) -> None:
 ])
 def test_dispatch_status_matrix(tmp_path: Path, status: str, ok: bool, fragment: str) -> None:
     root = make_project(tmp_path)
-    run(root, "plan", "--unit", "T-02", "--requirement", "落实 AC-HOME-001")
+    run(root, "plan", "--unit", "T-02", "--requirement", make_req(root))
     task_dir = root / ".atlas" / "tasks" / "T-02"
     _set_status(task_dir, status)
 

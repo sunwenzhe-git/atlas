@@ -122,18 +122,25 @@ def coverage_matrix_findings(task_dir: Path) -> list[str]:
 
     findings: list[str] = []
     items_text = strip_fences(items_path.read_text(encoding="utf-8", errors="replace"))
-    items_rows = first_table(items_text, ("原文", "来源"))
-    claim_mode = bool(items_rows) and any("来源" in c for c in items_rows[0])
-    if claim_mode:
-        item_ids, _refs, claim_findings = _parse_claim_rows(items_rows, items_text)
-        findings.extend(claim_findings)
-    else:
-        item_ids = [r[0].strip() for r in items_rows[1:] if r and r[0].strip()] \
-            if items_rows else []
-        if not item_ids and NO_REQUIREMENT_MARKER not in items_text:
-            findings.append(
-                f"{ITEMS_FILE} 零数据行且未声明「{NO_REQUIREMENT_MARKER}」："
-                "条目枚举没做（#72 开工前置）")
+    # 三态（RFC-20261222-01）：先独立探测任意 markdown 表头行；表存在且含「来源」⇒ claim；
+    # 表存在但不含「来源」⇒ 旧直填格式 WARN 短路；无表头行 ⇒ 同样按旧格式 WARN 短路。
+    header_cells: list[str] | None = None
+    for line in items_text.splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in cells):
+            continue
+        header_cells = cells
+        break
+    if header_cells is None or "来源" not in header_cells:
+        return ["本卡条目表非领取引用表（旧直填格式已退役），请跑 `atlas workflow migrate-legacy`"]
+    items_rows = first_table(items_text, ("来源",))
+    if items_rows is None:
+        items_rows = [header_cells]
+    item_ids, _refs, claim_findings = _parse_claim_rows(items_rows, items_text)
+    findings.extend(claim_findings)
 
     matrix_path = task_dir / MATRIX_FILE
     if not matrix_path.is_file():
@@ -220,9 +227,12 @@ def requirement_root_findings(root: Path) -> list[str]:
             ledger_invalid = True
             continue
         task_id = str(meta["id"])
+        archived = (is_archived_task_dir(tasks_root, p.parent)
+                    and p.parent.name == meta.get("id"))
         raw_root = meta.get("requirement_root")
+        has_raw_root = isinstance(raw_root, str) and bool(raw_root.strip())
         req_ref = (normalize_requirement_ref(root, raw_root)
-                   if isinstance(raw_root, str) and raw_root.strip() else None)
+                   if has_raw_root else None)
         if task_id in seen_ids:
             prior_root = seen_ids[task_id]
             duplicate_roots.update(r for r in (prior_root, req_ref) if r)
@@ -233,6 +243,16 @@ def requirement_root_findings(root: Path) -> list[str]:
         else:
             seen_ids[task_id] = req_ref
         if req_ref is None:
+            if not archived:
+                nested = meta.get("meta") if isinstance(meta.get("meta"), dict) else {}
+                if nested.get("solution"):
+                    hint = ("旧跨仓成员卡请运行 `atlas solution task create --requirement "
+                            f"{nested.get('requirement') or '<REQ>'} --apply` 迁移")
+                else:
+                    hint = ("旧活跃直填卡请运行 `atlas workflow migrate-legacy "
+                            f"--unit {task_id} --apply` 迁移")
+                ledger_findings.append(
+                    f"任务卡 {task_id} 缺 requirement_root（requirement 模式必填）：{hint}")
             continue
         candidate = root / req_ref
         try:
@@ -272,8 +292,6 @@ def requirement_root_findings(root: Path) -> list[str]:
                     m = SOURCE_REF_RE.match(r[src_idx].strip() if len(r) > src_idx else "")
                     if m:
                         claims.append((m.group("path"), m.group("id")))
-        archived = (is_archived_task_dir(tasks_root, p.parent)
-                    and p.parent.name == meta.get("id"))
         cards.append({
             "id": meta.get("id", "?"), "declared": req_ref, "dir": req_dir,
             "archived": archived, "status": meta.get("status", ""), "claims": claims,
@@ -362,7 +380,7 @@ def requirement_root_findings(root: Path) -> list[str]:
                         and bool(node_cards) and all(
                             c["archived"] and c["status"] == "completed"
                             for c in node_cards))
-            if status == "已收口" and valid_type and kind != "缺陷":
+            if status == "已收口" and valid_type and kind not in ("缺陷", "跨仓子需求"):
                 try:
                     from _support.workflow_plan import read_requirement_fields as _rrf
                     _fields = _rrf(node)
@@ -392,6 +410,10 @@ def requirement_root_findings(root: Path) -> list[str]:
                     findings.append(
                         f"需求落点 {node_ref} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
                         "推进为「已收口」；仅当产品事实缺失或错误时回写")
+                elif kind == "跨仓子需求":
+                    findings.append(
+                        f"需求落点 {node_ref} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
+                        "推进为「已收口」；成员产品事实如有变化按需经 finish conditional 处理")
                 else:
                     findings.append(
                         f"需求落点 {node_ref} 关联卡已全部归档且 completed，状态 = {status or '缺失'}："
