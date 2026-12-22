@@ -229,7 +229,8 @@ def _coverage_paths(cli_json: Path, key: str = "completed") -> list[str]:
 
 
 def write_review_request(unit: str, args: argparse.Namespace, background: Path,
-                         inputs_dir: Path | None, cli_json: Path, agent_dir: Path) -> Path:
+                         inputs_dir: Path | None, cli_json: Path, agent_dir: Path,
+                         root: Path) -> Path:
     """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（不复制正文）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
     manifest_ptr = (f"- 输入清单：`{inputs_dir / 'MANIFEST.json'}`（按清单读当前文件，不拷贝）"
@@ -252,6 +253,23 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
             "failed": [], "waived": [], "reused": [],
         }},
     }
+    incremental: list[str] = []
+    if getattr(args, "round", 1) >= 2:
+        head_ref = "INDEX" if args.staged else args.ref_to
+        hash_source = "index" if args.staged else "worktree"
+        plan_ = _incremental_breakdown(root, agent_dir, unit, args.round,
+                                       hash_source=hash_source, head_ref=head_ref)
+        must = "、".join(f"`{p}`" for p in plan_["must_review"]) or "（无——暂存面全部可继承）"
+        inh = "、".join(f"`{p}`（round {r}）"
+                        for p, r in sorted(plan_["inheritable"].items())) or "（无）"
+        focus = "、".join(f"`{p}`" for p in plan_["focus"]) or "（无 findings）"
+        incremental = [
+            "## 增量复审覆盖（round ≥ 2；issue #112）",
+            f"- 上轮问题涉及文件（复审焦点，本单已点名，无需翻历史产物）：{focus}",
+            f"- 本轮必审（暂存面较上轮新增/已变化；**须全部列入 coverage.selected[]**）：{must}",
+            f"- 自动继承（上轮已审且当前内容未变化；转换时自动并入本轮内容封口，无需重审）：{inh}",
+            "",
+        ]
     lines = [
         f"# 实现代码独立审查派工单 — {unit}", "",
         "> 由 `atlas review` 生成（`impl_review.executor: session`）。本文件是**指针**，不复制正文。", "",
@@ -264,10 +282,12 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
         "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
         "- 禁入 `product/reviews/`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
-        "round ≥ 2 的复审只审上轮 findings 涉及文件及其直接引用。",
+        "round ≥ 2 的复审只审「增量复审覆盖」点名的上轮问题文件、其直接引用、"
+        "以及「本轮必审」清单；上轮已审且未变化的暂存文件自动继承封口，不占本轮实审。",
         "- 逃生门：发现流程异常（脏工作区 / 轮次产物矛盾）允许扩面，"
         "但必须在 cli.json `warnings` 登记扩面理由。",
         "",
+        *incremental,
         "## 审查范围", f"- 模式：{mode}",
         "- 应审文件：在产物 `manifest.coverage.selected[]` 中逐项列出本次实审范围"
         "（缺该项 ⇒ 应审 N 不可得，转换器拒绝产出）", "",
@@ -472,6 +492,108 @@ def _staged_paths(root: Path) -> list[str]:
     except (OSError, subprocess.SubprocessError):
         pass
     return []
+
+
+def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
+    """最新一轮 findings 的 checks/other 涉及文件（round ≥ 2 复审焦点点名）。
+
+    探索预算禁读历史轮产物，上轮问题涉及哪些文件由派工单点名，子代理不需要
+    （也不得）翻 findings 自行归因。坏文件 / 无更早轮 ⇒ 空清单（缺口仍由封口门兜底）。
+    """
+    findings = outdir / "findings"
+    if round_no < 2 or not findings.is_dir():
+        return []
+    best: tuple[int, Path] | None = None
+    for path in findings.glob(f"{unit}.r*.json"):
+        m = re.fullmatch(rf"{re.escape(unit)}\.r(\d+)\.json", path.name)
+        if not m or int(m.group(1)) >= round_no:
+            continue
+        if best is None or int(m.group(1)) > best[0]:
+            best = (int(m.group(1)), path)
+    if best is None:
+        return []
+    try:
+        data = json.loads(best[1].read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    paths: set[str] = set()
+    for group_key in ("checks", "other"):
+        for item in data.get(group_key) or []:
+            if isinstance(item, dict) and isinstance(item.get("target"), str):
+                p = item["target"].split(":", 1)[0].strip().replace("\\", "/")
+                if p and p != "?":
+                    paths.add(p)
+    return sorted(paths)
+
+
+def _staged_candidates(root: Path) -> list[str]:
+    """增量继承 / 派工候选口径：暂存面剔除审查产物目录（同 finish 封口门的豁免面）。"""
+    exempt = _review_artifact_prefixes(root)
+    return [p for p in _staged_paths(root) if not p.startswith(exempt)]
+
+
+def _latest_prior_entries(outdir: Path, unit: str, round_no: int) -> dict[str, tuple[int, str]]:
+    """前轮各轮 review_scope 按路径取最新轮的 `(来源轮, sha256)`。"""
+    latest: dict[str, tuple[int, str]] = {}
+    for prior_round, files in scope_core.prior_round_scopes(outdir, unit, round_no).items():
+        for path, sha in files.items():
+            latest[path] = (prior_round, sha)
+    return latest
+
+
+def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
+                         reviewed: list[str], *, hash_source: str,
+                         head_ref: str | None,
+                         staged: list[str] | None = None) -> dict[str, int]:
+    """round ≥ 2 继承「前轮已审且当前内容未变化」的暂存条目（issue #112）。
+
+    增量复审只审上轮问题文件 ⇒ 本轮 v4 封口若只记实审集，未变化的暂存文件会在
+    verify 的全暂存区封口被当新增范围判 `scope_stale`。继承判据 = 路径当前仍暂存
+    + 不在本轮实审集 + 当前内容摘要 == 前轮记录摘要（同路径取最新轮）；返回
+    `{path: 来源轮}`。已变化 / 未变化但未暂存 / 无前轮记录 ⇒ 不继承，缺口
+    fail-closed 留给封口门点名。
+    """
+    if round_no < 2:
+        return {}
+    candidates = set(staged if staged is not None else _staged_candidates(root))
+    if not candidates:
+        return {}
+    inherited: dict[str, int] = {}
+    reviewed_set = set(reviewed)
+    for path, (prior_round, sha) in _latest_prior_entries(outdir, unit, round_no).items():
+        if path in reviewed_set or path not in candidates:
+            continue
+        try:
+            current = scope_core.entry_for(root, path, hash_source=hash_source, head=head_ref)
+        except scope_core.ScopeError:
+            continue
+        if current.get("sha256") == sha:
+            inherited[path] = prior_round
+    return inherited
+
+
+def _incremental_breakdown(root: Path, outdir: Path, unit: str, round_no: int, *,
+                           hash_source: str, head_ref: str | None) -> dict:
+    """round ≥ 2 派工时的增量覆盖清单（issue #112）：必审缺口 / 可继承 / 上轮焦点。
+
+    必审 = 当前暂存面中「无前轮未变化记录」的路径（新增或轮间已变化）——这些
+    是本轮 coverage.selected[] 的底线覆盖；可继承 = 前轮已审且内容未变化，转换时
+    自动并入本轮内容封口。上轮焦点 = 最新前轮 findings 涉及文件（增量复审的
+    探索预算参考，由派工单点名，子代理不读历史轮产物）。
+    """
+    breakdown = {"must_review": [], "inheritable": {}, "focus": []}
+    if round_no < 2:
+        return breakdown
+    candidates = _staged_candidates(root)
+    inheritable = _inherit_prior_scope(root, outdir, unit, round_no, [],
+                                       hash_source=hash_source, head_ref=head_ref,
+                                       staged=candidates)
+    breakdown["must_review"] = sorted(set(candidates) - set(inheritable))
+    breakdown["inheritable"] = inheritable
+    breakdown["focus"] = _prior_findings_focus(outdir, unit, round_no)
+    return breakdown
 
 
 def _write_worktree_staleness(root: Path, unit: str, outdir: Path) -> dict | None:
@@ -734,7 +856,7 @@ def main() -> int:
                 info(f"INFO: 不消费旧 {cli_json.name}——{stale}；已归档 {archived}，"
                      f"须按当前候选重新审查")
         if not cli_json.is_file():
-            packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir)
+            packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir, root)
             write_dispatch(outdir, args.unit, args.round, candidate)
             steps.append({"name": "session_review", "status": "PENDING", "detail": str(packet)})
             rerun = f"atlas review --unit {args.unit}"
@@ -752,7 +874,7 @@ def main() -> int:
                 info(f"  2) 复跑 {rerun}（读取 cli.json 后继续转换/校验/收口）")
             return 2
 
-    # 4) scope manifest（只覆盖实审集；不覆盖全工作区）
+    # 4) scope manifest（本轮实审集 + round ≥ 2 继承前轮已审未变化条目；不覆盖全工作区）
     reviewed = _coverage_paths(cli_json) if cli_json.is_file() else []
     if not reviewed:
         reviewed = _split_paths(args.reviewed_files)
@@ -771,14 +893,21 @@ def main() -> int:
             base_ref = "HEAD" if args.staged else args.ref_from
             head_ref = "INDEX" if args.staged else args.ref_to
             hash_source = "index" if args.staged else "worktree"
-            manifest = scope_core.build_manifest(root, reviewed,
-                                                 base=base_ref, head=head_ref,
-                                                 hash_source=hash_source)
+            inherited = _inherit_prior_scope(root, outdir, args.unit, args.round, reviewed,
+                                              hash_source=hash_source, head_ref=head_ref)
+            manifest = scope_core.build_manifest(
+                root, sorted(set(reviewed) | set(inherited)),
+                base=base_ref, head=head_ref, hash_source=hash_source)
+            for item in manifest["files"]:
+                # 来源轮次（issue #112）：继承条目保留前轮轮号，其余 = 本轮 round
+                item["review_round"] = inherited.get(item["path"], args.round)
             scope_core.atomic_write_json(scope_manifest, manifest)
         except scope_core.ScopeError as exc:
             return die(str(exc))
-        steps.append({"name": "scope", "status": "ok",
-                      "detail": f"{len(reviewed)} files / {manifest['scope_sha256'][:16]}…"})
+        detail = f"{len(reviewed)} files / {manifest['scope_sha256'][:16]}…"
+        if inherited:
+            detail += f" +{len(inherited)} 继承（round<{args.round} 未变化）"
+        steps.append({"name": "scope", "status": "ok", "detail": detail})
 
     # 5) converter
     scope = args.scope or f"impl-review {args.unit}"

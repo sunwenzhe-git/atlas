@@ -411,6 +411,8 @@ def validate_v4_report_fields(data: dict) -> list[str]:
         errs.append("`review_scope.files` 必须为非空数组")
     else:
         seen: set[str] = set()
+        current_paths: set[str] = set()
+        round_no = data.get("round")
         for i, item in enumerate(files):
             if not isinstance(item, dict):
                 errs.append(f"`review_scope.files[{i}]` 必须为对象")
@@ -426,13 +428,24 @@ def validate_v4_report_fields(data: dict) -> list[str]:
             if not isinstance(entry_sha, str) or not SCOPE_ENTRY_HASH_RE.fullmatch(entry_sha):
                 errs.append(f"`review_scope.files[{i}].sha256` 形状非法"
                             "（64 hex / size_mtime:<size>:<mtime_ns> / absent）")
-        if isinstance(data.get("reviewed"), int) and len(files) != data["reviewed"]:
-            errs.append(f"`review_scope.files` {len(files)} 个 ≠ reviewed {data['reviewed']}"
-                        "（scope 必须覆盖实审集）")
+            # 来源轮标记（issue #112 继承条目）：缺省或 == 本报告 round ⇒ 本轮实审条目；
+            # 1 ≤ 来源轮 < round ⇒ 继承条目（前轮已审且未变化）；越界 / 非整数 ⇒ 形态红。
+            rr = item.get("review_round")
+            if rr is None or (isinstance(round_no, int) and isinstance(rr, int)
+                              and not isinstance(rr, bool) and rr == round_no):
+                if isinstance(path, str) and path:
+                    current_paths.add(path)
+            elif not (isinstance(round_no, int) and isinstance(rr, int)
+                      and not isinstance(rr, bool) and 1 <= rr < round_no):
+                errs.append(f"`review_scope.files[{i}].review_round` 非法：{rr!r}"
+                            "（继承条目须 1 ≤ 来源轮 < 本报告 round）")
+        if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
+            errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
+                        "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
         if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
-            scope_paths = {item.get("path") for item in files if isinstance(item, dict)}
-            if scope_paths != set(data["reviewed_files"]):
-                errs.append("`review_scope.files` 与 `reviewed_files` 集合不一致")
+            if current_paths != set(data["reviewed_files"]):
+                errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
+                            "（继承条目不参与本轮对账）")
     drift = data.get("review_scope_drift")
     if drift is not None:
         if not isinstance(drift, dict):

@@ -286,9 +286,12 @@ def main() -> int:
 
     scope_paths: list[str] = []
     scope_manifest: dict | None = None
+    inherited_files: dict[str, int] = {}
     if args.scope_manifest:
-        # 内容封口只覆盖 CLI 实审集：delta 用 reviewed_files；非 delta 用显式列表或 coverage.completed。
-        # 全工作区会把并行 WIP 卷进来（评审 B-1），这里明确不收。
+        # 内容封口 = 本轮实审集 ∪ 继承条目（issue #112：round ≥ 2 增量复审时，前轮已审
+        # 且当前内容未变化的暂存文件由 `atlas review` 按 review_round 来源轮并入 manifest，
+        # 否则全暂存区封口会把未变化文件当新增范围判 scope_stale）。全工作区会把并行
+        # WIP 卷进来（评审 B-1），这里仍明确不收。
         scope_paths = list(reviewed_files) if args.delta_only else (
             _parse_paths(args.reviewed_files) or list(cov["completed"]))
         if not scope_paths:
@@ -297,10 +300,34 @@ def main() -> int:
             scope_manifest = scope_core.load_manifest(Path(args.scope_manifest))
             if Path(str(scope_manifest.get("root") or "")).resolve() != root:
                 return die(f"scope manifest 的 root 与 --root 不一致：{scope_manifest.get('root')}")
-            manifest_set = {str(item["path"]) for item in scope_manifest["files"]}
-            if manifest_set != set(scope_paths):
-                return die("scope manifest 文件集与实审集不一致："
-                           f"manifest={sorted(manifest_set)} / reviewed={sorted(set(scope_paths))}")
+            current_set: set[str] = set()
+            inherited_files = {}
+            for i, item in enumerate(scope_manifest["files"]):
+                rr = item.get("review_round")
+                if rr is None:
+                    rr = args.round  # 未标来源轮 = 本轮条目（旧 manifest 兼容）
+                elif not isinstance(rr, int) or isinstance(rr, bool) \
+                        or not 1 <= rr <= args.round:
+                    return die(f"scope manifest files[{i}].review_round 非法：{rr!r}"
+                              f"（来源轮必须是不超过本轮 round={args.round} 的整数）")
+                if rr == args.round:
+                    current_set.add(str(item["path"]))
+                else:
+                    inherited_files[str(item["path"])] = rr
+            if current_set != set(scope_paths):
+                return die("scope manifest 本轮文件集与实审集不一致："
+                           f"manifest={sorted(current_set)} / reviewed={sorted(set(scope_paths))}")
+            if inherited_files:
+                # 继承来源核验（反洗钱）：标记条目必须在该来源轮 findings 里有同内容记录，
+                # 未审过的路径不得借「继承」混进封口。
+                prior = scope_core.prior_round_scopes(root / args.out, args.unit, args.round)
+                for path, rr in sorted(inherited_files.items()):
+                    recorded = prior.get(rr) or {}
+                    sha = next((str(e.get("sha256")) for e in scope_manifest["files"]
+                                if str(e.get("path")) == path), None)
+                    if recorded.get(path) != sha:
+                        return die(f"继承条目 `{path}` 在 r{rr} findings 无同内容记录"
+                                   "（前轮未审该路径或内容已变 ⇒ 须列入本轮实审集）")
             if scope_core.scope_digest(scope_manifest["files"]) != scope_manifest["scope_sha256"]:
                 return die("scope manifest 内部摘要不一致（scope_sha256 与 files 不匹配）")
             ok, _current, diffs = scope_core.verify_manifest(root, scope_manifest)
@@ -435,8 +462,10 @@ def main() -> int:
                   f"reviewed_files {len(reviewed_files)} 个；对账 WARN {len(all_delta)} 条"]
         lines += [f"  - {issue}" for issue in all_delta]
     if scope_manifest is not None:
-        lines += [f"- 内容封口：`scope-manifest.json`，{len(scope_manifest['files'])} 个实审文件，"
-                  f"scope_sha256 `{scope_manifest['scope_sha256'][:16]}…`"]
+        seal_note = f"- 内容封口：`scope-manifest.json`，{len(scope_manifest['files'])} 个实审文件"
+        if inherited_files:
+            seal_note += f"（含继承 {len(inherited_files)} 个：上轮已审且未变化，来源轮标记 `review_round`）"
+        lines += [seal_note + f"，scope_sha256 `{scope_manifest['scope_sha256'][:16]}…`"]
     if drift_record:
         lines += [f"- **内容漂移已由用户确认**：`{drift_record['previous_sha256'][:16]}…` → "
                   f"`{drift_record['current_sha256'][:16]}…`，确认人 `{drift_record['accepted_by']}`，"

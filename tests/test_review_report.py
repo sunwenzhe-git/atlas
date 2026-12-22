@@ -630,6 +630,32 @@ def test_v4_scope_count_mismatch_fails() -> None:
         assert p.returncode == 1 and "scope 必须覆盖实审集" in p.stdout, p.stdout
 
 
+def test_v4_inherited_marker_form_semantics() -> None:
+    """issue #112：继承条目按 review_round 另计——本轮对账只数本轮条目；越界来源轮形态红。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        scope = {"manifest": "scope-manifest.json", "sha256": "0" * 64, "files": [
+            {"path": "a.ts", "sha256": "1" * 64, "hash_mode": "sha256", "review_round": 2},
+            {"path": "b.ts", "sha256": "2" * 64, "hash_mode": "sha256", "review_round": 1},
+        ]}
+        base = {**GOOD, "root": str(root.resolve()), "schema_version": 4,
+                "round": 2, "expected": 1, "reviewed": 1, "checks": [],
+                "review_scope": scope}
+
+        ok_r = run(mk_report(root, base, name="r-ok"))
+        assert ok_r.returncode == 0, ok_r.stdout  # 1 本轮 + 1 继承（r1）= 合法形态
+
+        miscount = run(mk_report(root, {**base, "reviewed": 2, "expected": 2},
+                                 name="r-bad"))
+        assert miscount.returncode == 1 and "本轮 1 个 ≠ reviewed 2" in miscount.stdout, \
+            miscount.stdout  # 继承条目不得计入本轮实审数
+
+        beyond = run(mk_report(root, {**base, "review_scope": {
+            **scope, "files": [scope["files"][0], {**scope["files"][1], "review_round": 3}]
+        }}, name="r-bad2"))
+        assert beyond.returncode == 1 and "review_round` 非法" in beyond.stdout, beyond.stdout
+
+
 def test_v3_report_ignores_scope_manifest() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

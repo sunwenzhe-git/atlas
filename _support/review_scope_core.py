@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from datetime import datetime
@@ -209,6 +210,47 @@ def verify_manifest(root: Path, manifest: dict) -> tuple[bool, dict, list[str]]:
     return ok, current, diffs
 
 
+def prior_round_scopes(report_dir: Path, unit: str, below_round: int) -> dict[int, dict[str, str]]:
+    """round < below_round 各轮 findings 的 review_scope 摘要（issue #112 继承读面）。
+
+    读 `report_dir/findings/<unit>.r<轮>.json` 的 `review_scope.files`，返回
+    `{轮号: {path: sha256}}`（按轮升序）。继承是**增强面**：缺 review_scope / files
+    非列表 / JSON 坏 / 体内 round 与文件名轮号矛盾 ⇒ 该轮跳过——少记一轮只会
+    少继承、让封口门红，不会放走未审内容；轮次历史的完整性判责归
+    `review_closure.py` 的孤儿/断档检查，此处不重复。
+    """
+    findings = Path(report_dir) / "findings"
+    if not findings.is_dir():
+        return {}
+    pat = re.compile(rf"{re.escape(unit)}\.r(\d+)\.json")
+    result: dict[int, dict[str, str]] = {}
+    for path in findings.iterdir():
+        m = pat.fullmatch(path.name)
+        if not m:
+            continue
+        rnd = int(m.group(1))
+        if rnd >= below_round:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if isinstance(data.get("round"), int) and data["round"] != rnd:
+            continue  # 文件名与体内轮号矛盾 ⇒ 不作继承来源（该轮完整性归 closure 判）
+        scope = data.get("review_scope")
+        files = scope.get("files") if isinstance(scope, dict) else None
+        if not isinstance(files, list):
+            continue
+        entries = {item["path"]: item["sha256"] for item in files
+                   if isinstance(item, dict) and isinstance(item.get("path"), str)
+                   and isinstance(item.get("sha256"), str)}
+        if entries:
+            result[rnd] = entries
+    return dict(sorted(result.items()))
+
+
 def atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
@@ -226,7 +268,6 @@ def atomic_write_json(path: Path, data: dict) -> None:
 
 
 def _unit(unit: str) -> str:
-    import re
     if not re.fullmatch(UNIT_RE_STR, unit or ""):
         raise ScopeError(f"unit「{unit}」含文件名不安全字符")
     return unit

@@ -10,7 +10,8 @@ delta flags / inputs 失败只 WARN / **真 CLI flag 形态锁**（对照
 `shared/closeout.md` 步骤 10 的两条命令，契约改一处即红）。
 
 变异证明（编号属本文件）：M169 去掉 `--scope-manifest` 传给 validator ⇒ 全链 FAIL；
-M170 把 preview 的 `Will review` 解析删掉 ⇒ 全链 exit 2。
+M170 把 preview 的 `Will review` 解析删掉 ⇒ 全链 exit 2；M357（issue #112）撤掉
+round ≥ 2 的前轮继承（`_inherit_prior_scope` 恒空）⇒ 增量复审封口钉红。
 """
 from __future__ import annotations
 
@@ -358,6 +359,86 @@ def test_session_binding_ignores_staged_review_artifacts(tmp_path: Path) -> None
 
     assert p.returncode == 0, p.stdout + p.stderr
     assert not (d / "cli.stale").exists()
+
+
+def _two_file_session_review() -> dict:
+    """round 1 全量实审夹具：两个文件都进 coverage.selected/completed。"""
+    return {
+        "status": "completed",
+        "summary": {"files_reviewed": 2, "comments": 0},
+        "comments": [], "warnings": [],
+        "manifest": {"coverage": {
+            "selected": [{"path": "src/a.ts"}, {"path": "src/b.ts"}],
+            "completed": [{"path": "src/a.ts"}, {"path": "src/b.ts"}],
+            "failed": [], "waived": [], "reused": [],
+        }},
+    }
+
+
+def test_round2_incremental_review_inherits_unchanged_scope(tmp_path: Path) -> None:
+    """M357：round ≥ 2 只审上轮问题文件（探索预算增量限制）时，未变化的
+    前轮已审暂存文件按内容继承进本轮 v4 封口——全暂存区封口不再判 scope_stale（issue #112）。
+
+    撤掉继承（`_inherit_prior_scope` 恒空）⇒ 本用例末段 `check_task_review_passed`
+    回 scope_stale 而红：首轮已审的 b.ts 被当新增范围。
+    """
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 1\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    passed, _why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, "")
+
+    stage(root, "src/a.ts", "export const a = 3\n")  # 修复只动 a.ts；b.ts 留在暂存区未变
+    p2 = run(root, "--unit", "U", "--staged", "--round", "2")
+    assert p2.returncode == 2, p2.stdout + p2.stderr  # 旧 cli.json 归档、重派 round 2
+    req = (d / "review-request.md").read_text(encoding="utf-8")
+    assert "本轮必审" in req and "src/a.ts" in req  # 变化项在派工阶段点名为缺口
+    assert "自动继承" in req and "src/b.ts" in req  # 未变化项由转换器继承封口，无需重审
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")  # 本轮只审 a.ts
+
+    p3 = run(root, "--unit", "U", "--staged", "--round", "2")
+
+    assert p3.returncode == 0, p3.stdout + p3.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert review["round"] == 2 and review["reviewed"] == 1  # 本轮实审集确实只有 1 个
+    marks = {f["path"]: f.get("review_round") for f in review["review_scope"]["files"]}
+    assert set(marks) == {"src/a.ts", "src/b.ts"}
+    assert marks["src/a.ts"] == 2 and marks["src/b.ts"] == 1  # 继承条目保留来源轮次
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, ""), why  # 全暂存区封口：不再 scope_stale
+
+
+def test_round2_changed_unreviewed_staged_file_still_stale(tmp_path: Path) -> None:
+    """继承只按「当前内容 == 前轮记录」放行：轮间被改且本轮未审的暂存文件
+    仍判 scope_stale（增量复审不给未复审变化开洞）。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 1\n")
+    run(root, "--unit", "U", "--staged", "--round", "1")
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    stage(root, "src/a.ts", "export const a = 3\n")
+    stage(root, "src/b.ts", "export const b = 2\n")  # b.ts 也变了，但本轮只审 a.ts
+    run(root, "--unit", "U", "--staged", "--round", "2")
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    p = run(root, "--unit", "U", "--staged", "--round", "2")
+
+    assert p.returncode == 0, p.stdout + p.stderr  # 报告本身有效（缺口归 verify 判）
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (False, "scope_stale"), why
+    assert "src/b.ts" in why  # 缺口点名：b.ts 变了却没进本轮实审集
 
 
 def test_session_range_binding_follows_commit_pair(tmp_path: Path) -> None:

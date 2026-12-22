@@ -12,7 +12,8 @@ delta v3（head_sha / reviewed_files / selected / target 成员）；
 **M49** 形状层摘掉 `by`/`evidence` 的字符串判据 ⇒ `test_resolves_numeric_signer_refused` 红；
 **M51** 批级缺省签字人退回 `str()` 洗白 ⇒ `test_resolves_default_signer_must_be_string` 红
 （`{"by": 123}` 变 `"123"` 后继承进每一条声明 ⇒ Critical 被数字签名关掉；合法缺省继承的正例对照
-= `test_resolves_object_form_inherits_default_signer`）。
+= `test_resolves_object_form_inherits_default_signer`）；**M358**（issue #112）撤掉转换器
+继承来源核验 ⇒ 伪造继承（无前轮 findings 记录）钉红。
 """
 from __future__ import annotations
 
@@ -784,3 +785,73 @@ def test_v4_scope_count_mismatch_refused(tmp_path: Path) -> None:
         "--expected-files", "2", "--reviewed-files", "a.ts",
         "--scope-manifest", str(mp)])
     assert r.returncode == 2 and "实审集" in r.stderr
+
+
+# ---- v4 增量继承（issue #112）----------------------------------------------------
+
+INHERITED_R1 = {"b.ts": 1}
+
+
+def marked_manifest(tmp_path: Path, current: list[str], inherited: dict[str, int],
+                    out: str = "scope.json") -> Path:
+    """带 review_round 来源轮标记的 manifest：current = 本轮（round 2），inherited = {path: 轮}。
+
+    标记不进 scope_digest（只哈希 path+sha256+hash_mode）⇒ 补写后内部摘要仍一致。
+    """
+    mp, manifest = make_manifest(tmp_path, sorted(set(current) | set(inherited)), out)
+    for item in manifest["files"]:
+        item["review_round"] = inherited.get(item["path"], 2)
+    mp.write_text(json.dumps(manifest), encoding="utf-8")
+    return mp
+
+
+def test_v4_inherited_marker_without_prior_findings_refused(tmp_path: Path) -> None:
+    """M358：继承条目无前轮 findings 同内容记录 ⇒ 拒绝产出（issue #112）。
+
+    反洗钱：未审路径不得借「继承」混进封口；撤掉来源核验 ⇒ 本用例红（伪造继承被放行）。
+    """
+    (tmp_path / "a.ts").write_text("x\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("y\n", encoding="utf-8")
+    mp = marked_manifest(tmp_path, ["a.ts"], INHERITED_R1)
+    r = run(tmp_path, ok_payload(files_reviewed=1), extra=[
+        "--expected-files", "1", "--reviewed-files", "a.ts",
+        "--round", "2", "--scope-manifest", str(mp)])
+    assert r.returncode == 2 and "r1" in r.stderr and "同内容记录" in r.stderr
+    assert not (tmp_path / "report" / "review.json").exists()
+
+
+def test_v4_inherited_marker_accepts_prior_round_record(tmp_path: Path) -> None:
+    """来源轮 findings 有同内容记录 ⇒ 继承条目入封口；报告保留来源轮标记，实审数不虚高。"""
+    (tmp_path / "a.ts").write_text("x\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("y\n", encoding="utf-8")
+    mp = marked_manifest(tmp_path, ["a.ts"], INHERITED_R1)
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    b_sha = next(e["sha256"] for e in manifest["files"] if e["path"] == "b.ts")
+    findings = tmp_path / "report" / "findings"
+    findings.mkdir(parents=True)
+    (findings / "B1.r1.json").write_text(json.dumps({
+        "round": 1, "review_scope": {"sha256": "0" * 64, "hash_source": "worktree",
+                                     "files": [{"path": "b.ts", "sha256": b_sha}]}
+    }), encoding="utf-8")
+    r = run(tmp_path, ok_payload(files_reviewed=1), extra=[
+        "--expected-files", "1", "--reviewed-files", "a.ts",
+        "--round", "2", "--scope-manifest", str(mp)])
+    assert r.returncode == 0, r.stderr
+    review = json.loads((tmp_path / "report" / "review.json").read_text(encoding="utf-8"))
+    marks = {f["path"]: f.get("review_round") for f in review["review_scope"]["files"]}
+    assert marks == {"a.ts": 2, "b.ts": 1}  # 继承条目保留来源轮次
+    assert review["reviewed"] == 1          # 本轮实审数不因继承虚高
+    readme = (tmp_path / "report" / "README.md").read_text(encoding="utf-8")
+    assert "继承 1 个" in readme
+
+
+def test_v4_inherited_marker_beyond_current_round_refused(tmp_path: Path) -> None:
+    """review_round 越界（≥ 本轮）⇒ 形态红：未来轮不是合法来源，不当继承放行。"""
+    (tmp_path / "a.ts").write_text("x\n", encoding="utf-8")
+    (tmp_path / "b.ts").write_text("y\n", encoding="utf-8")
+    mp = marked_manifest(tmp_path, ["a.ts"], {"b.ts": 5})
+    r = run(tmp_path, ok_payload(files_reviewed=1), extra=[
+        "--expected-files", "1", "--reviewed-files", "a.ts",
+        "--round", "2", "--scope-manifest", str(mp)])
+    assert r.returncode == 2 and "review_round 非法" in r.stderr
+    assert not (tmp_path / "report" / "review.json").exists()
