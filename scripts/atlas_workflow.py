@@ -82,7 +82,6 @@ from _support.workflow_finish import (  # noqa: E402
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _reindex_archived_card
 )
-from _support.workflow_receipt import create_workflow_origin
 from _support.workflow_causes import (  # noqa: E402
     EXIT_BUDGET, EXIT_USAGE, FALLBACK_CAUSE, charged_count, exit_code_for, load_attempts,
     record_attempt, unit_attempts_limit
@@ -1163,28 +1162,6 @@ def _mech_verdict_lines(violations: list[dict]) -> list[str]:
     return lines
 
 
-def _topology_precheck_needed(root: Path, topology: dict, staged: list[str]) -> bool:
-    from _support.runtime_topology import scan_sources
-    scan_globs = topology.get("inputs", {}).get("scan_globs") or []
-    current, errors = scan_sources(root, scan_globs)
-    baseline = set(topology.get("source_files") or [])
-    staged = set(staged)
-    matched = any(fnmatch.fnmatch(path, pattern)
-                  or (pattern.startswith("**/") and fnmatch.fnmatch(path, pattern[3:]))
-                  for path in staged for pattern in scan_globs)
-    return bool(errors or matched or staged & (set(current) | baseline))
-
-
-def _check_staged_topology(root: Path, mode: str) -> dict:
-    from _support.runtime_topology import check_topology
-    with tempfile.TemporaryDirectory(prefix="atlas-workflow-topology-") as temporary:
-        source_root = Path(temporary)
-        checked_out = subprocess.run(["git", "checkout-index", "--all", f"--prefix={source_root}/"],
-                                     cwd=root, capture_output=True, text=True, timeout=60)
-        if checked_out.returncode != 0:
-            return {"rc": 2, "cause": "topology_unverified",
-                    "findings": [{"message": "staged index 不可物化：" + checked_out.stderr.strip()}]}
-        return check_topology(root, mode=mode, source_root=source_root)
 def _change_task(root: Path, unit: str) -> dict | None:
     try:
         tasks = load_tasks(_read_tasks_root(root), include_archived=True)
@@ -1450,65 +1427,6 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
                                                  for v in violations]},
                                  ensure_ascii=False, indent=2))
             return 1
-    topology_path = root / ".adapter-out/topology.json"
-    if not args.dry_run and topology_path.is_file():
-        from _support.runtime_topology import topology_mode
-        try:
-            topology_data = json.loads(topology_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            topology_data = {}
-        try:
-            precheck = _topology_precheck_needed(root, topology_data, _staged_files(root))
-        except (OSError, ValueError) as exc:
-            topology = {"rc": 2, "cause": "topology_unverified",
-                        "findings": [{"message": f"Topology 预检不可判定：{exc}"}]}
-        else:
-            if precheck:
-                topology = _check_staged_topology(root, topology_mode(root))
-            else:
-                topology = {"rc": 0, "cause": None, "findings": []}
-        if topology["rc"] != 0:
-            record_attempt(tasks_root, args.unit, cmd="verify", cause=topology["cause"])
-            if args.json:
-                print(json.dumps({"unit": args.unit, "status": "gate_fail",
-                                  "cause": topology["cause"], "findings": topology["findings"]},
-                                 ensure_ascii=False, indent=2))
-            for finding in topology["findings"]:
-                print(f"FAIL（Topology）: {finding['message']}", file=sys.stderr)
-            return topology["rc"]
-    if not args.dry_run:
-        from _support.docs_governance import DocsGovernanceError, check_docs_for_ids, docs_mode
-        from _support.incident import IncidentError, configured_mode as incident_mode, validate_task_incidents
-
-        all_tasks = load_tasks(_read_tasks_root(root))
-        task = next((item for item in all_tasks if item.get("id") == args.unit), None)
-        if task is None:
-            return die(f"任务卡不存在：{args.unit}。{_group_hint(all_tasks, args.unit)}",
-                       exit_code_for("no_task_card"))
-        governed = []
-        try:
-            if task.get("resolves_incidents"):
-                governed.extend(validate_task_incidents(
-                    root, task, force=False,
-                    mode="off" if incident_mode(root) == "off" else "enforce"))
-            if task.get("doc_ids"):
-                governed.append(check_docs_for_ids(root, task.get("doc_ids") or [], mode=docs_mode(root)))
-        except (IncidentError, DocsGovernanceError, OSError, ValueError) as exc:
-            governed.append({"module": "governance", "rc": 2, "cause": "environment",
-                             "findings": [{"message": f"治理引用无法校验：{exc}"}]})
-        for result in governed:
-            if result.get("rc") == 0:
-                continue
-            cause = result.get("cause") or {
-                "incident": "incident_unverified", "docs": "docs_unverified",
-            }.get(result.get("module"), "environment")
-            record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
-            if args.json:
-                print(json.dumps({"unit": args.unit, "status": "gate_fail", "cause": cause,
-                                  "findings": result["findings"]}, ensure_ascii=False, indent=2))
-            for finding in result["findings"]:
-                print(f"FAIL（{result.get('module', 'Governance')}）: {finding['message']}", file=sys.stderr)
-            return result["rc"]
     cmd = build_verify_review_cmd(args, root, round_no, review_script)
 
     if not args.json:
@@ -1535,14 +1453,6 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             # 复核失败与子进程失败同轨记账（cause 归词表判扣不扣），不留下无痕的退出码
             record_attempt(tasks_root, args.unit, cmd="verify", cause=review_cause)
             return _verify_paused(args, args.unit, review_cause, review_dir)
-        has_head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root,
-                                  capture_output=True, timeout=15).returncode == 0
-        if has_head:
-            try:
-                create_workflow_origin(root, args.unit,
-                                      (Path(review_dir) / "review.json").relative_to(root).as_posix())
-            except (OSError, ValueError) as exc:
-                return die(f"workflow verify 来源标记写入失败：{exc}", EXIT_USAGE)
         for finding in coverage_matrix_findings(_read_tasks_root(root) / args.unit):
             print(f"WARN（需求条目覆盖）: {finding}", file=sys.stderr)
         for finding in requirement_root_findings(root):

@@ -70,25 +70,15 @@ from _support.guarded_continuation import (  # noqa: E402
     wal_state_summary,
     write_json_exclusive,
 )
-from _support.governance_schema import canonical_digest  # noqa: E402
-from _support.runtime_topology import TopologyError, scope_topology_result, topology_mode  # noqa: E402
-from _support.semantic_contracts import SemanticError  # noqa: E402
 from _support.workflow_finish import (  # noqa: E402
     FinishError,
     _git_out,
-    _refresh_staged_topology,
     archive_task,
     extract_deferred_findings,
     preflight_finish,
     staged_files as wf_staged_files,
 )
 from _support.workflow_plan import ARCHIVE_DIR, load_tasks  # noqa: E402
-from _support.workflow_receipt import (  # noqa: E402
-    ReceiptError,
-    build_receipt,
-    receipt_mode,
-    verify_receipt,
-)
 
 EXIT_OK = 0
 EXIT_FAIL = 2
@@ -403,11 +393,6 @@ def cmd_write_deferred(args: argparse.Namespace) -> int:
     head_before = pre.get("head_commit") or ""
     deferred_path = t_dir / "deferred.md"
     target_paths = [str(deferred_path.relative_to(root)).replace("\\", "/")]
-    if task.get("topology_required"):
-        target_paths.extend([".adapter-out/topology.json", ".adapter-out/topology/*",
-                             ".atlas/spec/structure/global/runtime-topology.md"])
-    if receipt_mode(root) == "enforce":
-        target_paths.extend([".atlas/runs/workflow-receipt.json", ".atlas/runs/workflow-receipt/*"])
     append_wal(run, {
         "phase": "INTENT",
         "action_index": args.action_index,
@@ -417,82 +402,19 @@ def cmd_write_deferred(args: argparse.Namespace) -> int:
         "target_paths": target_paths,
     })
 
-    # 执行隐写面：deferred + staged topology + enforce receipt
+    # 执行隐写面：deferred
     try:
         deferred_info = extract_deferred_findings(root, task, t_dir)
         deferred_written = bool(deferred_path.is_file())
 
-        # 重跑 _validate_finish_gates（或仅执行 topology + build/verify_receipt）
+        # 重跑 _validate_finish_gates（门禁复核）
         from _support.workflow_finish import _validate_finish_gates
         tasks_root = (root / ".atlas" / "tasks").resolve()
-        gates = _validate_finish_gates(
+        _validate_finish_gates(
             root, task, t_dir, tasks_root,
-            force=False, require_full_onboarding=True, mutate_topology=False,
+            force=False, require_full_onboarding=True,
         )
-        topology_written = False
-        topology_files: list[str] = []
-        topology_result = None
-        if task.get("topology_required"):
-            topo_options = {}
-            topology_path = root / ".adapter-out/topology.json"
-            if topology_path.is_file():
-                try:
-                    tdata = json.loads(topology_path.read_text(encoding="utf-8"))
-                    topo_options = tdata.get("inputs") or {}
-                    pointer_path = root / ".adapter-out/topology/manifest.json"
-                    if pointer_path.is_file():
-                        topo_options.setdefault("adapter", json.loads(pointer_path.read_text()).get("adapter", "all"))
-                except (OSError, ValueError):
-                    topo_options = {}
-            topo_options["mode"] = topology_mode(root)
-            topology_result = _refresh_staged_topology(root, topo_options)
-            if topology_result and topology_result.get("verdict") == "UNVERIFIED" \
-                    and topology_result.get("cause") == "topology_unverified":
-                tdata = json.loads((root / ".adapter-out/topology.json").read_text(encoding="utf-8"))
-                staged = wf_staged_files(root)
-                if staged is None:
-                    raise TopologyError("暂存面不可判定，不能降级动态拓扑 scope")
-                topology_result = scope_topology_result(topology_result, tdata, staged)
-            if topology_result.get("rc") != 0:
-                raise FinishError("topology 刷新失败", cause=topology_result.get("cause") or "topology_stale")
-            topology_written = True
-            topology_files = [".adapter-out/topology.json", ".atlas/spec/structure/global/runtime-topology.md"]
-
-        receipt_written = False
-        receipt_files: list[str] = []
-        enforce_ctx = gates.get("enforce_ctx")
-        if enforce_ctx is not None:
-            governed_results = enforce_ctx["governed_results"]
-            if topology_result is not None:
-                governed_results = [
-                    item for item in governed_results if item.get("module") != "topology"
-                ] + [{key: topology_result[key] for key in ("module", "verdict", "rc")}
-                     | {"digest": canonical_digest(topology_result)}]
-            build_receipt(
-                root=root, unit=args.unit, task_id=args.unit, base=enforce_ctx["base"],
-                validators=governed_results, in_scope_modules=enforce_ctx["scope"],
-                module_modes=enforce_ctx["module_modes"],
-                review_path=(Path(gates["review_dir"]).absolute().relative_to(root).as_posix() + "/review.json"),
-                requirement_id=task.get("requirement_root"), clause_ids=task.get("clause_ids") or [],
-                incident_ids=task.get("incident_ids") or [], resolves_incidents=task.get("resolves_incidents") or [],
-                doc_ids=task.get("doc_ids") or [], topology_refs=task.get("topology_refs") or [],
-                topology_required=bool(task.get("topology_required")), migration_required=bool(task.get("source_manifest")),
-                classification_required=bool(task.get("classification_required")),
-                classification_result=gates["classification_result"],
-                classification_input_digest=gates["expected_digest"],
-                review_origin="workflow", force=False,
-            )
-            receipt_result = verify_receipt(
-                root, mode="enforce", check_current_tree=True,
-                expected_unit=args.unit, expected_task_id=args.unit,
-                expected_validator_digests={item["module"]: item["digest"] for item in governed_results},
-            )
-            if receipt_result["rc"] != 0:
-                raise FinishError("；".join(item["message"] for item in receipt_result["findings"]),
-                                  cause=receipt_result.get("cause") or "receipt_unverified")
-            receipt_written = True
-            receipt_files = [".atlas/runs/workflow-receipt.json"]
-    except (FinishError, TopologyError, ReceiptError, SemanticError, OSError, ValueError) as exc:
+    except (FinishError, OSError, ValueError) as exc:
         append_wal(run, {
             "phase": "UNKNOWN",
             "action_index": args.action_index,
@@ -505,10 +427,6 @@ def cmd_write_deferred(args: argparse.Namespace) -> int:
     meta = {
         "deferred_written": deferred_written,
         "deferred_registered": deferred_info.get("registered", 0),
-        "topology_written": topology_written,
-        "topology_files": topology_files,
-        "receipt_written": receipt_written,
-        "receipt_files": receipt_files,
     }
     print(json.dumps({"ok": True, "status": "ok", "unit": args.unit,
                       "wal_commit_payload": {"meta": meta}}, ensure_ascii=False))
@@ -551,26 +469,10 @@ def cmd_write_commit(args: argparse.Namespace) -> int:
         meta = dict(task)
     meta.pop("_dir", None)
     meta.pop("_archived", None)
-    receipt_res = None
-    if receipt_mode(root) == "enforce":
-        try:
-            receipt_res = verify_receipt(root, mode="enforce", check_current_tree=True,
-                                         expected_unit=args.unit, expected_task_id=args.unit)
-            if receipt_res.get("rc") != 0:
-                return _fail_json(receipt_res.get("cause") or "receipt_unverified",
-                                  "；".join(f["message"] for f in receipt_res.get("findings", [])))
-        except (ReceiptError, SemanticError, OSError, ValueError) as exc:
-            return _fail_json("receipt_unverified", str(exc))
 
     meta["status"] = "completed"
     meta["e2e_precondition"] = pre["e2e_precondition"]
     meta["structure_freshness"] = pre["structure_freshness"]
-    meta["governance_precondition"] = {
-        "incidents": pre["governance_precondition"]["incidents"],
-        "docs": pre["governance_precondition"]["docs"],
-        "topology": pre["governance_precondition"]["topology"],
-        "receipt": receipt_res,
-    }
     expected_task_text = json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     expected_task_sha256 = sha256_hex(expected_task_text.encode("utf-8"))
 

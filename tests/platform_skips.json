@@ -2,7 +2,7 @@
   "baselines": {
     "macos": {
       "accepted_skips": 12,
-      "collected": 3539,
+      "collected": 3200,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -16,7 +16,7 @@
     },
     "ubuntu-posix": {
       "accepted_skips": 12,
-      "collected": 3539,
+      "collected": 3200,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -30,7 +30,7 @@
     },
     "windows-git-bash": {
       "accepted_skips": 27,
-      "collected": 3539,
+      "collected": 3200,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -46,7 +46,7 @@
     },
     "windows-native": {
       "accepted_skips": 32,
-      "collected": 3539,
+      "collected": 3200,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -1344,9 +1344,6 @@
     "tests/test_gate_payload_policy.py",
     "tests/test_gate_registry.py",
     "tests/test_gen_fixture_schemas.py",
-    "tests/test_governance_calibration.py",
-    "tests/test_governance_contracts.py",
-    "tests/test_governance_wiring.py",
     "tests/test_graph_backend.py",
     "tests/test_installer_golden.py",
     "tests/test_layout.py",
@@ -1371,7 +1368,6 @@
     "tests/test_review_report.py",
     "tests/test_run_parallel.py",
     "tests/test_run_workspace.py",
-    "tests/test_semantic_contracts.py",
     "tests/test_shared_kernel.py",
     "tests/test_skill_apply.py",
     "tests/test_skill_atlas_ablate.py",
@@ -1415,7 +1411,6 @@
     "tests/test_cross_platform_smoke.py",
     "tests/test_day0_ux.py",
     "tests/test_deferred_ledger.py",
-    "tests/test_docs_governance.py",
     "tests/test_e2e_auth_preflight.py",
     "tests/test_e2e_console.py",
     "tests/test_e2e_console_solution.py",
@@ -1430,10 +1425,8 @@
     "tests/test_guarded_continuation_p2.py",
     "tests/test_impact_reconcile.py",
     "tests/test_impact_report.py",
-    "tests/test_incident.py",
     "tests/test_install_profile.py",
     "tests/test_install_selfcheck.py",
-    "tests/test_legacy_migration.py",
     "tests/test_orchestrator_rehearsal.py",
     "tests/test_proc_group.py",
     "tests/test_project_wiring.py",
@@ -1442,7 +1435,6 @@
     "tests/test_requirement_only_mode.py",
     "tests/test_review_closure.py",
     "tests/test_review_scope.py",
-    "tests/test_runtime_topology.py",
     "tests/test_solution_e2e.py",
     "tests/test_solution_e2e_cli.py",
     "tests/test_solution_e2e_console.py",
@@ -1456,7 +1448,6 @@
     "tests/test_windows_portability.py",
     "tests/test_workflow_context.py",
     "tests/test_workflow_progress.py",
-    "tests/test_workflow_receipt.py",
     "tests/test_workflow_state_matrix.py",
     "tests/test_workflow_verify_test_hint.py",
     "tests/test_write_claim.py"

@@ -23,9 +23,7 @@ VALIDATORS = (
     "validate_testids",
     "validate_facts", "validate_adr",
     "validate_walkthrough", "validate_task_card", "validate_apply_record",
-    "validate_adopt_facts", "validate_migration", "validate_incident",
-    "validate_docs_governance", "validate_runtime_topology", "validate_contracts",
-    "validate_receipt", "validate_calibration", "validate_bug_ledger",
+    "validate_adopt_facts", "validate_bug_ledger",
     "validate_backend_abi_v2", "validate_increment_lineage", "validate_deferred",
 )
 INLINE = (

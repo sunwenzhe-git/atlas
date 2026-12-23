@@ -35,18 +35,10 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
 
 多仓与迁移命令:
   solution  多仓方案层：init / adopt / status / check / lock / requirement / task（Phase 1 仅 federated）
-  migrate   迁移旧工具文档为代码事实代际；migrate facts 迁移旧产品事实目录（预览/--apply）
+  migrate   migrate facts 迁移旧产品事实目录（预览/--apply）
   e2e       一次性人工登录入口：atlas e2e login（写出 .atlas-auth/state.json）
 
 高阶治理与维护者工具:
-  incident  故障案例生命周期：open / event / link / close / check
-  docs      显式通用文档治理：list / check / touch
-  topology  静态 Runtime Topology：refresh / check / rollback
-  contracts 语义契约：check / --write 投影 observed 与 graph
-  receipt   校验 workflow 完成凭据与 staged tree 重建
-  classify  校验外部分类输出并按冻结阈值落类/弃权
-  calibrate 以 calibration 选阈值、held-out 只评测
-  metrics   只读治理指标与来源摘要
   trace     只读聚合查询 RFC/REVIEW/ANALYSIS/D/M/#issue/commit/unit 的提案、提交与运行事件（Atlas 源仓自管理）
   eval      消融、跨仓宿主与召回 campaign 跑分器（run/host/campaign 出 ledger；gate 回归判定）
   report    将流水线设计冲突或缺陷自感知上报至云端设计池
@@ -67,8 +59,6 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   atlas update --dry-run      # 预览项目更新改动
   atlas upgrade               # 升级全局 CLI 至最新发布版
   atlas upgrade --tag beta    # 升级全局 CLI 至指定的 tag
-  atlas migrate --test-command "python3 -m pytest -q"  # 真跑测试并发布迁移代际
-  atlas migrate --rollback    # 只恢复上一代 manifest 指针
   atlas migrate facts         # 预览旧 product/prd/ → product/facts/（--apply 才写入）
   atlas solution init --name demo --member web=web --member api=api
   atlas solution adopt        # 自动识别成员仓并生成 federated 清单
@@ -488,13 +478,14 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
   case 'migrate': {
     const passthroughArgs = args.slice(1);
     const targetDir = process.cwd();
-    const isFacts = passthroughArgs[0] === 'facts';
-    const scriptName = isFacts ? 'atlas_facts_migrate.py' : 'atlas_migrate.py';
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', scriptName);
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', scriptName);
+    if (passthroughArgs[0] !== 'facts') {
+      console.error('用法: atlas migrate facts [--apply]（旧工具迁移已随治理 7 域退役）');
+      process.exit(2);
+    }
+    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_facts_migrate.py');
+    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_facts_migrate.py');
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const rest = isFacts ? passthroughArgs.slice(1) : passthroughArgs;
-
+    const rest = passthroughArgs.slice(1);
     const res = runPython([runScript, '--root', targetDir, ...rest], {
       stdio: 'inherit',
       env: { ...process.env, ATLAS_PKG_ROOT: PKG_ROOT },
@@ -517,50 +508,6 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     break;
   }
 
-  case 'incident': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_incident.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_incident.py');
-    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'docs': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_docs.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_docs.py');
-    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'topology': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_topology.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_topology.py');
-    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'contracts': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_contracts.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_contracts.py');
-    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
   case 'defer': {
     const passthroughArgs = args.slice(1);
     const targetDir = process.cwd();
@@ -570,44 +517,6 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     const res = runPython([runScript, '--root', targetDir, ...passthroughArgs], {
       stdio: 'inherit',
     });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'receipt': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'verify_receipt.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'verify_receipt.py');
-    const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
-    const res = runPython([runScript, ...passthroughArgs], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'classify': {
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_classify.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_classify.py');
-    const res = runPython([fs.existsSync(scriptPath) ? scriptPath : fallbackScript, ...args.slice(1)], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'calibrate': {
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_calibrate.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_calibrate.py');
-    const res = runPython([fs.existsSync(scriptPath) ? scriptPath : fallbackScript, ...args.slice(1)], { stdio: 'inherit' });
-    exitWithResult(res, 'python');
-    break;
-  }
-
-  case 'metrics': {
-    const targetDir = process.cwd();
-    const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_metrics.py');
-    const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_metrics.py');
-    const res = runPython([fs.existsSync(scriptPath) ? scriptPath : fallbackScript, ...args.slice(1)], { stdio: 'inherit' });
     exitWithResult(res, 'python');
     break;
   }

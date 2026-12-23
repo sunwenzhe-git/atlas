@@ -45,7 +45,6 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
-from _support.governance_schema import load_schema, validate, validate_topology  # noqa: E402
 from _support.governance_io import atomic_write_bytes  # noqa: E402
 
 BEGIN = "<!-- atlas:facts:begin -->"
@@ -71,7 +70,7 @@ def clean_exempt_prefixes(root: Path) -> tuple[str, ...]:
         prefixes.add(p.relative_to(root).as_posix() + "/")
     return tuple(sorted(prefixes))
 # 适配器四类目（shared/stack-profile.md §3.3）：routes 全局跑一次，域级按 app 各跑一次
-ADAPTER_CATEGORIES = ("routes", "api", "models", "tests", "topology")
+ADAPTER_CATEGORIES = ("routes", "api", "models", "tests")
 GLOBAL_ADAPTER_CATEGORIES = frozenset({"routes"})
 # `.adapter-out/` 的**单一位点 = 项目根**（2026-10-15 统一，issue #8）。
 # 适配器产物 / 漂移标记同址——设计档案 `docs/design/structure-ring.md` 的目录树
@@ -234,8 +233,6 @@ def render_tour(root: Path, meta: dict) -> tuple[str, str]:
            "| 事实 | 出处 |", "|---|---|",
            "| 目录与模块地图 | `.atlas/spec/structure/global/directory-map.md` |",
            "| 全站路由总表 | `.atlas/spec/structure/global/routes.md` |"]
-    if (out_dir / "topology.json").is_file():
-        out.append("| Runtime Topology | `.atlas/spec/structure/global/runtime-topology.md`（来源：`.adapter-out/topology.json`） |")
     out += ["",
            "## 域速查表", "",
            "| 域 | 中文名 | 涉及 app | 状态 |", "|---|---|---|---|"]
@@ -780,17 +777,6 @@ def render_models(base: Path, items: list[dict], apps: list[dict], domains: list
         record_drift(spath, sold, skeys, "models", results, sexisted)
 
 
-def validate_topology_artifact(root: Path) -> tuple[int, list[str]]:
-    path = adapter_out_dir(root) / "topology.json"
-    if not path.is_file():
-        return 0, []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return 2, [f"{path.relative_to(root)} 不可解析：{exc}"]
-    return 1, validate_topology(data)
-
-
 def load_adapters_profile(root: Path) -> dict[str, str | None]:
     """读 stack-profile 顶层 `adapters:` 段（`key: value|null`；契约 shared/stack-profile.md §3）。
 
@@ -835,30 +821,6 @@ def run_chain(root: Path, meta: dict) -> int:
     apps = [a["name"] for a in (meta.get("apps") or []) if a.get("name")]
     for cat, name in ((c, adapters.get(c)) for c in ADAPTER_CATEGORIES):
         if not name:
-            continue
-        if cat == "topology":
-            command = [sys.executable, str(Path(__file__).with_name("atlas_topology.py")),
-                       "--root", str(root), "--mode", os.environ.get("ATLAS_TOPOLOGY_MODE", "shadow"),
-                       "refresh"]
-            existing = root / ".adapter-out/topology.json"
-            if existing.is_file():
-                try:
-                    inputs = json.loads(existing.read_text(encoding="utf-8")).get("inputs") or {}
-                    for key in ("project", "environment", "cluster", "release"):
-                        if inputs.get(key):
-                            command += [f"--{key}", str(inputs[key])]
-                    for pattern in inputs.get("scan_globs") or []:
-                        command += ["--scan-glob", str(pattern)]
-                    pointer = root / ".adapter-out/topology/manifest.json"
-                    if pointer.is_file():
-                        command += ["--adapter", str(json.loads(pointer.read_text(encoding="utf-8")).get("adapter", "all"))]
-                except (OSError, json.JSONDecodeError):
-                    pass
-            result = subprocess.run(command, capture_output=True, text=True)
-            if result.returncode != 0:
-                print(f"ERROR: chain: topology refresh exit {result.returncode}：{(result.stderr or result.stdout).strip()}", file=sys.stderr)
-                return result.returncode
-            log("  chain topology → .adapter-out/topology.json（代际 manifest 已切换）")
             continue
         # 解析顺序（契约 §3.3）：.atlas/adapters/<名> → .atlas/adapters/<名>.py → 目标项目根同名可执行
         script = root / ".atlas" / "adapters" / name
@@ -1035,12 +997,6 @@ def main() -> int:
         rc = run_chain(root, meta)
         if rc != 0:
             return rc
-
-    topology_rc, topology_errors = validate_topology_artifact(root)
-    if topology_errors:
-        label = "FAIL" if topology_rc == 1 else "UNVERIFIED"
-        print(f"ERROR: topology artifact {label}：" + "；".join(topology_errors), file=sys.stderr)
-        return topology_rc
 
     # F27 单遍化：事实区先渲染落盘（apply 时），指针层（L2 链接表）后拼装
     # ⇒ 首建一遍即得完整 L2 链接表。已知语义：预算 die 时事实区已落盘（部分写盘态）。

@@ -572,7 +572,6 @@ def test_cmd_verify_runs_change_backflow_before_review(tmp_path: Path, monkeypat
     monkeypatch.setattr(workflow.subprocess, "run", fake_review)
     monkeypatch.setattr(workflow, "check_task_review_passed",
                         lambda root, unit, **kwargs: (True, str(root / "product/reviews/fake"), ""))
-    monkeypatch.setattr(workflow, "create_workflow_origin", lambda *args, **kwargs: None)
     args = argparse.Namespace(unit=UNIT, dry_run=False, json=True, check_cmd=None,
                               resolves=None, round=None, staged=True)
     assert workflow.cmd_verify(args, fixture.root) == 0
@@ -605,7 +604,7 @@ def test_verify_session_binding_survives_backflow_restage(tmp_path: Path) -> Non
 
 def test_m327_verify_seals_with_backflow_artifacts_and_rejects_extra(
         tmp_path: Path, monkeypatch) -> None:
-    """M327：verify 不传回推产物白名单（或 receipt 仍按整暂存面比）⇒ 本用例红。"""
+    """M327：verify 不传回推产物白名单 ⇒ 本用例红。"""
     fixture = _make_bug_fixture(tmp_path)
     _write_review(fixture)  # review_scope 只含 IMPL，回推产物在暂存面
     real_run = subprocess.run
@@ -619,7 +618,6 @@ def test_m327_verify_seals_with_backflow_artifacts_and_rejects_extra(
     args = argparse.Namespace(unit=UNIT, dry_run=False, json=True, check_cmd=None,
                               resolves=None, round=None, staged=True)
     assert workflow.cmd_verify(args, fixture.root) == 0
-    assert (fixture.root / ".atlas/runs/workflow-review-origin" / f"{UNIT}.json").is_file()
 
 
 def test_verify_whitelist_excludes_extra_staged_file(tmp_path: Path) -> None:

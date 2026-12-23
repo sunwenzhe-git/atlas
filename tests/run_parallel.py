@@ -37,8 +37,6 @@ IGNORED_DIRS = frozenset({"__pycache__", "fixtures", "ablation_corpus"})
 FILE_WEIGHTS: dict[str, float] = {
     "tests/test_apply_record.py": 140.0,
     "tests/test_atlas_solution.py": 110.0,
-    "tests/test_legacy_migration.py": 80.0,
-    "tests/test_semantic_contracts.py": 76.0,
     "tests/test_recall_campaign.py": 71.0,
     "tests/test_bug_workflow_integration.py": 65.0,
     "tests/test_atlas_workflow.py": 62.0,
@@ -48,7 +46,6 @@ FILE_WEIGHTS: dict[str, float] = {
     "tests/test_gen_e2e_scripts.py": 37.0,
     "tests/test_solution_definition_contract.py": 33.0,
     "tests/test_guarded_continuation.py": 30.0,
-    "tests/test_workflow_receipt.py": 30.0,
     "tests/test_bug_backflow.py": 27.0,
     "tests/test_atlas_check.py": 21.0,
     "tests/test_ablation.py": 19.0,

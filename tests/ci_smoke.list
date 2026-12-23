@@ -5,8 +5,6 @@ tests/test_windows_portability.py
 tests/test_atlas_verify.py
 tests/test_ablation.py
 tests/test_install_selfcheck.py
-tests/test_incident.py
-tests/test_semantic_contracts.py
 tests/test_guarded_continuation_p2.py
 tests/test_release_gate.py
 tests/test_pytest_dispatch.py

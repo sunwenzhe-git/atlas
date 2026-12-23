@@ -518,8 +518,7 @@ def _write_report(result: dict, out: Path, manifest: dict) -> None:
         "- 语料 = `tests/ablation_corpus/cases.json` 的 mutation 清单，随源包版本管理；宿主只提供基线资产。",
         "- `host=source` 用例（源仓专用门）只在 atlas 源仓宿主运行，不在采纳仓报告里计数。",
         "- 锚点命中次数不符会直接报错（宿主基线漂移可见），不会静默 no-op。",
-        "- `validate_apply_record` / `validate_incident` / `消融残留` / `E2E 真跑` / "
-        "`对齐测试` / `证据列` 未覆盖，原因见上表；不得写成「无价值」。",
+        "- 未覆盖项（见上表）不得写成「无价值」。",
     ]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

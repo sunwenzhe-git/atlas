@@ -43,8 +43,7 @@ def test_cli_help_grouped_and_preserves_all_commands() -> None:
         assert heading in out, f"缺少分层标题: {heading}"
     for cmd in (
         "init", "check", "workflow", "change", "bug", "review", "console", "update", "upgrade",
-        "solution", "migrate", "e2e", "incident", "docs", "topology", "contracts", "receipt",
-        "classify", "calibrate", "metrics", "eval", "report", "version", "help",
+        "solution", "migrate", "e2e", "eval", "report", "version", "help",
         "--profile=audit", "缺陷",
     ):
         assert cmd in out, f"帮助输出丢失关键字: {cmd}"

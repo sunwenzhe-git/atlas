@@ -4,6 +4,16 @@
 
 ---
 
+## [Unreleased]
+
+### 治理能力吸收 7 域整链退役（RFC-20261223-02，2026-12-23）
+
+- refactor(retire): 退役 2026-11-26 `RFC-20261125-01` 治理能力吸收的 7 个「从未启用」能力域整链——`validate_incident` / `validate_docs_governance` / `validate_runtime_topology` / `validate_contracts` / `validate_receipt` / `validate_calibration` / `validate_migration` 及对应 `_support` 六模块、7 CLI、`adapters/topology_*`、11 schema、9 测试文件；连带退役共用同一批账本的 P5 分类/度量面（`atlas classify` / `calibrate` / `metrics`、`classification_contract` / `governance_metrics` / `governance_corpus`、`governance-common.json`）。`atlas incident` / `docs` / `topology` / `contracts` / `receipt` 子命令及 `atlas migrate`（旧工具迁移）一并移除：`atlas migrate` 只保留 `migrate facts`。**破坏性变更**（0.7.0-beta.1 之后）；仍在用这些能力的项目请 pin `v0.7.0-beta.1` 或更早；回滚 `git revert <retirement-sha>`。
+- chore(test): 校验器 21 → 14、机制 31 → 24；删除 9 个治理测试文件与 `tests/test_atlas_workflow.py` 的治理钩子用例；四轨 `platform_collected` 按实时 collected 重写（3539 → 3200）、`platform_skips.json` 模块清单与 baselines 同步；`ci_smoke.list`、`tests/run_parallel.py` 权重同步；`tests/ablation_corpus` 去掉 7 门 case；安装器 golden 8 场景重录；门册/地图锚/计数同批刷新。
+- docs(contracts): `shared/gates.md` 删 7 门行、`shared/stack-profile.md` 删 `topology` 类别、`templates/stack-profile.yaml` 删 `topology: null`、`shared/single-source.md` 删死指针；`bin/atlas.js` 帮助去掉 8 个命令。
+
+---
+
 ## [v0.7.0-beta.1] - 2026-12-22
 
 ### 执行层只保留 requirement 模式（issue #114，RFC-20261222-01，2026-12-22）

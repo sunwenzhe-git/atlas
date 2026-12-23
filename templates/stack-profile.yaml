@@ -32,7 +32,6 @@ adapters:
   api: null         # 接口清单
   models: null      # 数据模型清单
   tests: null       # 测试现状
-  topology: null    # 全局 Runtime Topology（Compose/Helm/Kong 静态事实）
 
 # E2E（atlas e2e / apply 使用）。E1 起**单段执行**：唯一靶场 = 真实应用。
 e2e:
