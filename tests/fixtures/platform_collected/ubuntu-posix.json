@@ -1743,6 +1743,7 @@
     "tests/test_install_selfcheck.py::test_update_guard_refuses_dirty_touchpoints_and_force_overrides",
     "tests/test_install_selfcheck.py::test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target",
     "tests/test_install_selfcheck.py::test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_blocks",
+    "tests/test_install_selfcheck.py::test_update_guard_scopes_touchpoints_and_dry_run_reports_blocks",
     "tests/test_install_selfcheck.py::test_layout_config_first_install_docs_and_update_readonly",
     "tests/test_installer_golden.py::test_version_only_change_normalizes_to_same_snapshot",
     "tests/test_installer_golden.py::test_payload_change_still_differs",

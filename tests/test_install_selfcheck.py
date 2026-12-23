@@ -519,6 +519,98 @@ def test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_
         assert "当前源包" in r4[1], r4[1]
 
 
+def test_update_guard_scopes_touchpoints_and_dry_run_reports_blocks() -> None:
+    """issue #116：--update 脏树守卫只认安装器实际会覆盖/清理的装配触点。
+
+    项目保留资产（`.atlas/tasks/`、`.atlas/config.yaml` 等）安装器只补缺失、
+    不覆盖 ⇒ 允许带未提交改动/未跟踪文件；真正会被整包覆盖的装配触点脏 ⇒
+    --dry-run 与真跑同样报阻塞原因（exit 1）且干跑零落盘（不再预览假通过）。
+    """
+    import subprocess
+    import tempfile
+
+    if not INSTALL_PY.is_file():
+        import pytest
+        pytest.skip("包内无 install.py（副本态）—— issue #116 集成用例要求源包态执行",
+                    allow_module_level=False)
+
+    def sh(*a: str):
+        r = subprocess.run(a, capture_output=True, env=_test_env())
+        return r.returncode, r.stdout.decode("utf-8", errors="replace") + r.stderr.decode("utf-8", errors="replace")
+
+    def g(root: Path, *a: str) -> None:
+        env = {**_test_env(), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        r = subprocess.run(["git", "-C", str(root), *a], capture_output=True, env=env)
+        assert r.returncode == 0, r.stdout.decode() + r.stderr.decode()
+
+    with tempfile.TemporaryDirectory() as td:
+        # ① 保留资产有未提交/未跟踪改动（已暂存任务卡 + `.atlas/config.yaml`）⇒ 不拦
+        root = Path(td) / "keep"
+        (root / ".atlas" / "scripts").mkdir(parents=True)
+        (root / ".atlas" / "VERSION").write_text("issue116-fixture-stamp\nwhen\nnowhere\n", encoding="utf-8")
+        (root / "AGENTS.md").write_text("# agents\n", encoding="utf-8")
+        g(root, "init", "-q")
+        g(root, "add", "-A")
+        g(root, "commit", "-qm", "init")
+        task = root / ".atlas" / "tasks" / "sample" / "task.json"
+        task.parent.mkdir(parents=True)
+        task.write_text('{"id": "sample"}\n', encoding="utf-8")
+        cfg = root / ".atlas" / "config.yaml"
+        cfg.write_text("# local project config\n", encoding="utf-8")
+        g(root, "add", ".atlas/tasks/sample/task.json", ".atlas/config.yaml")
+        pending = root / ".atlas" / "tasks" / "sample" / "pending.txt"
+        pending.write_text("untracked asset\n", encoding="utf-8")
+        before_v = (root / ".atlas" / "VERSION").read_bytes()
+
+        r = sh(sys.executable, str(INSTALL_PY), "--update", "--target", str(root),
+               "--no-skill", "--no-wiring", "--dry-run")
+        assert r[0] == 0, r[1]
+        assert "装配触点存在未提交改动" not in r[1], r[1]
+        assert "未跟踪项" not in r[1], r[1]
+        assert (root / ".atlas" / "VERSION").read_bytes() == before_v, "--dry-run 写盘了"
+
+        r = sh(sys.executable, str(INSTALL_PY), "--update", "--target", str(root),
+               "--no-skill", "--no-wiring")
+        assert r[0] == 0, r[1]
+        assert task.read_text(encoding="utf-8") == '{"id": "sample"}\n'
+        assert cfg.read_text(encoding="utf-8") == "# local project config\n"
+        assert pending.read_text(encoding="utf-8") == "untracked asset\n"
+
+        # ② 装配触点真脏（会整包覆盖的 `.atlas/scripts/`）⇒ dry-run 与真跑同样拒（exit 1）
+        root2 = Path(td) / "touch"
+        (root2 / ".atlas" / "scripts").mkdir(parents=True)
+        (root2 / ".atlas" / "scripts" / "sample.py").write_text("v = 1\n", encoding="utf-8")
+        (root2 / ".atlas" / "VERSION").write_text("issue116-fixture-stamp\nwhen\nnowhere\n", encoding="utf-8")
+        (root2 / "AGENTS.md").write_text("# agents\n", encoding="utf-8")
+        g(root2, "init", "-q")
+        g(root2, "add", "-A")
+        g(root2, "commit", "-qm", "init")
+        (root2 / ".atlas" / "scripts" / "sample.py").write_text("v = 2\n", encoding="utf-8")
+        before = {p: p.read_bytes() for p in (
+            root2 / ".atlas" / "scripts" / "sample.py",
+            root2 / ".atlas" / "VERSION")}
+        r = sh(sys.executable, str(INSTALL_PY), "--update", "--target", str(root2),
+               "--no-skill", "--no-wiring", "--dry-run")
+        assert r[0] == 1, r[1]
+        assert "装配触点存在未提交改动" in r[1], r[1]
+        assert ".atlas/scripts/sample.py" in r[1], r[1]
+        assert not (root2 / ".atlas" / "MANIFEST.json").exists(), "干跑被拒仍落盘"
+        for p, data in before.items():
+            assert p.read_bytes() == data, f"--dry-run 改了 {p}"
+        # --force 仍越过（与真跑同口径），预览同样零落盘
+        r = sh(sys.executable, str(INSTALL_PY), "--update", "--target", str(root2),
+               "--no-skill", "--no-wiring", "--dry-run", "--force")
+        assert r[0] == 0, r[1]
+        assert "感知到装配触点未提交改动" in r[1], r[1]
+        assert not (root2 / ".atlas" / "MANIFEST.json").exists()
+        # 真跑同拒（同一阻塞原因）
+        r = sh(sys.executable, str(INSTALL_PY), "--update", "--target", str(root2),
+               "--no-skill", "--no-wiring")
+        assert r[0] == 1, r[1]
+        assert "装配触点存在未提交改动" in r[1], r[1]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", action="store_true")

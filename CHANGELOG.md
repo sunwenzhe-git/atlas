@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### 装配器触点守卫按覆盖面判定 + dry-run 预告（issue #116，2026-12-23）
+
+- fix(install): `--update` 脏树守卫按安装器实际覆盖/清理的触点判定——只拦 `AGENTS.md`、`.atlas` 白名单包目录（`shared` / `rings` / `apply` / `scripts` / `templates` / `adapters` / `validators` / `patches` / `_support` / `extensions`）、随包根级文件（`LICENSE` / `NOTICE` / `package.json` / `VERSION` / `MANIFEST.json`）与历史清理目录 `.atlas/tests`；项目保留资产（`.atlas/tasks/`、`.atlas/spec/`、`.atlas/runs/`、`.atlas/config.yaml` 等）不再误判为装配触点。守卫在 `--dry-run` 下同口径执行：预览报同样阻塞原因、零落盘（不再 dry-run 过、真跑拒）。
+- test(install): `tests/test_install_selfcheck.py` +1（保留资产脏/未跟踪放行 + 真触点 dry-run/真跑同拒 + `--force` 同口径）；四轨平台夹具/基线、地图行数锚同批更新。
+
 ### 自证型流程门退役：verify 尝试预算门 + 机制文档机器面 + anchoring 残留（2026-12-23 维护者拍板；子 agent 评估 3 删 1 留）
 
 - **破坏性变更**：退役 `verify` 尝试预算门——`charged ≥ max_verify_attempts` 不再以 rc3 拦停；删除 `EXIT_BUDGET` / `budget_exceeded` / `max_verify_attempts` / `verify_attempts_tiers` / `verify_attempts_tier` 档位链与 `install.py` 的 `workflow` 配置模板段（`.atlas/config.yaml` 仅保留 `structure.local_dirty_paths` 模板）。**保留** `attempts.jsonl` 双轨失败记账与退出码封闭分配（0/1/2/130），作观测面与流程足迹 `vf_fail` 数据源。

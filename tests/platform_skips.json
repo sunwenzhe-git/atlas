@@ -2,7 +2,7 @@
   "baselines": {
     "macos": {
       "accepted_skips": 12,
-      "collected": 3158,
+      "collected": 3159,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -16,7 +16,7 @@
     },
     "ubuntu-posix": {
       "accepted_skips": 12,
-      "collected": 3158,
+      "collected": 3159,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -30,7 +30,7 @@
     },
     "windows-git-bash": {
       "accepted_skips": 27,
-      "collected": 3158,
+      "collected": 3159,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -46,7 +46,7 @@
     },
     "windows-native": {
       "accepted_skips": 32,
-      "collected": 3158,
+      "collected": 3159,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -1042,6 +1042,20 @@
       "expires": "2027-01-16",
       "kind": "runtime_guard",
       "node": "tests/test_install_selfcheck.py::test_f55_update_untracked_touchpoint_warns_and_proceeds_tracked_dirty_still_blocks",
+      "owner": "@sunwenzhe",
+      "reason": "副本态无 install.sh 时跳过源包集成",
+      "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"
+    },
+    {
+      "expected_on": [
+        "ubuntu-posix",
+        "macos",
+        "windows-git-bash",
+        "windows-native"
+      ],
+      "expires": "2027-01-16",
+      "kind": "runtime_guard",
+      "node": "tests/test_install_selfcheck.py::test_update_guard_scopes_touchpoints_and_dry_run_reports_blocks",
       "owner": "@sunwenzhe",
       "reason": "副本态无 install.sh 时跳过源包集成",
       "triage_ref": "research/2026-12-19-windows-full-test-triage.md#skip-runtime-guard"

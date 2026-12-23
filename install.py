@@ -30,8 +30,12 @@
      dry-run 只保证零落盘，不保证零拒绝。
   --assets-root / --adr-dir: 首次安装选择项目级资产根（默认 product/）与可选 ADR 根；
      写入项目根 atlas.config.yaml（git 跟踪）。--update 只读配置，不重新选择。
-  --update 的触点守卫：已跟踪触点存在未提交改动 ⇒ 拒（--force 越过）；触点整目录
-  未跟踪（如 .atlas/ 不入库）⇒ WARN 放行、不消费 --force（覆盖自负，先回灌更稳）。
+  --update 的触点守卫：只认安装器实际会覆盖/清理的装配触点（`AGENTS.md`、
+  `.atlas` 白名单包目录、随包根文件、历史 `.atlas/tests`）；项目保留资产
+  （`tasks` / `spec` / `runs` / `config.yaml` 等）装配置补缺失不覆盖 ⇒ 允许
+  未提交改动。已跟踪触点脏 ⇒ 拒（--force 越过）；触点整目录未跟踪（如 .atlas/
+  不入库）⇒ WARN 放行、不消费 --force（覆盖自负，先回灌更稳）。守卫在 --dry-run
+  下同样执行：预览报同样的阻塞原因、零落盘（只保证零落盘，不保证零拒绝）。
 
 幂等：.atlas/ 与 skill 副本默认刷新（属包下发物，用 --no-skill 跳过 skill）；
       资产根下的既有内容永不覆盖；AGENTS.md 指针段与接线触点就地更新、重跑即恢复。
@@ -81,6 +85,35 @@ ASSETS_ROOT_ARG = ""
 ADR_DIR_ARG = ""
 
 FAIL = 0
+
+# --update 实际会整包覆盖的 `.atlas` 白名单包目录（目标根相对；与 [1/4] 共用单源）。
+# 脏树守卫只认下方集合内的路径：`tasks` / `spec` / `runs` / `config.yaml` 等项目保留资产
+# 安装器只补缺失、不覆盖，允许带未提交改动（issue #116）。
+pkg_dirs = ["shared", "rings", "apply", "scripts", "templates",
+            "adapters", "validators", "patches", "_support", "extensions"]
+# 随包覆盖的 `.atlas` 根级文件（LICENSE / NOTICE / package.json / VERSION / MANIFEST）。
+ASSEMBLY_ROOT_FILES = ("LICENSE", "NOTICE", "package.json", "VERSION", "MANIFEST.json")
+# 历史装配残留目录（RFC-20261114-01：--update 会在基线闸后清理）。
+ASSEMBLY_CLEANUP_DIRS = ("tests",)
+
+
+def is_assembly_touchpoint(rel_path: str) -> bool:
+    """路径是否属于 --update 实际会覆盖/清理的装配触点（目标根相对，POSIX 分隔）。
+
+    `.atlas` 整目录折叠（porcelain `?? .atlas/`）视为触点（无法逐文件区分，走 WARN 桶）；
+    其余 `.atlas/` 路径只看白名单包目录、随包根级文件与历史清理目录 —— 其它子路径
+    属项目保留资产，装配器不覆盖，允许脏。
+    """
+    path = rel_path.rstrip("/")
+    if path in ("AGENTS.md", ".atlas"):
+        return True
+    if not path.startswith(".atlas/"):
+        return False
+    sub = path[len(".atlas/"):]
+    if sub in ASSEMBLY_ROOT_FILES:
+        return True
+    head = sub.split("/", 1)[0]
+    return head in pkg_dirs or head in ASSEMBLY_CLEANUP_DIRS
 
 
 def say(*parts: str) -> None:
@@ -422,8 +455,8 @@ def main() -> None:
         say("      - 只想预览改动：加 --dry-run")
         die(1)
 
-    # ── 触点脏树守卫（F34 / F55 两语义）──
-    if IS_UPDATE and not DRY_RUN and shutil.which("git"):
+    # ── 触点脏树守卫（F34 / F55 两语义；--dry-run 同口径报告）──
+    if IS_UPDATE and shutil.which("git"):
         git_dir = subprocess.run(
             ["git", "-C", TARGET, "rev-parse", "--is-inside-work-tree"],
             capture_output=True, text=True,
@@ -437,8 +470,8 @@ def main() -> None:
                 if not raw:
                     continue
                 raw_path = raw[3:]
-                if not (raw_path == ".atlas" or raw_path.startswith(".atlas/")
-                        or raw_path == "AGENTS.md"):
+                # rename/copy 行是 `old -> new`：任一侧落在触点即算命中（保守）。
+                if not any(is_assembly_touchpoint(p) for p in raw_path.split(" -> ")):
                     continue
                 if raw[:2] == "??":
                     untracked_touch += f" {raw_path}"
@@ -588,8 +621,6 @@ def main() -> None:
     # ---------------------------------------------------------------- 1. 整包 → .atlas/
 
     atlas_dest = os.path.join(TARGET, ".atlas")
-    pkg_dirs = ["shared", "rings", "apply", "scripts", "templates",
-                "adapters", "validators", "patches", "_support", "extensions"]
 
     # RFC-20261205-03 P1：升级前副本漂移前置清单——必须先于 [1/4] 的 rm -rf。
     # 比的是「副本现状 vs 副本自带 MANIFEST 基线」；未手改的旧副本零漂移 ⇒ 照常升级。

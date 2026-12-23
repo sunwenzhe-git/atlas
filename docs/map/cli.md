@@ -14,7 +14,7 @@
 | 文件 | 行数 | 角色 |
 |---|---|---|
 | `bin/atlas.js` | 703 | CLI 入口:命令面总表见 `printHelp`(`bin/atlas.js:18`)= init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / change / bug / solution / review / eval / e2e / console / report / apply / version,分派在同文件 `switch (command)`;平台探测拆到 `bin/platform.js`(bash 只认 Git Bash、Python 按平台探测 3.10+)；change/bug 共用新版脚本，workflow 本地旧脚本按 `ATLAS_CHANGE_AUTO_V1` 能力门回落包内新版 |
-| `install.py` | 1018 | 装配单源:白名单拷贝 + 版本戳 + manifest + 129 条 `c()` 自检;叶子脚本(layout / apply-patches / apply-wiring / pkg_digest / ablation / evidence_archive)复用不重写 |
+| `install.py` | 1049 | 装配单源:白名单拷贝 + 版本戳 + manifest + 129 条 `c()` 自检;叶子脚本(layout / apply-patches / apply-wiring / pkg_digest / ablation / evidence_archive)复用不重写 |
 | `install.sh` | 80 | 薄 wrapper:头部用法说明 + 解释器探测 + `exec install.py`(装配逻辑零残留,自检门守) |
 | `scripts/atlas_workflow.py` | 2071 | 执行层调度:requirement / plan / migrate-legacy / dispatch / context / verify / finish / status / progress / archive / run;任务账本 `.atlas/tasks`(收口后归档到 `tasks/archive/<YYYY-MM>/`,`status --all` 可查),`--paths`(最小注入) / `--round` / `--resolves` 透传;`context` 为只读查询(不写盘、不改状态);`progress` 为只读进度探针(RFC-20261122-02,聚合派工/暂存/审查轮次/覆盖矩阵四格;命中=路径级存在性非内容级证据,AC 结论只认 verify);verify 末尾跑需求条目覆盖对账(逐卡 WARN,`_support/workflow_verify.py`)+需求条目跨卡对账(漏领/引用不存在的要求/状态机 WARN,RFC-20261122-03);plan 默认一需求=一卡、多卡走需求节点 split.md 拆分声明（4 列表：组/条目/依赖/标题；条目只引用同节点 items.md 的 ID，≥2 组建 <ID>-01..NN 平级卡，RFC-20261221-02；孤儿子卡默认只报告、`--prune-orphans` 只清理纯机器骨架 todo 卡，在途/含人工产物/跨需求卡始终保留）;plan 唯一 requirement 模式(`--requirement` 必填且只收需求落点,普通文本/普通文件退役 exit2;状态门 A:plan 放行已确认/已拆,候选/缺/非法/已收口 exit2,归档回落同样过门 A;verify/finish 硬拒候选/缺/非法,放行已收口与归档回落;活跃无根卡硬拒 uncharged;新增 `workflow requirement` 建落点与 `migrate-legacy` 一次性迁移;RFC-20261222-01);verify 对需求变更/缺陷在评审前自动回推并暂存 exact 产物，finish 缺失/过期自动补跑且变化后强制 reverify；finish 硬校验结构事实新鲜度(baseline≡HEAD ∧ 无非豁免未暂存/未跟踪改动,跳过刷新⇒FAIL 带修复命令,空转态经 --advance-baseline 重锚,RFC-20261122-05),关联卡全归档且 completed 后按类型返回/提醒产品说明回写(D211);回收面(RFC-20261122-07):失败双轨记账(attempts.jsonl,cause 封闭词表单源 _support/workflow_causes.py)+退出码封闭(0/1/2/130,按 cause 分流)+deferred 存量缺陷台账(门判定前提取,fingerprint 幂等)+status 聚合(attempts/坏行/deferred 开放,含归档卡);变更包机器面(RFC-20261128-01-B2):plan/verify 需求变更包字段/值面 WARN(状态门控:plan{已确认,已拆}/verify{已确认,已拆}本卡落点,候选/已收口/归档回落零 WARN,缺陷豁免仅键缺两条)+--json 透传 requirement 摘要(成功路径必有 requirement 键)+plan 落点模式幂等刷新 requirements/_index.md 按域派生索引(标记对三态/原子写/失败 WARN 不阻断)+finish 只输出键级待写回计划(判定输入零变化);变更包收口门(B3 宽车道):finish 过收口写回门(元数据齐全走机器——漂移逐行 before 匹配+自动 rebase/按域行编辑+四联动/attempt 台账落点根/差分校验/全部 applied 才推进已收口,不齐走人工提示 skipped_reason)+fact-snapshot/preview 两子命令+allowed_extra 并入 attempt written_files(重试过「没刷新就退回」) |
 | `scripts/atlas_change.py` | 21 | 需求变更/缺陷统一入口；`atlas_bug.py` 保留实现与缺陷别名 |
@@ -29,11 +29,11 @@
 
 ### 1. 装配四步(`install.py`;`install.sh` 薄 wrapper)
 
-`[1/4]` 整包 → `.atlas/`(`atlas_dest`,`install.py:587`,白名单目录拷贝,不整目录删,保住 `.atlas/runs/` 运行态)→ `[2/4]` skill 瘦桩(引用契约不复制正文)→ `[3/4]` 骨架 → `[4/4]` 项目接线(AGENTS.md 指针 / 测试配置 / `.gitignore` / pi 扩展)→ 自检段(`say("自检")`,`install.py:587`,121 条 `c()` 声明)→ 首次开户二选一引导。`--dry-run`(F54)零落盘、双摘要可见化;`--update` 刷新已装配副本。
+`[1/4]` 整包 → `.atlas/`(`atlas_dest`,`install.py:622`,白名单目录拷贝,不整目录删,保住 `.atlas/runs/` 运行态)→ `[2/4]` skill 瘦桩(引用契约不复制正文)→ `[3/4]` 骨架 → `[4/4]` 项目接线(AGENTS.md 指针 / 测试配置 / `.gitignore` / pi 扩展)→ 自检段(`say("自检")`,`install.py:622`,121 条 `c()` 声明)→ 首次开户二选一引导。`--dry-run`(F54)零落盘、双摘要可见化;`--update` 刷新已装配副本。
 
 ### 2. 装配基线三件(D145/D146/D147)
 
-`.atlas/VERSION` 内容摘要戳(落点 `install.py:42` `stamp_file`)与 `.atlas/MANIFEST.json` 逐文件基线(同点落),摘要算法单源在 `pkg_digest.py`——atlas_check 装配版本门按「配对校验先行」重算对账:戳在而 manifest 缺 = 显式「旧装配」半态,不是失败。写序先 manifest 后 VERSION。
+`.atlas/VERSION` 内容摘要戳(落点 `install.py:46` `stamp_file`)与 `.atlas/MANIFEST.json` 逐文件基线(同点落),摘要算法单源在 `pkg_digest.py`——atlas_check 装配版本门按「配对校验先行」重算对账:戳在而 manifest 缺 = 显式「旧装配」半态,不是失败。写序先 manifest 后 VERSION。
 
 ### 3. 三态回灌(`backflow.py`)
 
