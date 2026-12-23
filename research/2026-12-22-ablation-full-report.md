@@ -339,4 +339,4 @@
   3. **清 anchoring-stats 残留**（测量面已由 `6e4f1ed` 退役；补 `independent-review.md` / `atlas_review.py` 死指针与 QUEUE 注记）。
   4. **保留 impact 预测 / 对账**：输入是机械事实（`git diff`）非模型自述，有 warn 8/37 实证，D79 ④ 观察窗至 2027-01-31 未到期。
 - 纪律承接：`RFC-20261223-03` 门准入（出生证 + 出院证）与每代「到期待复核」三筐。
-- 落刀见本批提交（回填于本轮收尾）。
+- 落刀提交 `558026e`（32 文件 +215/−1420；回滚 `git revert 558026e`）；全量 3148 passed / 10 skipped / 0 failed。

@@ -90,7 +90,7 @@ charged 11 / uncharged 19；**`budget_exceeded` 0 条**（预算门样本内从�
 | 审查仪器（review.json 形态 / 审查封口 / 派工绑定） | review.json 41：PASS 18 / WARN 15 / FAIL 8 | 同上；`review_scope` 封口是独立审查完整性前提（**不属「外围」**）；anchoring-stats 已退役（`6e4f1ed`） | 观察（anchoring 残留 2026-12-23 已清） |
 | requirement 四列表 + 状态机（0.7.0-beta.1 新上） | 无使用数据（items 7 份来自旧制） | — | 观察（按观察室口径登记 QUEUE） |
 
-> **2026-12-23 更新**：子 agent 只读评估 4 个自证型流程门 → 3 删 1 留——删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）、整删机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）、清 anchoring-stats 残留；**保留 impact 预测/对账**（非自证，观察窗至 2027-01-31 未到期）。落刀提交见本轮退役批（回填于本文件尾）。
+> **2026-12-23 更新**：子 agent 只读评估 4 个自证型流程门 → 3 删 1 留——删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）、整删机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）、清 anchoring-stats 残留；**保留 impact 预测/对账**（非自证，观察窗至 2027-01-31 未到期）。落刀提交 `558026e`（2026-12-23 退役批）。
 
 
 ### 2.3 最强反方与证伪条件

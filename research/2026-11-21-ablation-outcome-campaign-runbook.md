@@ -599,4 +599,4 @@ review 报告 WARN 15 / FAIL 8 / 41、`attempts.jsonl` 30 条：`no_review_repor
 `bug_backflow_pending` 6、`mechanism_undeclared` 2、`scope_stale` 2、`staged_empty` 2）；其余无数据
 （记录缺口：流程门无统一事件行与计时）。
 
-**流程面 · 自证型门退役（2026-12-23，维护者拍板；子 agent 3 删 1 留）**：删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）与机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）；清 anchoring-stats 残留（`6e4f1ed` 已退役）；impact 预测/对账保留（非自证，观察窗至 2027-01-31）。落刀后全量 **3148 passed / 10 skipped / 0 failed**。
+**流程面 · 自证型门退役（2026-12-23，维护者拍板；子 agent 3 删 1 留）**：删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）与机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）；清 anchoring-stats 残留（`6e4f1ed` 已退役）；impact 预测/对账保留（非自证，观察窗至 2027-01-31）。落刀提交 `558026e`；全量 **3148 passed / 10 skipped / 0 failed**。
