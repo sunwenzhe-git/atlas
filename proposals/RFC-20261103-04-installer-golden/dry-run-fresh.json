@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3",
+    "python3.12",
     "<PKG>/install.py"
   ],
   "runs": [
@@ -116,7 +116,7 @@
         "      [dry-run] + .atlas/config.yaml（workflow 参数模板）",
         "      [dry-run] + product/stack-profile.yaml（由模板按资产根渲染）",
         "[4/4] 项目接线（AGENTS.md 指针 + 测试配置 + .gitignore + pi 扩展）",
-        "  [dry-run] /Library/Developer/CommandLineTools/usr/bin/python3 <PKG>/patches/project-wiring/apply-wiring.py --target <ROOT>",
+        "  [dry-run] /opt/homebrew/opt/python@3.12/bin/python3.12 <PKG>/patches/project-wiring/apply-wiring.py --target <ROOT>",
         "",
         "自检",
         "  [dry-run] check 共享契约",

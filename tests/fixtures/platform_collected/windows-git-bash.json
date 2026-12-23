@@ -2452,6 +2452,15 @@
     "tests/test_skill_atlas_ablate.py::test_ablate_runbook_v32_contract_has_signal[rb-09->E_RB_POSITION_3]",
     "tests/test_skill_atlas_ablate.py::test_ablate_runbook_v32_contract_has_signal[rb-10->E_RB_POSITION_4]",
     "tests/test_skill_atlas_ablate.py::test_ablate_runbook_v32_contract_has_signal[rb-11->E_RB_POSITION_9]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_holds",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-00->E_GD_HEAD]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-01->E_GD_BASKET1]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-02->E_GD_BASKET2]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-03->E_GD_BASKET3]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-04->E_GD_INDEX]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-05->E_GD_CHECK]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_gate_discipline_contract_has_signal[gd-06->E_GD_POSITION]",
+    "tests/test_skill_atlas_ablate.py::test_ablate_runbook_gate_discipline_mark",
     "tests/test_skill_e2e.py::test_e2e_term_contract_holds",
     "tests/test_skill_e2e.py::test_e2e_term_contract_has_signal[m00->E_TERM_SOURCE]",
     "tests/test_skill_e2e.py::test_e2e_term_contract_has_signal[m01->E_TERM_DOMAIN]",
@@ -3204,5 +3213,5 @@
     "tests/test_write_claim.py::test_take_retries_when_claim_vanishes",
     "tests/test_write_claim.py::test_release_empty_task_does_not_bypass"
   ],
-  "source_commit": "fff43ca"
+  "source_commit": "5385644"
 }

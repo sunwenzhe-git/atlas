@@ -6,6 +6,8 @@
 > 影响范围：核心契约 (shared) | 环契约 (rings) | 校验器 (validators) | 适配器 (adapters) | 脚本工具 (scripts)
 >
 > 评审留痕：`REVIEW-YYYYMMDD-NN-<主题>.md`（全档设计提案按 `KICKOFF-requirement-protocol.md` §4.1 附独立复述）
+>
+> **门类 RFC 附加义务（`RFC-20261223-03`）**：新增门或把 WARN 升为 FAIL 的提案，必须附一份 `research/decisions/<YYYY-MM-DD>-<主题>.md` 决议记录（`research/decisions/TEMPLATE.md`：`evidence_problem` / `sample_n` = 出生证，`falsification` / `deadline` / `stop_loss` = 出院证），并在正文引用其 id；非门类 RFC 写「决议记录：不适用（非门类）」。
 
 ---
 

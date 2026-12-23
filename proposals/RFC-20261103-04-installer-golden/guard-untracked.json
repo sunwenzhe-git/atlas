@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3",
+    "python3.12",
     "<PKG>/install.py"
   ],
   "runs": [
@@ -19,7 +19,7 @@
         "  目标项目: <ROOT>",
         "",
         "  [WARN] 装配触点存在未跟踪项： .atlas/——git 对未跟踪触点无改动基线可保护，",
-        "         本副本（fixture-stamp）与当前源包（bc3c46475b0a9f6b）不一致——覆盖自负。",
+        "         本副本（fixture-stamp）与当前源包（3b1b33ed83eb360b）不一致——覆盖自负。",
         "         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌",
         "         （比对副本与源包目录）再刷新更稳。",
         "警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。",
@@ -186,7 +186,7 @@
       "product/e2e/cases"
     ],
     "files": {
-      ".atlas/MANIFEST.json": "650c5e7ca63e5f349fac32dd9238b5e03d143980480d1532e585564b44ca6d91",
+      ".atlas/MANIFEST.json": "4b14e26e2b1c08a51b28147704ca300c4a5053210acf7ba47247f4db7f1d24df",
       ".atlas/NOTICE": "fc64770183e62f3664bfde70662ceeaa525155208f775c517e4ba5ca6a67eccf",
       ".atlas/VERSION": "8b3b7fd1c341f4dead34efa777c99f2f75c9a2dd4ffa614cc2829c7e426480c8",
       ".atlas/_support/ac_coverage.py": "53361b24494d54c241a788a7b531d2fc7739db0bb6239e608cf436995bc30317",
@@ -266,7 +266,7 @@
       ".atlas/scripts/atlas_apply_seal.py": "92d11dc05c4e70e569daffd5540a83499579f4dfda1ffa7d1b1d51a84a61606e",
       ".atlas/scripts/atlas_bug.py": "fe0fd9154d831dfe05e91ac5dfef85176fc9146960e172cb64f83669470c6100",
       ".atlas/scripts/atlas_change.py": "bdca19e073d58de296ca69f3ba437da5e7e8fac73c7ac0c7d62735b9b67ee9d2",
-      ".atlas/scripts/atlas_check.py": "df86956f8dc43c9c3d8c348808e346e616158bf4a98e96788968fb4b55ab6efb",
+      ".atlas/scripts/atlas_check.py": "63cfd4e1aa28452fc17aa296198e0a7a5e46e521e5c7ce9a1a914cec341242f5",
       ".atlas/scripts/atlas_continue.py": "b8d683a524cd668e601b7cd810c747cb31ca346bb3a6cdce4c572a0939db0e43",
       ".atlas/scripts/atlas_defer.py": "8c77a548d2e30db8de1ec62902c81ac9ff16e1e0e783db7cace69afc7f8d8c48",
       ".atlas/scripts/atlas_e2e_login.py": "d9fedb3154694e99acff6f01db82129992c92816c5575dc96ffc865052fab854",
@@ -300,7 +300,7 @@
       ".atlas/scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       ".atlas/shared/closeout.md": "412d698c1c06d406cbd72f613b3512ac85eb668f62119ee0ef2312f257122e29",
       ".atlas/shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      ".atlas/shared/gates.md": "971312fa4e18be03b8a3ef2af0e4adb454a9bccec06b4e3ce861880ed8bd23f4",
+      ".atlas/shared/gates.md": "ae102898c9d0cb0cc461d3568ef9f8d53c1d2e90900e2e3ee57cf0398850289c",
       ".atlas/shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       ".atlas/shared/independent-review.md": "8706c98eacd24e7cc84bf982fc7ec9e1978808b7b8505ff7a0992a76e4e99a1b",
       ".atlas/shared/layout.md": "ca9d362a35b0d63402a1a42b9f9bd1dcd1b24782e8e3f1b92cc1cf334fe3c698",
@@ -433,7 +433,7 @@
       "scripts/atlas_apply_seal.py": "92d11dc05c4e70e569daffd5540a83499579f4dfda1ffa7d1b1d51a84a61606e",
       "scripts/atlas_bug.py": "fe0fd9154d831dfe05e91ac5dfef85176fc9146960e172cb64f83669470c6100",
       "scripts/atlas_change.py": "bdca19e073d58de296ca69f3ba437da5e7e8fac73c7ac0c7d62735b9b67ee9d2",
-      "scripts/atlas_check.py": "df86956f8dc43c9c3d8c348808e346e616158bf4a98e96788968fb4b55ab6efb",
+      "scripts/atlas_check.py": "63cfd4e1aa28452fc17aa296198e0a7a5e46e521e5c7ce9a1a914cec341242f5",
       "scripts/atlas_continue.py": "b8d683a524cd668e601b7cd810c747cb31ca346bb3a6cdce4c572a0939db0e43",
       "scripts/atlas_defer.py": "8c77a548d2e30db8de1ec62902c81ac9ff16e1e0e783db7cace69afc7f8d8c48",
       "scripts/atlas_e2e_login.py": "d9fedb3154694e99acff6f01db82129992c92816c5575dc96ffc865052fab854",
@@ -467,7 +467,7 @@
       "scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       "shared/closeout.md": "412d698c1c06d406cbd72f613b3512ac85eb668f62119ee0ef2312f257122e29",
       "shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      "shared/gates.md": "971312fa4e18be03b8a3ef2af0e4adb454a9bccec06b4e3ce861880ed8bd23f4",
+      "shared/gates.md": "ae102898c9d0cb0cc461d3568ef9f8d53c1d2e90900e2e3ee57cf0398850289c",
       "shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       "shared/independent-review.md": "8706c98eacd24e7cc84bf982fc7ec9e1978808b7b8505ff7a0992a76e4e99a1b",
       "shared/layout.md": "ca9d362a35b0d63402a1a42b9f9bd1dcd1b24782e8e3f1b92cc1cf334fe3c698",
@@ -477,7 +477,7 @@
       "shared/single-source.md": "c7aa55fb8dafad9f1ad16ba76cef7de4f2cd8c555e8f5263252b38da804ad5b1",
       "shared/solution.md": "1bfae54974070b0a120321eb3b13c683678597e0a09a5e56dec380a688a94c0e",
       "shared/stack-profile.md": "712246895e7c47e90147f9845105059e19536f56220da8d8bc131171ddb5118a",
-      "skills/atlas-ablate/SKILL.md": "d12ae1621db4b02fd3235a9948c4393dd72fddcb12aae9978814740c48be1d9b",
+      "skills/atlas-ablate/SKILL.md": "712e6643ba92e126f8d2b3ac151963498b4f065b933c80f542791ed73a2aac96",
       "skills/atlas-apply/SKILL.md": "efcf7cb4de1144694f76d4c0edcd4f476389bdd0fbd8889032b623a973dd817f",
       "skills/atlas-change/SKILL.md": "bde28065b6c179be33cdc085fa4b43494299d1bafcbdd42f57731b3c371bebcd",
       "skills/atlas-design-review/SKILL.md": "3e4658f73be5766daf5e3eb9405fcb236be352e5acdb1b7b906aa71cef71daaa",

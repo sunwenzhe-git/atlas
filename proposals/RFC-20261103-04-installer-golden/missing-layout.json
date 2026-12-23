@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3",
+    "python3.12",
     "/Users/sunwenzhe/Desktop/atlas/install.py"
   ],
   "runs": [

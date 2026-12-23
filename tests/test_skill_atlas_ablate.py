@@ -480,3 +480,67 @@ def test_ablate_runbook_v32_contract_has_signal(
     assert mutated != text, "变异未改变文本"
     codes = _runbook_violations(mutated)
     assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+# ---------------------------------------- 到期待复核（RFC-20261223-03）
+
+E_GD_HEAD = "E_GD_HEAD"
+E_GD_BASKET1 = "E_GD_BASKET1"
+E_GD_BASKET2 = "E_GD_BASKET2"
+E_GD_BASKET3 = "E_GD_BASKET3"
+E_GD_INDEX = "E_GD_INDEX"
+E_GD_CHECK = "E_GD_CHECK"
+E_GD_POSITION = "E_GD_POSITION"
+E_GD_RB_MARK = "E_GD_RB_MARK"
+
+_GD_MARKS = {
+    E_GD_HEAD: "**到期待复核（每代必出，2026-12-23 增补；`RFC-20261223-03`）**",
+    E_GD_BASKET1: "① **判据已满足**",
+    E_GD_BASKET2: "② **零到达 / 零触发**",
+    E_GD_BASKET3: "③ **流程门**",
+    E_GD_INDEX: "**本代新增 / 升格门出生证答案索引**",
+    E_GD_CHECK: "**纪律体检**",
+}
+_GD_RB_MARK = "⑥ **到期待复核**（`RFC-20261223-03`）"
+
+
+def _gd_violations(text: str) -> list[str]:
+    bad = [code for code, mark in _GD_MARKS.items() if mark not in text]
+    start = text.find(_GD_MARKS[E_GD_HEAD])
+    end = text.find("### 层 2 —— 守卫收益")
+    if start == -1 or end == -1 or not start < end or not all(
+            mark in text[start:end] for mark in _GD_MARKS.values()):
+        bad.append(E_GD_POSITION)
+    return bad
+
+
+def test_ablate_gate_discipline_contract_holds() -> None:
+    bad = _gd_violations(_read_skill())
+    assert bad == [], "atlas-ablate 到期待复核契约违规：" + "、".join(bad)
+
+
+_GD_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop(mark), code) for code, mark in _GD_MARKS.items()
+] + [
+    (lambda t: _relocate(t, _GD_MARKS[E_GD_BASKET1], "## 9. 撞到就停（不要自作主张）"),
+     E_GD_POSITION),
+]
+
+
+@pytest.mark.parametrize("mutate,expected", _GD_MUTATIONS,
+                         ids=[f"gd-{i:02d}->{code}"
+                              for i, (_, code) in enumerate(_GD_MUTATIONS)])
+def test_ablate_gate_discipline_contract_has_signal(
+        mutate: Callable[[str], str], expected: str) -> None:
+    text = _read_skill()
+    mutated = mutate(text)
+    assert mutated != text, "变异未改变文本"
+    codes = _gd_violations(mutated)
+    assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+
+
+def test_ablate_runbook_gate_discipline_mark() -> None:
+    text = _read_runbook()
+    if text is None:
+        return
+    assert _GD_RB_MARK in text, "runbook §8.1 缺 ⑥ 到期待复核"
