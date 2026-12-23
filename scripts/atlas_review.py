@@ -292,9 +292,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "- 应审文件：在产物 `manifest.coverage.selected[]` 中逐项列出本次实审范围"
         "（缺该项 ⇒ 应审 N 不可得，转换器拒绝产出）", "",
         "## 产物", f"- 写到：`{cli_json}`",
-        "- 每条 finding 必须带 `existing_code`：finding 指向代码的**逐字摘录**"
-        "（1-5 行，从 diff 或相关文件原样复制，禁止改写/重排/缩进调整）——行号锚定复算输入，"
-        "缺失按 unanchored 统计（不判错，RFC-20261122-08）。",
+        "- 每条 finding 宜带 `existing_code`：finding 指向代码的**逐字摘录**"
+        "（1-5 行，从 diff 或相关文件原样复制，禁止改写/重排/缩进调整）。",
         "- 审查顺序：先审变更核心（heart），再审其后果（consequences），"
         "最后审胶水（glue：配置/注册/样板）。",
         "- 形态（CLI 同构 JSON，供 `cli_review_convert.py` 转换）：", "",

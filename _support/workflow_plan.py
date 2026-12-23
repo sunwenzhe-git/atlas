@@ -31,7 +31,6 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _support.layout import LayoutError, load_layout  # noqa: E402
-from _support.workflow_causes import TIER_VALUES  # noqa: E402
 
 AC_RE = re.compile(r"(?<![A-Za-z0-9_-])AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}(?![A-Za-z0-9_-])")
 # 比 AC_RE 更宽的探测族：用于发现非法词形 / 截断 / 方案层 token（RFC-20261221-02）
@@ -82,37 +81,6 @@ def scan_known_acs(root: Path) -> dict[str, str]:
                 if ac_id not in acs:
                     acs[ac_id] = rel
     return acs
-
-
-def _parse_tier_token(body: str) -> str | None:
-    """提取任务小项正文中的显式档位声明（2026-12-09，`RFC-20261209-01` D）。
-
-    行首 `档位：`（中英冒号均可，允许行首空白）是机器保留行：值必须是闭集三值
-    （小修 / 常规 / 大特性，词表单源 = `_support/workflow_causes.TIER_VALUES`）。
-    值域外 / 空值 / 多条档位行且值不同 ⇒ 解析期 PlanError（fail-closed，防陌生
-    写法被静默吸收；同值多条幂等放行）。未声明 ⇒ None（卡不带档位字段，预算门
-    回落全局缺省——向后兼容）。
-    档位是给 verify 预算门取值用的判档输入（plan 判档在人可复核处）；单卡与
-    多小项模式均合法（无组内歧义，与「依赖：」不同）。
-    """
-    tier: str | None = None
-    for line in body.splitlines():
-        m = re.match(r"^档位[:：](.*)$", line.strip())
-        if not m:
-            continue
-        value = m.group(1).strip()
-        if not value:
-            raise PlanError(
-                "档位行无值：请在「档位：」后写出该卡的尝试次数档位"
-                "（闭集三值：小修 / 常规 / 大特性）；不判档请删除该行")
-        if value not in TIER_VALUES:
-            raise PlanError(
-                f"档位「{value}」不在闭集内：只接受 小修 / 常规 / 大特性"
-                f"（词表单源 = _support/workflow_causes.TIER_VALUES）")
-        if tier is not None and value != tier:
-            raise PlanError(f"一个任务小项只允许一条「档位：」行，出现多条且值不同：{tier} / {value}")
-        tier = value
-    return tier
 
 
 def _check_group_acyclic(tasks: list[dict]) -> None:
@@ -412,19 +380,11 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
             "affected_domains": _infer_domains(item_acs),
             "details": details,
         }
-        tier = _parse_tier_token(details)
-        if tier:
-            single_task["verify_attempts_tier"] = tier
         return [single_task]
 
     known_acs = scan_known_acs(root)
     groups = split["groups"]
     items_map = split["items"]
-    for line in text.splitlines():
-        if re.match(r"^\s*档位[:：]", line):
-            print("WARN（拆分声明）: split 模式忽略 requirement.md 行首「档位：」行"
-                  "（单卡模式仍 fail-closed）", file=sys.stderr)
-            break
     referenced: set[str] = set()
     for g in groups:
         referenced.update(g["entries"])
@@ -2088,21 +2048,6 @@ def write_task_card(task_dir: Path, task: dict, *,
         meta["requirement_root"] = requirement_root_rel
         if task.get("paths"):
             meta["paths"] = list(task["paths"])
-        prev_tier = prev.get("verify_attempts_tier")
-        task_tier = task.get("verify_attempts_tier")
-        if isinstance(task_tier, str) and task_tier:
-            meta["verify_attempts_tier"] = task_tier
-        elif isinstance(prev_tier, str) and prev_tier:
-            meta["verify_attempts_tier"] = prev_tier
-        if isinstance(prev_tier, str) and prev_tier and not task_tier:
-            if prev.get("status") != "todo":
-                print(f"WARN: 卡 {task['id']} 已推进，本轮未声明档位，"
-                      f"沿用既有 verify_attempts_tier={prev_tier}", file=sys.stderr)
-        elif (isinstance(task_tier, str) and task_tier
-              and isinstance(prev_tier, str) and prev_tier
-              and task_tier != prev_tier and prev.get("status") != "todo"):
-            print(f"WARN: 卡 {task['id']} 已推进，重跑 plan 改写 verify_attempts_tier："
-                  f"{prev_tier} → {task_tier}", file=sys.stderr)
         if task.get("split_group"):
             meta["split_group"] = task["split_group"]
             if isinstance(task.get("split_entries"), list):
@@ -2138,8 +2083,6 @@ def write_task_card(task_dir: Path, task: dict, *,
         }
         if task.get("paths"):
             meta["paths"] = list(task["paths"])
-        if task.get("verify_attempts_tier"):
-            meta["verify_attempts_tier"] = task["verify_attempts_tier"]
         if task.get("split_group"):
             meta["split_group"] = task["split_group"]
         if isinstance(task.get("split_entries"), list):

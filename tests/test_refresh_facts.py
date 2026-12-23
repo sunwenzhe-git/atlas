@@ -574,7 +574,6 @@ def test_advance_exempts_declared_local_dirty_paths() -> None:
         git_ready(root)
         write_profile(root, "product: demo\napps: []\nadapters: {}\n")
         (root / ".atlas" / "config.yaml").write_text(
-            "workflow:\n  max_verify_attempts: 2\n"
             "structure:\n  local_dirty_paths:\n    - scratch/\n    - 笔记.md\n",
             encoding="utf-8")
         # 已跟踪文件再改 ⇒ porcelain 文件级（scratch/local.txt）；未跟踪文件 ⇒ 裸名

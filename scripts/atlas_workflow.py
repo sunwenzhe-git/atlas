@@ -22,9 +22,9 @@
   atlas workflow run --unit <ID> --requirement <需求落点> [--check-cmd <CMD>]
 
 退出码（封闭分配，RFC-20261122-07，单源 `_support/workflow_causes.py`）：
-  0 成功；1 判定失败·门红（扣预算类）；2 用法错误/前置不满足/环境异常/流程顺序（不扣）；
-  3 verify 尝试预算超限暂停（要求人工）；130=中断（SIGINT 信号死亡天然产生，
-  无 die() 路径发出）。4–129 与 131+ 不分配。同一位点不同 cause 不同码：
+  0 成功；1 判定失败·门红（charged 类）；2 用法错误/前置不满足/环境异常/流程顺序；
+  130=中断（SIGINT 信号死亡天然产生，无 die() 路径发出）。4–129 与 131+ 不分配。
+  同一位点不同 cause 不同码：
   finish 的门红（review 未过/封口红/新鲜度/E2E red）⇒ 1，其 no_review_report/
   environment 类 ⇒ 2。纯标准库。
 """
@@ -70,8 +70,6 @@ from _support.workflow_plan import (  # noqa: E402
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
-    mechanism_doc_findings, mechanism_dead_declare_findings,
-    mechanism_declaration_verdict, discover_mechanism_docs,
     project_tests_hint
 )
 from _support.workflow_dispatch import (  # noqa: E402
@@ -83,8 +81,7 @@ from _support.workflow_finish import (  # noqa: E402
     _reindex_archived_card
 )
 from _support.workflow_causes import (  # noqa: E402
-    EXIT_BUDGET, EXIT_USAGE, FALLBACK_CAUSE, charged_count, exit_code_for, load_attempts,
-    record_attempt, unit_attempts_limit
+    EXIT_USAGE, FALLBACK_CAUSE, exit_code_for, load_attempts, record_attempt
 )
 from _support.workflow_context import select_specs, render_specs  # noqa: E402
 from _support.workflow_progress import progress_snapshot, render_progress, task_next_action  # noqa: E402
@@ -1138,30 +1135,6 @@ def _next_review_round(root: Path, unit: str) -> int:
     return max(rounds) + 1 if rounds else 1
 
 
-def _mech_verdict_lines(violations: list[dict]) -> list[str]:
-    """判决 FAIL 人读行（RFC-20261123-01 §2.2）：每条带出路 + 可复制申报行/落点
-    （治手打路径口径分歧与 run 子卡解析后「申报放错目录」）。"""
-    lines: list[str] = []
-    for v in violations:
-        if v["kind"] == "undeclared":
-            preview = "、".join(v["hits"][:3]) + ("…" if len(v["hits"]) > 3 else "")
-            lines.append(
-                f"{v['doc']} 可能被本次改动触及（命中 {len(v['hits'])} 文件：{preview}）"
-                f"但未跟改且未申报——查看该机制篇是否跟改：跟改后一并暂存，或在 "
-                f"{v['declare_path']} 加行：{v['template']}")
-        elif v["kind"] == "invalid_paths":
-            bad = ", ".join(repr(g) for g in v["hits"])
-            lines.append(
-                f"{v['doc']} 的 mechanism-paths 含非法 glob {bad}："
-                "词表只认字面路径与 dir/**（两档，RFC-20261123-01）——修正后重跑")
-        else:
-            lines.append(
-                f"申报文件不可解析（fail-closed）：{v['hits'][0]}——修正 "
-                f"{v['declare_path']}（合法行 = `- <篇路径>: not-involved: <理由>`，"
-                "RFC-20261123-01）")
-    return lines
-
-
 def _change_task(root: Path, unit: str) -> dict | None:
     try:
         tasks = load_tasks(_read_tasks_root(root), include_archived=True)
@@ -1371,11 +1344,11 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if gate_rc is not None:
         return gate_rc
     if not args.dry_run and not _has_staged_changes(root):
-        # 前置态不扣预算（RFC-20261122-07 双轨），但入记账留观测痕
+        # 前置态不计 charged（RFC-20261122-07 双轨），但入记账留观测痕
         record_attempt(tasks_root, args.unit, cmd="verify", cause="staged_empty")
         return _verify_paused(args, args.unit, "staged_empty",
                               "暂存区为空：请先实现并 `git add`，再运行 verify")
-    # A1 工作树漂移前置门（不扣预算）：作用域 = 暂存区 ∪ 任务 paths，与陈旧锚同一函数。
+    # A1 工作树漂移前置门（不计 charged）：作用域 = 暂存区 ∪ 任务 paths，与陈旧锚同一函数。
     # 谓词只看工作树列（Y≠空格）与 `??`；`M `（已暂存且工作树干净）不暂停。
     if not args.dry_run:
         drift = _worktree_drift(root, change_set.scope_paths(root, args.unit))
@@ -1389,44 +1362,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     change_rc = _verify_change_backflow(args, root, change_task)
     if change_rc is not None:
         return change_rc
-    # 尝试预算门（RFC-20261122-07 §3.1.1；gates.md §2.1 同名行）：charged ≥ 上限
-    # ⇒ 拒绝继续该单元（退出码 3 + budget_exceeded 留痕行），停下要求人工——不是放行。
-    # 取值链（RFC-20261209-01 D）：task 卡档位 → config 档位映射 → 全局缺省。
-    if not args.dry_run:
-        charged = charged_count(tasks_root, args.unit)
-        limit = unit_attempts_limit(tasks_root, root, args.unit)
-        if charged >= limit:
-            record_attempt(tasks_root, args.unit, cmd="verify", cause="budget_exceeded")
-            return _verify_paused(
-                args, args.unit, "budget_exceeded",
-                f"任务 {args.unit} verify 尝试预算超限（charged {charged}/{limit}）：停下人工判断"
-                "——修复实现后重试；确需放宽改 .atlas/config.yaml 的 "
-                "workflow.max_verify_attempts（或为该卡档位配 workflow.verify_attempts_tiers）；"
-                "直跑 `atlas review --staged` 属绕行面（人工责任）")
     round_no = getattr(args, "round", None) or _next_review_round(root, args.unit)
-    # 机制文档触及申报判决（RFC-20261123-01，前置判定带）：触及未跟改未申报 /
-    # mechanism-paths 词表非法 ⇒ FAIL rc1 + 扣预算，拦在审查启动前（忘申报不烧
-    # 一轮审查 token）。dry-run 不判决不记账不出红（与 staged_empty/预算门同契）。
-    mech_docs = None
-    if not args.dry_run:
-        mech_docs = discover_mechanism_docs(root)
-        violations = mechanism_declaration_verdict(
-            root, _staged_files(root), tasks_root, args.unit, docs=mech_docs)
-        if violations:
-            cause = ("mechanism_paths_invalid"
-                     if any(v["kind"] == "invalid_paths" for v in violations)
-                     else "mechanism_undeclared")
-            record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
-            for line in _mech_verdict_lines(violations):
-                print(f"FAIL（机制文档）: {line}", file=sys.stderr)
-            if args.json:
-                print(json.dumps({"unit": args.unit, "status": "gate_fail",
-                                  "cause": cause,
-                                  "violations": [{"doc": v["doc"], "kind": v["kind"],
-                                                  "hits": v["hits"]}
-                                                 for v in violations]},
-                                 ensure_ascii=False, indent=2))
-            return 1
     cmd = build_verify_review_cmd(args, root, round_no, review_script)
 
     if not args.json:
@@ -1464,16 +1400,8 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             for finding in requirement_change_package_findings(root, verify_req_root,
                                                                "verify"):
                 print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-        # 机制文档提示族残部（RFC-20261122-04 + RFC-20261123-01）：触及已升格
-        # 申报判决门（前置判定带）；此处只剩死 paths / 词表点名 / 死测试锚 /
-        # 申报死行 WARN，不改退出码。
-        for finding in mechanism_doc_findings(root, docs=mech_docs):
-            print(f"WARN（机制文档）: {finding}", file=sys.stderr)
-        for finding in mechanism_dead_declare_findings(root, tasks_root, args.unit,
-                                                       docs=mech_docs):
-            print(f"WARN（机制文档）: {finding}", file=sys.stderr)
     # 失败入记账（RFC-20261122-07 双轨）：rc==1 = 报告（含 --check-cmd 并轨段）未过
-    # ⇒ 扣预算；rc==2 = 会话待审 PENDING（审查未执行）⇒ 不扣；其余原生码归一为 1。
+    # ⇒ 计 charged；rc==2 = 会话待审 PENDING（审查未执行）⇒ 不计；其余原生码归一为 1。
     if pr.returncode != 0 and not args.dry_run:
         cause = "no_review_report" if pr.returncode == 2 else "blocking_critical"
         record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
@@ -1503,7 +1431,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
 
 
 def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str) -> int:
-    """verify 前置/预算暂停出口：人读文案不变；--json 追加机器可读 paused_reason。"""
+    """verify 前置/暂停出口：人读文案不变；--json 追加机器可读 paused_reason。"""
     if args.json:
         print(json.dumps({"unit": unit, "status": "paused", "paused_reason": cause},
                          ensure_ascii=False, indent=2))
@@ -1579,7 +1507,7 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         res = finish_task(root, target_task, force=args.force, _lock_held=lock_held)
     except FinishError as exc:
         # 失败按 cause 双轨记账 + 分流退出码（RFC-20261122-07 §3.1.2：同一位点
-        # 不同 cause 不同码——门红/扣预算 ⇒ 1；前置/顺序/环境 ⇒ 2）。
+        # 不同 cause 不同码——门红/charged ⇒ 1；前置/顺序/环境 ⇒ 2）。
         cause = getattr(exc, "cause", None) or FALLBACK_CAUSE
         record_attempt(tasks_dir, args.unit, cmd="finish", cause=cause)
         rc = exit_code_for(cause)
@@ -1774,7 +1702,7 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
             info = archive_task(root, tasks_dir, Path(t["_dir"]), t["id"],
                                 _lock_held=getattr(args, "_lock_held", False))
         except FinishError as exc:
-            # 归档类异常全为不扣预算类（state_transition/environment/no_task_card）⇒ 2
+            # 归档类异常全为 uncharged 类（state_transition/environment/no_task_card）⇒ 2
             return die(str(exc),
                        code=exit_code_for(getattr(exc, "cause", None) or FALLBACK_CAUSE))
         _reindex_archived_card(root, Path(t["_dir"]), info)
@@ -1809,13 +1737,11 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         return staged_cache["value"]  # type: ignore[return-value]
 
     if args.json:
-        # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键；
-        # limit 逐卡取（RFC-20261209-01 D：档位卡可异于全局缺省）。
+        # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键。
         for t in all_tasks:
             rows, bad = load_attempts(tasks_dir, t["id"])
             charged = sum(1 for r in rows if r.get("charged") is True)
             t["attempts"] = {"charged": charged, "uncharged": max(len(rows) - charged, 0),
-                             "limit": unit_attempts_limit(tasks_dir, root, t["id"]),
                              "bad_lines": bad}
             t["deferred_open"] = deferred_open_count(Path(t["_dir"]))
             t["next_action"] = task_next_action(
@@ -1831,13 +1757,12 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         print(f"  {icon} [{t['id']}] {t.get('title')} ({stat}){suffix}")
         if t.get("acs"):
             print(f"      ACs: {', '.join(t['acs'])}")
-        # 尝试记账 + deferred 聚合（含归档卡：归档路径已知可读）；limit 逐卡取（RFC-20261209-01 D）
+        # 尝试记账 + deferred 聚合（含归档卡：归档路径已知可读）
         rows, bad = load_attempts(tasks_dir, t["id"])
         charged = sum(1 for r in rows if r.get("charged") is True)
         notes: list[str] = []
         if rows or bad:
-            limit = unit_attempts_limit(tasks_dir, root, t["id"])
-            notes.append(f"attempts: charged {charged}/{limit}，"
+            notes.append(f"attempts: charged {charged}，"
                          f"uncharged {max(len(rows) - charged, 0)}"
                          + (f"，坏行 {bad}" if bad else ""))
         open_def = deferred_open_count(Path(t["_dir"]))

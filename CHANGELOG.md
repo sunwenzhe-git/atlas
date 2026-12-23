@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### 自证型流程门退役：verify 尝试预算门 + 机制文档机器面 + anchoring 残留（2026-12-23 维护者拍板；子 agent 评估 3 删 1 留）
+
+- **破坏性变更**：退役 `verify` 尝试预算门——`charged ≥ max_verify_attempts` 不再以 rc3 拦停；删除 `EXIT_BUDGET` / `budget_exceeded` / `max_verify_attempts` / `verify_attempts_tiers` / `verify_attempts_tier` 档位链与 `install.py` 的 `workflow` 配置模板段（`.atlas/config.yaml` 仅保留 `structure.local_dirty_paths` 模板）。**保留** `attempts.jsonl` 双轨失败记账与退出码封闭分配（0/1/2/130），作观测面与流程足迹 `vf_fail` 数据源。
+- **破坏性变更**：整删机制文档机器面——`verify` 前置「机制文档触及申报判决门」（`mechanism_undeclared` / `mechanism_paths_invalid`、卡目录 `mech-declares.md` 申报面）与审查后 WARN 提示族（疑似死 paths / 词表点名 / 死测试锚 / 申报死行）。删 `_support/workflow_verify.py` 机制块、`shared/gates.md` 对应门行与 C-14/C-15、`shared/single-source.md` 机制文档登记行与写法纪律条目、README/docs/map 陈述。
+- chore(review): 清理 anchoring-stats 退役残留（`shared/independent-review.md` 死指针与行级锚定义、`scripts/atlas_review.py` unanchored 统计句；`existing_code` 保留为建议摘录）；`duty-review/QUEUE.md` 对行级锚测量面 / 尝试分档 / 机制文档机器面三条观察项加退役并注。
+- test/docs: `tests/test_atlas_workflow.py` 删 27 条已退役机制测试（预算门与档位 9 条 + 机制文档 18 条），改写退出码分配/状态聚合/记账断言；`shared/gates.md` 用例数占位同步（240→213）；四轨平台夹具 3185→3158、`platform_skips.json` baselines、地图行数锚、安装器 golden 8/8 同批同步。
+
 ### 治理能力吸收 7 域整链退役（RFC-20261223-02，2026-12-23）
 
 - refactor(retire): 退役 2026-11-26 `RFC-20261125-01` 治理能力吸收的 7 个「从未启用」能力域整链——`validate_incident` / `validate_docs_governance` / `validate_runtime_topology` / `validate_contracts` / `validate_receipt` / `validate_calibration` / `validate_migration` 及对应 `_support` 六模块、7 CLI、`adapters/topology_*`、11 schema、9 测试文件；连带退役共用同一批账本的 P5 分类/度量面（`atlas classify` / `calibrate` / `metrics`、`classification_contract` / `governance_metrics` / `governance_corpus`、`governance-common.json`）。`atlas incident` / `docs` / `topology` / `contracts` / `receipt` 子命令及 `atlas migrate`（旧工具迁移）一并移除：`atlas migrate` 只保留 `migrate facts`。**破坏性变更**（0.7.0-beta.1 之后）；仍在用这些能力的项目请 pin `v0.7.0-beta.1` 或更早；回滚 `git revert <retirement-sha>`。

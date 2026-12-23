@@ -83,12 +83,15 @@ charged 11 / uncharged 19；**`budget_exceeded` 0 条**（预算门样本内从�
 |---|---|---|---|
 | 7 域门（incident / docs_governance / runtime_topology / contracts / receipt / calibration / migration） | 每门 49 SKIP（采纳仓 279 次） | 由 `RFC-20261223-02` 退役批承接 | 指向 RFC-02，不重复 |
 | `validate_deferred` / `validate_backend_abi_v2` | deferred 14 SKIP / abi 14 N/A | RFC-02 已拍：deferred 不删改接线、abi 留一代观察 | 依 RFC-02 |
-| 机制申报门 `mechanism_undeclared` | attempts 2 条（charged） | 缺双证据（无产出面 delta / 成本份额） | 观察 |
-| verify 预算门 | `budget_exceeded` 0 条（样本内从未拦停）；charged 11 条是扣账面 | 同上；对象是 RFC-20261122-07 刚建机制 | 观察（不删） |
-| impact 预测 / 对账 | reconcile 37：ok 29 / warn 8 | 同上；D79 ④ 升 FAIL 观察窗在案 | 观察 |
+| 机制申报门 `mechanism_undeclared` | attempts 2 条（charged） | 缺双证据（无产出面 delta / 成本份额） | **已退役**（2026-12-23 退役批：整删机制文档机器面） |
+| verify 预算门 | `budget_exceeded` 0 条（样本内从未拦停）；charged 11 条是扣账面 | 同上；对象是 RFC-20261122-07 刚建机制 | **已退役**（2026-12-23 退役批：删阻断/档位，`attempts.jsonl` 记账保留） |
+| impact 预测 / 对账 | reconcile 37：ok 29 / warn 8 | 非自证（输入是机器事实、有 warn 实证）；D79 ④ 观察窗在案 | **保留**（观察窗至 2027-01-31） |
 | coverage / requirement 对账 | coverage-matrix 7 / requirement-items 7；verify 侧对账现状已是 WARN 面 | 同上 | 观察 |
-| 审查仪器（review.json 形态 / 审查封口 / 派工绑定 / anchoring） | review.json 41：PASS 18 / WARN 15 / FAIL 8 | 同上；`review_scope` 封口是独立审查完整性前提（**不属「外围」**） | 观察 |
+| 审查仪器（review.json 形态 / 审查封口 / 派工绑定） | review.json 41：PASS 18 / WARN 15 / FAIL 8 | 同上；`review_scope` 封口是独立审查完整性前提（**不属「外围」**）；anchoring-stats 已退役（`6e4f1ed`） | 观察（anchoring 残留 2026-12-23 已清） |
 | requirement 四列表 + 状态机（0.7.0-beta.1 新上） | 无使用数据（items 7 份来自旧制） | — | 观察（按观察室口径登记 QUEUE） |
+
+> **2026-12-23 更新**：子 agent 只读评估 4 个自证型流程门 → 3 删 1 留——删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）、整删机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）、清 anchoring-stats 残留；**保留 impact 预测/对账**（非自证，观察窗至 2027-01-31 未到期）。落刀提交见本轮退役批（回填于本文件尾）。
+
 
 ### 2.3 最强反方与证伪条件
 

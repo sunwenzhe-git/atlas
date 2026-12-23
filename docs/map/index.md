@@ -45,7 +45,7 @@
 | 8 | 门禁与校验 | 〔数:校验器=14〕 校验器 + 编排器 + 门册 + 变异证明 | `scripts/atlas_check.py`、`validators/` | [gates.md](gates.md) |
 | 9 | 评审与收口 | 独立审查产物链 + 收口触发派生 | `shared/independent-review.md`、`scripts/closeout_derive.py` | [review.md](review.md) |
 | 10 | 运营面 | 每日巡检 / 自感知上报 / 发版 | `duty-review/`、`scripts/atlas_report.py` | — |
-| 11 | 执行层 | atlas workflow 全流程调度:plan/dispatch/verify/finish + 三类需求增量与机制文档机器面 | `bin/atlas.js workflow`、`scripts/atlas_workflow.py` | — |
+| 11 | 执行层 | atlas workflow 全流程调度:plan/dispatch/verify/finish + 三类需求增量 | `bin/atlas.js workflow`、`scripts/atlas_workflow.py` | — |
 
 ## 各子系统速览
 
@@ -56,7 +56,7 @@
 ### 1. CLI 与装配
 
 - `bin/atlas.js`(703 行):命令面 = `init / update / upgrade / check / migrate / incident / docs / topology / contracts / receipt / classify / calibrate / metrics / trace / workflow / defer / change / bug / solution / review / eval / e2e / console / report / apply / version`。`init` 直接调装配器(前置仅 Node.js + Python 3.10+);平台探测拆在 `bin/platform.js`(bash 只认 Git Bash 不回落 WSL 中继壳;Python 按平台探测 `py -3`/`python`/`python3` 并校验 3.10+)。
-- `install.py`(1023 行):装配单源(`install.sh` 80 行薄 wrapper)。把 `shared/ rings/ apply/ scripts/ templates/ adapters/ validators/ patches/ _support/` 等白名单目录拷入目标仓 `<target>/.atlas/`(RFC-20261114-01 起不含出厂测试目录,历史残留经 MANIFEST 基线闸清理),落 `.atlas/VERSION`(内容摘要戳)+ `.atlas/MANIFEST.json`(逐文件基线);`--update` 刷新、`--dry-run` 干跑零落盘;自带 〔数:自检声明=91〕 条 `c()` 自检声明。
+- `install.py`(1018 行):装配单源(`install.sh` 80 行薄 wrapper)。把 `shared/ rings/ apply/ scripts/ templates/ adapters/ validators/ patches/ _support/` 等白名单目录拷入目标仓 `<target>/.atlas/`(RFC-20261114-01 起不含出厂测试目录,历史残留经 MANIFEST 基线闸清理),落 `.atlas/VERSION`(内容摘要戳)+ `.atlas/MANIFEST.json`(逐文件基线);`--update` 刷新、`--dry-run` 干跑零落盘;自带 〔数:自检声明=91〕 条 `c()` 自检声明。
 - `patches/`:`project-wiring`(AGENTS.md 指针 / after_finish hook / pytest 兜底 / `.gitignore` 追加 `.adapter-out/` / pi 扩展五触点)。锚点式版本化补丁,可重放;其余 3 族 workflow 补丁已随执行层退役删除。
 - 对账:`scripts/pkg_digest.py`(摘要算法单点)+ `scripts/backflow.py`(副本⇔源包三态回灌,SOURCE_ONLY 拒绝护栏)。
 
@@ -102,7 +102,7 @@
 
 ### 11. 执行层 `atlas workflow`
 
-自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`requirement`(建需求落点:四列表 strict + 条目总数) / `plan`(写卡;requirement 模式唯一:`--requirement` 必填且只收需求落点,状态门 A 分层,活跃无根卡硬拒 uncharged;RFC-20261222-01) / `migrate-legacy`(旧活跃直填卡一次性迁移,默认 dry-run)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账、机制文档提示族;`--staged` 暂存区审查)/ `finish`(结构事实「没刷新就退回」 + deferred 台账 + cause 分流退出码)/ `status · archive`。机制文档(`docs/architecture/<机制>.md` + frontmatter `mechanism-paths`)机器面:触及提示 / 疑似死 paths / 单星 glob 拒收(RFC-20261122-04);回收面硬化:预算门 + 失败记账 + causes 45 值域封闭 + 行级锚定六态 WARN(D209 / RFC-20261122-08)。
+自建全流程执行层(D205 收敛,移除 Trellis 宿主依赖):`requirement`(建需求落点:四列表 strict + 条目总数) / `plan`(写卡;requirement 模式唯一:`--requirement` 必填且只收需求落点,状态门 A 分层,活跃无根卡硬拒 uncharged;RFC-20261222-01) / `migrate-legacy`(旧活跃直填卡一次性迁移,默认 dry-run)/ `dispatch`(最小上下文派工)/ `context`(最小注入单源)/ `verify`(判据族:coverage_matrix 逐卡 AC 对账、requirement_root 跨卡落点对账;`--staged` 暂存区审查)/ `finish`(结构事实「没刷新就退回」 + deferred 台账 + cause 分流退出码)/ `status · archive`。回收面:失败双轨记账(attempts.jsonl,cause 封闭词表)+ 退出码封闭(0/1/2/130)+ deferred 台账(RFC-20261122-07)。
 
 ## 数字快照
 

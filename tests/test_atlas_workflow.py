@@ -1295,7 +1295,6 @@ def test_plan_split_file_splits_with_deps(tmp_path: Path) -> None:
     meta2 = json.loads((base / "T-89-02" / "task.json").read_text(encoding="utf-8"))
     assert meta1["title"] == "接口层 AC-HOME-001"
     assert meta1["acs"] == ["AC-HOME-001"]
-    assert meta1.get("verify_attempts_tier") is None
     assert meta2["depends_on"] == ["T-89-01"]
 
 
@@ -1310,7 +1309,6 @@ def test_plan_split_single_group_single_card(tmp_path: Path) -> None:
     meta = json.loads((root / ".atlas" / "tasks" / "T-90" / "task.json")
                       .read_text(encoding="utf-8"))
     assert meta["split_group"] == "G1"
-    assert meta.get("verify_attempts_tier") is None
 
 
 def test_plan_split_empty_table_fail_closed(tmp_path: Path) -> None:
@@ -1549,24 +1547,6 @@ def test_plan_split_no_split_hint_all_modes(tmp_path: Path) -> None:
              "product/requirements/demo-req")
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert "在本节点写 split.md" in p2.stderr
-
-
-def test_plan_split_ignores_tier_line_and_inherits_prev_tier(tmp_path: Path) -> None:
-    root = make_clean_project(tmp_path)
-    req = make_split_root(root, item_ids=("R-01",), body=["## Scope", "档位：常规"])
-    p = run(root, "plan", "--unit", "T-TIER", "--requirement", "product/requirements/demo-req")
-    assert p.returncode == 0, p.stdout + p.stderr
-    meta = json.loads((root / ".atlas/tasks/T-TIER/task.json").read_text(encoding="utf-8"))
-    assert meta.get("verify_attempts_tier") == "常规"
-    write_split(req, [("G1", "R-01", "—", "A")])
-    (req / "requirement.md").write_text(
-        (req / "requirement.md").read_text(encoding="utf-8") + "\n档位：非法值\n",
-        encoding="utf-8")
-    p2 = run(root, "plan", "--unit", "T-TIER", "--requirement", "product/requirements/demo-req")
-    assert p2.returncode == 0, p2.stdout + p2.stderr
-    assert "忽略 requirement.md 行首「档位：」行" in p2.stderr
-    meta2 = json.loads((root / ".atlas/tasks/T-TIER/task.json").read_text(encoding="utf-8"))
-    assert meta2.get("verify_attempts_tier") == "常规"
 
 
 def test_plan_split_ac_filters_invalid_solution_and_truncated(tmp_path: Path) -> None:
@@ -2797,15 +2777,6 @@ def test_requirement_pointer_text_mentions_authority_order() -> None:
     assert "登记冲突并重新确认" in text
 
 
-# ── 机制文档机器面（RFC-20261122-04 提示族残部 + RFC-20261123-01 申报判决门）──
-
-from _support.workflow_verify import (  # noqa: E402
-    MECHANISM_WARN_CAP, _mech_glob_regex, _mech_glob_wellformed,
-    discover_mechanism_docs, mechanism_dead_declare_findings,
-    mechanism_declaration_verdict, mechanism_doc_findings, parse_mech_declares
-)
-
-
 def _git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, capture_output=True)
     subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=tmp_path,
@@ -2815,257 +2786,6 @@ def _git_repo(tmp_path: Path) -> Path:
     subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path,
                    check=True, capture_output=True)
     return tmp_path
-
-
-def _mech_doc(root: Path, rel: str, globs: list[str]) -> None:
-    p = root / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fm = "mechanism-paths:\n" + "".join(f"  - '{g}'\n" for g in globs)
-    p.write_text(f"---\n{fm}---\n\n# 机制篇\n正文\n", encoding="utf-8")
-
-
-def test_mechanism_verdict_undeclared_template_and_pass_paths(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/trace.md", ["backend/**"])
-    (root / "backend" / "svc.py").parent.mkdir(parents=True)
-    (root / "backend" / "svc.py").write_text("x = 1\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-    tasks_root = root / ".atlas" / "tasks"
-
-    v = mechanism_declaration_verdict(root, ["backend/svc.py", "other.py"],
-                                      tasks_root, "T-1")
-    assert len(v) == 1 and v[0]["kind"] == "undeclared", v
-    assert v[0]["doc"] == "docs/architecture/trace.md"
-    assert v[0]["hits"] == ["backend/svc.py"]
-    assert v[0]["template"] == "- docs/architecture/trace.md: not-involved: <理由>"
-    assert "T-1" in v[0]["declare_path"] and "mech-declares.md" in v[0]["declare_path"]
-    # D4 隐式 updated：篇 ∈ 暂存 ⇒ PASS（触及提示「文档跟改了照样出声」的病根在此修掉）
-    assert mechanism_declaration_verdict(
-        root, ["backend/svc.py", "docs/architecture/trace.md"],
-        tasks_root, "T-1") == []
-    # 已申报（理由非空）⇒ PASS
-    d = tasks_root / "T-1"
-    d.mkdir(parents=True)
-    (d / "mech-declares.md").write_text(
-        "- docs/architecture/trace.md: not-involved: 部署态服务不在本仓\n",
-        encoding="utf-8")
-    assert mechanism_declaration_verdict(
-        root, ["backend/svc.py"], tasks_root, "T-1") == []
-    # 无触及 ⇒ 沉默
-    assert mechanism_declaration_verdict(root, ["other.py"], tasks_root, "T-1") == []
-
-
-def test_mechanism_doc_dead_paths_warn_and_alive_silent(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/old.md", ["gone/**"])
-    _mech_doc(root, "docs/architecture/live.md", ["backend/**"])
-    (root / "backend" / "a.py").parent.mkdir(parents=True)
-    (root / "backend" / "a.py").write_text("x\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    findings = mechanism_doc_findings(root)
-    dead = [f for f in findings if "疑似死 paths" in f]
-    assert len(dead) == 1 and "docs/architecture/old.md" in dead[0]
-    assert not any("live.md" in f and "疑似死" in f for f in findings)
-
-
-def test_mechanism_doc_pending_skips_all(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/new.md", ["pending"])
-    findings = mechanism_doc_findings(root)
-    assert findings == []  # 冷启动豁免（评审 s1）：零命中判据不红、触及不判
-
-
-def test_mechanism_doc_invalid_glob_named_not_matched(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/wide.md", ["src/*.py", "backend/**"])
-    (root / "src" / "a.py").parent.mkdir(parents=True)
-    (root / "src" / "a.py").write_text("x\n", encoding="utf-8")
-    (root / "backend" / "b.py").parent.mkdir(parents=True)
-    (root / "backend" / "b.py").write_text("x\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    findings = mechanism_doc_findings(root)
-    assert any("非法 glob" in f and "'src/*.py'" in f for f in findings)
-    assert not any("疑似死 paths" in f for f in findings)  # backend/** 仍活
-
-
-def test_mechanism_verdict_no_cap_lists_all(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    changed = []
-    for n in range(MECHANISM_WARN_CAP + 2):
-        _mech_doc(root, f"docs/architecture/m{n}.md", [f"svc{n}/**"])
-        (root / f"svc{n}" / "x.py").parent.mkdir(parents=True)
-        (root / f"svc{n}" / "x.py").write_text("x\n", encoding="utf-8")
-        changed.append(f"svc{n}/x.py")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    v = mechanism_declaration_verdict(root, changed, root / ".atlas" / "tasks", "T-1")
-    undeclared = [x for x in v if x["kind"] == "undeclared"]
-    assert len(undeclared) == MECHANISM_WARN_CAP + 2  # 判决 FAIL 面无 CAP（评审 Minor-1）
-
-
-def test_mechanism_wordlist_two_tiers() -> None:
-    good = ["docs/x.md", "backend/**", "dir/", "a/b/c.py"]
-    bad = ["**", "**/x", "a/**/b", "src/*.py", "a/*/b", "a?.py", "a*/**"]
-    for g in good:
-        assert _mech_glob_wellformed(g), g
-    for g in bad:
-        assert not _mech_glob_wellformed(g), g
-
-
-def test_mechanism_declares_grammar(tmp_path: Path) -> None:
-    root = tmp_path
-    tasks_root = root / ".atlas" / "tasks"
-    # 缺文件 ⇒ 空且可解析
-    assert parse_mech_declares(root, tasks_root, "T-1") == ({}, None)
-    d = tasks_root / "T-1"
-    d.mkdir(parents=True)
-    p = d / "mech-declares.md"
-    p.write_text(
-        "# 注释行\n\n- docs/a.md: not-involved: 不涉及\n"
-        "- ./docs/b.md: not-involved:   前缀与尾空白归一化  \n", encoding="utf-8")
-    declares, bad = parse_mech_declares(root, tasks_root, "T-1")
-    assert bad is None
-    assert declares == {"docs/a.md": "不涉及", "docs/b.md": "前缀与尾空白归一化"}
-    # 垃圾行 ⇒ fail-closed 带行号原文（RFC-20261123-01 §2.2）
-    p.write_text("- docs/a.md: not-involved: x\ngarbage line\n", encoding="utf-8")
-    declares, bad = parse_mech_declares(root, tasks_root, "T-1")
-    assert declares == {} and bad is not None and "第 2 行" in bad and "garbage" in bad
-    # 缺理由 ⇒ fail-closed 点名
-    p.write_text("- docs/a.md: not-involved:\n", encoding="utf-8")
-    _declares, bad = parse_mech_declares(root, tasks_root, "T-1")
-    assert bad is not None and "缺理由" in bad
-
-
-def test_mechanism_verdict_unparsable_short_circuits(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/a.md", ["backend/**"])
-    (root / "backend" / "x.py").parent.mkdir(parents=True)
-    (root / "backend" / "x.py").write_text("x\n", encoding="utf-8")
-    d = root / ".atlas" / "tasks" / "T-1"
-    d.mkdir(parents=True)
-    (d / "mech-declares.md").write_text("garbage\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    v = mechanism_declaration_verdict(root, ["backend/x.py"],
-                                      root / ".atlas" / "tasks", "T-1")
-    assert len(v) == 1 and v[0]["kind"] == "unparsable_declares", v
-    assert "garbage" in v[0]["hits"][0]
-
-
-def test_mechanism_verdict_excludes_atlas_staging(tmp_path: Path) -> None:
-    """**M206**：摘判决面 `.atlas/` 前缀过滤 ⇒ 本测试红（负断言，门册 C-15）。
-
-    卡产物自身（含 mech-declares.md）入暂存不得触发触及——无过滤时 `.atlas/**`
-    类 glob 永久命中申报文件 ⇒ 每轮必红的卡死循环（首轮评审 Blocker-1 场景）。"""
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/ledger.md", [".atlas/**"])
-    d = root / ".atlas" / "tasks" / "T-1"
-    d.mkdir(parents=True)
-    (d / "mech-declares.md").write_text("", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    # 卡产物自身入暂存不得触发触及（首轮 Blocker-1①）：
-    # 无 .atlas 过滤时 .atlas/** 会永久命中申报文件自身 ⇒ 卡死循环
-    v = mechanism_declaration_verdict(root, [".atlas/tasks/T-1/mech-declares.md"],
-                                      root / ".atlas" / "tasks", "T-1")
-    assert v == []
-
-
-def test_mechanism_verdict_pending_exempt_but_bad_glob_not(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/new.md", ["pending"])
-    _mech_doc(root, "docs/architecture/wide.md", ["src/**", "src/*.py"])
-    (root / "src" / "a.py").parent.mkdir(parents=True)
-    (root / "src" / "a.py").write_text("x\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-
-    v = mechanism_declaration_verdict(root, ["src/a.py"], root / ".atlas" / "tasks", "T-1")
-    assert any(x["kind"] == "invalid_paths" and x["doc"] == "docs/architecture/wide.md"
-               for x in v)  # 词表非法不豁免（pending 豁免的是覆盖判定非词形，Major-3）
-    assert not any(x["kind"] == "undeclared" and x["doc"] == "docs/architecture/new.md"
-                   for x in v)  # pending 覆盖判定豁免不变
-    assert any(x["kind"] == "undeclared" and x["doc"] == "docs/architecture/wide.md"
-               for x in v)
-
-
-def test_mechanism_dead_declare_warn(tmp_path: Path) -> None:
-    root = _git_repo(tmp_path)
-    _mech_doc(root, "docs/architecture/a.md", ["backend/**"])
-    d = root / ".atlas" / "tasks" / "T-1"
-    d.mkdir(parents=True)
-    (d / "mech-declares.md").write_text(
-        "- docs/architecture/a.md: not-involved: ok\n"
-        "- docs/architecture/gone.md: not-involved: 篇已改名\n", encoding="utf-8")
-
-    w = mechanism_dead_declare_findings(root, root / ".atlas" / "tasks", "T-1")
-    assert len(w) == 1 and "gone.md" in w[0] and "申报死行" in w[0]
-    # 不可解析 ⇒ 沉默（判决位已 fail-closed 出红，不重复出声）
-    (d / "mech-declares.md").write_text("garbage\n", encoding="utf-8")
-    assert mechanism_dead_declare_findings(root, root / ".atlas" / "tasks", "T-1") == []
-
-
-def test_mechanism_glob_engine_agrees_with_context() -> None:
-    from _support.workflow_context import _glob_regex
-    cases = [
-        ("a/**", "a"), ("a/**", "a/b/c.py"), ("a/**", "ab.py"),
-        ("backend/**", "backend/svc/deep/x.py"), ("docs/x.md", "docs/x.md"),
-        ("docs/x.md", "docs/y.md"), ("**/*.md", "a/b.md"), ("dir/", "dir/f.py"),
-    ]
-    for glob, path in cases:
-        mine = _mech_glob_regex(glob).fullmatch(path) is not None
-        theirs = _glob_regex(glob).fullmatch(path) is not None
-        assert mine == theirs, (glob, path, mine, theirs)
-    assert _mech_glob_regex("a/**").fullmatch("a/b/c.py") is not None
-    assert _mech_glob_regex("a/**").fullmatch("ab.py") is None
-
-
-def _mech_gate_project(tmp_path: Path) -> Path:
-    root = _git_repo(tmp_path)
-    make_clean_project(root)
-    make_requirement_root(root, status="已确认")
-    run(root, "plan", "--unit", "T-1", "--requirement", "product/requirements/demo-req")
-    run(root, "dispatch", "--unit", "T-1")
-    _mech_doc(root, "docs/architecture/trace.md", ["backend/**"])
-    (root / "backend" / "svc.py").parent.mkdir(parents=True)
-    (root / "backend" / "svc.py").write_text("x = 1\n", encoding="utf-8")
-    # 只暂存代码文件：机制篇自身不入暂存（入了就是 D4 隐式 updated，判 PASS）
-    subprocess.run(["git", "add", "backend/svc.py"], cwd=root,
-                   check=True, capture_output=True)
-    return root
-
-
-def test_verify_mechanism_gate_blocks_before_review(tmp_path: Path) -> None:
-    """**M205**：摘 `cmd_verify` 前置带的 `mechanism_declaration_verdict` 调用 ⇒ 本测试红
-    （负断言，门册 C-15）。门拦截 rc1 + stderr 申报模板/落点 + attempts 记账 charged。"""
-    root = _mech_gate_project(tmp_path)
-    p = run(root, "verify", "--unit", "T-1")
-    assert p.returncode == 1, p.stdout + p.stderr
-    assert "FAIL（机制文档）" in p.stderr
-    assert "not-involved" in p.stderr and "mech-declares.md" in p.stderr  # 申报模板 + 落点（Major-2）
-    rows, _bad = load_attempts(root / ".atlas" / "tasks", "T-1")
-    assert rows and rows[-1]["cause"] == "mechanism_undeclared"
-    assert rows[-1]["charged"] is True  # D2：扣预算（词表定义 = 需实现侧动作）
-
-
-def test_verify_mechanism_gate_json_shape(tmp_path: Path) -> None:
-    root = _mech_gate_project(tmp_path)
-    p = run(root, "verify", "--unit", "T-1", "--json")
-    assert p.returncode == 1, p.stdout + p.stderr
-    payload = json.loads(p.stdout)
-    assert payload["status"] == "gate_fail"
-    assert payload["cause"] == "mechanism_undeclared"
-    assert payload["violations"][0]["doc"] == "docs/architecture/trace.md"
-    assert payload["violations"][0]["kind"] == "undeclared"
-
-
-def test_verify_dry_run_skips_mechanism_verdict(tmp_path: Path) -> None:
-    root = _mech_gate_project(tmp_path)
-    p = run(root, "verify", "--unit", "T-1", "--dry-run")
-    assert "FAIL（机制文档）" not in p.stderr
-    rows, _bad = load_attempts(root / ".atlas" / "tasks", "T-1")
-    assert rows == []  # dry-run 不判决不记账（与前置带同契）
 
 
 # ---------------------------------------------------------------------------
@@ -3286,7 +3006,6 @@ def test_finish_structure_declared_dirty_passes_with_audit_reason(tmp_path: Path
     sha = _commit_all(root, "init")
     _write_meta(root, sha)
     (root / ".atlas" / "config.yaml").write_text(
-        "workflow:\n  max_verify_attempts: 2\n"
         "structure:\n  local_dirty_paths:\n    - scratch/\n    - notes.md\n",
         encoding="utf-8")
     (root / "scratch").mkdir()
@@ -3357,15 +3076,13 @@ def test_finish_structure_declared_entry_is_prefix_or_exact(tmp_path: Path) -> N
     assert p2.returncode == 0, p2.stdout + p2.stderr
 
 
-# ── workflow 回收面（RFC-20261122-07：双轨失败分类学 + 尝试预算 + 退出码封闭）────
+# ── workflow 回收面（RFC-20261122-07：双轨失败分类学 + 尝试记账 + 退出码封闭）────
 
 import argparse  # noqa: E402
 
 from _support.workflow_causes import (  # noqa: E402
-    CAUSES, DEFAULT_MAX_VERIFY_ATTEMPTS, EXIT_BUDGET, EXIT_GATE_FAIL, EXIT_INTERRUPTED,
-    EXIT_OK, EXIT_USAGE, attempts_path, charged_count, exit_code_for, load_attempts,
-    max_verify_attempts, record_attempt, unit_attempts_limit, unit_tier,
-    verify_attempt_tiers,
+    CAUSES, EXIT_GATE_FAIL, EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE, attempts_path,
+    exit_code_for, load_attempts, record_attempt,
 )
 
 
@@ -3375,7 +3092,7 @@ def _verify_args(unit: str) -> argparse.Namespace:
 
 
 def _wf_mod():
-    """进程内加载调度器模块（预算/记账断言用；e2e 面仍走 run() 子进程）。"""
+    """进程内加载调度器模块（记账断言用；e2e 面仍走 run() 子进程）。"""
     spec = importlib.util.spec_from_file_location("atlas_workflow_recycle_mod", SCRIPT)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -3390,40 +3107,8 @@ def _staged_impl(root: Path, name: str = "a.ts") -> None:
                    capture_output=True)
 
 
-def test_verify_charged_failure_counts_and_budget_refuses(tmp_path, monkeypatch,
-                                                          capsys) -> None:
-    """M197：摘 cmd_verify 预算门调用 ⇒ 本测试超限段变绿（负断言）。
-    M198：摘 budget_exceeded 的不计数语义（词表改扣）⇒ 末段 charged==2 断言红。
-
-    verify rc==1（报告未过）⇒ blocking_critical 扣预算；charged 达缺省上限 2 ⇒
-    第三次拒绝 rc==3 + budget_exceeded 留痕行（不计数、cmd 写死 'verify'）。"""
-    root = make_clean_project(_git_repo(tmp_path))
-    _plan_and_dispatch(root, "T-B1")
-    _staged_impl(root)
-    mod = _wf_mod()
-    real_run = subprocess.run
-    fake = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
-    monkeypatch.setattr(
-        mod.subprocess, "run",
-        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
-        else real_run(argv, *a, **k))
-    ns = _verify_args("T-B1")
-    assert mod.cmd_verify(ns, root) == 1
-    assert mod.cmd_verify(_verify_args("T-B1"), root) == 1
-    rc = mod.cmd_verify(_verify_args("T-B1"), root)
-    assert rc == EXIT_BUDGET
-    assert "预算超限" in capsys.readouterr().err
-    tasks_root = root / ".atlas" / "tasks"
-    rows, _ = load_attempts(tasks_root, "T-B1")
-    charged = [r for r in rows if r.get("charged") is True]
-    assert len(charged) == 2 and all(r["cause"] == "blocking_critical" for r in charged)
-    last = rows[-1]
-    assert (last["cause"], last["charged"], last["cmd"]) == ("budget_exceeded", False, "verify")
-    assert all(r.get("unit") == "T-B1" for r in rows)
-
-
 def test_verify_uncharged_staged_empty_never_blocks(tmp_path) -> None:
-    """不扣轨：staged_empty 入记账不计数——反复撞前置不触发预算拒绝（真 e2e）。"""
+    """不扣轨：staged_empty 入记账不计数（真 e2e）；反复撞前置不继承旧账为闸。"""
     root = make_clean_project(tmp_path)
     _plan_and_dispatch(root, "T-B2")
     for _ in range(5):
@@ -3432,11 +3117,11 @@ def test_verify_uncharged_staged_empty_never_blocks(tmp_path) -> None:
     rows, _ = load_attempts(root / ".atlas" / "tasks", "T-B2")
     assert len(rows) == 5
     assert all(r["cause"] == "staged_empty" and r["charged"] is False for r in rows)
-    assert charged_count(root / ".atlas" / "tasks", "T-B2") == 0
+    assert sum(1 for r in rows if r.get("charged") is True) == 0
 
 
 def test_verify_pending_records_uncharged(tmp_path) -> None:
-    """会话待审（rc==2 PENDING）⇒ no_review_report 不扣预算（真 e2e，无 mock）。"""
+    """会话待审（rc==2 PENDING）⇒ no_review_report 不计 charged（真 e2e，无 mock）。"""
     root = make_clean_project(_git_repo(tmp_path))
     _plan_and_dispatch(root, "T-B3")
     _staged_impl(root)
@@ -3447,33 +3132,10 @@ def test_verify_pending_records_uncharged(tmp_path) -> None:
     assert (rows[0]["cause"], rows[0]["charged"]) == ("no_review_report", False)
 
 
-def test_verify_json_pause_reason_on_budget(tmp_path, monkeypatch, capsys) -> None:
-    """--json 暂停面：预算超限输出 {"status":"paused","paused_reason":...}。"""
-    root = make_clean_project(_git_repo(tmp_path))
-    _plan_and_dispatch(root, "T-B4")
-    _staged_impl(root)
-    mod = _wf_mod()
-    real_run = subprocess.run
-    fake = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
-    monkeypatch.setattr(
-        mod.subprocess, "run",
-        lambda argv, *a, **k: fake if any("atlas_review.py" in str(x) for x in argv)
-        else real_run(argv, *a, **k))
-    record_attempt(root / ".atlas" / "tasks", "T-B4", cmd="verify", cause="blocking_critical")
-    record_attempt(root / ".atlas" / "tasks", "T-B4", cmd="verify", cause="blocking_critical")
-    ns = argparse.Namespace(unit="T-B4", dry_run=False, json=True, check_cmd=None,
-                            resolves=None, round=None, staged=True)
-    rc = mod.cmd_verify(ns, root)
-    assert rc == EXIT_BUDGET
-    payload = json.loads(capsys.readouterr().out)
-    assert payload == {"unit": "T-B4", "status": "paused",
-                       "paused_reason": "budget_exceeded"}
-
-
 def test_verify_recheck_failure_is_charged_once_with_paused_reason(tmp_path, monkeypatch,
                                                                    capsys) -> None:
-    """M348：verify 复核失败（审查子进程 rc=0、review.json=WARN）须按 cause 记账一次并输出
-    paused_reason；摘除复核失败分支的记账或 paused JSON ⇒ 本钉红。"""
+    """verify 复核失败（审查子进程 rc=0、review.json=WARN）须按 cause 记账一次并输出
+    paused_reason；摘除复核失败分支的记账或 paused JSON ⇒ 本测试红。"""
     root = make_clean_project(_git_repo(tmp_path))
     _commit_all(root, "base")
     _plan_and_dispatch(root, "T-B5")
@@ -3502,36 +3164,16 @@ def test_verify_recheck_failure_is_charged_once_with_paused_reason(tmp_path, mon
 
 
 def test_exit_code_allocation_closed() -> None:
-    """M199：摘退出码分配 budget 分支 ⇒ 本测试红（负断言）。
-
-    封闭分配 0/1/2/3/130；扣预算 ⇒ 1；budget_exceeded ⇒ 3；不扣 ⇒ 2；
-    fallback unclassified 保守扣 ⇒ 1；同位点不同 cause 不同码（no_review_report 2
-    vs review_not_passed 1）。"""
-    assert (EXIT_OK, EXIT_GATE_FAIL, EXIT_USAGE, EXIT_BUDGET, EXIT_INTERRUPTED) == (0, 1, 2, 3, 130)
+    """封闭分配 0/1/2/130（3 随预算门退役）；charged ⇒ 1；不扣 ⇒ 2；
+    fallback unclassified 保守标 charged ⇒ 1；同位点不同 cause 不同码
+    （no_review_report 2 vs review_not_passed 1）。"""
+    assert (EXIT_OK, EXIT_GATE_FAIL, EXIT_USAGE, EXIT_INTERRUPTED) == (0, 1, 2, 130)
+    assert "budget_exceeded" not in CAUSES
     for cause, charged in CAUSES.items():
-        if cause == "budget_exceeded":
-            assert exit_code_for(cause) == EXIT_BUDGET
-        else:
-            assert exit_code_for(cause) == (EXIT_GATE_FAIL if charged else EXIT_USAGE)
-    assert exit_code_for("unclassified") == EXIT_GATE_FAIL  # fallback 保守扣
+        assert exit_code_for(cause) == (EXIT_GATE_FAIL if charged else EXIT_USAGE)
+    assert exit_code_for("unclassified") == EXIT_GATE_FAIL  # fallback 保守标 charged
     assert exit_code_for("no_review_report") == EXIT_USAGE
     assert exit_code_for("review_not_passed") == EXIT_GATE_FAIL
-
-
-def test_config_max_attempts_fail_soft(tmp_path) -> None:
-    """config fail-soft：无文件/无键/坏值/非正值（写 0 关预算）⇒ 缺省 2；显式值生效。"""
-    root = tmp_path
-    assert max_verify_attempts(root) == DEFAULT_MAX_VERIFY_ATTEMPTS == 2
-    cfg = root / ".atlas" / "config.yaml"
-    cfg.parent.mkdir(parents=True)
-    cfg.write_text("workflow:\n  max_verify_attempts: 5\n", encoding="utf-8")
-    assert max_verify_attempts(root) == 5
-    cfg.write_text("other:\n  key: 1\n", encoding="utf-8")
-    assert max_verify_attempts(root) == DEFAULT_MAX_VERIFY_ATTEMPTS
-    cfg.write_text("workflow:\n  max_verify_attempts: 0\n", encoding="utf-8")
-    assert max_verify_attempts(root) == DEFAULT_MAX_VERIFY_ATTEMPTS  # N2：0 = 放行 ⇒ 回缺省
-    cfg.write_text("workflow:\n  max_verify_attempts: abc\n", encoding="utf-8")
-    assert max_verify_attempts(root) == DEFAULT_MAX_VERIFY_ATTEMPTS
 
 
 def test_attempts_bad_lines_skipped_fail_soft(tmp_path) -> None:
@@ -3545,7 +3187,7 @@ def test_attempts_bad_lines_skipped_fail_soft(tmp_path) -> None:
         fh.write('{"ts": "x", "unit": "T-B5", "cmd": "verify", "cause": "blo\n')  # 半行
     rows, bad = load_attempts(root / ".atlas" / "tasks", "T-B5")
     assert len(rows) == 1 and bad == 1
-    assert charged_count(root / ".atlas" / "tasks", "T-B5") == 1
+    assert sum(1 for r in rows if r.get("charged") is True) == 1
     out = run(root, "status", "--unit", "T-B5")
     assert out.returncode == 0 and "坏行 1" in out.stdout
 
@@ -3617,12 +3259,12 @@ def test_status_aggregates_attempts_and_deferred(tmp_path) -> None:
     assert run(root, "finish", "--unit", "T-D3").returncode == EXIT_GATE_FAIL
     out = run(root, "status", "--unit", "T-D3")
     assert out.returncode == 0
-    assert "charged 1/2" in out.stdout and "deferred 开放 2" in out.stdout
+    assert "charged 1，" in out.stdout and "deferred 开放 2" in out.stdout
     pj = run(root, "status", "--unit", "T-D3", "--json")
     assert pj.returncode == 0
     data = json.loads(pj.stdout)
     task = next(t for t in data["tasks"] if t["id"] == "T-D3")
-    assert task["attempts"] == {"charged": 1, "uncharged": 0, "limit": 2, "bad_lines": 0}
+    assert task["attempts"] == {"charged": 1, "uncharged": 0, "bad_lines": 0}
     assert task["deferred_open"] == 2
 
 
@@ -3637,61 +3279,6 @@ def test_finish_charged_row_written_on_warn_block(tmp_path) -> None:
     assert len(rows) == 1
     assert (rows[0]["cause"], rows[0]["charged"], rows[0]["cmd"]) == \
         ("review_not_passed", True, "finish")
-
-
-# ── 机制文档判据行测试锚（RFC-20261122-07 §3.2.2，可选但存活）─────────────────
-
-def _mech_doc_with_anchors(root: Path, rel: str, globs: list[str],
-                           anchors: list[str]) -> None:
-    _mech_doc(root, rel, globs)
-    p = root / rel
-    body = p.read_text(encoding="utf-8") + "\n" + "".join(
-        f"行为陈述行〔测:{a}〕\n" for a in anchors)
-    p.write_text(body, encoding="utf-8")
-
-
-def test_mechanism_doc_dead_test_anchor_warns(tmp_path) -> None:
-    """M202：摘 _dead_anchor_findings 调用 ⇒ 本测试红（负断言）。
-
-    锚指向不存在的 tests 文件 ⇒ 死锚 WARN；存在的 ⇒ 沉默；非 tests/ 前缀 ⇒ 形态
-    WARN；节点级存在性不机器判（文件在即不 WARN）。"""
-    root = _git_repo(tmp_path)
-    (root / "backend" / "a.py").parent.mkdir(parents=True)
-    (root / "backend" / "a.py").write_text("x\n", encoding="utf-8")
-    # 夹具仓内造一个真实存在的 tests 文件（锚检查对夹具仓根，非 atlas 仓）
-    (root / "tests").mkdir(exist_ok=True)
-    (root / "tests" / "test_local.py").write_text("def test_x():\n    pass\n",
-                                                  encoding="utf-8")
-    _mech_doc_with_anchors(root, "docs/architecture/x.md", ["backend/**"], [
-        "tests/test_gone.py::test_a",      # 死锚：文件不存在
-        "tests/test_local.py::test_x",     # 文件在（节点级不判）⇒ 沉默
-        "scripts/foo.py",                  # 形态非法：非 tests/ 前缀
-    ])
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-    findings = mechanism_doc_findings(root)
-    assert any("死锚" in f and "tests/test_gone.py" in f for f in findings)
-    assert not any("test_local.py" in f and "死锚" in f for f in findings)
-    assert any("形态非法" in f and "scripts/foo.py" in f for f in findings)
-
-
-def test_mechanism_doc_pending_still_checks_anchor(tmp_path) -> None:
-    """pending 篇（paths 冷启动豁免）的死锚仍判——锚存活与 paths 无关。"""
-    root = _git_repo(tmp_path)
-    _mech_doc_with_anchors(root, "docs/architecture/new.md", ["pending"],
-                           ["tests/test_missing.py"])
-    findings = mechanism_doc_findings(root)
-    assert any("死锚" in f and "tests/test_missing.py" in f for f in findings)
-    assert not any("触及" in f or "疑似死 paths" in f for f in findings)  # paths 面豁免不变
-
-
-def test_mechanism_doc_anchor_free_lines_stay_silent(tmp_path) -> None:
-    """未写锚的行零出声（棘轮起点 = 可选，不强推）：无锚机制篇行为与 RFC-04 一致。"""
-    root = _git_repo(tmp_path)
-    (root / "backend" / "a.py").parent.mkdir(parents=True)
-    (root / "backend" / "a.py").write_text("x\n", encoding="utf-8")
-    _mech_doc(root, "docs/architecture/plain.md", ["backend/**"])
-    subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
-    assert mechanism_doc_findings(root) == []
 
 
 # ── 需求变更包机器面（RFC-20261128-01-B2：只读软校验，WARN 不写回）────────────
@@ -4217,7 +3804,7 @@ def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
 
 
 def test_verify_worktree_drift_pauses_before_review(tmp_path: Path) -> None:
-    """A1：暂存后继续改同一文件 ⇒ verify 停在 worktree_dirty（不扣预算），不烧审查。"""
+    """A1：暂存后继续改同一文件 ⇒ verify 停在 worktree_dirty（不计 charged），不烧审查。"""
     root = make_clean_project(_git_repo(tmp_path))
     _commit_all(root, "base")
     (root / "src").mkdir()
@@ -4307,88 +3894,6 @@ def test_review_artifact_incomplete_has_distinct_cause(tmp_path: Path, body: str
 
 
 # ─────────────────── 尝试次数档位（2026-12-09，RFC-20261209-01 D） ───────────────────
-
-
-def test_verify_attempt_tiers_parse_and_failsoft(tmp_path: Path) -> None:
-    """config `workflow.verify_attempts_tiers` 解析：合法对子收；闭集外 / 坏值 / 非正
-    逐对忽略；无键 / 无文件 ⇒ 空 dict（= 全部回落全局缺省——数值案拍板前模板不预置的
-    缺省形态，人在环合规）。"""
-    cfg = tmp_path / ".atlas" / "config.yaml"
-    cfg.parent.mkdir(parents=True)
-    assert verify_attempt_tiers(tmp_path) == {}
-    cfg.write_text("workflow:\n  verify_attempts_tiers: 小修=1 常规=2 大特性=3\n",
-                   encoding="utf-8")
-    assert verify_attempt_tiers(tmp_path) == {"小修": 1, "常规": 2, "大特性": 3}
-    cfg.write_text("workflow:\n  verify_attempts_tiers: 小修＝1，常规:2\n", encoding="utf-8")
-    assert verify_attempt_tiers(tmp_path) == {"小修": 1}
-    cfg.write_text("workflow:\n  verify_attempts_tiers: 微任务=1 常规=0 常规=abc\n",
-                   encoding="utf-8")
-    assert verify_attempt_tiers(tmp_path) == {}
-    cfg.write_text("workflow:\n  max_verify_attempts: 3\n", encoding="utf-8")
-    assert verify_attempt_tiers(tmp_path) == {}
-
-
-def test_unit_tier_reads_task_card_and_failsoft(tmp_path: Path) -> None:
-    """task.json `verify_attempts_tier`：闭集内取值；无卡 / 坏 JSON / 闭集外值 / 无字段
-    （存量卡向后兼容）⇒ None。"""
-    tasks = tmp_path / "tasks"
-    card = tasks / "T-1"
-    card.mkdir(parents=True)
-    (card / "task.json").write_text(
-        json.dumps({"id": "T-1", "verify_attempts_tier": "小修"}), encoding="utf-8")
-    assert unit_tier(tasks, "T-1") == "小修"
-    (card / "task.json").write_text(
-        json.dumps({"id": "T-1", "verify_attempts_tier": "微任务"}), encoding="utf-8")
-    assert unit_tier(tasks, "T-1") is None
-    (card / "task.json").write_text("{broken", encoding="utf-8")
-    assert unit_tier(tasks, "T-1") is None
-    assert unit_tier(tasks, "T-missing") is None
-
-
-def test_unit_attempts_limit_tier_chain(tmp_path: Path) -> None:
-    """M302：门取值链 = task 卡档位 → config 档位映射 → 全局缺省（摘链退回全局读 ⇒ 本组红）。
-    档位已声明但 config 无该档映射 ⇒ 回落全局（数值不经拍板不生效）；无档位卡向后兼容。"""
-    root = tmp_path / "proj"
-    tasks = root / ".atlas" / "tasks"
-    card = tasks / "T-BIG"
-    card.mkdir(parents=True)
-    (card / "task.json").write_text(
-        json.dumps({"id": "T-BIG", "verify_attempts_tier": "大特性"}), encoding="utf-8")
-    cfg = root / ".atlas" / "config.yaml"
-    cfg.write_text(
-        "workflow:\n  max_verify_attempts: 2\n  verify_attempts_tiers: 大特性=3\n",
-        encoding="utf-8")
-    assert unit_attempts_limit(tasks, root, "T-BIG") == 3
-    cfg.write_text("workflow:\n  max_verify_attempts: 2\n", encoding="utf-8")
-    assert unit_attempts_limit(tasks, root, "T-BIG") == 2   # 无映射回落全局
-    plain = tasks / "T-PLAIN"
-    plain.mkdir()
-    (plain / "task.json").write_text(json.dumps({"id": "T-PLAIN"}), encoding="utf-8")
-    assert unit_attempts_limit(tasks, root, "T-PLAIN") == 2  # 无档位回落全局
-
-
-def test_plan_tier_line_writes_card_field(tmp_path: Path) -> None:
-    """单卡正文「档位：」保留 → verify_attempts_tier；split 组卡不写 tier（4 列固定）。"""
-    root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-TIER1", "--requirement", text_req(root, "落实单卡\n档位：大特性\n"))
-    assert p.returncode == 0, p.stdout + p.stderr
-    meta = json.loads((root / ".atlas/tasks/T-TIER1/task.json").read_text(encoding="utf-8"))
-    assert meta.get("verify_attempts_tier") == "大特性"
-    req = make_split_root(root, item_ids=("R-01",))
-    write_split(req, [("G1", "R-01", "—", "实现")])
-    p2 = run(root, "plan", "--unit", "T-TIER2", "--requirement", "product/requirements/demo-req")
-    assert p2.returncode == 0, p2.stdout + p2.stderr
-    meta2 = json.loads((root / ".atlas/tasks/T-TIER2/task.json").read_text(encoding="utf-8"))
-    assert meta2.get("verify_attempts_tier") is None
-
-
-def test_plan_tier_line_fail_closed(tmp_path: Path) -> None:
-    """档位行值域外 / 空值 ⇒ plan 解析期 PlanError（fail-closed，防陌生写法静默吸收）。"""
-    root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-T2", "--requirement", text_req(root, "落实单卡\n档位：微任务\n"))
-    assert p.returncode != 0 and "不在闭集内" in (p.stdout + p.stderr)
-    p = run(root, "plan", "--unit", "T-T3", "--requirement", text_req(root, "落实单卡\n档位：\n"))
-    assert p.returncode != 0 and "档位行无值" in (p.stdout + p.stderr)
 
 
 def test_verify_json_stdout_stays_parseable_with_test_hint(tmp_path: Path, monkeypatch,
