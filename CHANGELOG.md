@@ -2,6 +2,12 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/) 语义化版本规范与 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 变更记录规范。
 
+## [Unreleased]
+
+### 维护者 issue 修复流程 skill（atlas-issue-fix，2026-12-23）
+
+- docs(skill): 新增 `skills/atlas-issue-fix/SKILL.md`（`RFC-20261223-06`，A/B 双评通过）——Atlas 源仓修 GitHub issue 的分诊硬闸：改动面触慢车道（`shared/`/`rings/`/`validators/`/`scripts/`/`_support/`/`templates/`/`patches/`/`install.py`）先 RFC + A/B 双评 + 维护者拍板，通过前不改实现代码；不触慢车道面的小修走 Red First + 最小 diff；收口指回 `closeout.md`/`AGENTS.md` 单源。同步 `tests/test_install_selfcheck.py::NON_RING_SKILLS`、`shared/gates.md` 白名单文案、`docs/map` skills 计数锚（9→10）与 installer golden。
+
 ---
 
 ## [v0.7.0-beta.2] - 2026-12-23
