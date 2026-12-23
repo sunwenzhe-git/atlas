@@ -228,7 +228,7 @@
       "docs/e2e/cases"
     ],
     "files": {
-      ".atlas/MANIFEST.json": "6ee4d644b76f5420cf4d663ee13e96342a402ff8d688f17abf5c6b9bc60cccfb",
+      ".atlas/MANIFEST.json": "f9dadd01e6d5ce8452c5868b4f379dbaca8f3512eb125f93f7c8120854adb320",
       ".atlas/NOTICE": "fc64770183e62f3664bfde70662ceeaa525155208f775c517e4ba5ca6a67eccf",
       ".atlas/VERSION": "8b3b7fd1c341f4dead34efa777c99f2f75c9a2dd4ffa614cc2829c7e426480c8",
       ".atlas/_support/ac_coverage.py": "53361b24494d54c241a788a7b531d2fc7739db0bb6239e608cf436995bc30317",
@@ -518,7 +518,7 @@
       "shared/single-source.md": "668f2e6731f6bbc4f77b0f4c02ec229c1760a0ec542a8cc7a305de5406c81959",
       "shared/solution.md": "1bfae54974070b0a120321eb3b13c683678597e0a09a5e56dec380a688a94c0e",
       "shared/stack-profile.md": "712246895e7c47e90147f9845105059e19536f56220da8d8bc131171ddb5118a",
-      "skills/atlas-ablate/SKILL.md": "31a5c4392666556c630b469bfccc5e01f07b5d72e2dd8afbd2004f3087fc7186",
+      "skills/atlas-ablate/SKILL.md": "42f3193de2d81bab78f1db69f12e338cd3f1381a0f4dee1bb9977a73a60f170a",
       "skills/atlas-apply/SKILL.md": "efcf7cb4de1144694f76d4c0edcd4f476389bdd0fbd8889032b623a973dd817f",
       "skills/atlas-change/SKILL.md": "bde28065b6c179be33cdc085fa4b43494299d1bafcbdd42f57731b3c371bebcd",
       "skills/atlas-design-review/SKILL.md": "3e4658f73be5766daf5e3eb9405fcb236be352e5acdb1b7b906aa71cef71daaa",

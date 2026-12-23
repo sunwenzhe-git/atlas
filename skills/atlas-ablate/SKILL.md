@@ -88,6 +88,8 @@ description: >
 ② **零到达 / 零触发**（数据 = 到达率三态）⇒ 只许「继续观察 / 域启用确认」，附「到达率只作读法、不作判据」限制性读法；
 ③ **流程门**（无 check-events 数据）⇒ 显式记缺口。同节挂「**本代新增 / 升格门出生证答案索引**」（逐门：`decision_id` / 病案有无 / 出院证有无）与「**纪律体检**」一行（本代新增门 RFC 数 / 准入指针引用率 / 到期待复核兑付率）。
 
+**流程足迹（每代必出，2026-12-23 落刀；`RFC-20261223-01`）**：只在每代报告里出 **2 个量**，且**只在层 3 同题 A/B 两臂内**对照出表（代际只作方向性读数，同代同宿主/同装配分层，不跨环境比绝对）——`artifacts`（任务目录活跃 `.atlas/tasks/<id>/` 与归档 `.atlas/tasks/archive/YYYY-MM/<id>/` 合并的**固定白名单产物文件种类数**：`task.json` / `prd.md` / `dispatch.md` / `dispatch-manifest.json` / `impact.json` / `impact-reconcile.json` / `impact-reconcile.skip.json` / `prediction-snapshot.json` / `coverage-matrix.md` / `requirement-items.md` / `solution.md` / `deferred.md`；**排除** dotfile、`_probe*`、scratch、`attempts.jsonl`、已退役 `mech-declares.md`，白名单外新文件不自动计入）与 `vf_fail`（活跃/归档 `attempts.jsonl` 的**可解析行数**；缺文件=0、坏行跳过；只含 verify/finish 失败路径，历史 `budget_exceeded` 不计、`mechanism_undeclared` 历史行按行计；**≠返工轮次**，返工轮次按 §5 人工转录）。**读法**：当前层 3 A/B 臂只换 `atlas_check` 机制、流程门无处理差 ⇒ 本尺只作**描述性读数，不作因果归因**；不设硬阈值门、不造 `rework`/`steps`；不改门/不删门/零新遥测/不写脚本/不加统一事件行。**停尺（证伪）**：连续两代合计 ≥6 个臂对且 ≥4 个方向可判时，`vf_fail` 与 §5 人工转录返工轮次反向 ≥ 可判臂对的 3/4 ⇒ 停用本尺并记 D 行（不足 / ties / 全 0 记不可判，下代累计）。**本条不是门、不进 `atlas_check`**，无需登记 `shared/gates.md`。
+
 ### 层 2 —— 守卫收益（语料矩阵，小时级）
 
 对短名单做守卫语料投放（`tests/ablation_corpus/run.py`，schema v2）。每条 case

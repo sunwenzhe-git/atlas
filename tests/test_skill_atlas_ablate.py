@@ -412,12 +412,71 @@ def _runbook_violations(text: str) -> list[str]:
                 bad.append(code)
             elif body is None or mark not in body:
                 bad.append(pos_code)
+    if _FP_RB_MARK not in text:
+        bad.append(E_FP_RB_MARK)
     return bad
+
+
+# ---------------------------------------- 流程足迹（RFC-20261223-01）
+
+E_FP_HEAD = "E_FP_HEAD"
+E_FP_ARTIFACTS = "E_FP_ARTIFACTS"
+E_FP_EXCLUDES = "E_FP_EXCLUDES"
+E_FP_VFFAIL = "E_FP_VFFAIL"
+E_FP_READ = "E_FP_READ"
+E_FP_STOP = "E_FP_STOP"
+E_FP_GATE = "E_FP_GATE"
+E_FP_POSITION = "E_FP_POSITION"
+E_FP_RB_MARK = "E_FP_RB_MARK"
+
+_FP_HEAD = "**流程足迹（每代必出，2026-12-23 落刀；`RFC-20261223-01`）**"
+_FP_END = "### 层 2 —— 守卫收益（语料矩阵，小时级）"
+_FP_MARKS = {
+    E_FP_ARTIFACTS: "固定白名单产物文件种类数",
+    E_FP_EXCLUDES: "**排除** dotfile、`_probe*`、scratch、`attempts.jsonl`、已退役 `mech-declares.md`",
+    E_FP_VFFAIL: "活跃/归档 `attempts.jsonl` 的**可解析行数**",
+    E_FP_READ: "只作**描述性读数，不作因果归因**",
+    E_FP_STOP: "反向 ≥ 可判臂对的 3/4 ⇒ 停用本尺",
+    E_FP_GATE: "**本条不是门、不进 `atlas_check`**",
+}
+_FP_RB_MARK = "⑦ **流程足迹**（`RFC-20261223-01`）"
+
+
+def _fp_violations(text: str) -> list[str]:
+    bad = [code for code, mark in _FP_MARKS.items() if mark not in text]
+    if _FP_HEAD not in text:
+        bad.append(E_FP_HEAD)
+    start = text.find(_FP_HEAD)
+    end = text.find(_FP_END)
+    if start == -1 or end == -1 or not start < end or not all(
+            mark in text[start:end] for mark in _FP_MARKS.values()):
+        bad.append(E_FP_POSITION)
+    return bad
+
+
+_FP_MUTATIONS: list[tuple[Callable[[str], str], str]] = [
+    (_drop(mark), code) for code, mark in _FP_MARKS.items()
+] + [
+    (_drop(_FP_HEAD), E_FP_HEAD),
+    (lambda t: _relocate(t, _FP_HEAD, _H_9), E_FP_POSITION),
+]
+
+
+def _fp_mutations_hold() -> None:
+    text = _read_skill()
+    for mutate, expected in _FP_MUTATIONS:
+        mutated = mutate(text)
+        assert mutated != text, "流程足迹变异未改变文本"
+        codes = _fp_violations(mutated)
+        assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
 
 
 def test_ablate_v32_contract_holds() -> None:
     bad = _v32_violations(_read_skill())
     assert bad == [], "atlas-ablate v3.2 口径契约违规：" + "、".join(bad)
+    bad_fp = _fp_violations(_read_skill())
+    assert bad_fp == [], "atlas-ablate 流程足迹契约违规：" + "、".join(bad_fp)
+    _fp_mutations_hold()
 
 
 def test_ablate_runbook_v32_contract_holds() -> None:
@@ -480,6 +539,9 @@ def test_ablate_runbook_v32_contract_has_signal(
     assert mutated != text, "变异未改变文本"
     codes = _runbook_violations(mutated)
     assert expected in codes, f"未命中预期码 {expected}，实得 {codes}"
+    mutated_fp = text.replace(_FP_RB_MARK, "", 1)
+    assert mutated_fp != text, "runbook 流程足迹标记变异未改变文本"
+    assert E_FP_RB_MARK in _runbook_violations(mutated_fp)
 
 
 # ---------------------------------------- 到期待复核（RFC-20261223-03）
