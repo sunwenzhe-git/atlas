@@ -588,4 +588,7 @@ closeout_derive、impact_reconcile、atlas_eval、atlas_solution check…）不�
 无到达率数据。拍板清单见报告 §9.4（A 域要不要留 / B 过时拦截假设 / C 流程门纳入下代清点）；
 **C 已拍（2026-12-23）**：维护者「要」——流程门纳入下一代消融目录/清点（§2.1 非校验器/测试 23 行
 + §2.5 流程门 18 行；清单起点 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）；
-数据缺口：流程门不写 `check-events`，仅 `attempts.jsonl` 30 条零星信号，下代先定采集面。
+**本代补做清点（2026-12-23，报告 §10）**：有「红过」实证 8 类（`impact_reconcile` warn 8/37、
+review 报告 WARN 15 / FAIL 8 / 41、`attempts.jsonl` 30 条：`no_review_report` 11、`freshness_fail` 7、
+`bug_backflow_pending` 6、`mechanism_undeclared` 2、`scope_stale` 2、`staged_empty` 2）；其余无数据
+（记录缺口：流程门无统一事件行与计时）。

@@ -20,7 +20,7 @@
 | 短名单 → 层 3 | 层 2 后无 `redundant`、无成本候选；剩余 `uncovered`/`incomparable` 项无双摘三重证据 ⇒ **候选组为空，层 3 campaign 未触发（0 任务跑）** |
 | §2.5 源码面 | 80 目标（61 `scripts/` + 19 `adapters/`）：零引用**文件 0**；零引用**符号 5**（4 个上代遗留 + 1 个新）；试摘（−30 行 + 地图锚同步）全量 **3529 passed / 10 skipped / 14 subtests / 0 failed**，`test_install_selfcheck.py` 10 passed ⇒ **双证据齐；维护者 2026-12-23 拍板，已落刀 `9573029`** |
 | §2.6 链路画像 | 全量验证环本代实测 186.29 s；CI 窗口数据（Tests 137 跑，中位 259 s）见 §5；workflow 四步 / review 管道本代无新跑（数据缺口） |
-| 流程面 · 到达率（2026-12-23 补查） | 8 份去重 check-events / 905 次（10-23→12-23）：**9 门从未走到**、5 门走到未触发、16 门触发过；流程门（`shared/gates.md` 非 `atlas_check` 行）不在 ablate_all 目录、无到达率数据（§9）；**维护者 2026-12-23 拍板：流程门纳入下一代消融目录/清点** |
+| 流程面 · 到达率（2026-12-23 补查） | 8 份去重 check-events / 905 次（10-23→12-23）：**9 门从未走到**、5 门走到未触发、16 门触发过；流程门（`shared/gates.md` 非 `atlas_check` 行）不在 ablate_all 目录、无到达率数据（§9）；**维护者 2026-12-23 拍板：流程门纳入清点——本代补做见 §10** |
 | 报告三块 | 自动减法清单 **空**；人工拍板候选 = §4 的 5 个源码符号（2026-12-23 拍板，落刀 `9573029`）；观察名单无新增（§6） |
 
 ---
@@ -266,10 +266,54 @@
 
 > 按 §4 过时拦截：零触发只是假设，不定案；若要动，走人工例外（签字 + 回滚）或补「摘掉后质量不掉」的实证。
 
-**C. 流程门（维护者 2026-12-23 拍板：**要** — 纳入下一代消融目录/清点）**
+**C. 流程门（维护者 2026-12-23 拍板：**要** — 本代补做清点见 §10 + 纳入下一代消融目录）**
 
 - **纳入范围（下代清点起点，`shared/gates.md` 非 `atlas_check` 行）**：
   - §2.1 机器门里非 `validators/validate_*` / 非 `tests/test_*` 的 **23** 行：`scripts/gen_e2e_scripts.py`、`scripts/refresh_structure.py`、`scripts/gen_testid_stub.py`、`scripts/cli_review_convert.py`（×3）、`scripts/validate_review_report.py`、`scripts/review_scope.py`、`scripts/atlas_eval.py`、`scripts/impact_reconcile.py`、`scripts/atlas_review.py`（×2）、`scripts/closeout_derive.py`、`scripts/atlas_workflow.py::finish_task`、`::cmd_verify`（×3）、`_support/fact_writeback.py`+`cmd_finish`、`scripts/backflow.py`、`scripts/atlas_ledger.py`、`scripts/atlas_solution.py`、`_support/solution.py::requirements_digest`/`waiver_set_digest`、`increment_never_mutates_base`（`scripts/atlas_check.py` 编排行不计）。
   - §2.5 流程门（人 / agent 纪律，非校验器）表 **18** 行（独立审查、校准环、变异证明、用户确认门、走查单确认门、验收走查门、退役三件套、回流原语、可执行性判据本体、留出验证、实现期假设处置、层 3 盲评、trace 查询、消融成本面 等）。
 - **数据缺口（下代要先定）**：流程门不写 `check-events.jsonl` —— 没有到达率、没有耗时。本机唯一零星源 = 各仓 `attempts.jsonl`（7 份 / 30 条）：`verify` `no_review_report` 11、`finish` `freshness_fail` 7、`verify` `bug_backflow_pending` 6、`verify` `mechanism_undeclared` 2、`finish` `scope_stale` 2、`verify` `staged_empty` 2。下代要量「到没到 / 红没红」，得先定采集面（非本报告改工具）。
 - **清点起点产物**：`~/.atlas-ablation/flow-gate-inventory-20261223.json`（从 `shared/gates.md` 解析的行号与门名）。
+
+---
+
+## 10. 流程门清点（本代补做，2026-12-23）
+
+> 维护者 2026-12-23：「这次还没消融完，流程门这次不能看吗」——本节 = 本代立即补做的流程门清点；
+> 范围 = §9.4 C 的 `shared/gates.md` 非 `atlas_check` 行（§2.1 非 `validate_*`/`test_*` 的 **23** 行 +
+> §2.5 流程门 **18** 行；清单 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）。
+
+**口径**：流程门不写 `check-events.jsonl`（那只记 `atlas_check` 行）；本代只能拿本机仓已有**产物 / 账本**做
+「走到过 / 红过」清点。没有统一调用计数与耗时 ⇒ **算不出到达率 / 成本份额**，不进层 1 短名单或层 3；只记能确证的。
+证据产物：`~/.atlas-ablation/flow-gate-observations-20261223.json`（去重计数 + 分布）。
+
+### 10.1 有「红过」实证的流程门
+
+| 流程门 / 来源 | 数据源 | 读数 |
+|---|---|---|
+| `impact_reconcile.py`（impact 对账门） | 37 份 `impact-reconcile.json` | ok 29 / **warn 8** ⇒ 触发 8 次 |
+| 审查报告形态类（`validate_review_report.py` / `review_scope.py` / `cli_review_convert.py`） | 41 份去重 `review.json` | PASS 18 / **WARN 15 / FAIL 8** |
+| `atlas_workflow.py::finish_task` 结构事实新鲜度前置 | `attempts.jsonl`（7 任务 / 30 条） | `freshness_fail` **7**（charged） |
+| `cmd_verify` 缺独立审查报告 | 同上 | `no_review_report` **11** |
+| `cmd_verify` + `finish_task` 需求变更/缺陷回推封印 | 同上 | `bug_backflow_pending` **6** |
+| `cmd_verify` 机制文档触及申报门 | 同上 | `mechanism_undeclared` **2**（charged） |
+| `finish_task` 暂存面/实审面（scope） | 同上 | `scope_stale` **2**（charged） |
+| `cmd_verify` 暂存面空 | 同上 | `staged_empty` **2** |
+
+- 注：`attempts.jsonl` 只记**失败**的 attempt（不是全量调用）⇒ 只是「红过」的存在性证据，**不能算到达率 / 触发率**。
+
+### 10.2 只在产物里留下痕迹（走到过，无触发记录）
+
+- `dispatch-manifest.json` 40、`impact.json` 36、`prediction-snapshot.json` 40 → 派工 / 影响面流程在走。
+- `coverage-matrix.md` 7、`requirement-items.md` 7、`mech-declares.md` 2 → 覆盖对账 / 需求条款 / 机制申报产物存在。
+- `anchoring-stats.json` 7 → 行级锚定测量面走过。
+- `atlas.solution.yaml` 15（`atlas.solution.lock.json` 2）→ solution 域存在（`atlas_solution.py check` 的输入面）。
+
+### 10.3 无数据（不可判）
+
+`fact_writeback.py` 写回门、`closeout_derive.py`、`atlas_eval.py`、`backflow.py`、`atlas_ledger.py`、`_support/solution.py` digest、`increment_never_mutates_base` 等：本机没有找到调用或触发记录。
+
+### 10.4 结论
+
+- **有「红过」实证的流程门 8 类**（§10.1 八行）→ 按四护栏**不进减法候选**（在干活）。
+- **其余流程门无观测面** → 记数据缺口，不等于「没用」；要进层 1 / 层 2 / 层 3 级消融，需先给 workflow 命令加统一的事件行（本代未改工具）。
+- 本节不涉及删除，只做「本代能看的看一遍」。
