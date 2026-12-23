@@ -1,6 +1,6 @@
 # RFC-20261223-02 · 治理能力吸收域退役：7 个从未启用能力域（incident / docs_governance / runtime_topology / contracts / receipt / calibration / migration）
 
-- **状态**：草案（Draft）—— 方向已拍板（维护者 2026-12-23「按你推荐的来」）；执行细则待双评
+- **状态**：**已落刀（2026-12-23，提交 `eadb794`）**—— 维护者 2026-12-23「按你推荐的来」；草案经执行批同批验证（留出/双评待补）
 - **日期**：2026-12-23 · **owner**：@sunwenzhe
 - **依据**：`research/2026-12-22-ablation-full-report.md` §9（到达率）/ §9.4；`skills/atlas-ablate/SKILL.md` v3.2 三层漏斗
 - **维护者约束**：开源项目 ——「我们自己不用不代表别人不用」（2026-12-23）；外部口径见 §1.3
@@ -181,3 +181,31 @@
   同批 docs/计数/夹具更新。
 - 回滚：`git revert <该提交>`；用户侧 pin `v0.7.0-beta.1` 或更早。
 - 复核期限：发布后 30 天（§2.2 证伪条件 1）；到期无反馈 ⇒ 集合归档。
+
+
+---
+
+## 6. 执行记录（2026-12-23）
+
+- **落刀提交**：`eadb794`（`refactor(retire): 治理能力吸收 7 域整链退役（RFC-20261223-02）`）。
+- **实际执行范围**（比 §3 初稿多出的连带面，均因共用 `validate_calibration` 账本）：
+  - 追加删除：`scripts/atlas_classify.py`、`scripts/atlas_metrics.py`、`_support/classification_contract.py`、
+    `_support/governance_metrics.py`、`_support/governance_corpus.py`、`shared/schemas/governance-common.json`；
+    `_support/governance_schema.py` 删 `validate_receipt` / `validate_topology` 两个死函数。
+  - 文档连动：`shared/gates.md` 删 7 门行 + 3 处文本；`shared/stack-profile.md` 删 `topology` 类别（4 处）；
+    `templates/stack-profile.yaml` 删 `topology: null`；`shared/single-source.md` 删 2 处死指针；
+    `bin/atlas.js` 帮助与 8 个 case（`incident/docs/topology/contracts/receipt/classify/calibrate/metrics`）+
+    `migrate` 只保留 `facts`；`docs/map/*` 行数/计数锚与 html 快照同批刷新。
+  - 测试/夹具：删除 9 个治理测试文件 + `test_atlas_workflow.py` 8 条治理钩子用例 + `test_refresh_facts.py` 2 条
+    topology 用例；`test_bug_workflow_integration.py` 2 条改断言（去 origin/receipt）；`test_day0_ux.py` 帮助
+    命令列表；`ci_smoke.list` 去 2 行；`tests/run_parallel.py` 权重去 3 项；`tests/ablation_corpus/cases.json`
+    去 7 门 case（32→25），`test_ablation_guard_corpus.py` VALIDATORS 21→14，`test_ablate_all.py` 计数 31→24；
+    四轨 `platform_collected` 3539→3200 + `platform_skips.json` 模块清单/`baselines` 同步；安装器 golden 重录 8/8。
+- **验收**：
+  - `ATLAS_TEST_ENV=macos uv run ... python3 tests/run_parallel.py`：**3190 passed / 10 skipped / 14 subtests / 0 failed（129.41s）**。
+  - `python3 scripts/atlas_check.py --fast`：OK；`tests/test_map_anchors.py`、`test_canonical_consistency.py`、
+    `test_platform_skips.py`、`test_ablation_guard_corpus.py`、`test_ablate_all.py`、`test_install_selfcheck.py` 全绿；
+    install golden `--check --installer install.py` 8/8 PASS。
+- **对外公告**：`CHANGELOG.md` 新增 `[Unreleased]` 破坏性变更行（建议 pin `v0.7.0-beta.1` 或更早；`git revert eadb794` 可回滚）。
+- **回滚**：`git revert eadb794`。
+- **复核期限**：发布后 30 天（§2.2 证伪条件）。
