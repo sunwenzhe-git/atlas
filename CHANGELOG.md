@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+### 流程面消融与门治理（2026-12-23）
+
+- **破坏性变更**：`atlas-ablate` 减法判据由四护栏收敛为两护栏（`ba5aa8d`）：退役「② 双证据立案 / ③ 最小持续 2 代」，只留「① 保险型豁免 / ② 复归触发器」。
+- refactor(review): 退役行级锚定测量面 `anchoring-stats`（`6e4f1ed`）——删 `_support/line_anchor.py` + 转换器写盘统计 + 死测试锚提示；`existing_code` 保留为建议摘录。
+- refactor(ablate): 源码面 5 个零引用符号退役（`9573029`，−30 行）——`port_free` / `PROTO_DEFAULT` / `FORCE_SWITCH_VERBS` / `parse_seed_line` / `_scope_at`。
+- docs(ablate): 流程面到达率三态（`e905496` + `0ebc93f` 固化 SKILL §2 / runbook §8.1）、流程门清点 §10（`b3272f7`）、代际报告与 runbook §13（`86b317c`）。
+- docs(ablate): 门准入与退役纪律（`RFC-20261223-03`，`c26aa43`）——新增门/升格须附 `research/decisions/` 出生证 + 出院证；每代「到期待复核」三筐 + 出生证答案索引 + 纪律体检。
+- docs(ablate): 流程足迹量尺（`RFC-20261223-01`，`15e54a3`）——SKILL §2 新增 `artifacts` / `vf_fail` 两量（固定白名单、只在层 3 A/B 臂内描述性读数）；runbook §8.1 ⑦ + 措辞钉 + QUEUE 三条观察行。
+
 ### 装配器触点守卫按覆盖面判定 + dry-run 预告（issue #116，2026-12-23）
 
 - fix(install): `--update` 脏树守卫按安装器实际覆盖/清理的触点判定——只拦 `AGENTS.md`、`.atlas` 白名单包目录（`shared` / `rings` / `apply` / `scripts` / `templates` / `adapters` / `validators` / `patches` / `_support` / `extensions`）、随包根级文件（`LICENSE` / `NOTICE` / `package.json` / `VERSION` / `MANIFEST.json`）与历史清理目录 `.atlas/tests`；项目保留资产（`.atlas/tasks/`、`.atlas/spec/`、`.atlas/runs/`、`.atlas/config.yaml` 等）不再误判为装配触点。守卫在 `--dry-run` 下同口径执行：预览报同样阻塞原因、零落盘（不再 dry-run 过、真跑拒）。
