@@ -589,3 +589,33 @@ def test_blob_digest_never_passes_report_data_as_git_option(tmp_path: Path) -> N
     assert _blob_digest(root, "--output=x") is None
     assert _blob_digest(root, "-p") is None
     assert not (root / "x").exists()  # 守卫卸除时 `git show --output=x` 会在仓根落出文件 x
+
+
+def test_staged_files_keeps_both_sides_of_rename(tmp_path: Path) -> None:
+    """finish/progress 共用的暂存清单保留改名两侧（与 change_set.staged_files 同口径）。"""
+    from _support import change_set
+
+    root = tmp_path
+    _git_repo(root)
+    (root / "old.txt").write_text("x\n", encoding="utf-8")
+    _git(root, "add", "old.txt")
+    _git(root, "commit", "-qm", "old")
+    _git(root, "mv", "old.txt", "new.txt")
+
+    assert sorted(staged_files(root)) == ["new.txt", "old.txt"]
+    assert sorted(change_set.staged_files(root)) == ["new.txt", "old.txt"]
+
+
+def test_finish_seal_accepts_staged_rename_after_deleted_side_recorded(tmp_path: Path) -> None:
+    """暂存改名（旧路径删除 + 新路径新增）：两侧都进封口清单时 finish 与进度一致放行。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    make_in_progress(root, unit="T-RN", paths=["src/a.py", "src/b.py"])
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a.py")
+    _git(root, "commit", "-qm", "add a")
+    _git(root, "mv", "src/a.py", "src/b.py")
+    _formal_report(root, "T-RN", ["src/a.py", "src/b.py"])
+
+    assert _both_entries(root, "T-RN") == ("finish", True, "")

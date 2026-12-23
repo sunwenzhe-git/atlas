@@ -108,14 +108,14 @@ class _GitChannelDenied(Exception):
 _WRAPPER_DENIAL_RC = 126  # 只读 git 包装器对白名单外模板的退出码（tests/test_guarded_continuation.py）
 
 
-def _blob_digest(root: Path, spec: str) -> str | None:
+def _blob_digest(root: Path, spec: str, *, cwd: Path | None = None) -> str | None:
     """`git show <SPEC>` 的内容摘要；对象不存在或 git 不可用 ⇒ None。
 
     spec 取自报告数据：以 `-` 开头的一律不读（不得被当成 git 选项）。"""
     if spec.startswith("-"):
         return None
     try:
-        pr = subprocess.run(["git", "show", spec], cwd=str(root), capture_output=True, timeout=30)
+        pr = subprocess.run(["git", "show", spec], cwd=str(cwd or root), capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if pr.returncode == _WRAPPER_DENIAL_RC:
@@ -129,6 +129,37 @@ def _worktree_digest(root: Path, rel: str) -> str | None:
         return scope_core.entry_for(root, rel, None)["sha256"]
     except (scope_core.ScopeError, OSError):
         return None
+
+
+def _worktree_digest_at(tree_root: Path, rel: str) -> str | None:
+    """指定树根下的工作树内容摘要；缺失返回 None（不借 status 猜删除）。"""
+    p = tree_root / rel
+    if not p.is_file() or p.is_symlink():
+        return None
+    try:
+        st = p.stat()
+        if st.st_size > scope_core.MAX_HASH_BYTES:
+            return f"{scope_core.HASH_SIZE_MTIME}:{st.st_size}:{st.st_mtime_ns}"
+        return scope_core.sha256_file(p)
+    except OSError:
+        return None
+
+
+def _scope_trees(scope: object) -> list[dict] | None:
+    if isinstance(scope, dict) and scope.get("schema_version") == 2 and isinstance(scope.get("trees"), list):
+        return scope["trees"]
+    return None
+
+
+def _tree_of(path: str, trees: list[dict]) -> tuple[dict | None, str]:
+    try:
+        tr, rel = scope_core.split_tree_path(path, trees)
+    except scope_core.ScopeError:
+        return None, path
+    for tree in trees:
+        if tree.get("root") == tr:
+            return tree, rel
+    return None, path
 
 
 def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
@@ -154,15 +185,37 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
                       "verify；实审文件未变 ⇒ 通常是审查产物误入暂存面，unstage 后重跑 finish")
     hash_source = scope.get("hash_source", "worktree")
     head_ref = scope.get("head")
+    trees = _scope_trees(scope)
     channel_denied = False
 
     def _reviewed_digest(rel: str) -> str | None:
+        nonlocal channel_denied
+        if trees:
+            tree, tree_rel = _tree_of(rel, trees)
+            if tree is None:
+                return None
+            tree_root = scope_core.tree_abs(root, str(tree.get("root") or "."))
+            if hash_source == "worktree":
+                return _worktree_digest_at(tree_root, tree_rel)
+            if hash_source == "index":
+                try:
+                    return _blob_digest(root, f":{tree_rel}", cwd=tree_root)
+                except _GitChannelDenied:
+                    channel_denied = True
+                    return None
+            tree_head = str(tree.get("head") or "")
+            if not tree_head:
+                return None
+            try:
+                return _blob_digest(root, f"{tree_head}:{tree_rel}", cwd=tree_root)
+            except _GitChannelDenied:
+                channel_denied = True
+                return None
         if hash_source == "worktree":
             return _worktree_digest(root, rel)
         try:
             return _blob_digest(root, f":{rel}" if hash_source == "index" else f"{head_ref}:{rel}")
         except _GitChannelDenied:
-            nonlocal channel_denied
             channel_denied = True
             return None
 
@@ -191,16 +244,23 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
     for p in missing:
         current = _reviewed_digest(p)
         if current is None or channel_denied:
-            if not channel_denied:
+            if not channel_denied and recorded.get(p) != scope_core.HASH_ABSENT:
                 still_missing.append(p)
             continue
         if hash_source == "worktree":
             try:
-                head = _blob_digest(root, f"HEAD:{p}")
+                if trees:
+                    tree, tree_rel = _tree_of(p, trees)
+                    head = str((tree or {}).get("head") or "")
+                    tree_root = scope_core.tree_abs(root, str((tree or {}).get("root") or "."))
+                    head_digest = (_blob_digest(root, f"{head}:{tree_rel}", cwd=tree_root)
+                                   if head else None)
+                else:
+                    head_digest = _blob_digest(root, f"HEAD:{p}")
             except _GitChannelDenied:
                 channel_denied = True
                 continue
-            if head is None or head != current:
+            if head_digest is None or head_digest != current:
                 still_missing.append(p)  # 未 tracked，或工作树已偏离 HEAD
                 continue
         if current != recorded[p]:
@@ -227,7 +287,13 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
             if isinstance(f, dict) and f.get("path"):
                 entries[f["path"]] = {"path": f["path"], "sha256": f.get("sha256", ""),
                                       "hash_mode": f.get("hash_mode", scope_core.HASH_SHA256)}
-        if scope_core.scope_digest(list(entries.values())) == scope.get("sha256"):
+        if trees:
+            from _support import review_policy
+            full = [f for f in files if isinstance(f, dict) and f.get("path")]
+            digest = review_policy.manifest_digest(trees, full)
+        else:
+            digest = scope_core.scope_digest(list(entries.values()))
+        if digest == scope.get("sha256"):
             return False, ""
         parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重跑 verify")
     return True, "；".join(parts)
@@ -284,17 +350,19 @@ def task_next_action(
             "summary": "尚未生成派工单，先派发最小上下文",
         }
 
+    verify = {"stage": "verify", "command": f"atlas workflow verify --unit {uid}"}
+    # 正式报告：完整性与通过判据和 finish / verify 复核共用同一读面；PASS 之后按封口门
+    # 判据比索引内容——进度建议与正式检查对同一实态给出同一个结论。
+    report, reason, cause = review_report_state(root, uid)
+    report_trees = _scope_trees(report.get("review_scope")) if isinstance(report, dict) else None
+
     def _get_staged() -> list[str] | None:
         if staged_loader is not None:
             return staged_loader()
         if staged is not None:
             return staged
-        return staged_files(root)
+        return staged_files(root, report_trees)
 
-    verify = {"stage": "verify", "command": f"atlas workflow verify --unit {uid}"}
-    # 正式报告：完整性与通过判据和 finish / verify 复核共用同一读面；PASS 之后按封口门
-    # 判据比索引内容——进度建议与正式检查对同一实态给出同一个结论。
-    report, reason, cause = review_report_state(root, uid)
     if report is not None:
         passed, reason = review_report_passed(report)
         if passed:
@@ -382,7 +450,9 @@ def progress_snapshot(root: Path, unit: str) -> dict:
     paths = [str(p) for p in (target.get("paths") or []) if str(p).strip()]
     acs = target.get("acs") or []
     rounds = scan_review_rounds(root, unit)
-    cur_staged = staged_files(root)
+    latest_report, _reason, _cause = review_report_state(root, unit)
+    report_trees = _scope_trees(latest_report.get("review_scope")) if isinstance(latest_report, dict) else None
+    cur_staged = staged_files(root, report_trees)
     has_dispatch = (task_dir / DISPATCH_FILE).is_file()
     latest_rv = _latest_review(rounds)
     snap["stages"] = {

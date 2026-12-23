@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 
 LEVELS = ("Critical", "Major", "Minor")
@@ -26,6 +27,185 @@ SCOPE_ENTRY_HASH_RE = re.compile(r"^(?:[0-9a-f]{64}|size_mtime:\d+:\d+|absent)$"
 # 陈旧锚（worktree_staleness）额外允许 symlink / 类型变更哨兵（评审 N-4）
 SCOPE_STALENESS_HASH_RE = re.compile(
     r"^(?:[0-9a-f]{64}|size_mtime:\d+:\d+|absent|symlink:.+|type:.+)$")
+# scope 契约 v2（RFC-20261223-04）：逐树内容封口
+SCOPE_TREE_OID_RE = re.compile(r"^[0-9a-f]{40}$")
+SCOPE_TREE_ROOT_RE = re.compile(r"^(?:\.|[^/\\]+(?:/[^/\\]+)*)$")
+SCOPE_TREE_KEYS = ("root", "hash_source", "base", "base_ref", "head", "head_ref")
+SCOPE_FILE_KEYS = {"path", "tree", "status", "sha256", "size", "hash_mode",
+                   "base_sha256", "review_round"}
+SCOPE_HASH_MODES = ("sha256", "size_mtime", "absent")
+
+
+def _scope_path_under(path: str, tree_root: str) -> bool:
+    return tree_root == "." or path == tree_root or path.startswith(tree_root + "/")
+
+
+def scope_tree_for_path(path: str, trees: list[dict]) -> str | None:
+    """最长路径段前缀归属（`web` 不匹配 `web2/...`）；`. `兜底。"""
+    best: tuple[int, str] | None = None
+    for tree in trees:
+        root = str(tree.get("root") or "")
+        if _scope_path_under(path, root):
+            rank = 0 if root == "." else len(root)
+            if best is None or rank > best[0]:
+                best = (rank, root)
+    return best[1] if best else None
+
+
+def manifest_digest(trees: list[dict], files: list[dict]) -> str:
+    """scope 契约 v2 的唯一摘要：规范投影的 UTF-8 字节 sha256。
+
+    只签内容与树钉：`trees` 取 `hash_source/root/base/head`，`files` 取
+    `path/tree/sha256/hash_mode` + 有则 `base_sha256` + 有则 `review_round`；
+    `status/size/base_ref/head_ref` 是**不签名元数据**（人读/展示，不参与摘要）。
+    """
+    tree_proj = [
+        {"hash_source": t.get("hash_source"), "root": t.get("root"),
+         "base": t.get("base"), "head": t.get("head")}
+        for t in sorted(trees, key=lambda x: str(x.get("root") or ""))
+    ]
+    file_proj = []
+    for item in sorted(files, key=lambda x: str(x.get("path") or "")):
+        proj = {"path": item.get("path"), "tree": item.get("tree"),
+                "sha256": item.get("sha256"), "hash_mode": item.get("hash_mode")}
+        if item.get("base_sha256") is not None:
+            proj["base_sha256"] = item["base_sha256"]
+        if item.get("review_round") is not None:
+            proj["review_round"] = item["review_round"]
+        file_proj.append(proj)
+    payload = json.dumps({"trees": tree_proj, "files": file_proj},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def validate_scope_trees_shape(trees: object, files: object) -> list[str]:
+    """scope 契约 v2 的纯结构校验（不读盘、不 import 封口内核）。
+
+    树集合、树钉形态、文件条目白名单、路径段归属、删除条 `base_sha256` 约束都由
+    这里单源判；现场层（目录/git 根）由 `review_scope_core.validate_scope_trees` 判。
+    """
+    errs: list[str] = []
+    if not isinstance(trees, list) or not trees:
+        return ["`trees` 必须为非空数组"]
+    roots: set[str] = set()
+    hash_sources: set[str] = set()
+    for i, tree in enumerate(trees):
+        if not isinstance(tree, dict):
+            errs.append(f"`trees[{i}]` 必须为对象")
+            continue
+        missing = [k for k in SCOPE_TREE_KEYS if k not in tree]
+        if missing:
+            errs.append(f"`trees[{i}]` 缺键：{missing}")
+        for key in SCOPE_TREE_KEYS:
+            if key in tree and not isinstance(tree[key], str):
+                errs.append(f"`trees[{i}].{key}` 必须为字符串")
+        root = tree.get("root")
+        if isinstance(root, str):
+            bad_seg = root != "." and any(part in ("", ".", "..") for part in root.split("/"))
+            if not SCOPE_TREE_ROOT_RE.fullmatch(root) or bad_seg:
+                errs.append(f"`trees[{i}].root` 非法：{root!r}")
+            elif root in roots:
+                errs.append(f"`trees` 出现重复 root：{root}")
+            else:
+                roots.add(root)
+        hs = tree.get("hash_source")
+        if isinstance(hs, str):
+            if hs not in ("worktree", "index", "commit"):
+                errs.append(f"`trees[{i}].hash_source` 不在闭集：{hs!r}")
+            else:
+                hash_sources.add(hs)
+        base = tree.get("base")
+        if isinstance(base, str) and not (base == "" or SCOPE_TREE_OID_RE.fullmatch(base)):
+            errs.append(f"`trees[{i}].base` 必须为 40 位小写 hex 或空串")
+        head = tree.get("head")
+        if isinstance(hs, str) and isinstance(head, str):
+            if hs == "index" and head != "INDEX":
+                errs.append(f"`trees[{i}].head` index 必须为 'INDEX'")
+            elif hs == "commit" and not SCOPE_TREE_OID_RE.fullmatch(head):
+                errs.append(f"`trees[{i}].head` commit 必须为 40 位小写 hex")
+            elif hs == "worktree" and not (head == "" or SCOPE_TREE_OID_RE.fullmatch(head)):
+                errs.append(f"`trees[{i}].head` worktree 必须为 40 位小写 hex 或空串")
+    if trees and isinstance(trees[0], dict) and trees[0].get("root") != ".":
+        errs.append("`trees[0].root` 必须为 '.'")
+    if len(hash_sources) > 1:
+        errs.append(f"同一 manifest 所有树 hash_source 必须相同：{sorted(hash_sources)}")
+
+    if not isinstance(files, list) or not files:
+        errs.append("`files` 必须为非空数组")
+        return errs
+    seen: set[str] = set()
+    for i, item in enumerate(files):
+        if not isinstance(item, dict):
+            errs.append(f"`files[{i}]` 必须为对象")
+            continue
+        extra = sorted(set(item) - SCOPE_FILE_KEYS)
+        if extra:
+            errs.append(f"`files[{i}]` 含未知键：{extra}")
+        path = item.get("path")
+        if not isinstance(path, str) or not path.strip():
+            errs.append(f"`files[{i}].path` 必须为非空字符串")
+            path = None
+        else:
+            if path.startswith("/") or "\\" in path or ".." in path.split("/") \
+                    or path.endswith("/"):
+                errs.append(f"`files[{i}].path` 非法：{path!r}")
+            elif path in seen:
+                errs.append(f"`files` 出现重复 path：{path}")
+            else:
+                seen.add(path)
+        tree = item.get("tree")
+        if not isinstance(tree, str) or tree not in roots:
+            errs.append(f"`files[{i}].tree` 不在 trees 中：{tree!r}")
+        elif path is not None and scope_tree_for_path(path, trees) != tree:
+            errs.append(f"`files[{i}].tree` 与最长路径段前缀不符：path={path!r} tree={tree!r}")
+        sha = item.get("sha256")
+        if not isinstance(sha, str) or not SCOPE_ENTRY_HASH_RE.fullmatch(sha):
+            errs.append(f"`files[{i}].sha256` 形状非法")
+        mode = item.get("hash_mode")
+        if mode not in SCOPE_HASH_MODES:
+            errs.append(f"`files[{i}].hash_mode` 不在闭集：{mode!r}")
+        elif isinstance(sha, str):
+            if sha == "absent" and mode != "absent":
+                errs.append(f"`files[{i}]` sha256=absent 时 hash_mode 必须为 absent")
+            elif sha.startswith("size_mtime:") and mode != "size_mtime":
+                errs.append(f"`files[{i}]` size_mtime 条目 hash_mode 必须为 size_mtime")
+            elif sha != "absent" and not sha.startswith("size_mtime:") and mode != "sha256":
+                errs.append(f"`files[{i}]` 内容条目 hash_mode 必须为 sha256")
+        deletion = sha == "absent" and mode == "absent"
+        base_sha = item.get("base_sha256")
+        if deletion:
+            if not isinstance(base_sha, str) or not SCOPE_HASH_RE.fullmatch(base_sha):
+                errs.append(f"`files[{i}].base_sha256` 删除条必须为 64 位小写 hex")
+        elif "base_sha256" in item:
+            errs.append(f"`files[{i}].base_sha256` 只允许出现在删除条")
+        if "status" in item and not isinstance(item["status"], str):
+            errs.append(f"`files[{i}].status` 必须为字符串")
+        if "size" in item and (not isinstance(item["size"], int)
+                               or isinstance(item["size"], bool) or item["size"] < 0):
+            errs.append(f"`files[{i}].size` 必须为非负整数")
+        rr = item.get("review_round")
+        if rr is not None and (not isinstance(rr, int) or isinstance(rr, bool) or rr < 1):
+            errs.append(f"`files[{i}].review_round` 必须为正整数")
+    return errs
+
+
+def anchor_compatible(current: dict, prior: dict) -> bool:
+    """继承判据：内容摘要 + 删除基线锚 + 树归属三对齐。
+
+    v1 prior（无 `tree`/`base_sha256`）只允许非删除条目、且当前条目仍在根树；
+    v1 删除条没有基线锚 ⇒ 不可继承，必须重审。
+    """
+    if not isinstance(current, dict) or not isinstance(prior, dict):
+        return False
+    if current.get("sha256") != prior.get("sha256"):
+        return False
+    if prior.get("sha256") == "absent" and "base_sha256" not in prior:
+        return False
+    if "base_sha256" in prior or "base_sha256" in current:
+        if current.get("base_sha256") != prior.get("base_sha256"):
+            return False
+    return current.get("tree", ".") == prior.get("tree", ".")
+
 
 
 def worst_level(left: object, right: object) -> str | None:
@@ -391,9 +571,10 @@ def validate_v3_report_fields(data: dict) -> list[str]:
 
 
 def validate_v4_report_fields(data: dict) -> list[str]:
-    """v4 报告：必须有 `review_scope`（内容封口）+ 可选的 `review_scope_drift`（受控降级）。
+    """v4 报告：`review_scope`（内容封口）+ 可选 `review_scope_drift` / `worktree_staleness`。
 
-    v4 只由带 `--scope-manifest` 的新落盘报告产生；v3 及以下不要求本字段（存量兼容）。
+    scope 契约 v1（无 `schema_version`）逐字兼容；v2 走 `validate_scope_trees_shape`
+    与 `manifest_digest` 自检，并把 `review_round` 的来源轮约束抬到 report 层。
     """
     errs: list[str] = []
     scope = data.get("review_scope")
@@ -407,45 +588,88 @@ def validate_v4_report_fields(data: dict) -> list[str]:
     if not isinstance(sha, str) or not SCOPE_HASH_RE.fullmatch(sha):
         errs.append("`review_scope.sha256` 必须为 64 位小写 hex")
     files = scope.get("files")
-    if not isinstance(files, list) or not files:
-        errs.append("`review_scope.files` 必须为非空数组")
-    else:
-        seen: set[str] = set()
-        current_paths: set[str] = set()
+    scope_version = scope.get("schema_version", 1)
+    if type(scope_version) is not int or scope_version not in (1, 2):
+        errs.append(f"`review_scope.schema_version` 非法：{scope_version!r}")
+        return errs
+
+    if scope_version == 2:
+        trees = scope.get("trees")
+        if not isinstance(trees, list) or not trees:
+            errs.append("scope v2 报告必须提供非空 `review_scope.trees`")
+            return errs
+        errs.extend(validate_scope_trees_shape(trees, files))
+        if isinstance(sha, str) and not validate_scope_trees_shape(trees, files):
+            if manifest_digest(trees, files) != sha:
+                errs.append("`review_scope.sha256` 与 trees/files 的 manifest_digest 不一致")
+        hs_set = {t.get("hash_source") for t in trees if isinstance(t, dict)}
+        if len(hs_set) == 1 and scope.get("hash_source") not in hs_set:
+            errs.append("`review_scope.hash_source` 必须等于 trees[].hash_source")
         round_no = data.get("round")
-        for i, item in enumerate(files):
-            if not isinstance(item, dict):
-                errs.append(f"`review_scope.files[{i}]` 必须为对象")
-                continue
-            path = item.get("path")
-            if not isinstance(path, str) or not path.strip():
-                errs.append(f"`review_scope.files[{i}].path` 必须为非空字符串")
-            elif path in seen:
-                errs.append(f"`review_scope.files` 出现重复 path：{path}")
-            else:
-                seen.add(path)
-            entry_sha = item.get("sha256")
-            if not isinstance(entry_sha, str) or not SCOPE_ENTRY_HASH_RE.fullmatch(entry_sha):
-                errs.append(f"`review_scope.files[{i}].sha256` 形状非法"
-                            "（64 hex / size_mtime:<size>:<mtime_ns> / absent）")
-            # 来源轮标记（issue #112 继承条目）：缺省或 == 本报告 round ⇒ 本轮实审条目；
-            # 1 ≤ 来源轮 < round ⇒ 继承条目（前轮已审且未变化）；越界 / 非整数 ⇒ 形态红。
-            rr = item.get("review_round")
-            if rr is None or (isinstance(round_no, int) and isinstance(rr, int)
-                              and not isinstance(rr, bool) and rr == round_no):
-                if isinstance(path, str) and path:
-                    current_paths.add(path)
-            elif not (isinstance(round_no, int) and isinstance(rr, int)
-                      and not isinstance(rr, bool) and 1 <= rr < round_no):
-                errs.append(f"`review_scope.files[{i}].review_round` 非法：{rr!r}"
-                            "（继承条目须 1 ≤ 来源轮 < 本报告 round）")
-        if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
-            errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
-                        "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
-        if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
-            if current_paths != set(data["reviewed_files"]):
-                errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
-                            "（继承条目不参与本轮对账）")
+        current_paths: set[str] = set()
+        if isinstance(files, list):
+            for i, item in enumerate(files):
+                if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                    continue
+                rr = item.get("review_round")
+                if rr is None or (isinstance(round_no, int) and not isinstance(round_no, bool)
+                                  and rr == round_no):
+                    current_paths.add(item["path"])
+                elif not (isinstance(round_no, int) and not isinstance(round_no, bool)
+                          and isinstance(rr, int) and not isinstance(rr, bool)
+                          and 1 <= rr <= round_no):
+                    errs.append(f"`review_scope.files[{i}].review_round` 非法：{rr!r}"
+                                "（须 1 ≤ 来源轮 ≤ 本报告 round）")
+            if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
+                errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
+                            "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
+            if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
+                if current_paths != set(data["reviewed_files"]):
+                    errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
+                                "（继承条目不参与本轮对账）")
+    else:
+        if isinstance(scope, dict) and "trees" in scope:
+            errs.append("scope v1 报告不得出现 `trees`（v2 字段）")
+        if not isinstance(files, list) or not files:
+            errs.append("`review_scope.files` 必须为非空数组")
+        else:
+            seen: set[str] = set()
+            current_paths: set[str] = set()
+            round_no = data.get("round")
+            for i, item in enumerate(files):
+                if not isinstance(item, dict):
+                    errs.append(f"`review_scope.files[{i}]` 必须为对象")
+                    continue
+                path = item.get("path")
+                if not isinstance(path, str) or not path.strip():
+                    errs.append(f"`review_scope.files[{i}].path` 必须为非空字符串")
+                elif path in seen:
+                    errs.append(f"`review_scope.files` 出现重复 path：{path}")
+                else:
+                    seen.add(path)
+                if "tree" in item or "base_sha256" in item:
+                    errs.append(f"`review_scope.files[{i}]` v1 不得出现 `tree`/`base_sha256`（v2 字段）")
+                entry_sha = item.get("sha256")
+                if not isinstance(entry_sha, str) or not SCOPE_ENTRY_HASH_RE.fullmatch(entry_sha):
+                    errs.append(f"`review_scope.files[{i}].sha256` 形状非法"
+                                "（64 hex / size_mtime:<size>:<mtime_ns> / absent）")
+                rr = item.get("review_round")
+                if rr is None or (isinstance(round_no, int) and isinstance(rr, int)
+                                  and not isinstance(rr, bool) and rr == round_no):
+                    if isinstance(path, str) and path:
+                        current_paths.add(path)
+                elif not (isinstance(round_no, int) and isinstance(rr, int)
+                          and not isinstance(rr, bool) and 1 <= rr < round_no):
+                    errs.append(f"`review_scope.files[{i}].review_round` 非法：{rr!r}"
+                                "（继承条目须 1 ≤ 来源轮 < 本报告 round）")
+            if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
+                errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
+                            "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
+            if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
+                if current_paths != set(data["reviewed_files"]):
+                    errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
+                                "（继承条目不参与本轮对账）")
+
     drift = data.get("review_scope_drift")
     if drift is not None:
         if not isinstance(drift, dict):
@@ -496,3 +720,4 @@ def validate_v4_report_fields(data: dict) -> list[str]:
             if not signed_str(stale, "computed_at"):
                 errs.append("`worktree_staleness.computed_at` 必须为非空字符串")
     return errs
+

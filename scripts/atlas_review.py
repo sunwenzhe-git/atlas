@@ -45,6 +45,7 @@ from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.win_compat import subprocess_target  # noqa: E402
 from _support import proc_group  # noqa: E402
 from _support import change_set  # noqa: E402
+from _support import review_policy  # noqa: E402
 from _support import review_scope_core as scope_core  # noqa: E402
 from _support.siblings import load_module  # noqa: E402
 from _support.bug_backflow import (  # noqa: E402
@@ -230,7 +231,7 @@ def _coverage_paths(cli_json: Path, key: str = "completed") -> list[str]:
 
 def write_review_request(unit: str, args: argparse.Namespace, background: Path,
                          inputs_dir: Path | None, cli_json: Path, agent_dir: Path,
-                         root: Path) -> Path:
+                         root: Path, trees: list[dict] | None = None) -> Path:
     """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（不复制正文）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
     manifest_ptr = (f"- 输入清单：`{inputs_dir / 'MANIFEST.json'}`（按清单读当前文件，不拷贝）"
@@ -258,7 +259,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         head_ref = "INDEX" if args.staged else args.ref_to
         hash_source = "index" if args.staged else "worktree"
         plan_ = _incremental_breakdown(root, agent_dir, unit, args.round,
-                                       hash_source=hash_source, head_ref=head_ref)
+                                       hash_source=hash_source, head_ref=head_ref, trees=trees)
         must = "、".join(f"`{p}`" for p in plan_["must_review"]) or "（无——暂存面全部可继承）"
         inh = "、".join(f"`{p}`（round {r}）"
                         for p, r in sorted(plan_["inheritable"].items())) or "（无）"
@@ -315,7 +316,7 @@ class CandidateError(Exception):
 def _git_bytes(root: Path, *argv: str) -> bytes:
     """git 原始字节输出（不做换行翻译：二进制内容与 CRLF 平台都要逐字节稳定）。"""
     try:
-        pr = subprocess.run(["git", "-C", str(root), *argv], capture_output=True, timeout=30)
+        pr = subprocess.run(["git", *argv], cwd=str(root), capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         raise CandidateError(f"git {argv[0]} 无法执行：{exc}") from exc
     if pr.returncode != 0:
@@ -334,70 +335,147 @@ def _review_artifact_prefixes(root: Path) -> tuple[str, ...]:
         return ("product/reviews/", "product/e2e/reviews/")
 
 
-def _candidate_digest(base: str, head: str, files: list[dict]) -> str:
-    """候选摘要 = (base, head) 与路径序逐条规范化 JSON 的 sha256（登记内容即摘要输入，可人工复核）。"""
-    lines = [f"{base}\0{head}"] + [
-        json.dumps(f, sort_keys=True, ensure_ascii=True)
-        for f in sorted(files, key=lambda f: f["path"])]
+def _candidate_digest(base: str, head: str, files: list[dict],
+                      trees: list[dict] | None = None) -> str:
+    """候选摘要 = (base, head, 树钉) 与路径序逐条规范化 JSON 的 sha256。"""
+    lines = [f"{base}\0{head}"]
+    if trees:
+        lines.extend(json.dumps({"root": t.get("root"), "hash_source": t.get("hash_source"),
+                                 "base": t.get("base"), "head": t.get("head")},
+                                sort_keys=True, ensure_ascii=True) for t in trees)
+    lines.extend(json.dumps(f, sort_keys=True, ensure_ascii=True)
+                 for f in sorted(files, key=lambda f: f["path"]))
     return hashlib.sha256("\n".join(lines).encode("ascii")).hexdigest()
 
 
-def staged_candidate(root: Path) -> dict:
-    """暂存候选：`git diff --cached --raw` 每条改动的旧/新 mode、旧/新 blob、状态与路径。
-
-    同路径改版 / 增删暂存 / 仅改 mode / HEAD 侧版本变化，任一发生即不同。审查产物目录
-    不计入——派工包自身被 `git add` 不是候选变化（finish 封口门对同集路径同样不按内容封口）。
-    """
-    raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
-    records = [item for item in raw.split(b"\0") if item]
+def _tree_artifact_prefixes(root: Path, tr: str) -> tuple[str, ...]:
     exempt = _review_artifact_prefixes(root)
+    if tr == ".":
+        return exempt
+    prefix = tr + "/"
+    return tuple(p[len(prefix):] for p in exempt if p.startswith(prefix))
+
+
+def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
+    """暂存候选：`git diff --cached --raw` 每条改动的旧/新 mode、旧/新 blob、状态与路径。"""
+    if not trees or len(trees) <= 1:
+        raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
+        records = [item for item in raw.split(b"\0") if item]
+        exempt = _review_artifact_prefixes(root)
+        files: list[dict] = []
+        for i in range(0, len(records) - 1, 2):
+            meta, path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
+            rel = path.decode("utf-8", "replace").replace("\\", "/")
+            if rel.startswith(exempt):
+                continue
+            old_mode, new_mode, old_blob, new_blob, status = fields
+            files.append({"path": rel, "status": status, "mode": new_mode,
+                          "blob": new_blob, "base_blob": old_blob, "base_mode": old_mode})
+        return {"mode": "staged", "base": "HEAD", "head": "INDEX", "files": files,
+                "sha256": _candidate_digest("HEAD", "INDEX", files)}
+    excl = scope_core.tree_excluded_prefixes(trees)
     files: list[dict] = []
-    for i in range(0, len(records) - 1, 2):
-        meta, path = records[i], records[i + 1]
-        fields = meta[1:].decode("ascii", "replace").split(" ")
-        if len(fields) != 5:
-            raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
-        rel = path.decode("utf-8", "replace").replace("\\", "/")
-        if rel.startswith(exempt):
+    for tree in trees:
+        tr = str(tree.get("root") or ".")
+        tree_root = scope_core.tree_abs(root, tr)
+        raw = _git_bytes(tree_root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
+        records = [item for item in raw.split(b"\0") if item]
+        exempt = _tree_artifact_prefixes(root, tr)
+        nested = excl.get(tr, [])
+        for i in range(0, len(records) - 1, 2):
+            meta, path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
+            rel = path.decode("utf-8", "replace").replace("\\", "/")
+            old_mode, new_mode, old_blob, new_blob, status = fields
+            if old_mode == "160000" or new_mode == "160000":
+                continue
+            if any(rel == p.rstrip("/") or rel.startswith(p) for p in nested):
+                continue
+            if rel.startswith(exempt):
+                continue
+            files.append({"path": f"{tr}/{rel}" if tr != "." else rel, "tree": tr,
+                          "status": status, "mode": new_mode, "blob": new_blob,
+                          "base_blob": old_blob, "base_mode": old_mode})
+    files.sort(key=lambda f: f["path"])
+    return {"mode": "staged", "base": "HEAD", "head": "INDEX", "trees": trees,
+            "files": files, "sha256": _candidate_digest("HEAD", "INDEX", files, trees)}
+
+
+def range_candidate(root: Path, ref_from: str, ref_to: str,
+                    trees: list[dict] | None = None) -> dict:
+    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要。"""
+    if not trees or len(trees) <= 1:
+        def _commit(ref: str) -> str:
+            try:
+                return _git_bytes(root, "rev-parse", "--verify",
+                                  f"{ref}^{{commit}}").decode("ascii").strip()
+            except CandidateError as exc:
+                raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
+        base, head = _commit(ref_from), _commit(ref_to)
+        names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+        exempt = _review_artifact_prefixes(root)
+        paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
+                        for p in names.split(b"\0") if p})
+        entries, _skipped = change_set.digest(
+            root, [p for p in paths if not p.startswith(exempt)],
+            status_map={path: xy for xy, path in change_set.status_entries(root)})
+        files = [{"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+                 for f in entries]
+        return {"mode": "range", "base": base, "head": head, "files": files,
+                "sha256": _candidate_digest(base, head, files)}
+    excl = scope_core.tree_excluded_prefixes(trees)
+    files: list[dict] = []
+    for tree in trees:
+        tr = str(tree.get("root") or ".")
+        tree_root = scope_core.tree_abs(root, tr)
+        base, head = str(tree.get("base") or ""), str(tree.get("head") or "")
+        if not base or not head:
             continue
-        old_mode, new_mode, old_blob, new_blob, status = fields
-        files.append({"path": rel, "status": status, "mode": new_mode,
-                      "blob": new_blob, "base_blob": old_blob, "base_mode": old_mode})
-    return {"mode": "staged", "base": "HEAD", "head": "INDEX", "files": files,
-            "sha256": _candidate_digest("HEAD", "INDEX", files)}
+        raw = _git_bytes(tree_root, "diff", "--raw", "--no-renames", "-z", base, head)
+        records = [item for item in raw.split(b"\0") if item]
+        rels: list[str] = []
+        nested = excl.get(tr, [])
+        exempt = _tree_artifact_prefixes(root, tr)
+        for i in range(0, len(records) - 1, 2):
+            meta, raw_path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                continue
+            old_mode, new_mode = fields[0], fields[1]
+            rel = raw_path.decode("utf-8", "replace").replace("\\", "/")
+            if old_mode == "160000" or new_mode == "160000":
+                continue
+            if any(rel == p.rstrip("/") or rel.startswith(p) for p in nested):
+                continue
+            if rel.startswith(exempt):
+                continue
+            rels.append(rel)
+        entries, _skipped = change_set.digest(
+            tree_root, sorted(set(rels)),
+            status_map={path: xy for xy, path in change_set.status_entries(tree_root)})
+        for f in entries:
+            files.append({"path": f"{tr}/{f['path']}" if tr != "." else f["path"],
+                          "tree": tr, "blob": f.get("sha256"), "mode": f.get("hash_mode")})
+    files.sort(key=lambda f: f["path"])
+    top = trees[0] if trees else {}
+    return {"mode": "range", "base": str(top.get("base") or ""),
+            "head": str(top.get("head") or ""), "trees": trees,
+            "files": files,
+            "sha256": _candidate_digest(str(top.get("base") or ""),
+                                        str(top.get("head") or ""), files, trees)}
 
 
-def range_candidate(root: Path, ref_from: str, ref_to: str) -> dict:
-    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要。
-
-    提交对钉住审的是哪段 diff；工作树摘要与范围模式的 v4 封口同源（清单按工作树哈希）——
-    子代理读的是当前文件，派工后工作树改过同样要重审。提交解析不了就不派工。
-    """
-    def _commit(ref: str) -> str:
-        try:
-            return _git_bytes(root, "rev-parse", "--verify",
-                              f"{ref}^{{commit}}").decode("ascii").strip()
-        except CandidateError as exc:
-            raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
-    base, head = _commit(ref_from), _commit(ref_to)
-    names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
-    exempt = _review_artifact_prefixes(root)
-    paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
-                    for p in names.split(b"\0") if p})
-    entries, _skipped = change_set.digest(
-        root, [p for p in paths if not p.startswith(exempt)],
-        status_map={path: xy for xy, path in change_set.status_entries(root)})
-    files = [{"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
-             for f in entries]
-    return {"mode": "range", "base": base, "head": head, "files": files,
-            "sha256": _candidate_digest(base, head, files)}
-
-
-def candidate_fingerprint(root: Path, args: argparse.Namespace) -> dict:
+def candidate_fingerprint(root: Path, args: argparse.Namespace,
+                          trees: list[dict] | None = None) -> dict:
     """本次审查的候选身份：`--staged` 取暂存区，否则取 `--from..--to` 提交对与工作树摘要。"""
     if args.staged:
-        return staged_candidate(root)
-    return range_candidate(root, args.ref_from, args.ref_to)
+        return staged_candidate(root, trees)
+    return range_candidate(root, args.ref_from, args.ref_to, trees)
 
 
 def write_dispatch(outdir: Path, unit: str, round_no: int, candidate: dict) -> Path:
@@ -481,11 +559,17 @@ def _split_paths(value: str | None) -> list[str]:
     return sorted({p.strip().replace("\\", "/") for p in (value or "").split(",") if p.strip()})
 
 
-def _staged_paths(root: Path) -> list[str]:
-    """`git diff --cached --name-only` 获取暂存区路径；非 git 仓或失败返回空。"""
+def _staged_paths(root: Path, trees: list[dict] | None = None) -> list[str]:
+    """`git diff --cached --name-only --no-renames` 获取暂存区路径；非 git 仓或失败返回空。
+
+    `--no-renames`：改名折叠只给新路径，旧路径会从候选/兜底/继承面消失（与
+    `staged_candidate` / `change_set.staged_files` 同口径：改名两侧都算改动）。
+    """
+    if trees and len(trees) > 1:
+        return sorted(change_set.staged_files(root, trees))
     try:
-        pr = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=str(root),
-                            capture_output=True, text=True, timeout=15)
+        pr = subprocess.run(["git", "diff", "--cached", "--name-only", "--no-renames"],
+                            cwd=str(root), capture_output=True, text=True, timeout=15)
         if pr.returncode == 0:
             return sorted({ln.strip().replace("\\", "/") for ln in pr.stdout.splitlines() if ln.strip()})
     except (OSError, subprocess.SubprocessError):
@@ -527,24 +611,25 @@ def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
     return sorted(paths)
 
 
-def _staged_candidates(root: Path) -> list[str]:
+def _staged_candidates(root: Path, trees: list[dict] | None = None) -> list[str]:
     """增量继承 / 派工候选口径：暂存面剔除审查产物目录（同 finish 封口门的豁免面）。"""
     exempt = _review_artifact_prefixes(root)
-    return [p for p in _staged_paths(root) if not p.startswith(exempt)]
+    return [p for p in _staged_paths(root, trees) if not p.startswith(exempt)]
 
 
-def _latest_prior_entries(outdir: Path, unit: str, round_no: int) -> dict[str, tuple[int, str]]:
-    """前轮各轮 review_scope 按路径取最新轮的 `(来源轮, sha256)`。"""
-    latest: dict[str, tuple[int, str]] = {}
+def _latest_prior_entries(outdir: Path, unit: str, round_no: int) -> dict[str, tuple[int, dict]]:
+    """前轮各轮 review_scope 按路径取最新轮的 `(来源轮, 锚)`。"""
+    latest: dict[str, tuple[int, dict]] = {}
     for prior_round, files in scope_core.prior_round_scopes(outdir, unit, round_no).items():
-        for path, sha in files.items():
-            latest[path] = (prior_round, sha)
+        for path, anchor in files.items():
+            latest[path] = (prior_round, anchor)
     return latest
 
 
 def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
                          reviewed: list[str], *, hash_source: str,
                          head_ref: str | None,
+                         trees: list[dict] | None = None,
                          staged: list[str] | None = None) -> dict[str, int]:
     """round ≥ 2 继承「前轮已审且当前内容未变化」的暂存条目（issue #112）。
 
@@ -556,25 +641,42 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
     """
     if round_no < 2:
         return {}
-    candidates = set(staged if staged is not None else _staged_candidates(root))
+    candidates = set(staged if staged is not None else _staged_candidates(root, trees))
     if not candidates:
         return {}
     inherited: dict[str, int] = {}
     reviewed_set = set(reviewed)
-    for path, (prior_round, sha) in _latest_prior_entries(outdir, unit, round_no).items():
+    tree_specs = trees or [{"root": ".", "hash_source": hash_source,
+                            "head": head_ref or "", "base": ""}]
+    status_cache: dict[str, dict[str, str]] = {}
+    for path, (prior_round, prior) in _latest_prior_entries(outdir, unit, round_no).items():
         if path in reviewed_set or path not in candidates:
             continue
         try:
-            current = scope_core.entry_for(root, path, hash_source=hash_source, head=head_ref)
+            tr, tree_rel = scope_core.split_tree_path(path, tree_specs)
         except scope_core.ScopeError:
             continue
-        if current.get("sha256") == sha:
+        node = next((t for t in tree_specs if t.get("root") == tr), tree_specs[0])
+        if tr not in status_cache:
+            status_cache[tr] = scope_core.git_status_map(scope_core.tree_abs(root, tr))
+        try:
+            current = scope_core.entry_for(
+                scope_core.tree_abs(root, tr), tree_rel, status_cache[tr],
+                hash_source=str(node.get("hash_source") or hash_source),
+                head=node.get("head") or head_ref,
+                base=node.get("base") or None, schema_version=2)
+        except scope_core.ScopeError:
+            continue
+        current["path"] = path
+        current["tree"] = tr
+        if review_policy.anchor_compatible(current, prior):
             inherited[path] = prior_round
     return inherited
 
 
 def _incremental_breakdown(root: Path, outdir: Path, unit: str, round_no: int, *,
-                           hash_source: str, head_ref: str | None) -> dict:
+                           hash_source: str, head_ref: str | None,
+                           trees: list[dict] | None = None) -> dict:
     """round ≥ 2 派工时的增量覆盖清单（issue #112）：必审缺口 / 可继承 / 上轮焦点。
 
     必审 = 当前暂存面中「无前轮未变化记录」的路径（新增或轮间已变化）——这些
@@ -585,17 +687,18 @@ def _incremental_breakdown(root: Path, outdir: Path, unit: str, round_no: int, *
     breakdown = {"must_review": [], "inheritable": {}, "focus": []}
     if round_no < 2:
         return breakdown
-    candidates = _staged_candidates(root)
+    candidates = _staged_candidates(root, trees)
     inheritable = _inherit_prior_scope(root, outdir, unit, round_no, [],
                                        hash_source=hash_source, head_ref=head_ref,
-                                       staged=candidates)
+                                       trees=trees, staged=candidates)
     breakdown["must_review"] = sorted(set(candidates) - set(inheritable))
     breakdown["inheritable"] = inheritable
     breakdown["focus"] = _prior_findings_focus(outdir, unit, round_no)
     return breakdown
 
 
-def _write_worktree_staleness(root: Path, unit: str, outdir: Path) -> dict | None:
+def _write_worktree_staleness(root: Path, unit: str, outdir: Path,
+                              trees: list[dict] | None = None) -> dict | None:
     """把审查时的工作树陈旧摘要写入 `review.json` 顶层（不参与内容锚 / receipt）。
 
     先算陈旧锚、再写 review.json；`seal_bug_anchor` 只改 `change_backflow`，不覆盖本字段。
@@ -609,14 +712,15 @@ def _write_worktree_staleness(root: Path, unit: str, outdir: Path) -> dict | Non
         return None
     if not isinstance(data, dict):
         return None
-    payload = change_set.worktree_staleness(root, unit)
+    payload = change_set.worktree_staleness(root, unit, trees=trees)
     data["worktree_staleness"] = payload
     atomic_write_bytes(review_file, json.dumps(data, ensure_ascii=False, indent=2,
                                                sort_keys=True).encode("utf-8") + b"\n")
     return payload
 
 
-def seal_bug_anchor(root: Path, unit: str, outdir: Path) -> None:
+def seal_bug_anchor(root: Path, unit: str, outdir: Path,
+                    trees: list[dict] | None = None) -> None:
     tasks_root = root / ".atlas" / "tasks"
     if not tasks_root.is_dir():
         return
@@ -624,21 +728,25 @@ def seal_bug_anchor(root: Path, unit: str, outdir: Path) -> None:
                  if item.get("id") == unit), None)
     if not task or not task.get("requirement_root"):
         return
-    checked = validate_backflow(root, task)
+    req_root = resolve_defect_root(root, str(task["requirement_root"]))
+    record = read_record(req_root) if req_root is not None else None
+    source = record.get("source") if isinstance(record, dict) else None
+    # 仅当记录本身是按多树生成的才按多树复算；单树记录保持旧 payload 字节不变。
+    anchor_trees = trees if (trees and len(trees) > 1 and isinstance(source, dict)
+                             and source.get("trees")) else None
+    checked = validate_backflow(root, task, trees=anchor_trees)
     for warning in checked.get("warnings") or []:
         print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
     if not checked["applicable"]:
         return
     if checked["findings"]:
         raise BackflowError("；".join(checked["findings"]), cause=checked["cause"])
-    req_root = resolve_defect_root(root, str(task["requirement_root"]))
-    record = read_record(req_root) if req_root is not None else None
     if req_root is None or record is None:
         raise BackflowError("变更/缺陷台账缺失", cause="bug_backflow_missing")
     review_file = outdir / "review.json"
     data = json.loads(review_file.read_text(encoding="utf-8"))
     data.pop("bug_backflow", None)
-    data["change_backflow"] = review_anchor(root, req_root, record)
+    data["change_backflow"] = review_anchor(root, req_root, record, trees=anchor_trees)
     atomic_write_bytes(review_file, json.dumps(data, ensure_ascii=False, indent=2,
                                                sort_keys=True).encode("utf-8") + b"\n")
 
@@ -680,6 +788,8 @@ def main() -> int:
     ap.add_argument("--no-inputs", dest="inputs", action="store_false")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--tree", action="append", default=None,
+                    help="可重复：声明树根（相对清单根；缺省按 solution 声明或最近报告）")
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
@@ -694,6 +804,7 @@ def main() -> int:
     if args.round < 1:
         return die("round 必须 ≥ 1")
     task_file = root / ".atlas" / "tasks" / args.unit / "task.json"
+    active_task: dict | None = None
     if task_file.is_file():
         try:
             active_task = json.loads(task_file.read_text(encoding="utf-8"))
@@ -715,6 +826,45 @@ def main() -> int:
         root / "product" / "reviews" / f"{datetime.now().date().isoformat()}-impl-review-{args.unit}")
     if not outdir.is_absolute():
         outdir = root / outdir
+    # 树集合只来自显式 --tree / solution 声明 / 最近同 unit 报告的延续回退；不扫 .gitmodules。
+    prior_scope = None
+    candidate_reports = [outdir / "review.json"]
+    reviews_root = root / "product" / "reviews"
+    if reviews_root.is_dir():
+        candidate_reports.extend(sorted(
+            (p / "review.json" for p in reviews_root.iterdir()
+             if p.is_dir() and p.name.endswith(f"-impl-review-{args.unit}")),
+            reverse=True))
+    for report_path in candidate_reports:
+        if report_path.is_file():
+            try:
+                prior_scope = json.loads(report_path.read_text(encoding="utf-8"))
+                break
+            except (OSError, ValueError):
+                continue
+    task_paths = [str(p) for p in ((active_task or {}).get("paths") or []) if str(p).strip()]
+    pinned_trees: list[dict] = []
+
+    def _pin_tree_set(*, allow_placeholder: bool = False) -> list[dict]:
+        nonlocal pinned_trees
+        try:
+            tree_roots = scope_core.resolve_review_trees(
+                root, args.tree, prior_scope=prior_scope, paths=task_paths)
+            base_set = "HEAD" if args.staged else args.ref_from
+            head_set = "INDEX" if args.staged else args.ref_to
+            hash_source_set = "index" if args.staged else "worktree"
+            pinned_trees = scope_core.pin_trees(
+                root, tree_roots, base=base_set, head=head_set, hash_source=hash_source_set)
+        except scope_core.ScopeError:
+            if not allow_placeholder:
+                raise
+            roots = scope_core.resolve_review_trees(root, args.tree, prior_scope=prior_scope, paths=task_paths)
+            pinned_trees = [{"root": r} for r in roots]
+        if executor == "cli" and len(pinned_trees) > 1:
+            raise scope_core.ScopeError(
+                "executor=cli 不支持多树审查；改用 executor: session 或 --tree . 收窄到单树")
+        return pinned_trees
+
     cli_json = outdir / "cli.json"
     scope_manifest = outdir / "scope-manifest.json"
     steps: list[dict] = []
@@ -783,6 +933,10 @@ def main() -> int:
             if n is None:
                 return die("preview 输出缺 `Will review N`（缺权威输入，不猜）")
         expected = args.expected_files if args.expected_files is not None else n
+        try:
+            _pin_tree_set(allow_placeholder=args.dry_run)
+        except scope_core.ScopeError as exc:
+            return die(str(exc))
         steps.append({"name": "preview", "status": "ok", "detail": f"Will review {n}"})
         info(f"preview: Will review {n}（应审 N = {expected}）")
 
@@ -830,7 +984,10 @@ def main() -> int:
                   f"等待会话子代理产出 {cli_json} 后复跑")
             return 0
         try:
-            candidate = candidate_fingerprint(root, args)
+            _pin_tree_set()
+            candidate = candidate_fingerprint(root, args, pinned_trees)
+        except scope_core.ScopeError as exc:
+            return die(f"候选指纹不可得，不派工：{exc}")
         except CandidateError as exc:
             return die(f"候选指纹不可得，不派工：{exc}")  # 落盘前判，不留半截派工产物
         inputs_dir = run_inputs(root, outdir, args.inputs)
@@ -868,7 +1025,7 @@ def main() -> int:
                 info(f"INFO: 不消费旧 {cli_json.name}——{stale}；已归档 {archived}，"
                      f"须按当前候选重新审查")
         if not cli_json.is_file():
-            packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir, root)
+            packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir, root, pinned_trees)
             write_dispatch(outdir, args.unit, args.round, candidate)
             steps.append({"name": "session_review", "status": "PENDING", "detail": str(packet)})
             rerun = f"atlas review --unit {args.unit}"
@@ -891,32 +1048,33 @@ def main() -> int:
     if not reviewed:
         reviewed = _split_paths(args.reviewed_files)
     if not reviewed and args.staged:
-        reviewed = _staged_paths(root)
+        reviewed = _staged_paths(root, pinned_trees)
     if not reviewed:
         if not args.dry_run:
             return die("v4 需要实审文件列表：CLI coverage.completed 为空且未给 --reviewed-files")
         reviewed = ["<coverage.completed>"]
     if args.dry_run:
         hash_source = "index" if args.staged else "worktree"
+        tree_args = " ".join(f"--tree {t['root']}" for t in pinned_trees)
         print(f"$ {sys.executable} {HERE / 'review_scope.py'} manifest --root {root} "
-              f"--reviewed-files {','.join(reviewed)} --hash-source {hash_source} --out {scope_manifest}")
+              f"{tree_args} --reviewed-files {','.join(reviewed)} --hash-source {hash_source} "
+              f"--out {scope_manifest}")
     else:
         try:
             base_ref = "HEAD" if args.staged else args.ref_from
             head_ref = "INDEX" if args.staged else args.ref_to
             hash_source = "index" if args.staged else "worktree"
             inherited = _inherit_prior_scope(root, outdir, args.unit, args.round, reviewed,
-                                              hash_source=hash_source, head_ref=head_ref)
+                                              hash_source=hash_source, head_ref=head_ref,
+                                              trees=pinned_trees)
             manifest = scope_core.build_manifest(
                 root, sorted(set(reviewed) | set(inherited)),
-                base=base_ref, head=head_ref, hash_source=hash_source)
-            for item in manifest["files"]:
-                # 来源轮次（issue #112）：继承条目保留前轮轮号，其余 = 本轮 round
-                item["review_round"] = inherited.get(item["path"], args.round)
+                trees=pinned_trees, pin_refs=False, hash_source=hash_source,
+                review_rounds=inherited, round_no=args.round)
             scope_core.atomic_write_json(scope_manifest, manifest)
         except scope_core.ScopeError as exc:
             return die(str(exc))
-        detail = f"{len(reviewed)} files / {manifest['scope_sha256'][:16]}…"
+        detail = f"{len(reviewed)} files / {len(pinned_trees)} trees / {manifest['scope_sha256'][:16]}…"
         if inherited:
             detail += f" +{len(inherited)} 继承（round<{args.round} 未变化）"
         steps.append({"name": "scope", "status": "ok", "detail": detail})
@@ -960,14 +1118,14 @@ def main() -> int:
 
     if not args.dry_run:
         try:
-            stale = _write_worktree_staleness(root, args.unit, outdir)
+            stale = _write_worktree_staleness(root, args.unit, outdir, pinned_trees)
         except OSError as exc:
             return die(f"审查陈旧锚写入失败：{exc}")
         if stale is not None:
             steps.append({"name": "worktree_staleness", "status": "ok",
                           "detail": f"{stale['sha256'][:16]}…"})
         try:
-            seal_bug_anchor(root, args.unit, outdir)
+            seal_bug_anchor(root, args.unit, outdir, pinned_trees)
             steps.append({"name": "change_backflow_anchor", "status": "ok", "detail": "独立锚已封口"})
         except BackflowError as exc:
             return die(str(exc), exit_code_for(exc.cause))

@@ -2,7 +2,7 @@
   "baselines": {
     "macos": {
       "accepted_skips": 12,
-      "collected": 3159,
+      "collected": 3178,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -16,7 +16,7 @@
     },
     "ubuntu-posix": {
       "accepted_skips": 12,
-      "collected": 3159,
+      "collected": 3178,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -30,7 +30,7 @@
     },
     "windows-git-bash": {
       "accepted_skips": 27,
-      "collected": 3159,
+      "collected": 3178,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -46,7 +46,7 @@
     },
     "windows-native": {
       "accepted_skips": 32,
-      "collected": 3159,
+      "collected": 3178,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -1440,6 +1440,7 @@
     "tests/test_impact_report.py",
     "tests/test_install_profile.py",
     "tests/test_install_selfcheck.py",
+    "tests/test_multi_repo_review_scope.py",
     "tests/test_orchestrator_rehearsal.py",
     "tests/test_proc_group.py",
     "tests/test_project_wiring.py",

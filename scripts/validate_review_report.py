@@ -211,12 +211,21 @@ def validate_report(d: Path, scope_manifest: Path | None = None) -> Result:
                     "未提供 --scope-manifest：scope 未复算（只对本轮新产出报告复算）")
         else:
             try:
-                manifest = scope_core.load_manifest(scope_manifest)
-                ok, current, diffs = scope_core.verify_manifest(
-                    Path(str(data.get("root") or ".")), manifest)
+                root_for_manifest = Path(str(data.get("root") or "."))
+                manifest = scope_core.load_manifest(scope_manifest, root=root_for_manifest)
+                ok, current, diffs = scope_core.verify_manifest(root_for_manifest, manifest)
                 if reported_sha != manifest.get("scope_sha256"):
                     res.add("评审范围内容封口（v4）", "FAIL",
                             "`review_scope.sha256` 与 manifest 不一致")
+                elif isinstance(reported, dict) and reported.get("schema_version", 1) != manifest.get("schema_version", 1):
+                    res.add("评审范围内容封口（v4）", "FAIL",
+                            "`review_scope.schema_version` 与 manifest 不一致")
+                elif isinstance(reported, dict) and manifest.get("schema_version") == 2 and (
+                        reported.get("trees") != manifest.get("trees")
+                        or reported.get("files") != manifest.get("files")
+                        or reported.get("hash_source") != manifest.get("hash_source")):
+                    res.add("评审范围内容封口（v4）", "FAIL",
+                            "`review_scope.trees/files/hash_source` 与 manifest 不一致")
                 elif not ok:
                     res.add("评审范围内容封口（v4）", "FAIL",
                             "实审文件内容已变化：" + "；".join(diffs[:5]))

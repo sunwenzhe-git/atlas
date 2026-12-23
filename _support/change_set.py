@@ -32,6 +32,9 @@ from _support.review_scope_core import (
     now_iso,
     scope_digest,
     sha256_file,
+    split_tree_path,
+    tree_abs,
+    tree_excluded_prefixes,
 )
 
 SENTINEL_SYMLINK = "symlink"
@@ -41,7 +44,7 @@ HASH_UNREADABLE = "type:unreadable"
 
 def _run(root: Path, *args: str, strict: bool = False) -> subprocess.CompletedProcess[bytes] | None:
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=30)
+        result = subprocess.run(["git", *args], cwd=str(root), capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         if strict:
             raise ScopeError(f"git {args[0]} 执行失败：{exc}") from exc
@@ -52,27 +55,85 @@ def _run(root: Path, *args: str, strict: bool = False) -> subprocess.CompletedPr
     return result
 
 
-def staged_files(root: Path) -> list[str]:
+def _tree_rows(root: Path, trees: list[dict] | None) -> list[tuple[str, Path, list[str]]]:
+    """[(tree_root, abs_path, 树内相对排除前缀)]；`trees` 为空/单根树视为单树旧路径。"""
+    if not trees:
+        return []
+    specs = [t for t in trees if isinstance(t, dict) and isinstance(t.get("root"), str)]
+    if len(specs) <= 1 and (not specs or specs[0]["root"] == "."):
+        return []
+    excl = tree_excluded_prefixes(specs)
+    return [(t["root"], tree_abs(root, t["root"]), excl.get(t["root"], [])) for t in specs]
+
+
+def _map_tree_path(tr: str, rel: str) -> str:
+    rel = rel.replace("\\", "/")
+    return rel if tr == "." else f"{tr}/{rel}"
+
+
+def _is_nested(rel: str, prefixes: list[str]) -> bool:
+    return any(rel == p.rstrip("/") or rel.startswith(p) for p in prefixes)
+
+
+def _raw_git_diff(root: Path, *args: str, strict: bool = False) -> list[tuple[str, str]]:
+    """解析 `git diff --raw -z` → [(status, path)]（不碰 rename 对）。"""
+    pr = _run(root, "diff", *args, "--raw", "--no-renames", "-z", strict=strict)
+    if pr is None or pr.returncode != 0:
+        return []
+    records = [item for item in pr.stdout.split(b"\0") if item]
+    out: list[tuple[str, str]] = []
+    for i in range(0, len(records) - 1, 2):
+        meta, raw_path = records[i], records[i + 1]
+        fields = meta[1:].decode("ascii", "replace").split(" ")
+        if len(fields) != 5:
+            continue
+        status = fields[4]
+        path = raw_path.decode("utf-8", "surrogateescape").replace("\\", "/")
+        out.append((status, path))
+    return out
+
+
+def staged_paths_with_mode(root: Path, trees: list[dict] | None = None) -> list[tuple[str, str]]:
+    """树感知暂存路径：过滤 gitlink（160000）与嵌套树前缀；返回 [(root-relative, mode)]。"""
+    rows = _tree_rows(root, trees)
+    if not rows:
+        pr = _run(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
+        if pr is None or pr.returncode != 0:
+            return []
+        return [(p, "") for p in pr.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    out: list[tuple[str, str]] = []
+    for tr, abs_path, excl in rows:
+        pr = _run(abs_path, "diff", "--cached", "--raw", "--no-renames", "-z")
+        if pr is None or pr.returncode != 0:
+            continue
+        records = [item for item in pr.stdout.split(b"\0") if item]
+        for i in range(0, len(records) - 1, 2):
+            meta, raw_path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                continue
+            old_mode, new_mode = fields[0], fields[1]
+            rel = raw_path.decode("utf-8", "surrogateescape").replace("\\", "/")
+            if old_mode == "160000" or new_mode == "160000" or _is_nested(rel, excl):
+                continue
+            out.append((_map_tree_path(tr, rel), new_mode))
+    return sorted(set(out))
+
+
+def staged_files(root: Path, trees: list[dict] | None = None) -> list[str]:
     """暂存区改动清单（`--no-renames`：改名两侧都算改动，防丢旧路径）。
 
-    A1 门、陈旧锚写入、陈旧锚复算共用本函数——不复用 finish 的默认改名检测，
-    避免 rename 场景两端集合漂移（评审 N-2）。
+    `trees` 给出多树时逐树枚举并过滤 gitlink / 嵌套树目录；单树分支保持旧输出。
     """
+    if _tree_rows(root, trees):
+        return [p for p, _mode in staged_paths_with_mode(root, trees)]
     pr = _run(root, "diff", "--cached", "--name-only", "--no-renames", "-z")
     if pr is None or pr.returncode != 0:
         return []
     return [item for item in pr.stdout.decode("utf-8", "surrogateescape").split("\0") if item]
 
 
-def status_entries(root: Path, *, strict: bool = False) -> list[tuple[str, str]]:
-    """`git status --porcelain -z -uall` → `[(XY, path)]`，**保留原始两列不做 strip**。
-
-    `-z` 下 rename/copy 记录形如 `R  new\\0old\\0`，裸 `old` 没有 XY 前缀：
-    X 或 Y 为 `R`/`C` 时 `i += 2` 跳过原路径，避免把 `old[:2]` 误读成状态
-    （评审 N-1）。`T ` 与 ` T` 因此可区分：前者工作树干净，后者触发漂移。
-
-    `strict` 用于收口：单独列出改名前后的路径，Git 失败时抛出 `ScopeError`。
-    """
+def _status_entries_one(root: Path, *, strict: bool = False) -> list[tuple[str, str]]:
     args = ["status", "--porcelain", "-z", "--untracked-files=all"]
     if strict:
         args.append("--no-renames")
@@ -96,13 +157,45 @@ def status_entries(root: Path, *, strict: bool = False) -> list[tuple[str, str]]
     return out
 
 
-def unstaged_content_paths(root: Path) -> set[str]:
+def status_entries(root: Path, *, strict: bool = False,
+                   trees: list[dict] | None = None) -> list[tuple[str, str]]:
+    """`git status --porcelain -z -uall` → `[(XY, path)]`，保留原始两列不做 strip。
+
+    多树时逐树枚举、映射为清单根相对路径，并剔除嵌套声明树根（成员仓整体不冒充根仓未跟踪目录）。
+    """
+    rows = _tree_rows(root, trees)
+    if not rows:
+        return _status_entries_one(root, strict=strict)
+    out: list[tuple[str, str]] = []
+    for tr, abs_path, excl in rows:
+        for xy, rel in _status_entries_one(abs_path, strict=strict):
+            if _is_nested(rel, excl):
+                continue
+            out.append((xy, _map_tree_path(tr, rel)))
+    return sorted(set(out))
+
+
+def unstaged_content_paths(root: Path, trees: list[dict] | None = None) -> set[str]:
     """收口用：追踪文件的实质差异与未跟踪文件，Git 失败时报错。"""
-    diff = _run(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--",
-                strict=True)
-    assert diff is not None
-    paths = {item for item in diff.stdout.decode("utf-8", "surrogateescape").split("\0") if item}
-    paths.update(path for xy, path in status_entries(root, strict=True) if xy == "??")
+    rows = _tree_rows(root, trees)
+    if not rows:
+        diff = _run(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--",
+                    strict=True)
+        assert diff is not None
+        paths = {item for item in diff.stdout.decode("utf-8", "surrogateescape").split("\0") if item}
+        paths.update(path for xy, path in status_entries(root, strict=True) if xy == "??")
+        return paths
+    paths: set[str] = set()
+    for tr, abs_path, excl in rows:
+        diff = _run(abs_path, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--",
+                    strict=True)
+        assert diff is not None
+        for rel in diff.stdout.decode("utf-8", "surrogateescape").split("\0"):
+            if rel and not _is_nested(rel, excl):
+                paths.add(_map_tree_path(tr, rel))
+        for xy, rel in _status_entries_one(abs_path, strict=True):
+            if xy == "??" and not _is_nested(rel, excl):
+                paths.add(_map_tree_path(tr, rel))
     return paths
 
 
@@ -125,11 +218,11 @@ def _layout_prefix(root: Path, attr: str, default: str) -> str:
         return default
 
 
-def excluded_prefixes(root: Path, unit: str) -> list[str]:
+def excluded_prefixes(root: Path, unit: str, trees: list[dict] | None = None) -> list[str]:
     """陈旧锚 / A1 的固定排除面（评审 N-6；I-2 单源）。
 
     审查产物、E2E 用例与索引、运行产物、任务自有目录、已申报本地面。
-    条目以 `/` 结尾 ⇒ 前缀匹配；否则精确匹配（与 `local_dirty_paths` 同语义）。
+    多树时仍返回清单根坐标的基座前缀；逐树映射由 `_excluded_for_tree` 做。
     """
     root = root.resolve()
     items = [
@@ -147,6 +240,13 @@ def excluded_prefixes(root: Path, unit: str) -> list[str]:
             seen.add(item)
             ordered.append(item)
     return ordered
+
+
+def _excluded_for_tree(root: Path, unit: str, tr: str, nested: list[str]) -> list[str]:
+    base = excluded_prefixes(root, unit)
+    if tr == ".":
+        return base + nested
+    return [f"{tr}/{p}" for p in base] + nested
 
 
 def is_excluded(path: str, prefixes: list[str] | tuple[str, ...]) -> bool:
@@ -173,13 +273,40 @@ def task_paths(root: Path, unit: str) -> list[str]:
     return [str(p) for p in raw if str(p).strip()] if isinstance(raw, list) else []
 
 
-def scope_paths(root: Path, unit: str, paths: list[str] | None = None) -> list[str]:
+def scope_paths(root: Path, unit: str, paths: list[str] | None = None,
+                trees: list[dict] | None = None) -> list[str]:
     """A1 门 / 陈旧锚共用的作用域：`暂存区 ∪ 任务 paths`，套用排除谓词。
 
     paths 匹配（评审 m-3）：文件精确；目录以 `/` 结尾按前缀；统一 `normalize_rel`。
-    作用域仍非全工作区（m-4）：未暂存且不在任务 paths 的文件不进本门。
+    多树时逐树过滤嵌套声明树根与产物前缀；作用域仍非全工作区。
     """
     root = root.resolve()
+    rows = _tree_rows(root, trees)
+    if rows:
+        if paths is None:
+            paths = task_paths(root, unit)
+        records = status_entries(root, trees=trees)
+        scope: set[str] = set(staged_files(root, trees))
+        for raw in paths:
+            try:
+                rel = normalize_rel(root, raw)
+            except ScopeError:
+                continue
+            if rel.endswith("/"):
+                for _xy, path in records:
+                    if path.startswith(rel):
+                        scope.add(path)
+            else:
+                scope.add(rel)
+        specs = [{"root": tr} for tr, _abs, _excl in rows]
+        nested = {tr: excl for tr, _abs, excl in rows}
+        out: set[str] = set()
+        for path in scope:
+            tr, _rel = split_tree_path(path, specs)
+            if is_excluded(path, _excluded_for_tree(root, unit, tr, nested.get(tr, []))):
+                continue
+            out.add(path)
+        return sorted(out)
     if paths is None:
         paths = task_paths(root, unit)
     records = status_entries(root)
@@ -263,9 +390,38 @@ def digest(root: Path, paths: list[str], *,
     return files, skipped
 
 
-def worktree_staleness(root: Path, unit: str, paths: list[str] | None = None) -> dict:
+def worktree_staleness(root: Path, unit: str, paths: list[str] | None = None,
+                       trees: list[dict] | None = None) -> dict:
     """审查落盘 / verify / finish 共用的陈旧锚载荷（不参与 receipt）。"""
     root = root.resolve()
+    rows = _tree_rows(root, trees)
+    if rows:
+        if paths is None:
+            paths = task_paths(root, unit)
+        scope = scope_paths(root, unit, paths, trees=trees)
+        specs = [{"root": tr} for tr, _abs, _excl in rows]
+        by_tree = {tr: abs_path for tr, abs_path, _excl in rows}
+        status_by_tree = {tr: {p: xy for xy, p in _status_entries_one(abs_path)}
+                          for tr, abs_path, _excl in rows}
+        files: list[dict] = []
+        skipped: list[str] = []
+        for root_rel in scope:
+            tr, rel = split_tree_path(root_rel, specs)
+            part, skip = digest(by_tree[tr], [rel], status_map=status_by_tree[tr])
+            for item in part:
+                item = dict(item)
+                item["path"] = root_rel
+                files.append(item)
+            skipped.extend(root_rel for _ in skip)
+        files.sort(key=lambda x: x["path"])
+        return {
+            "sha256": scope_digest(files),
+            "files": files,
+            "trees": trees,
+            "excluded_prefixes": excluded_prefixes(root, unit, trees),
+            "skipped_unsupported": sorted(set(skipped)),
+            "computed_at": now_iso(),
+        }
     if paths is None:
         paths = task_paths(root, unit)
     status_map = {path: xy for xy, path in status_entries(root)}

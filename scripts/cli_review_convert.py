@@ -292,7 +292,7 @@ def main() -> int:
         if not scope_paths:
             return die("v4 需要实审文件列表：给 coverage.completed 或 --reviewed-files")
         try:
-            scope_manifest = scope_core.load_manifest(Path(args.scope_manifest))
+            scope_manifest = scope_core.load_manifest(Path(args.scope_manifest), root=root)
             if Path(str(scope_manifest.get("root") or "")).resolve() != root:
                 return die(f"scope manifest 的 root 与 --root 不一致：{scope_manifest.get('root')}")
             current_set: set[str] = set()
@@ -320,10 +320,15 @@ def main() -> int:
                     recorded = prior.get(rr) or {}
                     sha = next((str(e.get("sha256")) for e in scope_manifest["files"]
                                 if str(e.get("path")) == path), None)
-                    if recorded.get(path) != sha:
+                    if (recorded.get(path) or {}).get("sha256") != sha:
                         return die(f"继承条目 `{path}` 在 r{rr} findings 无同内容记录"
                                    "（前轮未审该路径或内容已变 ⇒ 须列入本轮实审集）")
-            if scope_core.scope_digest(scope_manifest["files"]) != scope_manifest["scope_sha256"]:
+            scope_version = scope_manifest.get("schema_version", 1)
+            if scope_version == 2:
+                digest = review_policy.manifest_digest(scope_manifest["trees"], scope_manifest["files"])
+            else:
+                digest = scope_core.scope_digest(scope_manifest["files"])
+            if digest != scope_manifest["scope_sha256"]:
                 return die("scope manifest 内部摘要不一致（scope_sha256 与 files 不匹配）")
             ok, _current, diffs = scope_core.verify_manifest(root, scope_manifest)
             if not ok:
@@ -398,10 +403,14 @@ def main() -> int:
                                for w in warnings],
               "checks": checks, "other": other}
     if scope_manifest is not None:
-        review["review_scope"] = {"manifest": "scope-manifest.json",
-                                  "sha256": scope_manifest["scope_sha256"],
-                                  "hash_source": scope_manifest.get("hash_source", "worktree"),
-                                  "files": scope_manifest["files"]}
+        review_scope = {"manifest": "scope-manifest.json",
+                        "sha256": scope_manifest["scope_sha256"],
+                        "hash_source": scope_manifest.get("hash_source", "worktree"),
+                        "files": scope_manifest["files"]}
+        if scope_manifest.get("schema_version", 1) == 2:
+            review_scope["schema_version"] = 2
+            review_scope["trees"] = scope_manifest["trees"]
+        review["review_scope"] = review_scope
     if drift_record:
         review["review_scope_drift"] = drift_record
     if cov["present"]:

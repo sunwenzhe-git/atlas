@@ -398,7 +398,9 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
         _string(item.get("path"), f"{label}.path", findings, nonempty=True)
         findings.extend(_document_path_findings(root, requirement_root, item.get("path"), f"{label}.path"))
         _sha(item.get("old_sha256"), f"{label}.old_sha256", findings)
-        _string(item.get("old"), f"{label}.old", findings, nonempty=True)
+        no_text = (conflict is not None
+                   and not conflict.get("old") and not conflict.get("new"))
+        _string(item.get("old"), f"{label}.old", findings, nonempty=not no_text)
         _string(item.get("new"), f"{label}.new", findings)
         _string(item.get("by"), f"{label}.by", findings, nonempty=True)
         _datetime(item.get("at"), f"{label}.at", findings)

@@ -114,6 +114,7 @@ BASE = ("--unit", "U", "--from", "main", "--to", "HEAD", "--expected-files", "1"
 
 def test_full_chain_writes_v4_report(tmp_path: Path) -> None:
     root = make_project(tmp_path)
+    init_git(root)
     p = run(root, *BASE, "--scope", "demo")
     assert p.returncode == 0, p.stdout + p.stderr
     d = report_dir(root)
@@ -146,6 +147,7 @@ def test_preview_failure_passthrough(tmp_path: Path) -> None:
 
 def test_review_failure_passthrough(tmp_path: Path) -> None:
     root = make_project(tmp_path)
+    init_git(root)
     p = run(root, *BASE, env={"FAKE_FAIL_REVIEW": "1"})
     assert p.returncode == 7
 
@@ -491,6 +493,7 @@ def test_session_range_unresolvable_ref_refuses_dispatch(tmp_path: Path) -> None
 
 def test_cli_override_wins(tmp_path: Path) -> None:
     root = make_project(tmp_path, cli="/nonexistent/ocr")
+    init_git(root)
     cli_entry = root / ("fake_cli.cmd" if is_windows() else "fake_cli.py")
     p = run(root, *BASE, "--cli", str(cli_entry))
     assert p.returncode == 0, p.stdout + p.stderr
@@ -498,6 +501,7 @@ def test_cli_override_wins(tmp_path: Path) -> None:
 
 def test_delta_flags_recorded(tmp_path: Path) -> None:
     root = make_project(tmp_path)
+    init_git(root)
     p = run(root, "--unit", "U", "--from", "main", "--to", "HEAD", "--expected-files", "1",
             "--delta-only", "--base-sha", "a" * 40, "--head-sha", "b" * 40, "--round", "2")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -507,6 +511,7 @@ def test_delta_flags_recorded(tmp_path: Path) -> None:
 
 def test_inputs_failure_warns_not_blocks(tmp_path: Path) -> None:
     root = make_project(tmp_path, assets=False)
+    init_git(root)
     p = run(root, *BASE)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "make_review_inputs 失败" in p.stderr
@@ -514,6 +519,7 @@ def test_inputs_failure_warns_not_blocks(tmp_path: Path) -> None:
 
 def test_background_is_pointerized(tmp_path: Path) -> None:
     root = make_project(tmp_path)
+    init_git(root)
     p = run(root, *BASE)
     assert p.returncode == 0, p.stdout + p.stderr
     text = (report_dir(root) / "background.md").read_text(encoding="utf-8")
@@ -570,6 +576,7 @@ def test_parse_preview_n_accepts_colon() -> None:
 
 def test_background_respects_overrides(tmp_path: Path) -> None:
     root = make_project(tmp_path)
+    init_git(root)
     p = run(root, *BASE, "--requirement", "custom/req.md",
             "--prd", "custom/prd", "--cases", "custom/cases")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -586,7 +593,9 @@ def test_staged_mode_runs_successfully(tmp_path: Path) -> None:
     review = json.loads((d / "review.json").read_text(encoding="utf-8"))
     assert review["schema_version"] == 4
     manifest = json.loads((d / "scope-manifest.json").read_text(encoding="utf-8"))
-    assert manifest["base"] == "HEAD" and manifest["head"] == "INDEX"
+    assert manifest["schema_version"] == 2
+    assert len(manifest["base"]) == 40 and manifest["head"] == "INDEX"
+    assert manifest["trees"][0]["root"] == "."
     assert "atlas review @" in p.stdout and "ok" in p.stdout
 
 
@@ -663,3 +672,104 @@ def test_toolchain_check_cmd_timeout_kills_group(tmp_path: Path) -> None:
     while _t.monotonic() < deadline:
         assert not marker.exists(), "孤儿孙进程存活并写了工作树——进程组清理失效"
         _t.sleep(0.5)
+
+
+def test_staged_paths_keeps_both_sides_of_rename(tmp_path: Path) -> None:
+    """暂存面改名：`git diff --name-only` 默认折叠只给新路径，候选/继承/兜底必须两侧都含。"""
+    mod = _load_module()
+    root = make_project(tmp_path)
+    (root / "src" / "old.ts").write_text("export const old = 1\n", encoding="utf-8")
+    init_git(root)
+    subprocess.run(["git", "mv", "src/old.ts", "src/new.ts"], cwd=root, check=True)
+
+    assert mod._staged_paths(root) == ["src/new.ts", "src/old.ts"]
+
+
+def test_staged_review_records_deleted_side_of_rename(tmp_path: Path) -> None:
+    """暂存改名旧路径进 coverage 时，v4 scope manifest 记 absent（不报 index 中文件不存在）。"""
+    root = make_project(tmp_path)
+    init_git(root)
+    subprocess.run(["git", "mv", "src/a.ts", "src/b.ts"], cwd=root, check=True)
+
+    p = run(root, "--unit", "U", "--staged", "--expected-files", "1", "--scope", "rename-demo")
+
+    assert p.returncode == 0, p.stdout + p.stderr
+    manifest = json.loads((report_dir(root) / "scope-manifest.json").read_text(encoding="utf-8"))
+    entry = manifest["files"][0]
+    assert entry["path"] == "src/a.ts"
+    assert entry["sha256"] == "absent" and entry["status"] == "D"
+
+
+def test_inherit_prior_scope_inherits_staged_deletion(tmp_path: Path) -> None:
+    """round ≥ 2 继承：前轮记为 absent 的暂存删除当前仍删除 ⇒ 可继承（缺 status_map 时被跳过）。"""
+    mod = _load_module()
+    root = make_project(tmp_path)
+    init_git(root)
+    subprocess.run(["git", "rm", "-q", "src/a.ts"], cwd=root, check=True)
+    outdir = root / "product" / "reviews" / "2026-12-23-impl-review-U"
+    findings = outdir / "findings"
+    findings.mkdir(parents=True, exist_ok=True)
+    (findings / "U.r1.json").write_text(json.dumps({
+        "unit": "U", "round": 1,
+        "review_scope": {"files": [{"path": "src/a.ts", "sha256": "absent",
+                                    "hash_mode": "absent"}]},
+    }), encoding="utf-8")
+
+    inherited = mod._inherit_prior_scope(root, outdir, "U", 2, [],
+                                         hash_source="index", head_ref="INDEX")
+
+    # scope 契约 v2：v1 删除条没有 base_sha256 锚，不得继承（必须重审）
+    assert inherited == {}
+
+
+def test_range_review_records_committed_deletion(tmp_path: Path) -> None:
+    """范围模式（main..feature）已提交删除的路径：scope manifest 记 absent，不报文件不存在。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    subprocess.run(["git", "rm", "-q", "src/a.ts"], cwd=root, check=True)
+    commit(root, "retire a")
+    rng = ("--unit", "U", "--from", "main", "--to", "feature")
+    assert run(root, *rng, "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    p = run(root, *rng, "--round", "1")
+
+    assert p.returncode == 0, p.stdout + p.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    entry = review["review_scope"]["files"][0]
+    assert entry["path"] == "src/a.ts" and entry["sha256"] == "absent"
+
+
+def test_round2_incremental_review_inherits_staged_deletion(tmp_path: Path) -> None:
+    """round ≥ 2 增量复审：首轮已审的暂存删除（absent）仍可继承，不被当本轮缺口。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    (root / "src" / "b.ts").write_text("export const b = 1\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    subprocess.run(["git", "rm", "-q", "src/b.ts"], cwd=root, check=True)
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, ""), why
+
+    stage(root, "src/a.ts", "export const a = 3\n")
+    p2 = run(root, "--unit", "U", "--staged", "--round", "2")
+    assert p2.returncode == 2, p2.stdout + p2.stderr
+    req = (d / "review-request.md").read_text(encoding="utf-8")
+    assert "自动继承" in req and "src/b.ts" in req
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    p3 = run(root, "--unit", "U", "--staged", "--round", "2")
+
+    assert p3.returncode == 0, p3.stdout + p3.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    marks = {f["path"]: f.get("review_round") for f in review["review_scope"]["files"]}
+    assert marks == {"src/a.ts": 2, "src/b.ts": 1}
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, ""), why

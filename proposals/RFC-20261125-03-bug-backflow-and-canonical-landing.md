@@ -24,6 +24,7 @@ D211 已统一缺陷落点，但缺陷修复仍缺反向编排：没有 `atlas b
 
 - staged 从 `git diff --cached --raw -z --no-renames` 取路径、old/new OID、mode 与对象类型。
 - 只排除本次事务实际写入/生成的精确路径；无关暂存变化继续进入身份。
+- 2026-12-23 收窄（`RFC-20261223-05`）：另排除 `.atlas/tasks/**` 与当前需求节点子树；原「只排除精确路径」口径按该 RFC §2.2 执行。
 - OID 接受 40/64 hex；symlink、gitlink、type-change 前置拒绝。
 - `source.sha256` 为排序后 canonical JSON 的 SHA256，patch 只作证据。
 
@@ -49,7 +50,7 @@ finish 只比对该独立锚，不信任台账自哈希。staged review scope �
 ## 4. 验收
 
 1. `atlas bug --unit <slug> --from <range>` 可完成文档回推、校验与台账；staged 重跑后进入 finish 链。
-2. 改接口字段未改 PRD、改 testid 未改 E2E 均非零退出并点名冲突。
+2. 改接口字段未改 PRD、改 testid 未改 E2E 均非零退出并点名冲突（2026-12-23 收窄：接口字段仅「删除且文档仍引用」方向成立，见 `RFC-20261223-05` §2.1）。
 3. 缺记录、pending、stale、未暂存、index/worktree 分叉、range 模式分别阻断 finish。
 4. 同输入二次执行零写入、rc0。
 5. `.atlas/bugs/`、资产根缺陷 bugs、`requirements/<slug>/Bugs/` 与旧 type/kind 台账均 FAIL。

@@ -67,7 +67,8 @@ def cmd_manifest(args: argparse.Namespace) -> int:
     paths = _paths(args.reviewed_files, args.reviewed_files_file)
     root = Path(args.root)
     try:
-        manifest = core.build_manifest(root, paths, base=args.base, head=args.head,
+        roots = core.resolve_review_trees(root, args.tree)
+        manifest = core.build_manifest(root, paths, trees=roots, base=args.base, head=args.head,
                                        hash_source=args.hash_source)
     except core.ScopeError as exc:
         return die(str(exc))
@@ -78,7 +79,7 @@ def cmd_manifest(args: argparse.Namespace) -> int:
         except OSError as exc:
             return die(f"写 {out} 失败：{exc}")
         print(f"review_scope manifest @ {out}   files {len(manifest['files'])}   "
-              f"sha256 {manifest['scope_sha256'][:16]}…")
+              f"trees {len(manifest['trees'])}   sha256 {manifest['scope_sha256'][:16]}…")
     else:
         print(json.dumps(manifest, ensure_ascii=False, indent=1))
     return 0
@@ -87,7 +88,7 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     root = Path(args.root)
     try:
-        manifest = core.load_manifest(_resolve(root, args.manifest))
+        manifest = core.load_manifest(_resolve(root, args.manifest), root=root)
     except core.ScopeError as exc:
         return die(str(exc))
     try:
@@ -145,8 +146,10 @@ def main() -> int:
     m.add_argument("--out", help="输出 JSON 路径；省略则打印到 stdout")
     m.add_argument("--reviewed-files", help="逗号分隔的实审文件列表")
     m.add_argument("--reviewed-files-file", help="字符串数组 / 一行一路径的文件")
-    m.add_argument("--base", help="可选：git 起 ref（只作人读，不参与 scope_sha256）")
-    m.add_argument("--head", help="可选：git 止 ref（只作人读，不参与 scope_sha256）")
+    m.add_argument("--tree", action="append", default=None,
+                   help="可重复：声明树根（相对 --root；缺省按 solution 声明或 [.]）")
+    m.add_argument("--base", help="可选：git 基线 ref（参与删除锚与复算；index 缺省 HEAD）")
+    m.add_argument("--head", help="可选：git 止点 ref（参与钉 OID；index 模式为 INDEX）")
     m.add_argument("--hash-source", choices=("worktree", "index", "commit"), default="worktree",
                    help="内容哈希来源；staged 审查用 index")
     m.set_defaults(func=cmd_manifest)

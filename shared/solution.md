@@ -131,6 +131,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - 成员工作区 dirty，或无法判断（`git status` 失败）⇒ `--strict` FAIL；默认 `check` 只 WARN。
 - 默认 `check` 只对漂移发 WARN，不判断语义兼容；跨仓契约的语义兼容归人工/独立评审。
 - 成员内部改动不改变 solution 根 `git status`；Phase 2 的 baseline/freshness 必须把成员 HEAD + dirty 纳入。
+- 审查封口的逐树绑定（`RFC-20261223-04`：显式 `--tree` / `members[].path`）只作用于 review/verify/finish/progress 的**内容封口**，不是 Phase 2 的 baseline/freshness 语义；成员 HEAD+dirty 的锁/新鲜度仍按 Phase 2 边界处理。
 - URL 安全：只接受 `http/https/ssh/git/file` 或 `user@host:path`；http(s) userinfo、任意形式的密码、token/签名查询参数一律拒绝写入清单与锁（避免凭据落盘）。
 - 父仓只存清单、锁与父级产品事实/骨架；成员代码与成员产品事实资产留在成员仓，不迁移；父仓仅窄写成员任务卡与成员 `requirements/<task_slug>/`（`unified` 属 Phase 2，`import`/`export` 属 Phase 3）。
 - `--allow-unverifiable-chain` 是**窄开关**：只把「锁里声明的 `definition.commit` 提交对象在本地缺失」这一类 `definition_commit_unverifiable` 降为 WARN；不降「已首次刷新后又被改回 null」，也不复用 `--lenient`。

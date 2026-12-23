@@ -415,6 +415,7 @@ for a in "$@"; do
 done
 case "$#|$a1|$a2|$a3|$a4|$a5|$a6" in
   '5|diff|--cached|--name-only|--diff-filter=ACDMRT|-z|') : ;;
+  '6|diff|--cached|--name-only|--no-renames|--diff-filter=ACDMRT|-z') : ;;
   '5|diff|--cached|--name-only|-z|--no-renames|') : ;;
   '6|diff|--cached|--raw|-z|--no-renames|--abbrev=40'|'6|diff|--cached|--raw|-z|--no-renames|--abbrev=64') : ;;
   '6|diff|--cached|--quiet|HEAD|--|'* )

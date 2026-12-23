@@ -190,13 +190,9 @@ class BugBackflowTests(unittest.TestCase):
             "id": f"decision-{len(tokens) + 1}",
             "conflict_id": adapter_conflict["id"], "path": REQUIREMENT_REL,
             "old_sha256": hashlib.sha256(requirement_bytes).hexdigest(),
-            "old": f"# 缺陷 {BUG_ID}", "new": f"# 缺陷 {BUG_ID}",
+            "old": "", "new": "",
             "by": "reviewer", "at": FIXED_AT, "conclusion": "行为语义已人工确认",
         })
-        simulated = requirement_bytes.decode("utf-8")
-        for decision in decisions:
-            decision["old_sha256"] = hashlib.sha256(simulated.encode("utf-8")).hexdigest()
-            simulated = simulated.replace(decision["old"], decision["new"], 1)
         decision_payload = {
             "bug": BUG_ID, "source_sha256": record["source"]["sha256"],
             "decisions": decisions,
@@ -331,7 +327,7 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual(req_root.parent.parent.name, "baseline")
 
     def test_version_bump_is_atomic_not_in_place(self) -> None:
-        """N1：产品文档版本推进走 tmp+os.replace；半截写不得落在目标文件。"""
+        """M390a / M390b：版本推进 tmp+os.replace；无版本/非 semver 文档追加变更记录；围栏示例不误插。"""
         path = self.root / "doc.md"
         path.write_text(
             "---\ntitle: x\nversion: 1.0.0\ndate: 2026-01-01\n---\n\n"
@@ -354,6 +350,22 @@ class BugBackflowTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertNotIn("PARTIAL", text)
         self.assertIn("version: 1.0.1", text)
+        raw = self.root / "doc-raw.md"
+        raw.write_text("---\nversion: vNext\ndate: 2026-01-01\n---\n\n# X\n", encoding="utf-8")
+        supported, before, after = backflow._bump_version_and_change(raw, "bug-y", "CHG-1")
+        self.assertFalse(supported)
+        self.assertIsNone(before)
+        self.assertIsNone(after)
+        raw_text = raw.read_text(encoding="utf-8")
+        self.assertIn("| vNext |", raw_text)
+        self.assertIn("## 变更记录", raw_text)
+        fenced = self.root / "doc-fence.md"
+        fenced.write_text("# Y\n\n```md\n## 变更记录\n```\n", encoding="utf-8")
+        supported, _before, _after = backflow._bump_version_and_change(fenced, "bug-z", "CHG-2")
+        self.assertFalse(supported)
+        fenced_text = fenced.read_text(encoding="utf-8")
+        self.assertEqual(fenced_text.count("## 变更记录"), 2)
+        self.assertTrue(fenced_text.rstrip().endswith("| 已校验 |"))
 
     def test_auto_stage_failure_rolls_back_new_node(self) -> None:
         """N2：--auto-stage 失败回滚刚建节点，重跑不会撞「落点已存在」。"""
@@ -409,10 +421,16 @@ class BugBackflowTests(unittest.TestCase):
                 self.root, "CHG-20261202-09", RELATED, "现象\n", "prod", kind="缺陷")
 
     def test_staged_fingerprint_excludes_exact_artifacts_but_not_src_record(self) -> None:
+        """M388a / M388b：指纹排除流程产物与落点子树；前缀按路径段匹配且先于 unsupported。"""
         req_root = self._prepare_bug()
         self._write(REQUIREMENT_REL, (self.root / REQUIREMENT_REL).read_text(encoding="utf-8") + "\n文档产物\n")
         self._write(REPORT_REL, (self.root / REPORT_REL).read_text(encoding="utf-8") + "补充证据\n")
         self._write("product/facts/demo-facts.md", "# Demo PRD\n")
+        self._write(".atlas/tasks/bug-login/attempts.jsonl", '{"attempt": 1}\n')
+        self._write("product/requirements/bug-login/work/notes.md", "notes\n")
+        sibling = self._write("product/requirements/bug-login-2/work/notes.md", "sibling\n")
+        link = self.root / ".atlas/tasks/bug-login/link"
+        link.symlink_to("../src/service.py")
         record = records.read_record(req_root)
         record["root_cause"] = "文档产物不得进入实现指纹"
         record["report"]["sha256"] = hashlib.sha256((self.root / REPORT_REL).read_bytes()).hexdigest()
@@ -421,11 +439,20 @@ class BugBackflowTests(unittest.TestCase):
         records.write_record(req_root, record)
         self._write("src/record.json", '{"implementation": 2}\n')
         git(self.root, "add", REQUIREMENT_REL, REPORT_REL, "product/facts/demo-facts.md", RECORD_REL,
-            "src/record.json")
+            "src/record.json", ".atlas/tasks/bug-login/attempts.jsonl",
+            "product/requirements/bug-login/work/notes.md",
+            "product/requirements/bug-login-2/work/notes.md", ".atlas/tasks/bug-login/link")
         artifacts = {RECORD_REL, REQUIREMENT_REL, REPORT_REL, "product/facts/demo-facts.md"}
-        snapshot = backflow.source_snapshot(self.root, "staged", None, artifacts)
-        self.assertEqual([item["path"] for item in snapshot["implementation_files"]], ["src/record.json"])
-        implementation = snapshot["implementation_files"][0]
+        excludes = backflow.fingerprint_excludes(self.root, req_root)
+        snapshot = backflow.source_snapshot(self.root, "staged", None, artifacts,
+                                            exclude_prefixes=excludes)
+        sibling_rel = sibling.relative_to(self.root).as_posix()
+        self.assertEqual([item["path"] for item in snapshot["implementation_files"]],
+                         sorted([sibling_rel, "src/record.json"]))
+        self.assertFalse(backflow._excluded_implementation(
+            "product/requirements/bug-login-2/work/notes.md", excludes))
+        implementation = next(item for item in snapshot["implementation_files"]
+                              if item["path"] == "src/record.json")
         self.assertRegex(implementation["old_oid"], r"^[0-9a-f]{40}$")
         self.assertRegex(implementation["new_oid"], r"^[0-9a-f]{40}$")
         payload = {key: value for key, value in snapshot.items() if key != "sha256"}
@@ -500,21 +527,81 @@ class BugBackflowTests(unittest.TestCase):
         self.assertTrue(any("adapter" in item["reason"] for item in record["conflicts"]))
 
     def test_same_identifier_executable_change_still_needs_decision(self) -> None:
+        """M387a / M387b：弱 token 新增不阻断、error 收窄；新增强锚仍可签。"""
         code = '<button data-testid="login-button">Old</button>\n'
         self._prepare_bug(requirement_extra="\n页面标识符 login-button。\n")
         self._write("src/page.html", code)
         git(self.root, "add", "src/page.html")
         git(self.root, "commit", "-qm", "page baseline")
-        self._write("src/page.html", '<button data-testid="login-button" disabled>New</button>\n')
+        entries = [(f"k{index:02d}", f"v{index:02d}") for index in range(39)] + [
+            ("justifyContent", "flex-end"), ("color", "#34d399"),
+            ("value", "NewSecretValue0000"), ("MAX_RETRY", "retry"),
+            ("ENOENT", "missing"), ("mode", "auto"),
+            ("margins", "12px"), ("fontSize", "14px"),
+        ]
+        self.assertEqual(len(entries), 47)
+        changed = code.replace("Old", "New") + "<script>\nconst styles = {\n" + "\n".join(
+            f'{key}: "{value}",' for key, value in entries) + "\n};\n</script>\n"
+        self._write("src/page.html", changed)
         self._stage_full_oids("src/page.html")
         result, payload = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertEqual(payload["status"], "conflict")
         record = records.read_record(self.root / "product" / "requirements" / BUG_ID)
         self.assertEqual(record["backflow_status"], "needs_decision")
-        self.assertFalse(any(item["action"] == "confirmed" for item in record["impact"]))
-        self.assertTrue(any(item["action"] == "pending" for item in record["impact"]))
-        self.assertTrue(any("adapter" in item["reason"] for item in record["conflicts"]))
+        self.assertEqual(len(record["conflicts"]), 1)
+        self.assertIn("adapter", record["conflicts"][0]["reason"])
+        soft = {token for pair in entries for token in pair}
+        leaked = [item for item in record["conflicts"]
+                  if item["old"] in soft or item["new"] in soft]
+        self.assertEqual(leaked, [])
+
+        strong = changed + '<div data-testid="new-anchor"></div>\n'
+        self._write("src/page.html", strong)
+        self._stage_full_oids("src/page.html")
+        result, _payload = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        record = records.read_record(self.root / "product" / "requirements" / BUG_ID)
+        anchor_conflict = next(item for item in record["conflicts"]
+                               if item["new"] == "new-anchor")
+        adapter_conflict = next(item for item in record["conflicts"]
+                                if "adapter" in item["reason"])
+        requirement_bytes = (self.root / REQUIREMENT_REL).read_bytes()
+        base_sha = hashlib.sha256(requirement_bytes).hexdigest()
+        anchor = f"# 缺陷 {BUG_ID}"
+        decisions = [{
+            "id": "decision-2", "conflict_id": anchor_conflict["id"],
+            "path": REQUIREMENT_REL, "old_sha256": base_sha,
+            "old": anchor, "new": anchor + "\n\n标识符 new-anchor",
+            "by": "reviewer", "at": FIXED_AT, "conclusion": "新增锚已进文档",
+        }, {
+            "id": "decision-1", "conflict_id": adapter_conflict["id"],
+            "path": REQUIREMENT_REL, "old_sha256": base_sha,
+            "old": "", "new": "",
+            "by": "reviewer", "at": FIXED_AT, "conclusion": "行为语义已人工确认",
+        }]
+        decision_payload = {
+            "bug": BUG_ID, "source_sha256": record["source"]["sha256"],
+            "decisions": decisions,
+        }
+        decision_path = Path(self.temp.name) / "anchor-decisions.json"
+        decision_path.write_text(json.dumps(decision_payload, ensure_ascii=False),
+                                 encoding="utf-8")
+        result, output = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "行为确认",
+            "--decision-file", str(decision_path))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = records.read_record(self.root / "product" / "requirements" / BUG_ID)
+        self.assertEqual(record["backflow_status"], "applied")
+        self.assertEqual(record["decisions"][0]["id"], "decision-1")
+        requirement = (self.root / REQUIREMENT_REL).read_text(encoding="utf-8")
+        self.assertIn("## 变更记录", requirement)
+        self.assertIn("decision-1", requirement)
+        self.assertIn("new-anchor", requirement)
+        git(self.root, "add", "--", RECORD_REL, REQUIREMENT_REL)
+        checked = backflow.validate_backflow(
+            self.root, {"requirement_root": f"product/requirements/{BUG_ID}"})
+        self.assertEqual(checked["findings"], [])
 
     def test_decision_with_wrong_bug_writes_nothing(self) -> None:
         self._assert_rejected_decision_writes_nothing(
@@ -547,7 +634,10 @@ class BugBackflowTests(unittest.TestCase):
         self._assert_rejected_decision_writes_nothing(mutate, "未覆盖全部 conflict")
 
     def test_successful_decision_updates_document_version_change_and_record(self) -> None:
-        req_root, _payload, decision_path = self._decision_fixture()
+        """M389 / M391a / M391b / M391c：adapter 常量 ID、基线哈希、确定性排序与空 old/new 批量签字。"""
+        req_root, payload, decision_path = self._decision_fixture()
+        payload["decisions"].reverse()
+        decision_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         result, output = self._run_bug(
             "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除",
             "--decision-file", str(decision_path),
@@ -626,16 +716,89 @@ class BugBackflowTests(unittest.TestCase):
         )
 
     def test_executable_change_with_identifier_conflict_has_generic_pending(self) -> None:
-        self._prepare_bug(code='E_OLD = "old"\nreturn 1\n',
-                          requirement_extra="\n文档引用 E_OLD\n")
+        """M394：decision baseline 不含 decision_paths；代码变化后旧决策零写入；无 frontmatter 自动变更记录。"""
+        prd_rel = "product/facts/demo-facts.md"
+        self._write(prd_rel, "# Demo\n\nE_OLD\n")
+        self._prepare_bug(code='E_OLD = "old"\nreturn 1\n')
+        self._write(prd_rel, "# Demo\n\nE_OLD\n\n人工备注\n")
         self._write("src/service.py", 'return 2\n')
-        self._stage_full_oids("src/service.py")
+        self._stage_full_oids("src/service.py", prd_rel)
         result, payload = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        record = records.read_record(self.root / "product" / "requirements" / BUG_ID)
-        self.assertTrue(any(item.get("old") == "E_OLD" for item in record["conflicts"]))
-        self.assertTrue(any("adapter" in item["reason"] for item in record["conflicts"]))
-        self.assertFalse(any(item["action"] == "confirmed" for item in record["impact"]))
+        req_root = self.root / "product" / "requirements" / BUG_ID
+        record = records.read_record(req_root)
+        prd_conflict = next(item for item in record["conflicts"] if item["old"] == "E_OLD")
+        adapter_conflict = next(item for item in record["conflicts"]
+                                if "adapter" in item["reason"])
+        self.assertEqual(prd_conflict["path"], prd_rel)
+        self.assertEqual(adapter_conflict["old"], "")
+        self.assertEqual(adapter_conflict["new"], "")
+        prd_sha = hashlib.sha256((self.root / prd_rel).read_bytes()).hexdigest()
+        req_sha = hashlib.sha256((self.root / REQUIREMENT_REL).read_bytes()).hexdigest()
+        decisions = [{
+            "id": "decision-2", "conflict_id": adapter_conflict["id"],
+            "path": REQUIREMENT_REL, "old_sha256": req_sha,
+            "old": "", "new": "",
+            "by": "reviewer", "at": FIXED_AT, "conclusion": "行为语义已人工确认",
+        }, {
+            "id": "decision-1", "conflict_id": prd_conflict["id"],
+            "path": prd_rel, "old_sha256": prd_sha,
+            "old": "E_OLD", "new": "已确认移除",
+            "by": "reviewer", "at": FIXED_AT, "conclusion": "文档与实现一致",
+        }]
+        good_payload = {
+            "bug": BUG_ID, "source_sha256": record["source"]["sha256"],
+            "decisions": decisions,
+        }
+        good_path = Path(self.temp.name) / "good-decisions.json"
+        good_path.write_text(json.dumps(good_payload, ensure_ascii=False), encoding="utf-8")
+
+        self._write("src/service.py", "return 3\n")
+        self._stage_full_oids("src/service.py", prd_rel)
+        stale, stale_output = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "修复",
+            "--decision-file", str(good_path))
+        self.assertNotEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+        self.assertEqual(stale_output["cause"], "bug_backflow_pending")
+        self.assertIn("source_sha256", stale_output["message"])
+        self.assertEqual(records.read_record(req_root)["backflow_status"], "needs_decision")
+
+        self._write("src/service.py", 'return 2\n')
+        self._stage_full_oids("src/service.py", prd_rel)
+        bad_payload = json.loads(json.dumps(good_payload))
+        for item in bad_payload["decisions"]:
+            if item["conflict_id"] == prd_conflict["id"]:
+                item["old"] = ""
+        bad_path = Path(self.temp.name) / "bad-decisions.json"
+        bad_path.write_text(json.dumps(bad_payload, ensure_ascii=False), encoding="utf-8")
+        rejected, rejected_output = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "修复",
+            "--decision-file", str(bad_path))
+        self.assertNotEqual(rejected.returncode, 0, rejected.stdout + rejected.stderr)
+        self.assertEqual(rejected_output["cause"], "bug_backflow_pending")
+        self.assertIn("决策 old 必须为非空", rejected_output["message"])
+
+        applied, output = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "修复",
+            "--decision-file", str(good_path))
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertEqual(output["status"], "ok")
+        record = records.read_record(req_root)
+        self.assertEqual(record["backflow_status"], "applied")
+        self.assertEqual([item["id"] for item in record["decisions"]],
+                         ["decision-1", "decision-2"])
+        self.assertEqual([item["path"] for item in record["decisions"]],
+                         [prd_rel, REQUIREMENT_REL])
+        prd_text = (self.root / prd_rel).read_text(encoding="utf-8")
+        req_text = (self.root / REQUIREMENT_REL).read_text(encoding="utf-8")
+        self.assertIn("## 变更记录", prd_text)
+        self.assertIn("decision-1", prd_text)
+        self.assertIn("## 变更记录", req_text)
+        self.assertIn("decision-2", req_text)
+        git(self.root, "add", "--", RECORD_REL, prd_rel, REQUIREMENT_REL)
+        checked = backflow.validate_backflow(
+            self.root, {"requirement_root": f"product/requirements/{BUG_ID}"})
+        self.assertEqual(checked["findings"], [])
 
     def test_link_after_applied_is_idempotent(self) -> None:
         req_root, _payload, _decision_path = self._decision_fixture()
@@ -703,6 +866,16 @@ class BugBackflowTests(unittest.TestCase):
         source = backflow.source_snapshot(self.root, "staged", None, self._artifact_paths(req_root))
         impacts, _conflicts = backflow.analyze_impact(self.root, req_root, source, self._artifact_paths(req_root))
         self.assertTrue(any(item["kind"] == "spec" for item in impacts))
+        git(self.root, "checkout", "HEAD", "--", "src/service.py")
+        self._write("src/comment.py", "# comment only\n")
+        git(self.root, "add", "src/comment.py")
+        source2 = backflow.source_snapshot(
+            self.root, "staged", None, self._artifact_paths(req_root),
+            exclude_prefixes=backflow.fingerprint_excludes(self.root, req_root))
+        _impacts2, conflicts2 = backflow.analyze_impact(
+            self.root, req_root, source2, self._artifact_paths(req_root))
+        self.assertTrue(any(item["old"] == "" and item["new"] == "" and "未命中" in item["reason"]
+                            for item in conflicts2))
 
     def test_repeated_needs_decision_is_byte_idempotent(self) -> None:
         self._prepare_bug()
@@ -710,6 +883,8 @@ class BugBackflowTests(unittest.TestCase):
         self._stage_full_oids("src/service.py")
         first, _ = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
         self.assertEqual(first.returncode, 2, first.stdout + first.stderr)
+        self._write(".atlas/tasks/bug-login/attempts.jsonl", '{"attempt": 1}\n')
+        git(self.root, "add", ".atlas/tasks/bug-login/attempts.jsonl")
         before = file_state(self.root)
         second, output = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
@@ -769,13 +944,23 @@ class BugBackflowTests(unittest.TestCase):
 
 
     def test_reanalysis_preserves_resolved_conflicts_and_decisions(self) -> None:
+        """M393：同源元数据重跑不降级；实现变化仍重开。"""
         req_root, _payload, decision_path = self._decision_fixture()
         first, _ = self._run_bug(
             "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "修复",
             "--decision-file", str(decision_path),
         )
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        old_decision_ids = [item["id"] for item in records.read_record(req_root)["decisions"]]
+        applied = records.read_record(req_root)
+        git(self.root, "add", "--", *sorted(backflow.artifact_paths(self.root, req_root, applied)))
+        meta, meta_output = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "元数据刷新")
+        self.assertEqual(meta.returncode, 0, meta.stdout + meta.stderr)
+        meta_record = records.read_record(req_root)
+        self.assertEqual(meta_record["backflow_status"], "applied")
+        self.assertEqual(meta_record["root_cause"], "元数据刷新")
+        self.assertTrue(all(item["status"] == "resolved" for item in meta_record["conflicts"]))
+        old_decision_ids = [item["id"] for item in meta_record["decisions"]]
         self._write("src/service.py", "return 3\n")
         self._stage_full_oids("src/service.py")
         second, output = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")

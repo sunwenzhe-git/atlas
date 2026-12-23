@@ -737,7 +737,11 @@ def test_legacy_anchor_is_readable_and_ambiguous_anchors_fail(tmp_path: Path) ->
 
 
 def test_legacy_source_fingerprint_and_anchor_cannot_hide_root_change(tmp_path: Path) -> None:
-    """M256：放宽 legacy 锚的 canonical 产物守卫后，本用例必须红。"""
+    """M256：放宽 legacy 锚的 canonical 产物守卫后，本用例必须红。
+
+    M392：旧记录 source.implementation_files 含 requirement.md 时，验证面按等价豁免放行；
+    摘除等价逻辑 ⇒ 首个 validate_backflow findings == [] 断言红。
+    """
     fixture = _make_bug_fixture(tmp_path)
     root = fixture.root
     req_rel = fixture.req_root.relative_to(root).as_posix()

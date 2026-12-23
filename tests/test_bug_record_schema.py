@@ -31,6 +31,7 @@ def test_schema_and_runtime_key_sets_match() -> None:
         assert schema_keys == records.NESTED_KEYS[runtime_key]
     assert set(SCHEMA["properties"]["documents"]["items"]["properties"]["version"]["properties"]) == records.NESTED_KEYS["version"]
     assert set(SCHEMA["properties"]["source"]["properties"]["implementation_files"]["items"]["properties"]) == records.NESTED_KEYS["implementation_files"]
+    assert "minLength" not in SCHEMA["properties"]["decisions"]["items"]["properties"]["old"]
 
 
 def test_schema_and_runtime_enums_match() -> None:

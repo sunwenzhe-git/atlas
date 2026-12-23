@@ -111,7 +111,7 @@
           "conflict_id": {"type": "string", "minLength": 1},
           "path": {"type": "string", "minLength": 1},
           "old_sha256": {"$ref": "#/$defs/sha256"},
-          "old": {"type": "string", "minLength": 1},
+          "old": {"type": "string"},
           "new": {"type": "string"},
           "by": {"type": "string", "minLength": 1},
           "at": {"type": "string", "format": "date-time"},

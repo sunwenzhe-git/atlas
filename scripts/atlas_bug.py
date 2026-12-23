@@ -16,8 +16,8 @@ if str(HERE.parent) not in sys.path:
 
 from _support.bug_backflow import (
     BackflowError, _apply_transaction, _run, analyze_impact, artifact_paths, bootstrap_defect,
-    dedupe_findings, resolve_defect_root, run_validators, source_snapshot, staged_paths,
-    strict_requirement_fields, validate_backflow,
+    dedupe_findings, fingerprint_excludes, resolve_defect_root, run_validators, source_equivalent,
+    source_snapshot, staged_paths, strict_requirement_fields, validate_backflow,
 )
 from _support.bug_record import (
     BugRecordError, RECORD_FILE, REPORT_PATH_CHOICES, append_history, dedupe_key_for, new_record,
@@ -129,11 +129,22 @@ def _decision_replacements(root: Path, req_root: Path, record: dict,
                                 cause="bug_backflow_pending")
         if item["path"] != conflict["path"]:
             raise BackflowError("决策 path 与 conflict.path 不一致", cause="bug_backflow_pending")
-        if conflict.get("old") and item["old"] != conflict["old"]:
-            raise BackflowError("决策 old 与 conflict.old 不一致", cause="bug_backflow_pending")
-        for key in ("id", "conflict_id", "path", "old_sha256", "old", "by", "at", "conclusion"):
+        no_text = not conflict.get("old") and not conflict.get("new")
+        if no_text:
+            if item["old"] or item["new"]:
+                raise BackflowError("无文本冲突只允许空 old/new 签字", cause="bug_backflow_pending")
+        else:
+            if not item["old"]:
+                raise BackflowError("决策 old 必须为非空 string", cause="bug_backflow_pending")
+            if conflict.get("old") and item["old"] != conflict["old"]:
+                raise BackflowError("决策 old 与 conflict.old 不一致", cause="bug_backflow_pending")
+            if conflict.get("new") and conflict["new"] not in item["new"]:
+                raise BackflowError("决策 new 必须包含新增标识符", cause="bug_backflow_pending")
+        for key in ("id", "conflict_id", "path", "old_sha256", "by", "at", "conclusion"):
             if not isinstance(item[key], str) or not item[key]:
                 raise BackflowError(f"决策 {key} 必须为非空 string", cause="bug_backflow_pending")
+        if not isinstance(item["old"], str):
+            raise BackflowError("决策 old 必须为 string", cause="bug_backflow_pending")
         if not isinstance(item["new"], str):
             raise BackflowError("决策 new 必须为 string", cause="bug_backflow_pending")
         replacements.append(item)
@@ -359,6 +370,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     record = read_record(req_root)
     stage_source = "record"
     metadata_changed = False
+    root_cause_dirty = False
     if record is None:
         if record_path.exists() or action != "run":
             raise BackflowError("record.json 缺失或不可解析", cause="bug_backflow_missing")
@@ -395,6 +407,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
             record["root_cause"] = args.root_cause
             refresh_hashes(record)
             metadata_changed = True
+            root_cause_dirty = True
         elif not str(record.get("root_cause") or "").strip():
             keys = ("根因",) if declared == "缺陷" else ("变更原因", "原因")
             record["root_cause"] = _report_field(req_root, report_rel, keys)
@@ -430,12 +443,20 @@ def run(args: argparse.Namespace, root: Path) -> int:
         return 0
 
     mode, base = _mode_and_base(root, args.from_)
+    excludes = fingerprint_excludes(root, req_root)
     existing_artifacts = artifact_paths(root, req_root, record)
-    source = source_snapshot(root, mode, base, existing_artifacts)
+    source = source_snapshot(root, mode, base, existing_artifacts,
+                             exclude_prefixes=excludes)
+
+    def _same_source(snapshot: dict) -> bool:
+        return (snapshot["sha256"] == record["source"]["sha256"]
+                or source_equivalent(record["source"], snapshot, excludes))
+
     fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
     if (record.get("backflow_status") == "applied"
-            and source["sha256"] == record["source"]["sha256"]
-            and not metadata_changed and not fresh["findings"]):
+            and _same_source(source) and not fresh["findings"]):
+        if root_cause_dirty:
+            write_record(req_root, record)
         if args.commit or args.pr:
             changed = False
             if args.commit and args.commit not in record["links"]["commits"]:
@@ -449,8 +470,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
                                document_sha256={item["path"]: item["after_sha256"]
                                                 for item in record["documents"]})
                 write_record(req_root, record)
-            _emit({"status": "ok", "unchanged": not changed, "unit": args.unit, "bug": args.unit,
-                   "links": record["links"]}, args.json)
+            _emit({"status": "ok", "unchanged": not changed and not metadata_changed,
+                   "unit": args.unit, "bug": args.unit, "links": record["links"]}, args.json)
             return 0
         if args.decision_file:
             try:
@@ -461,15 +482,14 @@ def run(args: argparse.Namespace, root: Path) -> int:
             known = {item.get("id") for item in record.get("decisions", [])}
             if (isinstance(replay_decisions, list) and replay_decisions
                     and all(isinstance(item, dict) and item.get("id") in known
-                            for item in replay_decisions)
-                    and replay.get("source_sha256") == source["sha256"]):
-                _emit({"status": "ok", "unchanged": True, "unit": args.unit, "bug": args.unit,
-                       "source_sha256": source["sha256"]}, args.json)
+                            for item in replay_decisions)):
+                _emit({"status": "ok", "unchanged": not metadata_changed,
+                       "unit": args.unit, "bug": args.unit,
+                       "source_sha256": record["source"]["sha256"]}, args.json)
                 return 0
-        elif args.root_cause is None and not args.commit and not args.pr:
-            _emit({"status": "ok", "unchanged": True, "unit": args.unit, "bug": args.unit,
-                   "source_sha256": source["sha256"]}, args.json)
-            return 0
+        _emit({"status": "ok", "unchanged": not metadata_changed, "unit": args.unit,
+               "bug": args.unit, "source_sha256": record["source"]["sha256"]}, args.json)
+        return 0
     previous_status = record.get("backflow_status")
     previous_source = record.get("source", {}).get("sha256")
     previous_impacts = record.get("impact")
@@ -489,24 +509,40 @@ def run(args: argparse.Namespace, root: Path) -> int:
                 raise BackflowError("决策文件 path 必须为非空 string", cause="bug_backflow_pending")
             decision_paths.add(item["path"])
     analysis_artifacts = existing_artifacts | decision_paths
-    analysis_source = source_snapshot(root, mode, base, analysis_artifacts)
+    analysis_source = source_snapshot(root, mode, base, analysis_artifacts,
+                                      exclude_prefixes=excludes)
     impacts, conflicts = analyze_impact(root, req_root, analysis_source, analysis_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
     final_artifacts = analysis_artifacts | set(confirmed)
-    source = source_snapshot(root, mode, base, final_artifacts)
+    source = source_snapshot(root, mode, base, final_artifacts, exclude_prefixes=excludes)
+    same = _same_source(source)
     merged = {item.get("id"): dict(item) for item in (record.get("conflicts") or [])
               if isinstance(item, dict)}
     for item in conflicts:
+        prior = merged.get(item["id"])
+        if (prior and prior.get("status") == "resolved" and same
+                and item.get("status") == "open"):
+            continue
         merged[item["id"]] = dict(item)
     record["conflicts"] = [merged[key] for key in sorted(merged)]
+    if same:
+        for item in impacts:
+            conflict_id = item.get("conflict_id")
+            if (item.get("action") == "pending" and conflict_id
+                    and merged.get(conflict_id, {}).get("status") == "resolved"):
+                item["action"] = "update"
     if args.root_cause is not None:
         record["root_cause"] = args.root_cause
     record["source"] = source
     refresh_hashes(record)
     replacements = []
     if args.decision_file:
-        replacements = _decision_replacements(root, req_root, record, source["sha256"],
+        baseline_artifacts = existing_artifacts | set(confirmed)
+        decision_baseline = source_snapshot(root, mode, base, baseline_artifacts,
+                                            exclude_prefixes=excludes)
+        replacements = _decision_replacements(root, req_root, record,
+                                              decision_baseline["sha256"],
                                               Path(args.decision_file))
     open_conflicts = [item for item in record["conflicts"] if item.get("status") == "open"]
 
@@ -518,7 +554,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
 
     if open_conflicts and not replacements:
         unchanged = (previous_status == "needs_decision"
-                     and previous_source == source["sha256"]
+                     and same
                      and previous_impacts == impacts
                      and previous_conflicts == record["conflicts"]
                      and previous_root_cause == record.get("root_cause"))

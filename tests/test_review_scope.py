@@ -156,6 +156,61 @@ def test_baseline_excludes_unchanged_and_flags_overlap(tmp_path: Path) -> None:
     assert out["status"] == "WARN" and out["overlap"] == ["new.txt"]
 
 
+def test_index_manifest_keeps_deleted_side_of_rename(tmp_path: Path) -> None:
+    """删除旧文件 + 新增相似文件被 git 识别为改名时，旧路径仍记 absent
+    （git status 默认改名折叠会吞掉旧路径；不传 `--no-renames` ⇒ 报 index 中文件不存在）。"""
+    init_repo(tmp_path)
+    (tmp_path / "old.txt").write_text("line1\nline2\nline3\nline4\n", encoding="utf-8")
+    git(tmp_path, "add", "old.txt")
+    git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "mv", "old.txt", "new.txt")
+
+    r = run(tmp_path, "manifest", "--reviewed-files", "old.txt,new.txt",
+            "--hash-source", "index", "--head", "INDEX", "--out", "m.json")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    by_path = {f["path"]: f for f in m["files"]}
+    assert by_path["old.txt"]["sha256"] == "absent"
+    assert by_path["old.txt"]["status"] == "D"
+    assert by_path["new.txt"]["sha256"] != "absent"
+    r2 = run(tmp_path, "verify", "--manifest", "m.json")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+
+
+def test_index_manifest_records_rm_cached_deletion(tmp_path: Path) -> None:
+    """`git rm --cached`（索引删 + 工作树留未跟踪）的 `D` 状态不被 `??` 覆盖。"""
+    init_repo(tmp_path)
+    (tmp_path / "gone.txt").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "gone.txt")
+    git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "rm", "--cached", "gone.txt")
+
+    r = run(tmp_path, "manifest", "--reviewed-files", "gone.txt",
+            "--hash-source", "index", "--head", "INDEX", "--out", "m.json")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["files"][0]["sha256"] == "absent"
+    assert m["files"][0]["status"] == "D"
+
+
+def test_worktree_manifest_records_committed_deletion_from_base(tmp_path: Path) -> None:
+    """范围模式（base..head）已提交删除：工作树没有该文件、git status 不报 D，
+    但基线树里存在 ⇒ 记 absent，不按缺失报错。"""
+    init_repo(tmp_path)
+    (tmp_path / "old.txt").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "old.txt")
+    git(tmp_path, "commit", "-qm", "base")
+    git(tmp_path, "rm", "old.txt")
+    git(tmp_path, "commit", "-qm", "retire")
+
+    r = run(tmp_path, "manifest", "--reviewed-files", "old.txt",
+            "--base", "HEAD~1", "--head", "HEAD", "--out", "m.json")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["files"][0]["sha256"] == "absent"
+    assert m["files"][0]["status"] == "D"
+
+
 def test_baseline_missing_warns_not_passes(tmp_path: Path) -> None:
     r = run(tmp_path, "baseline-check", "--unit", "U", "--changed-files", "a.txt")
     assert r.returncode == 0

@@ -68,14 +68,38 @@ def load_json(path: Path) -> dict:
     return data
 
 
-def current_scope_hash(root: Path, rel: str, *, worktree: bool) -> str:
-    # commit/index 报告的摘要都是 Git blob。干净路径用当前索引作比较，
-    # 既能看到后续暂存/提交，也不会把 Git 的 checkout 换行当成内容漂移。
-    source = "worktree" if worktree else "index"
+def current_scope_anchor(root: Path, rel: str, *, tree: str = ".",
+                         hash_source: str, head: str | None = None,
+                         base: str | None = None) -> dict:
+    """树感知的当前锚：`{sha256, base_sha256}`（v2 删除条带基线内容锚）。"""
+    tree_root = scope_core.tree_abs(root, tree)
+    tree_rel = rel
+    if tree != ".":
+        prefix = tree + "/"
+        tree_rel = rel[len(prefix):] if rel.startswith(prefix) else rel
     try:
-        return scope_core.entry_for(root, rel, hash_source=source)["sha256"]
+        item = scope_core.entry_for(
+            tree_root, tree_rel, None, hash_source=hash_source, head=head,
+            base=base, schema_version=2 if base else 1)
     except scope_core.ScopeError:
-        return scope_core.HASH_ABSENT
+        return {"sha256": scope_core.HASH_ABSENT, "base_sha256": None}
+    return {"sha256": item.get("sha256"), "base_sha256": item.get("base_sha256")}
+
+
+def current_scope_hash(root: Path, rel: str, *, worktree: bool) -> str:
+    """v1 薄包装：worktree 读盘、否则索引；保持旧调用面。"""
+    source = "worktree" if worktree else "index"
+    return current_scope_anchor(root, rel, hash_source=source)["sha256"]
+
+
+def _tree_for(scope: dict | None, rel: str) -> tuple[str, str, str | None, str | None]:
+    """返回 (tree_root, tree_rel, base, head)；v1 根树 / 无 trees 兜底 `.`。"""
+    trees = scope.get("trees") if isinstance(scope, dict) and scope.get("schema_version") == 2 else None
+    if not isinstance(trees, list) or not trees:
+        return ".", rel, None, None
+    tr, tree_rel = scope_core.split_tree_path(rel, trees)
+    node = next((t for t in trees if t.get("root") == tr), {})
+    return tr, tree_rel, node.get("base"), node.get("head")
 
 
 def fingerprint(check: dict) -> str:
@@ -391,6 +415,8 @@ def run(report_dir: Path) -> tuple[str, dict]:
                     and isinstance(data["review_scope"].get("files"), list)]
     latest_files = {f.get("path"): f.get("sha256")
                     for f in (latest_scope or {}).get("files", []) if isinstance(f, dict)}
+    latest_entries = {f.get("path"): f for f in (latest_scope or {}).get("files", [])
+                      if isinstance(f, dict) and isinstance(f.get("path"), str)}
     drift = root.get("review_scope_drift") if isinstance(root.get("review_scope_drift"), dict) else None
     accepted_drift = bool(
         drift and review_policy.signed_str(drift, "accepted_by")
@@ -408,7 +434,17 @@ def run(report_dir: Path) -> tuple[str, dict]:
         elif latest_git_scope or any(scope.get("hash_source") in ("index", "commit")
                                      for _, scope in prior_scopes):
             try:
-                unstaged_paths = change_set.unstaged_content_paths(root_path)
+                trees_all: list[dict] = []
+                seen_roots: set[str] = set()
+                for scope in [latest_scope] + [s for _, s in prior_scopes]:
+                    if not isinstance(scope, dict) or scope.get("schema_version") != 2:
+                        continue
+                    for tree in scope.get("trees") or []:
+                        if isinstance(tree, dict) and isinstance(tree.get("root"), str) \
+                                and tree["root"] not in seen_roots:
+                            seen_roots.add(tree["root"])
+                            trees_all.append(tree)
+                unstaged_paths = change_set.unstaged_content_paths(root_path, trees_all or None)
             except scope_core.ScopeError as exc:
                 warnings.append(f"无法做跨轮内容封口比对：{exc}")
                 scope_unavailable = True
@@ -423,7 +459,13 @@ def run(report_dir: Path) -> tuple[str, dict]:
                 rel, old = item["path"], item.get("sha256")
                 unstaged = rel in unstaged_paths
                 prior_worktree = unstaged or not prior_git_scope
-                current = current_scope_hash(root_path, rel, worktree=prior_worktree)
+                ptree, _, pbase, phead = _tree_for(pscope, rel)
+                prior_source = ("worktree" if prior_worktree else
+                                ("commit" if phead else "index"))
+                anchor = current_scope_anchor(
+                    root_path, rel, tree=ptree, hash_source=prior_source,
+                    head=phead, base=pbase)
+                current = anchor["sha256"]
                 # 最新轮只审了 Git blob 时，需要单独对账真正的未暂存内容。
                 unstaged_after_review = unstaged and latest_git_scope and rel in latest_files
                 if current == old and not unstaged_after_review:
@@ -431,9 +473,16 @@ def run(report_dir: Path) -> tuple[str, dict]:
                 latest_covers_current = False
                 if rel in latest_files and not unstaged_after_review:
                     latest_worktree = unstaged or not latest_git_scope
-                    latest_current = current if latest_worktree == prior_worktree else current_scope_hash(
-                        root_path, rel, worktree=latest_worktree)
-                    latest_covers_current = latest_files[rel] == latest_current
+                    ltree, _, lbase, lhead = _tree_for(latest_scope, rel)
+                    latest_source = ("worktree" if latest_worktree else
+                                     ("commit" if lhead else "index"))
+                    lanchor = anchor if latest_worktree == prior_worktree else current_scope_anchor(
+                        root_path, rel, tree=ltree, hash_source=latest_source,
+                        head=lhead, base=lbase)
+                    latest_covers_current = latest_files[rel] == lanchor["sha256"]
+                    if latest_covers_current and old == scope_core.HASH_ABSENT:
+                        latest_covers_current = ((latest_entries.get(rel) or {}).get("base_sha256")
+                                                 == anchor.get("base_sha256"))
                 if latest_covers_current and not accepted_drift:
                     continue  # 最新轮审了当前内容 ⇒ 已复审
 

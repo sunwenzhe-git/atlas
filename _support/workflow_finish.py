@@ -98,14 +98,19 @@ def scan_review_rounds(root: Path, unit: str, *,
     return sorted(rounds, key=lambda t: (t[0], t[1]))
 
 
-def staged_files(root: Path) -> list[str] | None:
+def staged_files(root: Path, trees: list[dict] | None = None) -> list[str] | None:
     """暂存区文件清单；`None` = git 不可用/非 git 仓库（与「暂存为空」`[]` 区分）。
 
     RFC-20261122-02：提升为公共入口，workflow_progress 探针复用同一读面（吞错口径单源）。
+    `--no-renames`：改名两侧都算改动（与 `change_set.staged_files` 同口径，防旧路径丢失）。
+    `trees` 给出多树时逐树枚举并过滤 gitlink / 嵌套树根。
     """
+    if trees and len([t for t in trees if isinstance(t, dict)]) > 1:
+        return change_set.staged_files(root, trees)
     try:
         pr = subprocess.run(
-            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACDMRT", "-z"],
+            ["git", "diff", "--cached", "--name-only", "--no-renames",
+             "--diff-filter=ACDMRT", "-z"],
             cwd=str(root), capture_output=True, timeout=15,
         )
     except (OSError, subprocess.SubprocessError):
@@ -133,14 +138,36 @@ def _tracked_unchanged(root: Path, path: str) -> bool:
     return diff.returncode == 0
 
 
+def _scope_is_v2(scope: object) -> bool:
+    return isinstance(scope, dict) and scope.get("schema_version") == 2 and isinstance(scope.get("trees"), list)
+
+
+def _scope_trees(scope: dict) -> list[dict] | None:
+    return scope.get("trees") if _scope_is_v2(scope) else None
+
+
+def _scope_rebuild(root: Path, paths: list[str], scope: dict) -> dict:
+    """按报告 scope 重建清单（v2 携带 trees 与 review_round；v1 旧路径）。"""
+    if _scope_is_v2(scope):
+        rounds = {f.get("path"): f.get("review_round") for f in scope.get("files") or []
+                  if isinstance(f, dict) and isinstance(f.get("path"), str)
+                  and isinstance(f.get("review_round"), int)}
+        return scope_core.build_manifest(
+            root, paths, trees=scope["trees"], pin_refs=False,
+            hash_source=scope.get("hash_source", "worktree"),
+            review_rounds=rounds, round_no=None)
+    hash_source = scope.get("hash_source", "worktree")
+    head_ref = "INDEX" if hash_source == "index" else scope.get("head")
+    return scope_core.build_manifest(root, paths, head=head_ref, hash_source=hash_source)
+
+
 def _scope_matches(root: Path, data: dict, *,
                    allowed_extra: set[str] | None = None) -> tuple[bool, str]:
     """检查报告落盘后暂存区内容未被替换（v4 内容封口）。
 
     三分类诊断（2026-11-21，自进化 campaign T3 三撞实测）：extra（暂存面多出实审集
     之外的路径——典型 = 审查产物误入暂存）/ missing（实审文件未暂存）/ changed
-    （实审文件内容已变）。extra 全落审查产物目录 ⇒ 指引 unstage（该场景重跑
-    verify 无效）；changed ⇒ 指引重新审查。整体摘要一致即放行（快速路径）。
+    （实审文件内容已变）。v2 走 `trees` 逐树重建；v1 分支保持旧路径。
     """
     scope = data.get("review_scope")
     if not isinstance(scope, dict) or not scope.get("sha256"):
@@ -149,14 +176,12 @@ def _scope_matches(root: Path, data: dict, *,
         return True, ""  # 旧报告兼容：无内容锚，无法比对
     if allowed_extra and data.get("schema_version") != 4:
         return False, "缺陷 finish 要求 schema_version=4 审查报告"
-    staged = staged_files(root)
+    trees = _scope_trees(scope)
+    staged = staged_files(root, trees)
     if staged is None:
         return False, "无法读取暂存区，不能确认审查内容未被替换（请在 git 仓库内重跑 verify）"
     try:
-        hash_source = scope.get("hash_source", "worktree")
-        head_ref = "INDEX" if hash_source == "index" else scope.get("head")
-        manifest = scope_core.build_manifest(root, staged, head=head_ref,
-                                             hash_source=hash_source)
+        manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
         return False, f"暂存区内容无法重算摘要：{exc}"
     if manifest.get("scope_sha256") == scope.get("sha256"):
@@ -173,8 +198,7 @@ def _scope_matches(root: Path, data: dict, *,
     changed = []
     for p in sorted(set(recorded) & set(staged)):
         try:
-            m = scope_core.build_manifest(root, [p], head=head_ref,
-                                          hash_source=hash_source)
+            m = _scope_rebuild(root, [p], scope)
         except Exception:  # noqa: BLE001
             changed.append(p)
             continue
@@ -185,15 +209,14 @@ def _scope_matches(root: Path, data: dict, *,
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
     extra_other = [q for q in extra if not q.startswith(REVIEW_PREFIXES) and q not in (allowed_extra or set())]
     # 未改动的 tracked 文件进不了暂存面（`git add` 不产生条目）：索引/工作树与 HEAD
-    # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。否则「实审集含只读文件」会在每轮
-    # 收口被永久阻断（T7 dogfood 实测：product/prd/README.md）。
+    # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。v2 的已提交删除同样靠按树重建判定。
     still_missing = []
     for p in missing:
-        if not _tracked_unchanged(root, p):
+        if not _tracked_unchanged(root, p) and trees is None:
             still_missing.append(p)
             continue
         try:
-            m = scope_core.build_manifest(root, [p], head=head_ref, hash_source=hash_source)
+            m = _scope_rebuild(root, [p], scope)
         except Exception:  # noqa: BLE001
             still_missing.append(p)
             continue
@@ -349,7 +372,9 @@ def check_task_review_passed(root: Path, unit: str, *,
     # 陈旧锚转红（提案 M-3）。旧报告无该字段 ⇒ 兼容跳过。
     stale = data.get("worktree_staleness")
     if isinstance(stale, dict) and stale.get("sha256"):
-        current = change_set.worktree_staleness(root, unit)
+        scope = data.get("review_scope")
+        trees = _scope_trees(scope) if isinstance(scope, dict) else None
+        current = change_set.worktree_staleness(root, unit, trees=trees)
         if current.get("sha256") != stale.get("sha256"):
             return False, ("审查后工作树又发生变化（worktree_staleness 摘要不一致）："
                            "请重新审查（fresh review）后重跑 verify，再 finish"), \
@@ -686,14 +711,18 @@ def _load_refresh_helpers() -> tuple | None:
     return clean_exempt_prefixes, sha_matches_prefix, load_local_dirty_paths, declared_dirty_hit
 
 
-def _worktree_dirty_paths(root: Path,
-                          prefixes: tuple[str, ...]) -> list[str] | None:
-    """非豁免的**未暂存（工作树≠索引）∪ 未跟踪**路径（门脏面，RFC-20261122-05）。
-
-    暂存面（索引侧）不入判据——收口契约下实现恰在暂存区，由 review 封口门
-    （`_scope_matches`）背书（评审 C1）。git 探测失败 ⇒ None（硬门 fail-closed，
-    不与「干净」混叠，评审 M1）。`core.quotePath=false` 保中文/特殊路径不被转义。
-    """
+def _worktree_dirty_paths(root: Path, prefixes: tuple[str, ...],
+                          trees: list[dict] | None = None) -> list[str] | None:
+    """非豁免的**未暂存（工作树≠索引）∪ 未跟踪**路径（门脏面，RFC-20261122-05）。"""
+    if trees:
+        member = tuple(str(t.get("root")) + "/" for t in trees
+                       if isinstance(t, dict) and str(t.get("root") or ".") != ".")
+        try:
+            paths = change_set.unstaged_content_paths(root, trees)
+        except Exception:  # noqa: BLE001
+            return None
+        return sorted(p for p in paths
+                      if not p.startswith(prefixes) and not p.startswith(member))
     ok, diff = _git_out(root, "-c", "core.quotePath=false", "diff", "--name-only")
     if not ok:
         return None
@@ -705,7 +734,7 @@ def _worktree_dirty_paths(root: Path,
     return sorted(p for p in paths if not p.startswith(prefixes))
 
 
-def check_structure_freshness(root: Path) -> dict:
+def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> dict:
     """结构事实新鲜度前置（RFC-20261122-05）：baseline ≡ HEAD ∧ 无未暂存脏路径。
 
     三态复刻 `check_e2e_precondition`。SKIP 仅两种：无 `_meta.json`（未开户，
@@ -753,14 +782,17 @@ def check_structure_freshness(root: Path) -> dict:
             f"{refresh_cmd}"
             "（树非干净——含暂存实现或未申报本地面——时追加 --advance-baseline 显式背书；"
             "facts 由 agent 维持、无适配器时同样以 --advance-baseline 背书）")}
-    dirty = _worktree_dirty_paths(root, prefixes)
+    dirty = _worktree_dirty_paths(root, prefixes, trees)
     if dirty is None:
         return {"status": "FAIL", "reason": "git 探测失败（工作树状态不可读）——结构事实新鲜度不可证"}
     # 脏面三分诊（RFC-20261126-01）：半暂存（暂存∩脏，审查锚失效风险）与未申报库外
     # 脏面 ⇒ FAIL（charged 不变）；已申报常驻本地面（structure.local_dirty_paths，
     # 判据单源 refresh_structure）⇒ 豁免，PASS reason 逐条留痕（评审 C1 人审点：
-    # 归档 task.json 在 .atlas/tasks/ 白名单内入库可审）。
-    staged = set(staged_files(root) or [])
+    # 归档 task.json 在 .atlas/tasks/ 白名单内入库可审）。声明成员树根豁免。
+    member_prefixes = tuple(str(t.get("root")) + "/" for t in (trees or [])
+                            if isinstance(t, dict) and str(t.get("root") or ".") != ".")
+    staged = {p for p in (staged_files(root, trees) or [])
+              if not p.startswith(member_prefixes)}
     declared = load_local_dirty_paths(root)
     half = sorted(p for p in dirty if p in staged)
     declared_hits = sorted(p for p in dirty
@@ -1064,7 +1096,15 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
 
     # 结构事实新鲜度前置（RFC-20261122-05）：没刷 spec 拒收。--force 不绕本门
     # （force 语义 = 跳过人工审查，非跳过事实锚，评审 M4）。
-    structure = check_structure_freshness(root)
+    report_trees: list[dict] | None = None
+    if review_dir:
+        try:
+            review_data = json.loads((Path(review_dir) / "review.json").read_text(encoding="utf-8"))
+            scope = review_data.get("review_scope") if isinstance(review_data, dict) else None
+            report_trees = _scope_trees(scope) if isinstance(scope, dict) else None
+        except (OSError, ValueError):
+            report_trees = None
+    structure = check_structure_freshness(root, report_trees)
     if structure["status"] == "FAIL" or (require_full_onboarding and structure["status"] != "PASS"):
         raise FinishError(f"任务 {t_id} 无法收口：{structure['reason']}",
                           cause="freshness_fail")

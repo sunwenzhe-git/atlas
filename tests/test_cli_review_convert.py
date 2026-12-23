@@ -796,11 +796,14 @@ def marked_manifest(tmp_path: Path, current: list[str], inherited: dict[str, int
                     out: str = "scope.json") -> Path:
     """带 review_round 来源轮标记的 manifest：current = 本轮（round 2），inherited = {path: 轮}。
 
-    标记不进 scope_digest（只哈希 path+sha256+hash_mode）⇒ 补写后内部摘要仍一致。
+    v2 下 `review_round` 进入 `manifest_digest`，补写后同步重算摘要。
     """
     mp, manifest = make_manifest(tmp_path, sorted(set(current) | set(inherited)), out)
     for item in manifest["files"]:
         item["review_round"] = inherited.get(item["path"], 2)
+    if manifest.get("schema_version") == 2:
+        from _support.review_policy import manifest_digest
+        manifest["scope_sha256"] = manifest_digest(manifest["trees"], manifest["files"])
     mp.write_text(json.dumps(manifest), encoding="utf-8")
     return mp
 

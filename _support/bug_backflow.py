@@ -37,10 +37,15 @@ IDENTIFIER_RES = (
     ("ac", re.compile(r"\bAC-[A-Z0-9]+-\d+\b")),
     ("e2e", re.compile(r"\bE2E-[A-Z0-9-]+-\d+\b")),
     ("api", re.compile(r"[\"'`](/[A-Za-z0-9_{}?&=./:-]+)[\"'`]")),
-    ("error", re.compile(r"\b(?:E[A-Z0-9_]{2,}|[A-Z]{2,}_[A-Z0-9_]+)\b")),
+    ("error", re.compile(r"\b(?:E|ERR)_[A-Z0-9_]{2,}\b")),
     ("field", re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[\"'`]")),
     ("field_value", re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*[\"'`]([^\"'`]+)[\"'`]")),
 )
+# 强锚新增/删除均阻断；弱 token 只拦「代码删除且权威文档仍引用」，避免样式值/测试字面量/
+# 常见键名/全大写常量把单次变更放大成几十条机械冲突（RFC-20261223-05 §2.1）。
+HARD_IDENTIFIER_KINDS = frozenset(("testid", "ac", "e2e", "api", "error"))
+PROCESS_ARTIFACT_PREFIXES = (".atlas/tasks/",)
+DIFF_HEADER_RE = re.compile(r'^diff --git (?:".*?"|\S+) "?b/(.+?)"?$')
 AUTHORITY_FIELDS = ("类型", "关联需求", "状态", "结论", "证据")
 REQUIREMENT_ROOT_ITEMS_FILE = "items.md"
 CHANGE_TYPES = ("需求变更", "缺陷")
@@ -260,9 +265,12 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
         _prune_empty_dir(tmp_root)
 
 
-def _raw_entries(root: Path, mode: str, base: str | None) -> list[dict]:
+def _raw_entries(root: Path, mode: str, base: str | None,
+                 trees: list[dict] | None = None) -> list[dict]:
     object_format = _git(root, "rev-parse", "--show-object-format").strip()
     abbrev = 64 if object_format == "sha256" else 40
+    if trees and len(trees) > 1:
+        return _raw_entries_trees(root, mode, base, trees, abbrev)
     if mode == "staged":
         args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}"]
     else:
@@ -302,9 +310,107 @@ def _raw_entries(root: Path, mode: str, base: str | None) -> list[dict]:
     return entries
 
 
+def _under_prefix(path: str, prefix: str) -> bool:
+    clean = prefix.rstrip("/")
+    return bool(clean) and (path == clean or path.startswith(clean + "/"))
+
+
+def _excluded_implementation(path: str, exclude_prefixes: tuple[str, ...]) -> bool:
+    return any(_under_prefix(path, prefix) for prefix in exclude_prefixes)
+
+
+def _prefix_hit(path: str, prefixes: tuple[str, ...] | list[str]) -> bool:
+    return any(_under_prefix(path, p) for p in prefixes)
+
+
+def fingerprint_excludes(root: Path, req_root: Path) -> tuple[str, ...]:
+    try:
+        req_rel = Path(req_root).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        req_rel = ""
+    return tuple(prefix for prefix in (*PROCESS_ARTIFACT_PREFIXES, req_rel) if prefix)
+
+
+def source_equivalent(record_source: dict, snapshot: dict,
+                      exclude_prefixes: tuple[str, ...]) -> bool:
+    if any(record_source.get(key) != snapshot.get(key) for key in ("mode", "base", "head")):
+        return False
+    if record_source.get("trees") != snapshot.get("trees"):
+        return False
+
+    def identity(items: object) -> list[tuple[str, ...]]:
+        if not isinstance(items, list):
+            return []
+        return sorted(
+            tuple(str(item.get(key, "")) for key in
+                  ("path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type"))
+            for item in items if isinstance(item, dict)
+        )
+
+    recorded = [item for item in record_source.get("implementation_files", [])
+                if isinstance(item, dict)
+                and not _excluded_implementation(str(item.get("path", "")), exclude_prefixes)]
+    return identity(recorded) == identity(snapshot.get("implementation_files", []))
+
+
+def _raw_entries_trees(root: Path, mode: str, base: str | None,
+                       trees: list[dict], abbrev: int) -> list[dict]:
+    from _support import review_scope_core as scope_core
+    nested_map = scope_core.tree_excluded_prefixes(trees)
+    entries: list[dict] = []
+    for tree in trees:
+        tr = str(tree.get("root") or ".")
+        tree_root = scope_core.tree_abs(root, tr)
+        tree_base = tree.get("base") or base
+        if mode == "staged":
+            args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}"]
+        else:
+            if not tree_base:
+                raise BackflowError("range 模式缺 base..head", cause="bug_backflow_missing")
+            args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", str(tree_base)]
+        raw = _git_bytes(tree_root, *args)
+        parts = raw.split(b"\0")
+        nested = nested_map.get(tr, [])
+        index = 0
+        while index < len(parts):
+            header = parts[index].decode("ascii", errors="replace")
+            index += 1
+            if not header:
+                continue
+            if index >= len(parts):
+                raise BackflowError("git raw diff 缺路径", cause="bug_backflow_invalid")
+            rel = parts[index].decode("utf-8", "surrogateescape").replace("\\", "/")
+            index += 1
+            if _prefix_hit(rel, nested):
+                continue
+            match = re.match(r"^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])$", header)
+            if not match:
+                raise BackflowError(f"无法解析 git raw diff：{header}", cause="bug_backflow_invalid")
+            old_mode, new_mode, old_oid, new_oid, status = match.groups()
+            if old_mode == "120000" or new_mode == "120000":
+                obj_type = "symlink"
+            elif old_mode == "160000" or new_mode == "160000":
+                obj_type = "commit"
+            elif status == "T":
+                obj_type = "unknown"
+            else:
+                obj_type = "blob"
+            entries.append({
+                "path": f"{tr}/{rel}" if tr != "." else rel,
+                "tree": tr,
+                "old_oid": old_oid, "new_oid": new_oid,
+                "old_mode": old_mode, "new_mode": new_mode, "obj_type": obj_type,
+                "status": status,
+            })
+    return entries
+
+
 def source_snapshot(root: Path, mode: str, base: str | None,
-                    artifact_paths: set[str]) -> dict:
-    entries = _raw_entries(root, mode, base)
+                    artifact_paths: set[str], *, trees: list[dict] | None = None,
+                    exclude_prefixes: tuple[str, ...] | list[str] | None = None) -> dict:
+    excluded = tuple(exclude_prefixes or ())
+    entries = [entry for entry in _raw_entries(root, mode, base, trees)
+               if not _prefix_hit(entry["path"], excluded)]
     unsupported = [e["path"] for e in entries
                    if e["path"] not in artifact_paths and e["obj_type"] != "blob"]
     if unsupported:
@@ -315,13 +421,19 @@ def source_snapshot(root: Path, mode: str, base: str | None,
     for entry in entries:
         if entry["path"] in artifact_paths:
             continue
-        files.append({k: entry[k] for k in (
-            "path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type")})
+        item = {k: entry[k] for k in (
+            "path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type")}
+        if entry.get("tree"):
+            item["tree"] = entry["tree"]
+        files.append(item)
     files.sort(key=lambda item: item["path"])
     head = "WORKTREE" if mode == "staged" else (base or "")
     base_value = "HEAD" if mode == "staged" else (base or "")
     payload = {"mode": mode, "base": base_value, "head": head,
                "implementation_files": files}
+    if trees:
+        payload["trees"] = [{"root": t.get("root"), "hash_source": t.get("hash_source"),
+                             "base": t.get("base"), "head": t.get("head")} for t in trees]
     return {**payload, "sha256": sha256_bytes(canonical_bytes(payload))}
 
 
@@ -410,7 +522,7 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
     found: dict[str, dict[str, list[tuple[str, str]]]] = {kind: {} for kind, _ in IDENTIFIER_RES}
     current_file = ""
     for line in text.splitlines():
-        header = re.match(r"^diff --git a/.* b/(.+)$", line)
+        header = DIFF_HEADER_RE.match(line)
         if header:
             current_file = header.group(1)
             continue
@@ -469,16 +581,18 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
         return "spec" if rel.startswith(".atlas/spec/") else kind
 
     def add_pending(path: Path, line: int, old: str, new: str, reason: str,
-                    kind: str = "prd") -> None:
+                    kind: str = "prd", *, conflict_id: str | None = None,
+                    evidence: str | None = None) -> None:
         rel = path.relative_to(root).as_posix()
         kind = resolved_kind(path, kind)
-        conflict_id = _stable_id("conflict", rel, old, new, reason)
+        if conflict_id is None:
+            conflict_id = _stable_id("conflict", rel, old, new, reason)
         impacts.append({
             "id": _stable_id("impact", conflict_id, kind),
             "conflict_id": conflict_id,
             "kind": kind,
             "target": f"{rel}#L{line}",
-            "evidence": f"{rel}:{line}",
+            "evidence": evidence or f"{rel}:{line}",
             "action": "pending",
         })
         conflicts.append({
@@ -528,29 +642,35 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
                         "ac" if token_kind == "ac" else "prd")
                     add_confirmed(path, lines[0], token, kind)
             if not matched:
+                if token_kind not in HARD_IDENTIFIER_KINDS:
+                    continue
                 target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
                 add_pending(target_doc, 1, "", token,
                             f"代码新增行为标识符 {token}，文档/AC/E2E 无对应",
                             "e2e" if token_kind in ("testid", "e2e") else "prd")
 
-    executable_changed = False
-    executable_file = ""
+    executable_files: list[str] = []
+    current_file = ""
     for line in diff.splitlines():
-        header = re.match(r"^diff --git a/.* b/(.+)$", line)
+        header = DIFF_HEADER_RE.match(line)
         if header:
-            executable_file = header.group(1)
+            current_file = header.group(1)
             continue
         if not (line.startswith("+") or line.startswith("-")) or line.startswith(("+++", "---")):
             continue
         content = line[1:].strip()
         if not content or content.startswith(("#", "//", "/*", "*", "*/")):
             continue
-        executable_changed = True
-        break
-    if executable_changed:
+        if current_file and current_file not in executable_files:
+            executable_files.append(current_file)
+    if executable_files:
         target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
+        req_rel = req_root.resolve().relative_to(Path(root).resolve()).as_posix()
         add_pending(target_doc, 1, "", "",
-                    f"可执行 hunk 无语言 adapter 等价证明，需要签字确认行为语义（{executable_file}）")
+                    "可执行 hunk 无语言 adapter 等价证明，需要签字确认行为语义",
+                    conflict_id=_stable_id("conflict", "adapter-proof", req_rel),
+                    evidence="可执行 hunk：" + "、".join(executable_files)
+                             + "；无语言 adapter 等价证明")
     else:
         impacts.extend(confirmed_impacts)
     if not impacts:
@@ -593,38 +713,50 @@ def _atomic_write_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _bump_version_and_change(path: Path, bug_id: str, change_ref: str) -> tuple[bool, str | None, str | None]:
+def _bump_version_and_change(path: Path, bug_id: str, change_ref: str,
+                             kind: str = "缺陷") -> tuple[bool, str | None, str | None]:
     text = path.read_text(encoding="utf-8")
-    if not text.startswith("---"):
-        return False, None, None
-    end = text.find("\n---", 3)
-    if end < 0:
-        return False, None, None
-    header = text[3:end]
-    match = re.search(r"^version:\s*(\S+)\s*$", header, re.M)
-    if not match:
-        return False, None, None
-    parsed = parse_semver(match.group(1))
-    if parsed is None:
-        return False, None, None
-    (major, minor, patch), pre = parsed
-    before = match.group(1)
-    after = f"{major}.{minor}.{patch + 1}" + (("-" + ".".join(pre)) if pre else "")
-    header = re.sub(r"^version:.*$", f"version: {after}", header, count=1, flags=re.M)
-    header = re.sub(r"^date:.*$", f"date: {utc_now()[:10]}", header, count=1, flags=re.M)
-    text = text[:3] + header + text[end:]
-    heading = re.search(r"^##\s+[^\n]*(?:变更记录|修订记录)[^\n]*$", text, re.M)
-    row = (f"| {after} | {utc_now()[:10]} | {bug_id} 缺陷回推（{change_ref}） | "
+    supported = False
+    before: str | None = None
+    after: str | None = None
+    row_version = "—"
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end >= 0:
+            header = text[3:end]
+            match = re.search(r"^version:\s*(\S+)\s*$", header, re.M)
+            if match is not None:
+                raw_version = match.group(1)
+                row_version = raw_version
+                parsed = parse_semver(raw_version)
+                if parsed is not None:
+                    (major, minor, patch), pre = parsed
+                    before = raw_version
+                    after = f"{major}.{minor}.{patch + 1}" + (("-" + ".".join(pre)) if pre else "")
+                    header = re.sub(r"^version:.*$", f"version: {after}", header, count=1, flags=re.M)
+                    header = re.sub(r"^date:.*$", f"date: {utc_now()[:10]}", header, count=1, flags=re.M)
+                    text = text[:3] + header + text[end:]
+                    supported = True
+                    row_version = after
+    row = (f"| {row_version} | {utc_now()[:10]} | {bug_id} {kind}回推（{change_ref}） | "
            "代码 diff 与权威资产对账 | 已校验 |")
-    if heading:
-        start = heading.end()
-        next_heading = re.search(r"^##\s", text[start:], re.M)
-        stop = start + next_heading.start() if next_heading else len(text)
-        text = text[:stop].rstrip() + "\n" + row + "\n\n" + text[stop:].lstrip("\n")
+    lines = text.splitlines()
+    stripped = strip_fences(text).splitlines()
+    heading_re = re.compile(r"^##\s+[^\n]*(?:变更记录|修订记录)[^\n]*$")
+    heading_index = next((i for i, line in enumerate(stripped) if heading_re.match(line)), None)
+    if heading_index is not None:
+        end_index = next((j for j in range(heading_index + 1, len(stripped))
+                          if re.match(r"^##\s", stripped[j])), len(lines))
+        insert_at = end_index
+        while insert_at > heading_index + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+        lines.insert(insert_at, row)
+        trailing = "\n" if text.endswith("\n") else ""
+        text = "\n".join(lines) + trailing
     else:
         text = text.rstrip() + "\n\n## 变更记录\n\n| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |\n|---|---|---|---|---|\n" + row + "\n"
     _atomic_write_text(path, text)
-    return True, before, after
+    return supported, before, after
 
 
 def _load_claim_module():
@@ -651,6 +783,8 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
     owner = f"{record['id']}:{uuid.uuid4().hex}"
     record_rel = (Path(req_root) / RECORD_FILE).relative_to(root).as_posix()
     stub_rel = ".atlas/spec/conventions/testid.md"
+    fields = read_requirement_fields(Path(req_root))
+    kind = fields.get("类型") if fields.get("类型") in CHANGE_TYPES else "缺陷"
     document_paths = {item["path"] for item in replacements} | set(confirmed_documents)
     conflict_by_id = {item.get("id"): item for item in record.get("conflicts", [])
                       if isinstance(item, dict)}
@@ -665,8 +799,9 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
             raise BackflowError("决策 path 与 conflict.path 不一致", cause="bug_backflow_pending")
         if conflict.get("old") and decision.get("old") != conflict.get("old"):
             raise BackflowError("决策 old 与 conflict.old 不一致", cause="bug_backflow_pending")
+    ordered_decisions = sorted(replacements, key=lambda item: (item["path"], item["id"]))
     decision_by_path: dict[str, str] = {}
-    for item in replacements:
+    for item in ordered_decisions:
         decision_by_path.setdefault(item["path"], item["id"])
     targets: dict[str, bytes | None] = {}
     for rel in sorted(document_paths):
@@ -688,13 +823,26 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
             data = targets[rel]
             assert data is not None
             simulated[rel] = data.decode("utf-8")
-        for decision in replacements:
+        for decision in ordered_decisions:
             rel = decision["path"]
             text = simulated.get(rel)
             if text is None:
                 raise BackflowError(f"决策目标不可读：{rel}", cause="bug_backflow_invalid")
-            if sha256_bytes(text.encode("utf-8")) != decision.get("old_sha256"):
+            base_bytes = targets.get(rel)
+            assert base_bytes is not None
+            allowed_hashes = {sha256_bytes(text.encode("utf-8")), sha256_bytes(base_bytes)}
+            if decision.get("old_sha256") not in allowed_hashes:
                 raise BackflowError(f"决策文档摘要不匹配：{rel}", cause="bug_backflow_pending")
+            conflict = conflict_by_id.get(decision.get("conflict_id"))
+            no_text = (conflict is not None
+                       and not conflict.get("old") and not conflict.get("new"))
+            if no_text:
+                if decision["old"] or decision["new"]:
+                    raise BackflowError("无文本冲突只允许空 old/new 签字",
+                                        cause="bug_backflow_pending")
+                continue
+            if not decision["old"]:
+                raise BackflowError("决策 old 不能为空", cause="bug_backflow_pending")
             if text.count(decision["old"]) != 1:
                 raise BackflowError(f"old 文本在 {rel} 中不是唯一出现", cause="bug_backflow_pending")
             simulated[rel] = text.replace(decision["old"], decision["new"], 1)
@@ -710,7 +858,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
                 journal.append((path, old_bytes))
                 _atomic_write_text(path, simulated[rel])
                 supported, before_version, after_version = _bump_version_and_change(
-                    path, record["id"], decision_by_path[rel])
+                    path, record["id"], decision_by_path[rel], kind)
                 action = "update"
             else:
                 supported, before_version, after_version = _current_version(path)
@@ -736,7 +884,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
         record["documents"] = documents
         known_decisions = {item.get("id") for item in record.get("decisions", [])}
         record["decisions"] = list(record.get("decisions", [])) + [
-            item for item in replacements if item.get("id") not in known_decisions]
+            item for item in ordered_decisions if item.get("id") not in known_decisions]
         record["conflicts"] = [{**item, "status": "resolved"} for item in record["conflicts"]]
         record["impact"] = [{**item, "action": "update" if item.get("conflict_id") else "confirmed"}
                             for item in record["impact"]]
@@ -839,7 +987,8 @@ def _legacy_artifact_paths(root: Path, req_root: Path, record: dict) -> set[str]
     return paths
 
 
-def review_anchor(root: Path, req_root: Path, record: dict, *, legacy: bool = False) -> dict:
+def review_anchor(root: Path, req_root: Path, record: dict, *, legacy: bool = False,
+                  trees: list[dict] | None = None) -> dict:
     paths = _legacy_artifact_paths(root, req_root, record) if legacy else artifact_paths(root, req_root, record)
     artifacts = []
     for rel in sorted(paths):
@@ -865,15 +1014,20 @@ def validate_review_anchor(review_data: dict, root: Path, req_root: Path,
     legacy = review_data.get("bug_backflow")
     if current is not None and legacy is not None:
         return ["review.json 同时含 change_backflow 与 bug_backflow，语义不唯一"]
+    scope_trees = None
+    if isinstance(review_data.get("review_scope"), dict):
+        scope_obj = review_data["review_scope"]
+        if scope_obj.get("schema_version") == 2 and isinstance(scope_obj.get("trees"), list):
+            scope_trees = scope_obj["trees"]
     if current is not None:
         if not isinstance(current, dict) or current.get("anchor_version") != 2:
             return ["review.json.change_backflow 缺 anchor_version=2"]
-        expected = review_anchor(root, req_root, record)
+        expected = review_anchor(root, req_root, record, trees=scope_trees)
         label = "change_backflow"
     elif legacy is not None:
         if not isinstance(legacy, dict):
             return ["review.json.bug_backflow 不是 object"]
-        expected = review_anchor(root, req_root, record, legacy=True)
+        expected = review_anchor(root, req_root, record, legacy=True, trees=scope_trees)
         label = "bug_backflow"
         legacy_paths = _legacy_artifact_paths(root, req_root, record)
         uncovered = sorted(artifact_paths(root, req_root, record) - legacy_paths)
@@ -896,14 +1050,21 @@ def validate_review_anchor(review_data: dict, root: Path, req_root: Path,
     if not isinstance(scope.get("files"), list):
         return ["change finish 要求 v4 review_scope.files"]
     reviewed = {item.get("path") for item in scope["files"] if isinstance(item, dict)}
-    missing = [item["path"] for item in record["source"]["implementation_files"]
-               if item["new_oid"] != "0" * len(item["new_oid"]) and item["path"] not in reviewed]
+    excludes = fingerprint_excludes(root, req_root)
+    implemented = [
+        item["path"] for item in record["source"]["implementation_files"]
+        if isinstance(item, dict)
+        and not _excluded_implementation(str(item.get("path", "")), excludes)
+        and item.get("new_oid") != "0" * len(str(item.get("new_oid", "")))
+    ]
+    missing = [path for path in implemented if path not in reviewed]
     if missing:
         return ["实现文件未进入实审集：" + "、".join(sorted(set(missing)))]
     return []
 
 
-def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -> dict:
+def validate_backflow(root: Path, task: dict, review_data: dict | None = None, *,
+                      trees: list[dict] | None = None) -> dict:
     root = Path(root).resolve()
     req_ref = task.get("requirement_root")
     if not req_ref:
@@ -960,13 +1121,21 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None) -
         item["path"] for item in record["source"].get("implementation_files", [])
         if item.get("path") in artifacts
     }
+    excludes = fingerprint_excludes(root, req_root)
+    if trees is None and record.get("source", {}).get("trees") and review_data is not None:
+        scope_obj = review_data.get("review_scope") if isinstance(review_data, dict) else None
+        if isinstance(scope_obj, dict) and scope_obj.get("schema_version") == 2 \
+                and isinstance(scope_obj.get("trees"), list):
+            trees = scope_obj["trees"]
     try:
         snapshot = source_snapshot(root, "staged", None,
-                                   artifacts - legacy_implementation_artifacts)
+                                   artifacts - legacy_implementation_artifacts,
+                                   trees=trees, exclude_prefixes=excludes)
     except BackflowError as exc:
         return {"applicable": True, "findings": [str(exc)], "warnings": [],
                 "cause": exc.cause, "artifacts": {}}
-    if snapshot["sha256"] != record["source"]["sha256"]:
+    if (snapshot["sha256"] != record["source"]["sha256"]
+            and not source_equivalent(record["source"], snapshot, excludes)):
         return {"applicable": True, "findings": ["实现 diff 已变化，回推记录过期"],
                 "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
     findings.extend(index_worktree_findings(root, snapshot, artifacts))

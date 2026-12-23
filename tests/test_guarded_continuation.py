@@ -404,11 +404,12 @@ for a in "$@"; do
     *";"*|*"|"*) deny "$@" ;;
   esac
 done
-a1=${1:-}; a2=${2:-}; a3=${3:-}; a4=${4:-}; a5=${5:-}
-case "$#|$a1|$a2|$a3|$a4|$a5" in
-  '5|diff|--cached|--name-only|--diff-filter=ACDMRT|-z') : ;;
-  '3|rev-parse|--verify|HEAD||') : ;;
-  '2|show|'*'|||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
+a1=${1:-}; a2=${2:-}; a3=${3:-}; a4=${4:-}; a5=${5:-}; a6=${6:-}
+case "$#|$a1|$a2|$a3|$a4|$a5|$a6" in
+  '5|diff|--cached|--name-only|--diff-filter=ACDMRT|-z|') : ;;
+  '6|diff|--cached|--name-only|--no-renames|--diff-filter=ACDMRT|-z') : ;;
+  '3|rev-parse|--verify|HEAD|||') : ;;
+  '2|show|'*'||||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
   *) deny "$@" ;;
 esac
 REAL_GIT="${ATLAS_GC_REAL_GIT:-/usr/bin/git}"
@@ -591,7 +592,7 @@ def test_gc_bun_fake_host_full_loop() -> None:
 
 # ─────────────── P1 只读 git 闭包实测：progress 的索引内容判断（白名单 = 实测闭包） ───────────────
 
-_P1_SHOW_LINE = """  '2|show|'*'|||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
+_P1_SHOW_LINE = """  '2|show|'*'||||') case "$a2" in ""|-*) deny "$@" ;; esac ;;
 """
 
 
@@ -621,6 +622,7 @@ def _freeze_p1_git(base: Path, template: str) -> Path:
             f"allow_show = {allow_show!r}\n"
             "ok = (\n"
             "    args == ['diff', '--cached', '--name-only', '--diff-filter=ACDMRT', '-z']\n"
+            "    or args == ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=ACDMRT', '-z']\n"
             "    or args == ['rev-parse', '--verify', 'HEAD']\n"
             "    or (allow_show and len(args) == 2 and args[0] == 'show' and args[1] and not args[1].startswith('-'))\n"
             ")\n"
@@ -683,7 +685,7 @@ def test_p1_readonly_git_closure_covers_progress_index_judgment(tmp_path) -> Non
     assert [c for c in calls if c["rc"] == 126] == [], calls
     used = {c["argv_sha256"] for c in calls}
     assert hashlib.sha256(b"show :src/a/x.py\n").hexdigest() in used  # 索引 blob 走白名单内的 show <SPEC>
-    assert hashlib.sha256(b"diff --cached --name-only --diff-filter=ACDMRT -z\n").hexdigest() in used
+    assert hashlib.sha256(b"diff --cached --name-only --no-renames --diff-filter=ACDMRT -z\n").hexdigest() in used
 
     impl.write_text("v2\n", encoding="utf-8")
     subprocess.run(["git", "add", "src/a/x.py"], cwd=root, check=True, capture_output=True)
