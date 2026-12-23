@@ -110,11 +110,11 @@
 |---|---|---|
 | 校验器 | 〔数:校验器=14〕(`atlas_check.VALIDATORS`) | `scripts/atlas_check.py:15` |
 | 编排门行 | 〔数:编排门行=10〕 类(validators / 对齐测试 / 生成物 / 审查报告 / 执行串行 / 结构漂移 / 装配版本 / 写面残留 / 消融残留 / 仓库面治理 / 后置登记 + E2E 真跑) | `main()`(`scripts/atlas_check.py:1708`) |
-| 出厂测试文件 | 〔数:出厂测试文件=132〕 | `tests/` |
+| 出厂测试文件 | 〔数:出厂测试文件=131〕 | `tests/` |
 | skills | 〔数:skills=9〕 | `skills/` |
 | 环 | 〔数:环=3〕(structure / facts / e2e;原型环 E1 已退役) | `rings/` |
 | 共享契约 | 〔数:共享契约=9〕 份 | `shared/` |
-| 共享内核 | 〔数:共享内核=45〕 件 | `_support/` |
+| 共享内核 | 〔数:共享内核=44〕 件 | `_support/` |
 | install.py 自检声明 | 〔数:自检声明=91〕 条 | `install.py` |
 | 最大单件 | `〔数:最大单件文件=scripts/gen_e2e_scripts.py〕` 〔数:最大单件行数=3626〕 行 | — |
 
