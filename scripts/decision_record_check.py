@@ -2,7 +2,7 @@
 """立项决策记录的材料齐套检查（只读；`skills/atlas-ablate/SKILL.md` §3.5）。
 
 判据边界：本器只判「机器可读块是否齐套 + 阈值是否达标」，**不代拍板**。
-G3（复用 §3 四护栏）与 G4（三元成本上界）仍由维护者人工签字；退役走 §3，不在本器。
+G3（复用 §3 两护栏）与 G4（三元成本上界）仍由维护者人工签字；退役走 §3，不在本器。
 
 输入：`research/decisions/*.md`（缺省扫描，跳过 `TEMPLATE.md`），文件内须含一个
 ```yaml 代码块，键集见 `research/decisions/TEMPLATE.md`。
@@ -15,7 +15,7 @@ G3（复用 §3 四护栏）与 G4（三元成本上界）仍由维护者人工�
   `insurance_exemption` ∈ {是, 否}。
 * `立项`：`sample_n >= 3` 或 `cost_share_pct > 5`；`min_generations >= 2`；deadline 合法。
 * `暂不立项` / `观察`：`reopen_condition` 非空。
-* `退役` 不在本器（走 `atlas-ablate` §3 四护栏），出现即判 `E_DECISION_ENUM`。
+* `退役` 不在本器（走 `atlas-ablate` §3 两护栏），出现即判 `E_DECISION_ENUM`。
 
 退出码：0 全通过；1 有违规；2 输入错误（目录/文件不存在 / 无可检查文件）。
 """

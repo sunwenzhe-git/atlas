@@ -37,7 +37,7 @@ E_BLIND = "E_BLIND_TOOL"
 E_POSITION = "E_POSITION"
 
 _MARKERS = ("五道闸缺一不立项", "无消费者直接不立项", "真实任务 n≥3，或成本份额 >5%",
-            "G2 证伪预登记", "直接复用 §3 四护栏", "budget_cap",
+            "G2 证伪预登记", "直接复用 §3 两护栏", "budget_cap",
             "三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）",
             "scripts/decision_record_check.py")
 _BLIND_MARK = "盲评包与判词核对走 `scripts/blind_arms.py`，规则见 runbook §4 与 rubric v1"
@@ -59,7 +59,7 @@ def _violations(text: str) -> list[str]:
         bad.append(E_G1)
     if "G2 证伪预登记" not in text:
         bad.append(E_G2)
-    if "直接复用 §3 四护栏" not in text:
+    if "直接复用 §3 两护栏" not in text:
         bad.append(E_G3)
     if "budget_cap" not in text:
         bad.append(E_G4)
@@ -96,7 +96,7 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (_drop("无消费者直接不立项"), E_G0),
     (_drop("真实任务 n≥3，或成本份额 >5%"), E_G1),
     (_drop("G2 证伪预登记"), E_G2),
-    (_drop("直接复用 §3 四护栏"), E_G3),
+    (_drop("直接复用 §3 两护栏"), E_G3),
     (_drop("budget_cap"), E_G4),
     (_drop("三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）"), E_VALUES),
     (_drop("scripts/decision_record_check.py"), E_CHECKER),
@@ -168,7 +168,7 @@ _CHAIN_MARKS = {
 }
 _H25 = "## 2.5 源码面减法（死重清单，2026-12-08 扩展）"
 _H26 = "## 2.6 链路成本画像（2026-12-08 扩展）"
-_H3 = "## 3. 减法判据（四护栏，缺一不立案）"
+_H3 = "## 3. 减法判据（两护栏，缺一不立案）"
 
 
 def _surface_violations(text: str) -> list[str]:
