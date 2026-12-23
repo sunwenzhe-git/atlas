@@ -1307,6 +1307,7 @@
     "tests/test_deferred_ledger.py::test_cli_scan_exit_codes",
     "tests/test_deferred_ledger.py::test_gate_skips_outside_source_repo",
     "tests/test_deferred_ledger.py::test_gate_fails_in_source_repo",
+    "tests/test_deferred_ledger.py::test_gate_wires_deferred_ledger_due_selfcheck_in_source_repo",
     "tests/test_deferred_ledger.py::test_cli_add_rejects_invalid_ledger",
     "tests/test_deferred_ledger.py::test_cli_add_list_report",
     "tests/test_deferred_ledger.py::test_cli_add_rejects_missing_delete_path",

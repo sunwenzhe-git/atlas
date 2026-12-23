@@ -13,7 +13,7 @@
 
 | 文件 | 角色 |
 |---|---|
-| `scripts/atlas_check.py`(1767 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
+| `scripts/atlas_check.py`(1812 行) | 统一检查入口 / 编排器(**只聚合,不改判据**) |
 | `validators/`(〔数:校验器文件=15〕 器) | 判据本体,每器一行输出 |
 | `shared/gates.md`(217 行) | 门登记总账:六列(门 / 对账平面 / 查什么 / **不查什么** / 预算 / 假绿测试等级);§4.1 另有无门约束登记(不参与门计数) |
 | `scripts/mutation_proof.py`(155 行) | 变异证明工具:把缺陷放回去看门红不红,还原须逐字节一致 + 报告须含注入 diff |
@@ -27,7 +27,7 @@
 
 `SKIP` = 未走到 / 前置未声明(**不是通过也不是失败**,必须带原因)≠ `WARN`(过期/提醒,不置红)≠ `FAIL`(硬阻断)≠ `ok`。
 
-### 门行全景(`main()`,`scripts/atlas_check.py:1663`)
+### 门行全景(`main()`,`scripts/atlas_check.py:1708`)
 
 | 门行 | 实现 | 一句话判据 |
 |---|---|---|
@@ -39,7 +39,7 @@
 | 写面残留 | `check_write_claims` :893 | glob 未释放 claim ⇒ WARN 指名(提醒面,不是门禁) |
 | 消融残留 | `check_ablation_residue` :927 | 项目外 active/marker/manifest ⇔ 当前项目;健康 active=ok+剩余,异常=WARN,永不 FAIL;只读不还原 |
 | E2E 真跑 | `check_e2e` :1083 | 单段执行:TCP 探活 → e2e.reset → 运行器可解析性判据 → 浏览器就绪探针 → 真跑;结果 JSON 供控制台/失败留证 |
-| 后置登记 | `check_deferred_registration` :987 | 源仓专用(无 repo-surface.json + install.py ⇒ SKIP,不下发采纳仓);本次新增 proposals/docs 文本 ⇔ 账本;后置措辞无同行 `DEF-` 引用（或 id 不在账本）⇒ FAIL;非 git ⇒ SKIP |
+| 后置登记 | `check_deferred_registration` :987 | 源仓专用(无 repo-surface.json + install.py ⇒ SKIP,不下发采纳仓);本次新增 proposals/docs 文本 ⇔ 账本;后置措辞无同行 `DEF-` 引用（或 id 不在账本）⇒ FAIL;非 git ⇒ SKIP;并跑 `validate_deferred` 同判据自查源仓 `.atlas/deferred.json`（到期/清偿缺口 ⇒ FAIL、临期 ⇒ WARN） |
 
 **辅助机制**:失败详情落 `.atlas/runs/last-check-error.log`(全绿轮自动清);每轮观测事件追加 `.atlas/runs/check-events.jsonl`(门名/状态/耗时,**观测面不参与判定**);成功真跑写 `.atlas/runs/e2e-summary.json`(带 git_head/dirty 溯源)。
 

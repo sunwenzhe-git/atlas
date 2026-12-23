@@ -300,7 +300,7 @@ gates: {
   ],
   nodes:[
     {id:'g-chk', x:40,  y:170, kind:'orch', title:'atlas_check 编排器',
-      tip:{sum:'一门一行 ok|FAIL|WARN|SKIP|N/A;任一 FAIL ⇒ exit 1;只聚合不改判据。',files:[['scripts/atlas_check.py:1663','main() 编排入口:一门一行调度全部校验']]}},
+      tip:{sum:'一门一行 ok|FAIL|WARN|SKIP|N/A;任一 FAIL ⇒ exit 1;只聚合不改判据。',files:[['scripts/atlas_check.py:1708','main() 编排入口:一门一行调度全部校验']]}},
     {id:'g-val', x:280, y:76,  kind:'gate', title:'22 校验器',
       tip:{sum:'判据本体 22 器:stack-profile / 结构 / E2E 索引 / testids / mock / AC 对账 / 产品事实 / 设计豁免 / ADR / 走查 / 任务卡 / 执行记录 / 开户事实 / 旧工具迁移 / Incident / Docs Governance / Runtime Topology / Semantic / Receipt / Calibration / 缺陷台账。',files:[['validators/','判据本体目录:22 个 validate_*.py']]}},
     {id:'g-rows',x:280, y:170, kind:'gate', title:'11 编排门行',
@@ -615,7 +615,7 @@ e2egen: {sum:'用例分片(中文 DSL)编译为 Playwright 脚本 + 纯标准库
   blind:'登录态本身不可覆盖(D103);生成器不判「用例是否值得测」;控制台单机单用户假设',doc:'e2egen.md',sub:'e2egen'},
 gates: {sum:'收口前要跑的整套机器检查:一个编排器把 22 个校验器和 10 组编排门挨个跑一遍,自己只记账不改判据;每道门的判据都登记在门册里,还都得有「喂坏输入必须变红」的证明。',
   points:['门册(gates.md)三条铁律:没登记的门不存在;每道门必须配「喂坏输入必红」的变异证明;门坏了却静默放行,等于没有这道门','每道门只有四种结果:ok 通过;FAIL 直接拦停(退出码 1);WARN 提醒但不拦;SKIP 是还没就绪,必须写明原因,不许拿来当绿灯','21 个校验器各管一本账:testids 资产和真实代码互相对、AC 和用例对、走查确认行对——每器守一个平面,互不越界','编排器还按固定顺序跑 10 组门行(门册 §2.2 逐行登记):校验器聚合、对齐测试、生成物新鲜度、审查报告形态、执行串行、结构漂移、装配版本、写面残留、消融残留、E2E 真跑(真起浏览器点一遍)','变异证明四步:注入坏输入,门必须变红;移除注入,文件一字不差还原;再跑一遍回到绿;报告里附注入的 diff(钉子编号以门册为准,一直在增加)','每轮检查每道门的结果都追加进 check-events.jsonl——纯观测记录,不参与判定'],
-  files:[['scripts/atlas_check.py','统一检查入口 1767 行:编排 22 器 + 10 门行,一门一行,只聚合不改判据'],
+  files:[['scripts/atlas_check.py','统一检查入口 1812 行:编排 22 器 + 10 门行,一门一行,只聚合不改判据'],
          ['validators/','判据本体目录:22 个 validate_*.py,每器守一个对账平面'],
          ['shared/gates.md','门册总账 217 行:六列登记 + 取证五档;不在表 = 不存在'],
          ['scripts/mutation_proof.py','变异证明工具:注入 → 必红 → 逐字节还原 → 复绿,报告含注入 diff']],

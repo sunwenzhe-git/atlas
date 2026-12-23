@@ -879,7 +879,10 @@ def check_deferred_registration(root: Path, rows: Row) -> None:
     **源仓专用**：这是源包自己的记账纪律，不下发给采纳仓的业务文档；无源仓标识 ⇒ SKIP。
     只扫 `proposals/`、`docs/` 的**本次新增行**（`git diff HEAD`）与未跟踪 `.md`；
     非 git 仓库无法界定改动 ⇒ SKIP（不假装通过，也不误判为违规）。
-    与 `validate_deferred` 分工：本门管「说了后置有没有登记」，后者管「登记了有没有还」。
+    同时做**源仓后置账本自查**（2026-12-23 接线）：`validate_deferred` 只在采纳仓
+    `.atlas/validators/` 装配里跑、源仓永远 SKIP；本门在原文本扫描通过后，按
+    `validators/validate_deferred.py::validate` 同一判据评估源仓 `.atlas/deferred.json`
+    （到期/清偿缺口 ⇒ FAIL、临期 ⇒ WARN）。
     """
     if not _is_source_repo(root):
         rows.add("后置登记", "SKIP",
@@ -905,8 +908,50 @@ def check_deferred_registration(root: Path, rows: Row) -> None:
                  full_output="\n".join(f"{h['file']}:{h['line']}: {h['text']}" for h in hits),
                  duration_ms=_elapsed_ms(started))
         return
-    rows.add("后置登记", "ok", f"新增文本无未登记后置措辞（base={result['base']}）",
-             duration_ms=_elapsed_ms(started))
+    # 源仓自查接线（2026-12-23，RFC-20261223-02 §3）：`validate_deferred` 只在采纳仓
+    # `.atlas/validators/` 被装配调用，源仓 check 的校验器目录缺失 ⇒ 该门在源仓永远
+    # SKIP。把它的同一判据并进本门：源仓 `.atlas/deferred.json` 的到期 / 清偿状态
+    # 在 source 自查里可见（判据单源 = validators/validate_deferred.py 的 validate）。
+    due_started = time.monotonic()
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "validate_deferred_for_source_check",
+            Path(__file__).resolve().parents[1] / "validators" / "validate_deferred.py")
+        if _spec is None or _spec.loader is None:
+            raise ImportError("validate_deferred.py 不可加载")
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _code, payload = _mod.validate(root)
+    except Exception as exc:  # noqa: BLE001 —— fail-closed：判据坏掉不能假绿
+        rows.add("后置登记", "FAIL", f"后置到期判定不可用：{exc}",
+                 duration_ms=_elapsed_ms(due_started))
+        return
+    _status = str(payload.get("status") or "")
+    _summary = payload.get("summary") or {}
+    if _status == "PASS":
+        rows.add("后置登记", "ok",
+                 f"新增文本无未登记后置措辞（base={result['base']}）；"
+                 f"后置账本 open {_summary.get('open', 0)}｜到期 {_summary.get('due', 0)}｜"
+                 f"临期 {_summary.get('near', 0)}", duration_ms=_elapsed_ms(started))
+    elif _status == "N/A":
+        rows.add("后置登记", "ok",
+                 f"新增文本无未登记后置措辞（base={result['base']}）；无后置账本",
+                 duration_ms=_elapsed_ms(started))
+    elif _status == "WARN":
+        detail = "；".join(
+            f"{c.get('check')}: {c.get('detail')}" for c in (payload.get("checks") or [])
+            if c.get("status") == "WARN") or "后置项临期"
+        rows.add("后置登记", "WARN",
+                 f"新增文本无未登记后置措辞（base={result['base']}）；{detail[:300]}",
+                 duration_ms=_elapsed_ms(started))
+    else:
+        detail = "；".join(
+            f"{c.get('check')}: {c.get('detail')}" for c in (payload.get("checks") or [])
+            if c.get("status") == "FAIL") or str(payload.get("status") or "后置账本缺口")
+        rows.add("后置登记", "FAIL",
+                 f"后置账本到期/清偿缺口：{detail[:300]}",
+                 duration_ms=_elapsed_ms(started))
 
 
 # E2E 就绪归因（RFC-20261103-07 D1）：机读分类，用于区分「设计不接 / 缺决策 /

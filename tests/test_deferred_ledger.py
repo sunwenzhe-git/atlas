@@ -445,6 +445,27 @@ def test_gate_fails_in_source_repo(tmp_path, monkeypatch):
     assert [r["status"] for r in rows.rows] == ["FAIL"], rows.rows
 
 
+def test_gate_wires_deferred_ledger_due_selfcheck_in_source_repo(tmp_path, monkeypatch):
+    """源仓自查接线（2026-12-23）：`validate_deferred` 在源仓不装 validators，
+    其到期/清偿判据并进「后置登记」门，源仓 check 能看到账本到期状态。"""
+    monkeypatch.delenv("ATLAS_DEFER_DIFF_BASE", raising=False)
+    _init_repo(tmp_path)
+    (tmp_path / "docs" / "governance").mkdir(parents=True)
+    (tmp_path / "docs" / "governance" / "repo-surface.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "install.py").write_text("", encoding="utf-8")
+    _write(tmp_path, [_item(expires="2020-01-01")])
+    mod = _load_check()
+    rows = mod.Row()
+    mod.check_deferred_registration(tmp_path, rows)
+    assert [r["status"] for r in rows.rows] == ["FAIL"], rows.rows
+    assert "到期" in rows.rows[0]["detail"]
+
+    _write(tmp_path, [_item(expires="2099-12-31")])
+    rows2 = mod.Row()
+    mod.check_deferred_registration(tmp_path, rows2)
+    assert [r["status"] for r in rows2.rows] == ["ok"], rows2.rows
+
+
 def test_cli_add_rejects_invalid_ledger(tmp_path):
     ledger = tmp_path / deferred.LEDGER_REL
     ledger.parent.mkdir(parents=True)

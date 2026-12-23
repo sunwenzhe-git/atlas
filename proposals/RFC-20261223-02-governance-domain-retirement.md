@@ -209,3 +209,4 @@
 - **对外公告**：`CHANGELOG.md` 新增 `[Unreleased]` 破坏性变更行（建议 pin `v0.7.0-beta.1` 或更早；`git revert eadb794` 可回滚）。
 - **回滚**：`git revert eadb794`。
 - **复核期限**：发布后 30 天（§2.2 证伪条件）。
+- **后续接线（2026-12-23 同批）**：`validate_deferred` 不删——其 `validate` 同判据并入源仓「后置登记」门（源仓 check 输出 `后置账本 open/到期/临期`）；`validate_backend_abi_v2` 留一代观察。

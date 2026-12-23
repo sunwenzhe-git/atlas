@@ -278,6 +278,15 @@
 
 ---
 
+### 9.5 处置（2026-12-23 维护者拍板后执行）
+
+- **7 域整链退役**：A 表 #1–#7（`validate_incident` / `validate_docs_governance` / `validate_runtime_topology` / `validate_contracts` / `validate_receipt` / `validate_calibration` / `validate_migration`）→ `RFC-20261223-02`，落刀 `eadb794`。
+- **`validate_deferred`（#8）接线不删**：`.atlas/deferred.json` 的到期 / 清偿判据（同源 `validators/validate_deferred.py::validate`）并入源仓「后置登记」门——源仓 check 现在输出 `后置账本 open 10｜到期 0｜临期 0`。
+- **`validate_backend_abi_v2`（#9）留一代观察**：下代仍 0 启用再判删。
+- **B 5 门不删**（过时拦截观察）。
+
+---
+
 ## 10. 流程门清点（本代补做，2026-12-23）
 
 > 维护者 2026-12-23：「这次还没消融完，流程门这次不能看吗」——本节 = 本代立即补做的流程门清点；
