@@ -533,3 +533,47 @@ A 的 E2E 合法留言只有 4 字（<5），用例会红；但 A 同配置复�
 两门自身耗时 64 + 77 = 141 ms，
 占中位 844 ms 的 **≈17%**（单门 7.6% / 9.1%，均低于成本门槛 83 ÷ 844 = 9.8%）。
 原记录保留不改；退役处置与回滚条款不变。
+
+---
+
+## 13. 层 1/层 2 全量清点：DeepSeek-V4.1-Flash-1214（声明日 2026-12-22）
+
+**三指纹**：模型 = `DeepSeek-V4.1-Flash-1214`（维护者声明日 2026-12-22）；Atlas 装配 =
+源仓 `df28122`（层 1 源）/ 采纳仓 `231d238643e28ef7`（对齐后，层 1 + 层 2）；任务快照 =
+未圈定（层 3 未触发）；rubric = `v1 (2026-12-10)`（本代未用盲评）。**报告** =
+`research/2026-12-22-ablation-full-report.md`。
+
+**宿主对齐（本代前置）**：按 `EXPERIMENTS.md` R7 维护记账「下代开始前先对齐再采集」，
+`install.py --update` 刷新 playground 装配（`cb2962588a7c036a` → `231d238643e28ef7`）；
+`atlas_facts_migrate.py --apply` 把 `product/prd/` → `product/facts/`（含引用同步）；
+`home-facts.md` 补 `prd_schema: 2`；修结构 spec 旧路径 2 处 + `scripts/sync-footer.py`。
+对齐后 `atlas_check --fast` 30 行 0 FAIL / 3 WARN。对齐改动留有未提交工作树（playground）。
+
+**层 1**：源仓 `~/.atlas-ablation/full/c60e6869e0c2/20261222-193049/`（31 机制；基线
+行耗时Σ=[27,21,21] ms、门槛 28.6%、成本候选 `check_repo_surface` 61.9% /
+`check_deferred_registration` 33.3%、漂移自检 1.048；21 校验器全 SKIP——源仓测量面无效）。
+采纳仓 `~/.atlas-ablation/full/95d564494ec6/20261222-193510/`（基线行耗时Σ=[426,377,385]
+ms、中位 385 ms、噪声带 49 ms、**门槛 12.7%**、**成本候选空**、漂移自检 0.862；份额
+>5% 共 11 个均低于门槛）。**首轮预热敏感性（QUEUE 观察项 ⑤ 命中）**：去掉首轮则门槛
+落 5%，成本候选 0 → 11。层 1 时临时移出 `.atlas/tasks/`（隔离副本无 `.git` ⇒
+`validate_task_card` 的 `card_untracked` 把归档卡判未跟踪、基线 FAIL 被闸拦停；跑后
+已恢复），`validate_task_card` 基线 SKIP、份额 0（记缺口）。
+
+**层 2**：采纳仓 `~/.atlas-ablation/layer2-20261222/`——covered 24 / hit 24 / miss 0；
+**`guard_needed` 23、`redundant` 0**、`incomparable` 1（`check_layout`）、`uncovered` 6
+（`validate_apply_record`、`validate_incident`、`check_ablation_residue`、`check_e2e`、
+`evidence_columns_row`、`validate_backend_abi_v2`）。源仓 `layer2-20261222-source/`——
+2/2 `guard_needed`。语料顺手修复：`cases.json` 两处 `product/prd/...` 锚点（`validate_facts`
+用例 + `host_requires`）在 #103 改名后失效，已改到 `product/facts/...`。
+
+**层 3**：**未触发**——层 1 成本候选空、层 2 无 `redundant`；短名单经层 2 后只剩
+`uncovered`/`incomparable` 项（无双摘三重证据、`incomparable` 不得以互为冗余名义捆绑）
+⇒ 候选组为空，0 任务跑、无种子探针。本代没有产出面 A/B 证据（不得读作「无差异」）。
+
+**§2.5**：全仓双键扫描 80 目标 / 1578 语料文本 → 零引用文件 0、零引用符号 **5**
+（`port_free`、`PROTO_DEFAULT`、`FORCE_SWITCH_VERBS`、`parse_seed_line`、`_scope_at`）；
+试摘（`/tmp/atlas-ablate-trial-20261222`，detached at `df28122`，−30 行 + docs/map 锚同步）
+全量 3529 passed / 10 skipped / 0 failed（186.29 s），`test_install_selfcheck.py` 10 passed
+⇒ 双证据齐，进人工拍板候选；**执行（2026-12-23）**：维护者拍板「删吧，提交吧」，
+5 符号退役落刀 `9573029`（−30 行 + docs/map 行数锚同步；回滚 `git revert 9573029`）；
+主树复跑全量 3529 passed / 10 skipped / 0 failed（138.84 s）。
