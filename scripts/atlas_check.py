@@ -352,11 +352,6 @@ def _url_reachable(url: str, timeout: float = 5.0) -> tuple[bool, str]:
         return False, f"{host}:{port} 连接失败（{type(exc).__name__}）"
 
 
-def port_free(port: int) -> bool:
-    with socket.socket() as s:
-        return s.connect_ex(("127.0.0.1", port)) != 0
-
-
 def _playwright_invocation(pw_bin: Path, node_path: Path | None,
                            spec_arg: str) -> tuple[list[str] | str, dict[str, str]]:
     """POSIX 保持既有的 shell 串；Windows 传 argv 直起 Node CLI（路径含空格不断词）。"""

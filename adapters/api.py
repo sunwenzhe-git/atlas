@@ -1092,13 +1092,6 @@ def _go_group_prefixes(text: str) -> tuple[list[tuple[int, int, dict[str, str], 
     return scopes, pkg_unknown
 
 
-def _scope_at(scopes, offset: int):
-    for start, end, known, unknown, excluded_map in scopes:
-        if start <= offset < end:
-            return known, unknown, excluded_map
-    return {}, set(), {}
-
-
 def _scope_span_at(scopes, offset: int):
     for start, end, known, unknown, excluded_map in scopes:
         if start <= offset < end:

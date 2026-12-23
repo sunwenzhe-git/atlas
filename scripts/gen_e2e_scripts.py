@@ -118,7 +118,6 @@ NO_TESTID_VERBS = ("refresh", "goto")  # 这两个动词第二个 token 不是 t
 # **步级开关** `native` = 按运行器原生语义执行（不追加 `force`）；**值域封闭** = 仅 `native`
 # 或省略，其它取值 ⇒ 报错中止（校验器邻位同步 FAIL，两条机器面双保险）。
 FORCE_SWITCH = "native"
-FORCE_SWITCH_VERBS = ("click", "hover")
 
 
 def step_force_arg(verb: str, value: str, line: str, cid: str) -> str:
@@ -615,20 +614,6 @@ def page_urls(index_text: str) -> dict[str, str]:
         if m and m.group(1) != "页面":
             urls[m.group(1)] = m.group(2)
     return urls
-
-
-def parse_seed_line(line: str) -> tuple[str, dict]:
-    """`upsert <实体> <字段>=<值> …` → `(实体, {字段: 值})`（契约 §5.7 的 `seed:` 行式语法）。"""
-    toks = line.split()
-    if len(toks) < 2 or toks[0] != "upsert":
-        raise ValueError(f"seed 行语法应为 `upsert <实体> <字段>=<值> …`：{line!r}")
-    entity, fields = toks[1], {}
-    for kv in toks[2:]:
-        if "=" not in kv:
-            raise ValueError(f"seed 行的字段应为 `字段=值`：{kv!r}（行：{line!r}）")
-        k, v = kv.split("=", 1)
-        fields[k] = v
-    return entity, fields
 
 
 MOCK_FIXTURE_RE = r"fixtures/[\w./-]+\.json"

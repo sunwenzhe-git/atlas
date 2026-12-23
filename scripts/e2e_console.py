@@ -754,9 +754,6 @@ def load_validator(root: Path):
     return load_module("validate_e2e_index", prefer_root=root)
 
 
-PROTO_DEFAULT = "http://127.0.0.1:4173"
-
-
 class SnapshotError(RuntimeError):
     """用例真相源读不出来（列头与契约不一致等）——必须上报，不得静默降级为空列表。"""
 
