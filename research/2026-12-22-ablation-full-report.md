@@ -217,6 +217,7 @@
 | **触发过**（曾 FAIL 或 WARN） | **16** | 高频：`validate_structure`（WARN 217 / FAIL 3）、`validate_e2e_index`（WARN 99 / FAIL 6）、`validate_task_card`（WARN 23 / FAIL 37）、`check_drift`（WARN 67）、`审查报告形态`（WARN 57 / FAIL 6）、`validate_testids`（WARN 44 / FAIL 15）、`check_version`（WARN 41）、`validate_stack_profile`（WARN 33 / FAIL 1）、`validate_walkthrough`（WARN 23）、`validate_adr`（WARN 22）、`validate_apply_record`（FAIL 6）、`check_e2e`（FAIL 5 / WARN 4）、`check_repo_surface`（FAIL 3 / WARN 1）、`check_deferred_registration`（FAIL 16）、`check_write_claims`（WARN 5）、`validate_bug_ledger`（FAIL 1） |
 
 - 合计 9 + 5 + 16 = 30 个机制有行；`check_layout` 全程无行（与层 1「基线无该行」一致）；`evidence_columns_row` 是信息行不是门，未计。
+- **口径更正（2026-12-23 双评后）**：上面 905 次含**源仓 626 次 check**——源仓无 `.atlas/validators/`，21 校验器恒「校验器不存在」SKIP（`scripts/atlas_check.py:386-390`）；按 2026-12-23 增补的 SKILL §2 口径（源仓不装 validators 的 SKIP **不计入**到达）剔除源仓后 = **采纳仓 279 次**。有效计数：7 域门（incident / docs_governance / runtime_topology / contracts / receipt / calibration / migration）**每门 49 次 SKIP**（仅 playground 32 + 百炼/v3 17 带这些 validator）；`validate_deferred` **14 次 SKIP**；`validate_backend_abi_v2` **14 次 N/A**（真跑过、自报无前置，非恒 SKIP）。分桶仍是 9/5/16，但原表量级失真约 12 倍；`validate_deferred` 域在源仓**在用**（`.atlas/deferred.json` 在场、后置三态是 AGENTS.md 硬规则、`check_deferred_registration` 窗内 FAIL 16），不属「未启用域」。
 
 ### 9.2 时间趋势（同 905 次）
 
@@ -270,7 +271,7 @@
 **C. 流程门（维护者 2026-12-23 拍板：**要** — 本代补做清点见 §10 + 纳入下一代消融目录）**
 
 - **纳入范围（下代清点起点，`shared/gates.md` 非 `atlas_check` 行）**：
-  - §2.1 机器门里非 `validators/validate_*` / 非 `tests/test_*` 的 **23** 行：`scripts/gen_e2e_scripts.py`、`scripts/refresh_structure.py`、`scripts/gen_testid_stub.py`、`scripts/cli_review_convert.py`（×3）、`scripts/validate_review_report.py`、`scripts/review_scope.py`、`scripts/atlas_eval.py`、`scripts/impact_reconcile.py`、`scripts/atlas_review.py`（×2）、`scripts/closeout_derive.py`、`scripts/atlas_workflow.py::finish_task`、`::cmd_verify`（×3）、`_support/fact_writeback.py`+`cmd_finish`、`scripts/backflow.py`、`scripts/atlas_ledger.py`、`scripts/atlas_solution.py`、`_support/solution.py::requirements_digest`/`waiver_set_digest`、`increment_never_mutates_base`（`scripts/atlas_check.py` 编排行不计）。
+  - §2.1 机器门里非 `validators/validate_*` / 非 `tests/test_*` 的 **22** 行（`scripts/atlas_check.py` 编排 1 行不计）：`scripts/gen_e2e_scripts.py`、`scripts/refresh_structure.py`、`scripts/gen_testid_stub.py`、`scripts/cli_review_convert.py`（×3）、`scripts/validate_review_report.py`、`scripts/review_scope.py`、`scripts/atlas_eval.py`、`scripts/impact_reconcile.py`、`scripts/atlas_review.py`（×2）、`scripts/closeout_derive.py`、`scripts/atlas_workflow.py::finish_task`、`::cmd_verify`（×3）、`_support/fact_writeback.py`+`cmd_finish`、`scripts/backflow.py`、`scripts/atlas_ledger.py`、`scripts/atlas_solution.py`、`_support/solution.py::requirements_digest`/`waiver_set_digest`、`increment_never_mutates_base`（`scripts/atlas_check.py` 编排行不计）。
   - §2.5 流程门（人 / agent 纪律，非校验器）表 **18** 行（独立审查、校准环、变异证明、用户确认门、走查单确认门、验收走查门、退役三件套、回流原语、可执行性判据本体、留出验证、实现期假设处置、层 3 盲评、trace 查询、消融成本面 等）。
 - **数据缺口（下代要先定）**：流程门不写 `check-events.jsonl` —— 没有到达率、没有耗时。本机唯一零星源 = 各仓 `attempts.jsonl`（7 份 / 30 条）：`verify` `no_review_report` 11、`finish` `freshness_fail` 7、`verify` `bug_backflow_pending` 6、`verify` `mechanism_undeclared` 2、`finish` `scope_stale` 2、`verify` `staged_empty` 2。下代要量「到没到 / 红没红」，得先定采集面（非本报告改工具）。
 - **清点起点产物**：`~/.atlas-ablation/flow-gate-inventory-20261223.json`（从 `shared/gates.md` 解析的行号与门名）。
@@ -280,8 +281,8 @@
 ## 10. 流程门清点（本代补做，2026-12-23）
 
 > 维护者 2026-12-23：「这次还没消融完，流程门这次不能看吗」——本节 = 本代立即补做的流程门清点；
-> 范围 = §9.4 C 的 `shared/gates.md` 非 `atlas_check` 行（§2.1 非 `validate_*`/`test_*` 的 **23** 行 +
-> §2.5 流程门 **18** 行；清单 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）。
+> 范围 = §9.4 C 的 `shared/gates.md` 非 `atlas_check` 行（§2.1 非 `validate_*`/`test_*` 的 **22** 行 +
+> §2.5 流程门 **18** 行 = **40** 行；清单 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）。
 
 **口径**：流程门不写 `check-events.jsonl`（那只记 `atlas_check` 行）；本代只能拿本机仓已有**产物 / 账本**做
 「走到过 / 红过」清点。没有统一调用计数与耗时 ⇒ **算不出到达率 / 成本份额**，不进层 1 短名单或层 3；只记能确证的。
@@ -304,7 +305,7 @@
 
 ### 10.2 只在产物里留下痕迹（走到过，无触发记录）
 
-- `dispatch-manifest.json` 40、`impact.json` 36、`prediction-snapshot.json` 40 → 派工 / 影响面流程在走。
+- `dispatch-manifest.json` 40、`impact.json` 38、`prediction-snapshot.json` 40 → 派工 / 影响面流程在走。
 - `coverage-matrix.md` 7、`requirement-items.md` 7、`mech-declares.md` 2 → 覆盖对账 / 需求条款 / 机制申报产物存在。
 - `anchoring-stats.json` 7 → 行级锚定测量面走过。
 - `atlas.solution.yaml` 15（`atlas.solution.lock.json` 2）→ solution 域存在（`atlas_solution.py check` 的输入面）。
