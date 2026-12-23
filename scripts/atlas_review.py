@@ -949,13 +949,6 @@ def main() -> int:
         conv += ["--accept-reason", args.accept_reason]
     if args.user_confirmed:
         conv += ["--user-confirmed"]
-    # 行级锚定复算基准（RFC-20261122-08；模式推导先例 = :483-486 scope base/head）
-    if args.staged:
-        conv += ["--diff-staged"]
-    elif args.base_sha and args.head_sha:
-        conv += ["--diff-base", args.base_sha, "--diff-head", args.head_sha]
-    elif args.ref_from and args.ref_to:
-        conv += ["--diff-base", args.ref_from, "--diff-head", args.ref_to]
     if args.dry_run:
         print("$ " + " ".join(str(x) for x in conv))
     else:
