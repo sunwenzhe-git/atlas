@@ -1,6 +1,6 @@
 # RFC-20261223-01 · 流程面消融一期：流程足迹量尺 + 流程面观察清单（r3）
 
-- **状态**：草案 r3（按 r1 双评 + r2 A/B 双复核修订；两轮复评均「修后通过」）——待维护者拍板
+- **状态**：**已落刀（2026-12-23，提交 `15e54a3`）**（r3 按 r1 双评 + r2 A/B 双复核修订；两轮复评均「修后通过」）
 - **日期**：2026-12-23 · **owner**：@sunwenzhe
 - **事实基线**：`HEAD = 6618f6e`（r3 修订基线；下文的证据测量时点为 2026-12-23 早批，已注明）
 - **依据**：`research/2026-12-22-ablation-full-report.md` §9/§10（含 2026-12-23 口径更正与 r3 同批修订）；`skills/atlas-ablate/SKILL.md` §2/§3；`shared/gates.md`；`proposals/RFC-20261223-03-gate-admission-and-sunset-discipline.md`
@@ -170,3 +170,5 @@ charged 11 / uncharged 19；**`budget_exceeded` 0 条**（**已随 `558026e` 退
   - **日期/引文（A M6 / B m3/m4）**：impact 观察窗改引 D79 ④ 判据（无日期）；同批修 `DESIGN.md` D234、报告 §11、runbook §13；R6 标兄弟仓路径并引决策记录；移除「同上」交叉误指；观察表新增 owner/补验期限/升室/出室/车道；明确「本表不作删减拍板材料；升室再补保险型/仓龄/依赖面」。
   - **后置三态与登记（A M7 / B M4）**：`scripts/flow_footprint.py` 与流程门统一事件行改**明确不做**（不是延期承诺）；表 B 三条观察行给全五项 + 车道，落刀时经 `atlas_ledger.py append` 写 QUEUE。
   - **连带验收面（A M7 / B M5）**：§2.4/§3/§4 补 `atlas eval host` Tier A、skill 契约测试正断言+定向变异+位置断言、若新增节点三层夹具同步、安装器 golden 8/8、`research/` 车道归属；补「决议记录：不适用（非门类）」；§4.5 补 (a)/(b) 与落刀原始输出。
+
+**落刀记录（2026-12-23）**：提交 `15e54a3`（8 文件 +77/−9）：`skills/atlas-ablate/SKILL.md` §2「流程足迹」段 + runbook §8.1 ⑦ + `tests/test_skill_atlas_ablate.py` 正断言/定向变异/位置断言 + QUEUE 观察室三条观察行（经 `atlas_ledger.py append`）+ installer golden 重录 8/8。验收：全量 `3149 passed / 10 skipped / 0 failed`；`atlas_check --fast` OK；`atlas eval host`（atlas-playground，`--host-ref HEAD`）`pass2pass=3 pass2fail=0 new_red=0 gate_green 12→12`（既有 playground 两条 eval-case 漂移 `PG-WORKFLOW-PLAN` / `PG-METRICS-CLI` 未变）。回滚：`git revert 15e54a3`。
