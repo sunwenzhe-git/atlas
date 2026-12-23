@@ -239,6 +239,7 @@
 - **「走到未触发」才是「模型变强 → 过时拦截」的假说面**；按四护栏，零触发只是假设，不定案（要验证须走层 2/层 3 或维护者人工例外）。
 - **流程门完全不在画面里**：`ablate_all` 目录 = `atlas_check` 的 21 校验器 + 10 内联行；`shared/gates.md` 里非 `atlas_check` 的行（`atlas_workflow.py::cmd_verify` 预算门/覆盖对账、`finish_task` 结构事实新鲜度、`_support/fact_writeback.py` 写回门、`closeout_derive.py`、`impact_reconcile.py`、`atlas_eval.py`、`atlas_solution.py` check 等）既不在消融目录，也没有 `check-events` 到达率数据——本代之前没被量过。
 - 本补查**未改任何门/判据**，只把到达情况摊开。
+- **固化（2026-12-23）**：该三态口径已写入 `skills/atlas-ablate/SKILL.md` §2 层 1（到达率）与 `research/2026-11-21-ablation-outcome-campaign-runbook.md` §8.1 必含附属节；流程门纳入下一代（C 已拍板，见 §9.4 / §10）。
 
 ### 9.4 给维护者的拍板清单
 

@@ -71,6 +71,18 @@ description: >
 各轮行耗时单调下降时在报告注明「首轮疑似预热」。token 列如实记缺口，本代
 不宣称三元优化。
 
+**到达率（每代必出，2026-12-23 增补）**：报告对每个机制记三态——**走到并触发**
+（曾 FAIL/WARN）、**走到未触发**（有过 ok、从未 FAIL/WARN）、**从未走到**（该行出现时
+恒 SKIP/N/A 或全程没有该行）；数据 = 各采纳仓（含 playground）`.atlas/runs/check-events.jsonl`
+聚合，**源仓 check 不装 validators 的 SKIP 不计入到达判断**。到达率只作读法与假设
+（「从未走到」多为该能力域的前置从未启用，不等于「模型不犯错了」），不作判据；
+「走到未触发」才挂 §4 的过时拦截假设。**流程门**（`shared/gates.md` 里非
+`atlas_check` 的行：`atlas_workflow.py::cmd_verify` / `finish_task`、
+`_support/fact_writeback.py`、`closeout_derive.py`、`impact_reconcile.py`、
+`atlas_eval.py`、`atlas_solution.py` check 等）不在 `ablate_all` 目录、也无
+`check-events` 数据：报告单列一节记缺口，下代起纳入流程面清点（补数据源前照实记
+「未测」，不冒充已覆盖）。
+
 ### 层 2 —— 守卫收益（语料矩阵，小时级）
 
 对短名单做守卫语料投放（`tests/ablation_corpus/run.py`，schema v2）。每条 case
