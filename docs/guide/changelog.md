@@ -6,6 +6,38 @@
 
 ---
 
+## [v0.7.0-beta.2] - 2026-12-23
+
+### 流程面消融与门治理（2026-12-23）
+
+- **破坏性变更**：`atlas-ablate` 减法判据由四护栏收敛为两护栏（`ba5aa8d`）：退役「② 双证据立案 / ③ 最小持续 2 代」，只留「① 保险型豁免 / ② 复归触发器」。
+- refactor(review): 退役行级锚定测量面 `anchoring-stats`（`6e4f1ed`）——删 `_support/line_anchor.py` + 转换器写盘统计 + 死测试锚提示；`existing_code` 保留为建议摘录。
+- refactor(ablate): 源码面 5 个零引用符号退役（`9573029`，−30 行）——`port_free` / `PROTO_DEFAULT` / `FORCE_SWITCH_VERBS` / `parse_seed_line` / `_scope_at`。
+- docs(ablate): 流程面到达率三态（`e905496` + `0ebc93f` 固化 SKILL §2 / runbook §8.1）、流程门清点 §10（`b3272f7`）、代际报告与 runbook §13（`86b317c`）。
+- docs(ablate): 门准入与退役纪律（`RFC-20261223-03`，`c26aa43`）——新增门/升格须附 `research/decisions/` 出生证 + 出院证；每代「到期待复核」三筐 + 出生证答案索引 + 纪律体检。
+- docs(ablate): 流程足迹量尺（`RFC-20261223-01`，`15e54a3`）——SKILL §2 新增 `artifacts` / `vf_fail` 两量（固定白名单、只在层 3 A/B 臂内描述性读数）；runbook §8.1 ⑦ + 措辞钉 + QUEUE 三条观察行。
+
+### 装配器触点守卫按覆盖面判定 + dry-run 预告（issue #116，2026-12-23）
+
+- fix(install): `--update` 脏树守卫按安装器实际覆盖/清理的触点判定——只拦 `AGENTS.md`、`.atlas` 白名单包目录（`shared` / `rings` / `apply` / `scripts` / `templates` / `adapters` / `validators` / `patches` / `_support` / `extensions`）、随包根级文件（`LICENSE` / `NOTICE` / `package.json` / `VERSION` / `MANIFEST.json`）与历史清理目录 `.atlas/tests`；项目保留资产（`.atlas/tasks/`、`.atlas/spec/`、`.atlas/runs/`、`.atlas/config.yaml` 等）不再误判为装配触点。守卫在 `--dry-run` 下同口径执行：预览报同样阻塞原因、零落盘（不再 dry-run 过、真跑拒）。
+- test(install): `tests/test_install_selfcheck.py` +1（保留资产脏/未跟踪放行 + 真触点 dry-run/真跑同拒 + `--force` 同口径）；四轨平台夹具/基线、地图行数锚同批更新。
+
+### 自证型流程门退役：verify 尝试预算门 + 机制文档机器面 + anchoring 残留（2026-12-23 维护者拍板；子 agent 评估 3 删 1 留）
+
+- **破坏性变更**：退役 `verify` 尝试预算门——`charged ≥ max_verify_attempts` 不再以 rc3 拦停；删除 `EXIT_BUDGET` / `budget_exceeded` / `max_verify_attempts` / `verify_attempts_tiers` / `verify_attempts_tier` 档位链与 `install.py` 的 `workflow` 配置模板段（`.atlas/config.yaml` 仅保留 `structure.local_dirty_paths` 模板）。**保留** `attempts.jsonl` 双轨失败记账与退出码封闭分配（0/1/2/130），作观测面与流程足迹 `vf_fail` 数据源。
+- **破坏性变更**：整删机制文档机器面——`verify` 前置「机制文档触及申报判决门」（`mechanism_undeclared` / `mechanism_paths_invalid`、卡目录 `mech-declares.md` 申报面）与审查后 WARN 提示族（疑似死 paths / 词表点名 / 死测试锚 / 申报死行）。删 `_support/workflow_verify.py` 机制块、`shared/gates.md` 对应门行与 C-14/C-15、`shared/single-source.md` 机制文档登记行与写法纪律条目、README/docs/map 陈述。
+- chore(review): 清理 anchoring-stats 退役残留（`shared/independent-review.md` 死指针与行级锚定义、`scripts/atlas_review.py` unanchored 统计句；`existing_code` 保留为建议摘录）；`duty-review/QUEUE.md` 对行级锚测量面 / 尝试分档 / 机制文档机器面三条观察项加退役并注。
+- test/docs: `tests/test_atlas_workflow.py` 删 27 条已退役机制测试（预算门与档位 9 条 + 机制文档 18 条），改写退出码分配/状态聚合/记账断言；`shared/gates.md` 用例数占位同步（240→213）；四轨平台夹具 3185→3158、`platform_skips.json` baselines、地图行数锚、安装器 golden 8/8 同批同步。
+
+### 治理能力吸收 7 域整链退役（RFC-20261223-02，2026-12-23）
+
+- refactor(retire): 退役 2026-11-26 `RFC-20261125-01` 治理能力吸收的 7 个「从未启用」能力域整链——`validate_incident` / `validate_docs_governance` / `validate_runtime_topology` / `validate_contracts` / `validate_receipt` / `validate_calibration` / `validate_migration` 及对应 `_support` 六模块、7 CLI、`adapters/topology_*`、11 schema、9 测试文件；连带退役共用同一批账本的 P5 分类/度量面（`atlas classify` / `calibrate` / `metrics`、`classification_contract` / `governance_metrics` / `governance_corpus`、`governance-common.json`）。`atlas incident` / `docs` / `topology` / `contracts` / `receipt` 子命令及 `atlas migrate`（旧工具迁移）一并移除：`atlas migrate` 只保留 `migrate facts`。**破坏性变更**（0.7.0-beta.1 之后）；仍在用这些能力的项目请 pin `v0.7.0-beta.1` 或更早；回滚 `git revert <retirement-sha>`。
+- chore(test): 校验器 21 → 14、机制 31 → 24；删除 9 个治理测试文件与 `tests/test_atlas_workflow.py` 的治理钩子用例；四轨 `platform_collected` 按实时 collected 重写（3539 → 3200）、`platform_skips.json` 模块清单与 baselines 同步；`ci_smoke.list`、`tests/run_parallel.py` 权重同步；`tests/ablation_corpus` 去掉 7 门 case；安装器 golden 8 场景重录；门册/地图锚/计数同批刷新。
+- docs(contracts): `shared/gates.md` 删 7 门行、`shared/stack-profile.md` 删 `topology` 类别、`templates/stack-profile.yaml` 删 `topology: null`、`shared/single-source.md` 删死指针；`bin/atlas.js` 帮助去掉 8 个命令。
+- fix(check): 源仓后置账本到期/清偿判据并入「后置登记」门——`validate_deferred` 只在采纳仓 `.atlas/validators/` 装配里跑（源仓永远 SKIP）；改以同源 `validators/validate_deferred.py::validate` 自查源仓 `.atlas/deferred.json`，`open/到期/临期` 进 check 输出。
+
+---
+
 ## [v0.7.0-beta.1] - 2026-12-22
 
 ### 执行层只保留 requirement 模式（issue #114，RFC-20261222-01，2026-12-22）
