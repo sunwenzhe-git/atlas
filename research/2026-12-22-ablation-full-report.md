@@ -20,6 +20,7 @@
 | 短名单 → 层 3 | 层 2 后无 `redundant`、无成本候选；剩余 `uncovered`/`incomparable` 项无双摘三重证据 ⇒ **候选组为空，层 3 campaign 未触发（0 任务跑）** |
 | §2.5 源码面 | 80 目标（61 `scripts/` + 19 `adapters/`）：零引用**文件 0**；零引用**符号 5**（4 个上代遗留 + 1 个新）；试摘（−30 行 + 地图锚同步）全量 **3529 passed / 10 skipped / 14 subtests / 0 failed**，`test_install_selfcheck.py` 10 passed ⇒ **双证据齐；维护者 2026-12-23 拍板，已落刀 `9573029`** |
 | §2.6 链路画像 | 全量验证环本代实测 186.29 s；CI 窗口数据（Tests 137 跑，中位 259 s）见 §5；workflow 四步 / review 管道本代无新跑（数据缺口） |
+| 流程面 · 到达率（2026-12-23 补查） | 8 份去重 check-events / 905 次（10-23→12-23）：**9 门从未走到**、5 门走到未触发、16 门触发过；流程门（`shared/gates.md` 非 `atlas_check` 行）不在 ablate_all 目录、无到达率数据（§9） |
 | 报告三块 | 自动减法清单 **空**；人工拍板候选 = §4 的 5 个源码符号（2026-12-23 拍板，落刀 `9573029`）；观察名单无新增（§6） |
 
 ---
@@ -181,6 +182,7 @@
 5. **`check_e2e`** 非 fast 面，基线 SKIP，未纳入；E2E 真跑是质量面主要缺口。
 6. **链路墙钟**：review 管道 / workflow 四步本代无新跑；CI 数据来自 gh API 最近 300 条（覆盖 12-05→12-22），无本地 CI 留存；摩擦账未落刀（`DEF-20261220-01`）。
 7. **token**：按 §5 纪律不采集、不归因；`install.py` 更新、facts 迁移与 spec 修引（playground 工作树未提交）会改变被测系统 ⇒ 与上代的可比性有混淆（三指纹已记）。
+8. **流程面**：本报告主体按 `ablate_all` 目录 = `atlas_check` 31 机制；`shared/gates.md` 里非 `atlas_check` 的流程门（workflow verify/finish、fact_writeback、closeout_derive、impact_reconcile、atlas_eval、atlas_solution check…）没有进目录，也没有到达率数据；2026-12-23 到达率补查见 §9。
 
 ---
 
@@ -191,3 +193,79 @@
 - 机制目录与全量摘除证据：`~/.atlas-ablation/full/c60e6869e0c2/20261222-193049/`、`~/.atlas-ablation/full/95d564494ec6/20261222-193510/`；层 2 证据：`~/.atlas-ablation/layer2-20261222/`、`~/.atlas-ablation/layer2-20261222-source/`；§2.5 扫描 JSON：`/tmp/atlas_deadscan_20261222.json`；试摘 worktree：`/tmp/atlas-ablate-trial-20261222`（detached at `df28122`）。
 - 措辞边界：本报告只记录「当前系统 vs 当前系统减 X」的观测与缺口，不宣称净收益，不从源仓层 1 或单代数据推导退役结论。
 - 落刀：`9573029`（§2.5 五符号退役，−30 行 + docs/map 行数锚同步）；语料锚点修 `e80893a`；本报告 + runbook §13 + QUEUE 复核随下一笔 docs 提交入库。
+
+---
+
+## 9. 流程面 · 到达率（2026-12-23 补查）
+
+> 触发：维护者指出「消融测试也要从流程上看看；模型变强之后，有的门是不是不会走到了」；
+> 并给参照 = v0.7.0-beta.1 的流程级消融（`e63cd21`：删直填/无 `--requirement` 建卡、无参重跑保指针、
+> `split_source=unit`、旧四列 `requirement-items` 读取——整条模式退役，69 文件 +15500/−10387）。
+> 数据 = 本机 8 份去重后的 `.atlas/runs/check-events.jsonl`（源仓 + playground + 百炼 v3 / v2前端 +
+> 跨网传输父仓与三成员仓；另 4 份 `跨网传输/2026-11-17/atlas-reverify/work/sign-probe/**` 为逐字节副本，
+> 去重剔除），共 **905 次 check**，2026-10-23 → 2026-12-23。按当前 31 机制归并（`E2E 真跑（…）` 等
+> 动态行按前缀归并；`check_layout` 在 905 次里从未出现行）。
+
+- 证据产物：`~/.atlas-ablation/reach-rate-20261223.json`（每机制计数 + 三态分桶 + 去重文件清单；已排除非当前机制：`validate_prd`、`validate_ac_alignment`、`validate_design_exemptions`、`validate_e2e_mocks`、`生成物最新`、`对齐测试(.atlas/tests)`、`证据列（被引用域）`）。
+
+### 9.1 三态分布
+
+| 态 | 数量 | 机制（出现次数） |
+|---|---|---|
+| **从未走到**（该行出现时恒 SKIP / N/A） | **9** | `validate_backend_abi_v2`（SKIP 445 / N/A 14）、`validate_calibration`（SKIP 589）、`validate_contracts`（SKIP 589）、`validate_deferred`（SKIP 453）、`validate_docs_governance`（SKIP 589）、`validate_incident`（SKIP 589）、`validate_migration`（SKIP 589）、`validate_receipt`（SKIP 589）、`validate_runtime_topology`（SKIP 589） |
+| **走到但从未触发**（有 ok，从未 FAIL/WARN） | **5** | `validate_adopt_facts`（ok 79）、`validate_increment_lineage`（ok 17）、`validate_facts`（ok 3，改名 #103 后短窗；旧名 `validate_prd` 触发过 FAIL 29 / WARN 82）、`执行串行`（ok 144）、`消融残留`（ok 9） |
+| **触发过**（曾 FAIL 或 WARN） | **16** | 高频：`validate_structure`（WARN 217 / FAIL 3）、`validate_e2e_index`（WARN 99 / FAIL 6）、`validate_task_card`（WARN 23 / FAIL 37）、`check_drift`（WARN 67）、`审查报告形态`（WARN 57 / FAIL 6）、`validate_testids`（WARN 44 / FAIL 15）、`check_version`（WARN 41）、`validate_stack_profile`（WARN 33 / FAIL 1）、`validate_walkthrough`（WARN 23）、`validate_adr`（WARN 22）、`validate_apply_record`（FAIL 6）、`check_e2e`（FAIL 5 / WARN 4）、`check_repo_surface`（FAIL 3 / WARN 1）、`check_deferred_registration`（FAIL 16）、`check_write_claims`（WARN 5）、`validate_bug_ledger`（FAIL 1） |
+
+- 合计 9 + 5 + 16 = 30 个机制有行；`check_layout` 全程无行（与层 1「基线无该行」一致）；`evidence_columns_row` 是信息行不是门，未计。
+
+### 9.2 时间趋势（同 905 次）
+
+| 周 | 跑数 | FAIL 行次 | WARN 行次 |
+|---|---|---|---|
+| 11-02 | 124 | 9 | 316 |
+| 11-09 | 69 | 31 | 211 |
+| 11-16 | 60 | 41 | 105 |
+| 11-23 | 48 | 5 | 72 |
+| 11-30 | 69 | 26 | 136 |
+| 12-07 | 173 | 10 | 52 |
+| 12-14 | 268 | 7 | 0 |
+| 12-21 | 45 | 1 | 8 |
+
+触发在变少；但**跨宿主 / 跨装配版本混算**（12 月跑数多来自源仓自检、大量行 SKIP），只作方向性读数，不作判据。
+
+### 9.3 读法与限制
+
+- **「从未走到」≠「过时拦截」**：9 门的前置物本机仓从未声明过（incident 台账 / contracts / receipt / calibration / topology / backend ABI / deferred / docs governance / migration manifest）——是这些域**没启用**，不是模型不犯错了。
+- **「走到未触发」才是「模型变强 → 过时拦截」的假说面**；按四护栏，零触发只是假设，不定案（要验证须走层 2/层 3 或维护者人工例外）。
+- **流程门完全不在画面里**：`ablate_all` 目录 = `atlas_check` 的 21 校验器 + 10 内联行；`shared/gates.md` 里非 `atlas_check` 的行（`atlas_workflow.py::cmd_verify` 预算门/覆盖对账、`finish_task` 结构事实新鲜度、`_support/fact_writeback.py` 写回门、`closeout_derive.py`、`impact_reconcile.py`、`atlas_eval.py`、`atlas_solution.py` check 等）既不在消融目录，也没有 `check-events` 到达率数据——本代之前没被量过。
+- 本补查**未改任何门/判据**，只把到达情况摊开。
+
+### 9.4 给维护者的拍板清单
+
+**A. 从未走到 9 门——这些域还要不要？**
+
+| # | 门 | 守什么（一句话） |
+|---|---|---|
+| 1 | `validate_incident` | Incident 台账（故障案例 / 时间线 / 行动项） |
+| 2 | `validate_docs_governance` | 显式文档 / 来源摘要 ⇄ 机器复核账本 |
+| 3 | `validate_runtime_topology` | Runtime Topology（Compose/Helm/Kong 源与渲染） |
+| 4 | `validate_contracts` | 语义契约 expected / observed / graph |
+| 5 | `validate_receipt` | 窄收据 receipt ⇄ base + patch + tree hash |
+| 6 | `validate_calibration` | held-out 冻结指纹 ⇄ 校准门槛 |
+| 7 | `validate_migration` | `.adapter-out/migration/manifest.json` 迁移代际指针 |
+| 8 | `validate_deferred` | `.atlas/deferred.json` 后置项到期 |
+| 9 | `validate_backend_abi_v2` | backend ABI v2.1 门（manifest/execution ⇄ AC） |
+
+> 若这些域**不打算用** → 可像 β.1 删直填模式那样整条链删（门 + 契约 + 模板 + 文档）；
+> 若**要用** → 标「未启用」保留，等有仓启用再看。
+> 注：`validate_deferred` 与 `validate_backend_abi_v2` 较新（2026-12）；本机无对应前置（`.atlas/deferred.json` / backend_test.targets）。
+
+**B. 走到未触发 5 门——「过时拦截假设」观察**
+
+`validate_adopt_facts`（ok 79）、`validate_increment_lineage`（ok 17）、`validate_facts`（ok 3；旧名 `validate_prd` 曾 FAIL 29 / WARN 82，不算「从未红」）、`执行串行`（ok 144）、`消融残留`（ok 9）。
+
+> 按 §4 过时拦截：零触发只是假设，不定案；若要动，走人工例外（签字 + 回滚）或补「摘掉后质量不掉」的实证。
+
+**C. 流程门（未入目录，无数据）**
+
+`shared/gates.md` 的流程门（`workflow verify/finish`、`fact_writeback`、`closeout_derive`、`impact_reconcile`、`atlas_eval`、`atlas_solution check` 等）当前既不在 `ablate_all` 枚举、也没有 `check-events` 覆盖率——建议纳入下一代的流程面清点（数据源需新增，非本报告改工具）。

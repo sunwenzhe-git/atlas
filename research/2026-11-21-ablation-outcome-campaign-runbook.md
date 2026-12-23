@@ -577,3 +577,12 @@ ms、中位 385 ms、噪声带 49 ms、**门槛 12.7%**、**成本候选空**、
 ⇒ 双证据齐，进人工拍板候选；**执行（2026-12-23）**：维护者拍板「删吧，提交吧」，
 5 符号退役落刀 `9573029`（−30 行 + docs/map 行数锚同步；回滚 `git revert 9573029`）；
 主树复跑全量 3529 passed / 10 skipped / 0 failed（138.84 s）。
+
+**流程面 · 到达率补查（2026-12-23，报告 §9）**：本机 8 份去重 `check-events` /
+905 次（10-23→12-23）聚合——**9 门从未走到**（`validate_incident`、`validate_docs_governance`、
+`validate_runtime_topology`、`validate_contracts`、`validate_receipt`、`validate_calibration`、
+`validate_migration`、`validate_deferred`、`validate_backend_abi_v2`）、**5 门走到未触发**
+（`validate_adopt_facts`、`validate_increment_lineage`、`validate_facts`、`执行串行`、`消融残留`）、
+16 门触发过。`shared/gates.md` 非 `atlas_check` 的流程门（workflow verify/finish、fact_writeback、
+closeout_derive、impact_reconcile、atlas_eval、atlas_solution check…）不在 `ablate_all` 目录、
+无到达率数据。拍板清单见报告 §9.4（A 域要不要留 / B 过时拦截假设 / C 流程门纳入下代清点）。
