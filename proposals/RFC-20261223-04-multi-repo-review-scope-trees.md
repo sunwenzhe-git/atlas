@@ -1,6 +1,6 @@
 # RFC-20261223-04 · 多仓逐树内容封口与基线树删除锚（issue #117，r6）
 
-- **状态**：**草案 r6（r1–r5 双评已收敛：r5 A 通过、B 修后通过；已按 B 的 C1/M1–M4 与两路 Minor 修补，待维护者拍板落刀）**
+- **状态**：**已落刀 `15caa3b`（2026-12-23；r1–r5 双评收敛，r6 修补后落刀；全量 3168 passed / 10 skipped，`atlas_check --fast` OK）**
 - **日期**：2026-12-23 · **owner**：@sunwenzhe
 - **关联 issue**：`sunwenzhe-git/atlas#117`（独立审查覆盖跨仓候选与删除路径时，暂存模式要求每个实收文件都在当前仓索引里可读）；**并行协调**：`sunwenzhe-git/atlas#118`（`bug_backflow.analyze_impact` 标识符抽取/冲突 id/`implementation_files` 含任务卡——并行会话修复中；本 RFC 仅扩该模块的逐树枚举，不碰标识符抽取/决策写入，复用 RFC-05 的 `exclude_prefixes` 过滤口径，落刀与 #118 修复批对齐）
 - **评审留痕**：r1 A/B `proposals/REVIEW-20261223-04-{a,b}-…`（均不通过）；r2 A（不通过）/B（修后通过）；r3 A（不通过：1C+6M+13m）/B（修后通过：1C+7M+12m）；r4 A `…-a-r4-…`（不通过：1C+2M+11m）/B `…-b-r4-…`（修后通过：1C+1M+9m）；r5 A `…-a-r5-…`（通过：7 非阻塞 Minor）/B `…-b-r5-…`（修后通过：1C+4M+11m）；r6 已按 r5 意见修补；逐条处置见 §5
@@ -264,3 +264,4 @@ build_manifest_error= ScopeError: index 中文件不存在：web/src/a.ts
 | r5-B M3 | `--tree .` 保护只对声明成员生效，与 ⑦ 表述不符 | §2.2 #3/§2.4④/§2.5⑦/§2.7：保护限 `atlas.solution.yaml` 声明成员；未声明成员不可发现，普通仓首跑显式 `--tree <member>`，首份报告后 prior 回退兜底 |
 | r5-B M4 | §2.5 ① 缺 `base/head`，删除条不可复算 | §2.5 ① 补 `base='HEAD', head='INDEX'` |
 | r5-B m1–m11 | 锚点、规则 8 `null` 值、黄金向量措辞、progress「不调 entry_for」过宽、missing 措辞、v1 调用点漏 `:230`、四态③/④判别、prior 读面、`scope_unavailable` 恢复、CLI 默认 v2 断言、dry-run 透传、回滚说明 | 全部落 §2.1 规则 6/8、§2.3 progress/finish/atlas_review、§2.4 回滚句、§2.5、§3；M380/M384 补断言 |
+| 落刀记录 | 2026-12-23 维护者「按 r6 落刀」 | 代码随 `15caa3b`（并行 #118 同批共享文件合流）合入并推送；新增 `tests/test_multi_repo_review_scope.py` 9 条；四轨 collected 3178；全量 3168 passed / 10 skipped / 14 subtests；`atlas_check --fast` OK。 |
