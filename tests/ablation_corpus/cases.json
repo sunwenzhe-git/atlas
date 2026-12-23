@@ -5,7 +5,7 @@
     ".atlas/scripts/atlas_check.py",
     ".atlas/validators/",
     "product/stack-profile.yaml",
-    "product/prd/",
+    "product/facts/",
     "product/e2e/",
     ".atlas/spec/structure/"
   ],
@@ -83,7 +83,7 @@
       "construction": "域级 PRD frontmatter 删掉 status 字段（复制模板时漏填）。",
       "proves": "PRD 文档头必填字段完整；缺 status 的应然文档不得进入追溯链。",
       "mutations": [
-        {"op": "replace", "path": "product/prd/home-prd.md", "find": "date: \"2026-10-25\"\nstatus: draft", "replace": "date: \"2026-10-25\"", "count": 1}
+        {"op": "replace", "path": "product/facts/home-facts.md", "find": "date: \"2026-10-25\"\nstatus: draft", "replace": "date: \"2026-10-25\"", "count": 1}
       ]
     },
     {
