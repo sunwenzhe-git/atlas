@@ -592,11 +592,11 @@ ms、中位 385 ms、噪声带 49 ms、**门槛 12.7%**、**成本候选空**、
 16 门触发过。`shared/gates.md` 非 `atlas_check` 的流程门（workflow verify/finish、fact_writeback、
 closeout_derive、impact_reconcile、atlas_eval、atlas_solution check…）不在 `ablate_all` 目录、
 无到达率数据。拍板清单见报告 §9.4（A 域要不要留 / B 过时拦截假设 / C 流程门纳入下代清点）；
-**C 已拍（2026-12-23）**：维护者「要」——流程门纳入下一代消融目录/清点（§2.1 非校验器/测试 22 行
-+ §2.5 流程门 18 行 = 40 行；清单起点 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）；
+**C 已拍（2026-12-23）**：维护者「要」——流程门纳入下一代消融目录/清点（§2.1 非校验器/测试 20 行
++ §2.5 流程门 18 行 = 38 行（HEAD 6618f6e；早批 22+18=40 含已退役 2 行）；清单起点 `~/.atlas-ablation/flow-gate-inventory-20261223.json`）；
 **本代补做清点（2026-12-23，报告 §10）**：有「红过」实证 8 类（`impact_reconcile` warn 8/37、
 review 报告 WARN 15 / FAIL 8 / 41、`attempts.jsonl` 30 条：`no_review_report` 11、`freshness_fail` 7、
 `bug_backflow_pending` 6、`mechanism_undeclared` 2、`scope_stale` 2、`staged_empty` 2）；其余无数据
 （记录缺口：流程门无统一事件行与计时）。
 
-**流程面 · 自证型门退役（2026-12-23，维护者拍板；子 agent 3 删 1 留）**：删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）与机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）；清 anchoring-stats 残留（`6e4f1ed` 已退役）；impact 预测/对账保留（非自证，观察窗至 2027-01-31）。落刀提交 `558026e`；全量 **3148 passed / 10 skipped / 0 failed**。
+**流程面 · 自证型门退役（2026-12-23，维护者拍板；子 agent 3 删 1 留）**：删 verify 尝试预算门（阻断/档位；`attempts.jsonl` 记账保留）与机制文档机器面（触及申报判决门 + WARN 族 + `mech-declares.md` 申报面）；清 anchoring-stats 残留（`6e4f1ed` 已退役）；impact 预测/对账保留（非自证；观察窗判据 D79 ④ 连续 3 单 miss=0 且无同文件重复漏报，无固定日期）。落刀提交 `558026e`；全量 **3148 passed / 10 skipped / 0 failed**。
