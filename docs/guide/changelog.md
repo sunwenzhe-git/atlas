@@ -6,6 +6,25 @@
 
 ---
 
+## [v0.7.0-beta.3] - 2026-12-23
+
+### 单仓暂存删除路径解析修复；多仓逐树封口（issue #117，2026-12-23）
+
+- fix(review): 单仓暂存/范围模式删除路径封口修复——`git_status_map` 改 `git status --porcelain -z --no-renames` 且保留非 `??` 状态（改名折叠不吞旧路径；`git rm --cached` 的 `D` 不被 `??` 覆盖）；`atlas_review._staged_paths` 与 `workflow_finish.staged_files` 补 `--no-renames`（与 `staged_candidate` / `change_set.staged_files` 同口径）；`_inherit_prior_scope` 传 `status_map`（round ≥ 2 暂存删除可继承）；`entry_for` worktree 模式按 `base` 树存在性识别已提交删除（范围模式不再报「文件不存在」）；只读 git 包装器白名单模板同步。修复前 `atlas review --staged` 遇改名删除 / `git rm --cached` 报 `index 中文件不存在`。
+- test: `tests/test_review_scope.py` +3（改名旧路径 / `git rm --cached` / 范围已提交删除）、`tests/test_atlas_review.py` +5（`_staged_paths` 两侧 / 改名旧路径进 coverage / 删除继承 / 范围删除 e2e / round2 删除继承 e2e）、`tests/test_workflow_progress.py` +2（`staged_files` 两侧 / finish 改名封口）；四轨夹具 3159→3169；本轮再新增 `tests/test_multi_repo_review_scope.py` 9 条，四轨夹具 3169→3178、baselines/门册用例数与地图行数锚同批刷新。
+- feat(review): 多仓逐树内容封口落刀（scope 契约 v2）——`scope-manifest` / `review_scope` 写 `trees[]`（每树钉 40 位 `base/head` OID，index `head=INDEX`）、`files[].tree`、删除条 `base_sha256`；摘要统一为纯函数 `manifest_digest(trees, files)`（`review_round` 入摘要）。`atlas review` / `review_scope.py` / `cli_review_convert.py` / `validate_review_report.py` / `workflow verify` / `finish` / `progress` / `closure` / `bug_backflow` 全链接入 `--tree` 与 `resolve_review_trees`（显式 `[.]∪树` ＞ solution `members[].path` ＞ 最近报告回退 ＞ `.`；不扫 `.gitmodules`）；`executor=cli` 多树启动前拒绝；v1 报告只读兼容；`change_set` / `workflow_finish` / `workflow_progress` 的暂存、漂移、陈旧锚与缺失四态逐树对齐。
+- docs(proposal): `proposals/RFC-20261223-04-multi-repo-review-scope-trees.md`（issue #117，草案 r6）——多仓逐树内容封口（scope 契约 v2 `trees[]` + `files[].tree`）与删除项基线树锚（`base_sha256`，基线 commit 钉 OID）；r1–r5 双评留痕 `REVIEW-20261223-04-{a,b}*.md`（r5 A 通过、B 修后通过）；r6 按 r5 复核意见修补（无 solution 文件回落 `[.]`、`bug_backflow` 复用 RFC-05 `exclude_prefixes` 与成员-only 边界、`--tree .` 声明成员边界、删除条判据/锚点/证伪 `base/head`）。已按 r6 落刀。
+
+### 回推冲突降噪与稳定锚（issue #118，2026-12-23）
+
+- fix(change): 需求变更/缺陷回推降噪与稳定锚（`RFC-20261223-05`）——弱标识符（`field`/`field_value`）仅保留“删除且文档仍引用”阻断，`error` 收窄为 `E_`/`ERR_` 前缀；实现指纹排除 `.atlas/tasks/**` 与当前需求节点子树，旧记录用实现文件等价豁免避免降级；adapter 冲突改为需求节点常量 ID，决策支持双空无文本签字、事务开始/当前模拟哈希二选一、`(path,id)` 确定性排序与不含 `decision_paths` 的基线 source；无 frontmatter 文档自动追加变更记录。补 M387a–M394 变异钉与 `tests/test_bug_record_schema.py` 空 old 守恒断言；`templates/bug/record.schema.json` 放开 `decisions[].old` 空串（仅运行时双空冲突允许）。
+
+### 维护者 issue 修复流程 skill（atlas-issue-fix，2026-12-23）
+
+- docs(skill): 新增 `skills/atlas-issue-fix/SKILL.md`（`RFC-20261223-06`，A/B 双评通过）——Atlas 源仓修 GitHub issue 的分诊硬闸：改动面触慢车道（`shared/`/`rings/`/`validators/`/`scripts/`/`_support/`/`templates/`/`patches/`/`install.py`）先 RFC + A/B 双评 + 维护者拍板，通过前不改实现代码；不触慢车道面的小修走 Red First + 最小 diff；收口指回 `closeout.md`/`AGENTS.md` 单源。同步 `tests/test_install_selfcheck.py::NON_RING_SKILLS`、`shared/gates.md` 白名单文案、`docs/map` skills 计数锚（9→10）与 installer golden。
+
+---
+
 ## [v0.7.0-beta.2] - 2026-12-23
 
 ### 流程面消融与门治理（2026-12-23）
