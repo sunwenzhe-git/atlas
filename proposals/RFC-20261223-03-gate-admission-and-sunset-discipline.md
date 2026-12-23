@@ -1,6 +1,6 @@
 # RFC-20261223-03 · 门准入与退役纪律：给每道门一张「出生证 + 出院证」（r2）
 
-- **状态**：草案 r2（按 A/B 双评修订；未再送评）——待维护者拍板
+- **状态**：**已落刀（2026-12-23，提交 `c26aa43`）**（r2 经 A/B 双评修后通过）
 - **日期**：2026-12-23 · **owner**：@sunwenzhe
 - **依据**：`research/2026-12-22-ablation-full-report.md` §9/§10（含 2026-12-23 口径更正）；`skills/atlas-ablate/SKILL.md` §3.5 五道闸；`research/decisions/TEMPLATE.md`；`RFC-20261223-01`
 - **双评留痕**：r1 A 路 `proposals/REVIEW-20261223-03-a-gate-admission-and-sunset-discipline.md`（修后通过，1C+5M+7m）／B 路 `proposals/REVIEW-20261223-03-b-gate-admission-and-sunset-discipline.md`（修后通过，1C+6M+6m）
@@ -128,3 +128,12 @@
   - §1.1.4 证据更新（RFC-02 退役 7 域后 9 门读数已过时；deferred/abi 按 §9.1 更正）；
   - 保险型出处改为 `ablation-differential.md:303-306`；车道改慢车道；§4 补全量 pytest / `atlas_check --fast` / Tier A / golden / 措辞钉；
   - 证伪条件命令化（每代「纪律体检」一行）；错字「兑現」修正；「零新必填前置」改「零任务收口前置」。
+
+
+## 6. 执行记录（2026-12-23）
+
+- **落刀提交**：`c26aa43`（21 文件，+155/−45）。
+- **改动面**：`proposals/TEMPLATE.md`（门类 RFC 附加义务指针 + 非门类「不适用」）· `proposals/README.md` §2 · `shared/gates.md` 元规则第 4 条（出生证 + 出院证；判据值落门行；存量不追溯；行数 217→218，docs/map 两处行数锚同批）· `skills/atlas-ablate/SKILL.md` §2「到期待复核」段（三筐 + 出生证答案索引 + 纪律体检）· runbook §8.1 附属节 ⑥ · `tests/test_skill_atlas_ablate.py` +9 措辞钉 · 四轨 `platform_collected` 3201→3210 + `platform_skips.json` baselines · installer golden 重录 8/8（含并行 `5385644` 的 `atlas_check.py` 载荷漂移）。
+- **验收**：全量 `tests/run_parallel.py` **3200 passed / 10 skipped / 14 subtests / 0 failed（128.17s）**；`atlas_check --fast` OK；`ledger_snapshot` 全对齐；golden `--check` 8/8。
+- **atlas eval host**（atlas-playground，`--host-ref HEAD`）：`pass2pass=3 / pass2fail=0 / new_red=0 / gate_green 12→12`（无回归）；`gate` 既有漂移两条——`PG-WORKFLOW-PLAN` fail→fail（0.7.0 退役 `--requirement` 文本通道）、`PG-METRICS-CLI` anchor_missing（`atlas_metrics.py` 已删）——与本批无关，登记 playground `eval-cases.json` 待修。
+- **回滚**：`git revert c26aa43`。
