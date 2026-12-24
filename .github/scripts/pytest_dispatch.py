@@ -59,6 +59,10 @@ class DispatchError(ValueError):
 
 
 def _norm_rel(path_str: str) -> str:
+    """只把路径段的分隔符归一为 POSIX；nodeid 参数段保留原样（禁整串反斜杠替换）。"""
+    if "::" in path_str:
+        path_part, node_part = path_str.split("::", 1)
+        return path_part.replace("\\", "/") + "::" + node_part
     return path_str.replace("\\", "/")
 
 

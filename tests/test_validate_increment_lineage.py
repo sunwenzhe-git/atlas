@@ -94,6 +94,62 @@ class IncrementLineageTests(unittest.TestCase):
         self._node("changes", "CHG-20261202-01", "需求变更", items=("R-07",))
         self.assertTrue(self._fails("ID 复用"), lineage.validate(self.root).checks)
 
+    def test_merged_duplicate_item_allowed_only_with_marker_and_equal_row(self) -> None:
+        """并入 base 的已收口变更同 ID 条目：带 marker 且逐格相等才放行，否则仍 FAIL。"""
+        self._base("base", items=("R-01",))
+        node = self._node("changes", "CHG-20261202-01", "需求变更", items=("R-01",),
+                          status="已收口")
+        row = "| R-01 | p1 | behavior | base R-01 |"
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n\n条目总数：1\n", encoding="utf-8")
+        # 无 marker ⇒ 仍按谱系条目 ID 复用 FAIL
+        self.assertTrue(self._fails("ID 复用"), lineage.validate(self.root).checks)
+        # 带 marker 且行逐格相等 ⇒ 视为已并入 base，放行
+        base_doc = self.root / "product" / "requirements" / "base" / "requirement.md"
+        base_doc.write_text(
+            base_doc.read_text(encoding="utf-8")
+            + "\n## 变更 CHG-20261202-01\n\n"
+            + "<!-- atlas:merged-change:CHG-20261202-01 -->\n",
+            encoding="utf-8")
+        self.assertFalse(self._fails("ID 复用"), lineage.validate(self.root).checks)
+        # 同一变更节点内重复同 ID 行（即使两行都与 base 相等）⇒ 节点内重复 FAIL
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n{row}\n\n条目总数：2\n", encoding="utf-8")
+        self.assertTrue(self._fails("节点内条目 ID 重复"), lineage.validate(self.root).checks)
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n\n条目总数：1\n", encoding="utf-8")
+        # marker 不是免死金牌：行不等 ⇒ 仍 FAIL
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-01 | p1 | behavior | 改过但 base 没改 |\n\n条目总数：1\n", encoding="utf-8")
+        self.assertTrue(self._fails("ID 复用"), lineage.validate(self.root).checks)
+        # 行相等但节点未收口 ⇒ 仍 FAIL
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n\n条目总数：1\n", encoding="utf-8")
+        req_doc = node / "requirement.md"
+        req_doc.write_text(req_doc.read_text(encoding="utf-8").replace(
+            "**状态**：已收口", "**状态**：已确认"), encoding="utf-8")
+        self.assertTrue(self._fails("ID 复用"), lineage.validate(self.root).checks)
+
+    def test_merged_marker_does_not_allow_defect_same_item_id(self) -> None:
+        """缺陷节点即便带 marker、行相等也不得共用 base 条目 ID。"""
+        self._base("base", items=("R-01",))
+        node = self._node("bugs", "BUG-20261202-01", "缺陷", items=("R-01",),
+                          status="已收口")
+        row = "| R-01 | p1 | behavior | base R-01 |"
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n\n条目总数：1\n", encoding="utf-8")
+        base_doc = self.root / "product" / "requirements" / "base" / "requirement.md"
+        base_doc.write_text(
+            base_doc.read_text(encoding="utf-8")
+            + "\n<!-- atlas:merged-change:BUG-20261202-01 -->\n", encoding="utf-8")
+        self.assertTrue(self._fails("ID 复用"), lineage.validate(self.root).checks)
+
     def test_m280_declared_total_mismatch_fails(self) -> None:
         """M280：items.md 行数 ≠ 声明总数 ⇒ FAIL。"""
         self._node("changes", "CHG-20261202-01", "需求变更",

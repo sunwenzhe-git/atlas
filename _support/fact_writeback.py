@@ -418,10 +418,314 @@ def attempt_written_files(root: Path, req_root_rel: str) -> set[str]:
     for domain in (attempt.get("domains") or {}).values():
         for f in domain.get("written_files") or []:
             out.add(str(f))
+    for f in attempt.get("merged_files") or []:
+        out.add(str(f))
     return out
 
 
-# ───────────────────── D3/D4：按域应用 + 逐行对账 ─────────────────────────────
+# ───────────────────── D7：增量收口并入 base（一份需求一份唯一事实）─────────────────
+# 项目底线（2026-12-24 维护者定案）：外层 `requirements/<base>/requirement.md` +
+# `items.md` 是需求的唯一事实，不是冻结的初始稿；`changes/<CHG-id>/` 只是本次
+# 变更的在途 delta，变更节点收口时必须把内容与条目并回 base，由 base 承载最新事实。
+
+def merged_change_marker(change_id: str) -> str:
+    return f"<!-- atlas:merged-change:{change_id} -->"
+
+
+_LEADING_META_RE = re.compile(
+    r"^\*\*(类型|关联需求|基线需求状态|状态|primary_domain|affected_domains|"
+    r"affects_global_fact|fact_snapshot|parent_requirement|slice_disposition|"
+    r"跨仓来源|version)\*\*\s*[：:]")
+_LIFECYCLE_META_RE = re.compile(r"^\*\*(类型|关联需求|基线需求状态|状态|version)\*\*\s*[：:]")
+
+
+def _change_body_for_merge(text: str) -> str:
+    """取变更节点确认稿正文：跳过首部标题/元数据块/引导引用，保留正文。
+
+    只跳需求头部已知元数据键（`**变更原因**：…` 之类正文首行不得误丢）；
+    正文内出现的生命周期字段行同样剥掉，避免往 base 种幽灵状态行。
+    """
+    lines = text.splitlines()
+    idx = 0
+    in_fence = False
+    while idx < len(lines):
+        s = lines[idx].strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            idx += 1
+            continue
+        if in_fence:
+            idx += 1
+            continue
+        if (not s
+                or s.startswith("# ")
+                or s.startswith(">")
+                or _LEADING_META_RE.match(s)):
+            idx += 1
+            continue
+        break
+    out: list[str] = []
+    in_fence = False
+    for line in lines[idx:]:
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and _LIFECYCLE_META_RE.match(line.strip()):
+            continue
+        out.append(line)
+    return "\n".join(out).strip("\n")
+
+
+def _prepare_merged_body(body: str) -> str:
+    """并入正文降一级标题并中和「按域变更 delta」节标题（防 base 二次收口误解析）。"""
+    out: list[str] = []
+    in_fence = False
+    for line in body.splitlines():
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+        if not in_fence:
+            m = re.match(r"^(#{1,5})\s+(.*)$", line)
+            if m:
+                level = len(m.group(1))
+                title = m.group(2)
+                if re.search(r"按域变更", title) and re.search(r"delta", title, re.IGNORECASE):
+                    title = re.sub(r"delta", "表", title, flags=re.IGNORECASE)
+                line = "#" * min(6, level + 1) + " " + title
+        out.append(line)
+    return "\n".join(out)
+
+
+def _items_rows_from_text(text: str) -> list[list[str]]:
+    lines = text.splitlines()
+    span = find_table_span(lines, 0, len(lines), ("ID",))
+    if span is None:
+        return []
+    start = span[0] + 1
+    if start < span[1] and re.match(r"^\|[\s\-:|]+\|\s*$", lines[start]):
+        start += 1
+    rows: list[list[str]] = []
+    for line in lines[start:span[1]]:
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = split_row_cells(line)
+        if cells and cells[0].strip():
+            rows.append(cells)
+    return rows
+
+
+def _merge_items_text(base_text: str, change_text: str) -> tuple[str, list[str]]:
+    """把变更节点 items.md 的新增条目原样并入 base items.md；返回 (新文本, 新增 ID)。
+
+    fail-closed：变更节点有 table 但 base 无表 / 缺表头、或同 ID 行内容不同 ⇒ ValueError
+    （变更节点 items 只允许新增条目，既有条目的改写请走人工/新建条目 ID）。
+    """
+    change_lines = change_text.splitlines()
+    change_span = find_table_span(change_lines, 0, len(change_lines), ("ID",))
+    if change_span is None:
+        if any(line.lstrip().startswith("|") for line in change_lines):
+            raise ValueError("变更节点 items.md 缺 ID 表头，无法并入 base")
+        return base_text, []
+    c_start = change_span[0] + 1
+    if c_start < change_span[1] and re.match(r"^\|[\s\-:|]+\|\s*$", change_lines[c_start]):
+        c_start += 1
+    change_rows: list[tuple[str, list[str], str]] = []
+    for line in change_lines[c_start:change_span[1]]:
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = split_row_cells(line)
+        if not cells or not cells[0].strip():
+            continue
+        change_rows.append((cells[0].strip(), [c.strip() for c in cells], line.strip()))
+    if not change_rows:
+        return base_text, []
+    lines = base_text.splitlines()
+    span = find_table_span(lines, 0, len(lines), ("ID",))
+    if span is None:
+        raise ValueError("base items.md 缺 ID 表头，无法并入变更条目；请先修复 base items.md")
+    base_cols = len(split_row_cells(lines[span[0]].strip()))
+    change_cols = len(split_row_cells(change_lines[change_span[0]].strip()))
+    if change_cols != base_cols:
+        raise ValueError(f"变更节点 items.md 列数 {change_cols} ≠ base items.md 列数 {base_cols}")
+    for _item_id, norm, _raw in change_rows:
+        if len(norm) != base_cols:
+            raise ValueError(f"条目 {_item_id} 列数 {len(norm)} ≠ base items.md 列数 {base_cols}")
+    start = span[0] + 1
+    if start < span[1] and re.match(r"^\|[\s\-:|]+\|\s*$", lines[start]):
+        start += 1
+    base_rows: dict[str, list[str]] = {}
+    for row in _items_rows_from_text(base_text):
+        if row and row[0].strip():
+            base_rows[row[0].strip()] = [c.strip() for c in row]
+    added: list[str] = []
+    insert_lines: list[str] = []
+    for item_id, norm, raw in change_rows:
+        existing = base_rows.get(item_id)
+        if existing is not None:
+            if existing != norm:
+                raise ValueError(
+                    f"条目 {item_id} 在 base 与变更节点内容不同；变更节点 items 只允许新增条目"
+                    "（既有条目改写请人工处理或改用新条目 ID）")
+            continue
+        base_rows[item_id] = norm
+        added.append(item_id)
+        insert_lines.append(raw)
+    if not added:
+        return base_text, []
+    lines[span[1]:span[1]] = insert_lines
+    new_text = "\n".join(lines)
+    total = len(_items_rows_from_text(new_text))
+    if re.search(r"^条目总数[：:]\s*\d+", new_text, re.M):
+        new_text = re.sub(r"^条目总数[：:]\s*\d+.*$", f"条目总数：{total}",
+                          new_text, count=1, flags=re.M)
+    else:
+        new_text = new_text.rstrip("\n") + f"\n\n条目总数：{total}\n"
+    if not new_text.endswith("\n"):
+        new_text += "\n"
+    return new_text, added
+
+
+def _merge_atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".merge-tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def _change_heading_present(text: str, change_id: str) -> bool:
+    return re.search(rf"^#{{2,6}}\s+变更\s+{re.escape(change_id)}\b", text, re.M) is not None
+
+
+def merge_change_into_base(root: Path, change_dir: Path) -> dict:
+    """把需求变更节点并入所属 base 的唯一需求事实；幂等（marker + 条目去重）。
+
+    先内存成文再落盘；写失败回滚已写文件。返回 `files`（本次实际写盘）与
+    `owned_files`（声明式归属：含 marker 已存在时 base 应落入 attempt 的路径，
+    供崩溃重试/台账补齐）。`owned_files` 超集不进正文判据。
+    """
+    from _support.workflow_plan import (read_requirement_fields,
+                                        requirement_lineage_base)
+    root = Path(root).resolve()
+    raw_change_dir = Path(change_dir)
+    if raw_change_dir.is_symlink():
+        raise ValueError(f"变更节点不得为 symlink：{raw_change_dir}")
+    change_dir = raw_change_dir.resolve()
+    result = {"change_id": change_dir.name, "merged": False, "files": [],
+              "added_items": [], "owned_files": [], "manual_detected": False}
+    base = requirement_lineage_base(change_dir)
+    if base == change_dir or change_dir.parent.name != "changes":
+        return result
+    try:
+        rel_parts = base.relative_to(root).parts
+    except ValueError:
+        rel_parts = base.parts
+    if "archive" in rel_parts:
+        raise ValueError("归档 base 只读：拒绝并入需求事实")
+    fields = read_requirement_fields(change_dir)
+    if fields.get("类型") != "需求变更":
+        return result
+    base_doc = base / "requirement.md"
+    base_items = base / "items.md"
+    change_doc = change_dir / "requirement.md"
+    change_items = change_dir / "items.md"
+    if not base_doc.is_file() or base_doc.is_symlink():
+        raise ValueError(f"base 需求事实缺失：{base_doc}")
+    if change_doc.is_symlink():
+        raise ValueError(f"变更确认稿不得为 symlink：{change_doc}")
+    if base_items.is_symlink():
+        raise ValueError(f"base items.md 不得为 symlink：{base_items}")
+    if change_items.is_symlink():
+        raise ValueError(f"变更 items.md 不得为 symlink：{change_items}")
+    marker = merged_change_marker(change_dir.name)
+    base_text = base_doc.read_text(encoding="utf-8")
+    marker_present = marker in base_text
+    doc_changed = False
+    new_doc = base_text
+    if not marker_present:
+        if _change_heading_present(base_text, change_dir.name):
+            # 人工并入过：不重复追加正文，只补幂等 marker
+            new_doc = base_text.rstrip("\n") + "\n\n" + marker + "\n"
+            result["manual_detected"] = True
+        else:
+            change_text = (change_doc.read_text(encoding="utf-8")
+                           if change_doc.is_file() else "")
+            body = _prepare_merged_body(_change_body_for_merge(change_text))
+            block = f"## 变更 {change_dir.name}"
+            if body.strip():
+                block += "\n\n" + body.rstrip("\n")
+            block += "\n\n" + marker
+            new_doc = base_text.rstrip("\n") + "\n\n" + block + "\n"
+        doc_changed = True
+    old_items_text: str | None = None
+    new_items_text: str | None = None
+    added: list[str] = []
+    base_items_exists = base_items.is_file() and not base_items.is_symlink()
+    if change_items.is_file():
+        change_items_text = change_items.read_text(encoding="utf-8")
+        old_items_text = base_items.read_text(encoding="utf-8") if base_items_exists else ""
+        new_items_text, added = _merge_items_text(old_items_text, change_items_text)
+    items_changed = bool(new_items_text is not None and old_items_text is not None
+                         and new_items_text != old_items_text and added)
+    if not doc_changed and not items_changed:
+        if marker_present:
+            result["owned_files"].append(base_doc.relative_to(root).as_posix())
+            if base_items_exists and change_items.is_file():
+                result["owned_files"].append(base_items.relative_to(root).as_posix())
+        return result
+    written: list[tuple[Path, str]] = []
+    try:
+        if doc_changed:
+            _merge_atomic_write(base_doc, new_doc)
+            written.append((base_doc, base_text))
+            result["merged"] = True
+            result["files"].append(base_doc.relative_to(root).as_posix())
+        if items_changed and new_items_text is not None and old_items_text is not None:
+            _merge_atomic_write(base_items, new_items_text)
+            written.append((base_items, old_items_text))
+            result["added_items"] = added
+            result["merged"] = True
+            result["files"].append(base_items.relative_to(root).as_posix())
+    except Exception:
+        for path, old_text in reversed(written):
+            try:
+                _merge_atomic_write(path, old_text)
+            except OSError:
+                pass
+        raise
+    if marker_present or doc_changed:
+        result["owned_files"].append(base_doc.relative_to(root).as_posix())
+    if (items_changed or (marker_present and base_items_exists and change_items.is_file())):
+        result["owned_files"].append(base_items.relative_to(root).as_posix())
+    return result
+
+
+def sync_closed_changes_into_base(root: Path, base_dir: Path) -> dict:
+    """把 base 下所有已收口变更节点并入 base（幂等；逐子隔离，失败累计 errors）。"""
+    from _support.workflow_plan import read_requirement_fields
+    root = Path(root).resolve()
+    base = Path(base_dir).resolve()
+    result = {"merged": [], "files": [], "added_items": [], "owned_files": [],
+              "errors": []}
+    changes_dir = base / "changes"
+    if not changes_dir.is_dir() or changes_dir.is_symlink():
+        return result
+    for child in sorted(changes_dir.iterdir()):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        try:
+            fields = read_requirement_fields(child)
+            if fields.get("类型") != "需求变更" or fields.get("状态") != "已收口":
+                continue
+            merged = merge_change_into_base(root, child)
+        except Exception as exc:  # noqa: BLE001 —— 逐子隔离：一个坏节点不连坐整批
+            result["errors"].append(f"{child.name}: {exc}")
+            continue
+        if merged.get("merged"):
+            result["merged"].append(child.name)
+        result["files"].extend(merged.get("files") or [])
+        result["added_items"].extend(merged.get("added_items") or [])
+        result["owned_files"].extend(merged.get("owned_files") or [])
+    return result
 
 def _snapshot_hashes(req_text: str) -> dict[str, str]:
     """快照块 → {domain: sha256}。"""
@@ -793,6 +1097,33 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     kind = fields.get("类型") or "初始需求"
     if fields.get("状态") == "已收口":
         gate["skipped_reason"] = "already_closed"
+        if not dry_report:
+            try:
+                sync = sync_closed_changes_into_base(root, requirement_lineage_base(req_dir))
+                if sync.get("errors"):
+                    gate["findings"].extend(
+                        f"存量变更并入失败：{item}" for item in sync["errors"])
+                files = list(sync.get("files") or [])
+                recorded = {str(f) for row in attempts_load(req_dir)
+                            for f in (row.get("merged_files") or [])}
+                for rel in sync.get("owned_files") or []:
+                    if rel not in recorded and rel not in files:
+                        files.append(rel)
+                if files:
+                    _git_add(root, files)
+                    gate["merged_files"] = files
+                    gate["written_files"] = files
+                    current = current_attempt(req_dir) or {}
+                    merged_prev = list(dict.fromkeys(
+                        [*(current.get("merged_files") or []), *files]))
+                    attempts_append(req_dir, {
+                        "attempt_id": current.get("attempt_id") or f"merge-{req_dir.name}",
+                        "started_at": _now_iso(),
+                        "domains": current.get("domains") or {},
+                        "merged_files": merged_prev,
+                    })
+            except Exception as exc:  # noqa: BLE001
+                gate["findings"].append(f"变更并入 base 失败：{exc}")
         return gate
     affected = _parse_domain_list(fields.get("affected_domains"))
     global_flag = fields.get("affects_global_fact") == "是"
@@ -854,6 +1185,27 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                     return gate
     except (LayoutError, OSError):
         pass
+
+    # 需求变更并入预检：先把 base 可并入性/items 冲突在写域事实前判掉，避免半态。
+    if kind == "需求变更" and requirement_lineage_base(req_dir) != req_dir.resolve():
+        try:
+            base_dir = requirement_lineage_base(req_dir)
+            base_doc_p = base_dir / "requirement.md"
+            base_items_p = base_dir / "items.md"
+            change_items_p = req_dir / "items.md"
+            if not base_doc_p.is_file() or base_doc_p.is_symlink():
+                raise ValueError(f"base 需求事实缺失：{base_doc_p}")
+            if base_items_p.is_symlink() or change_items_p.is_symlink():
+                raise ValueError("items.md 不得为 symlink")
+            if change_items_p.is_file():
+                base_items_text = (base_items_p.read_text(encoding="utf-8")
+                                   if base_items_p.is_file() else "")
+                _merge_items_text(base_items_text,
+                                  change_items_p.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            gate["skipped_reason"] = "change_merge_precheck_failed"
+            gate["findings"].append(f"变更并入 base 失败（预检）：{exc}")
+            return gate
 
     # 逐域：对账 + 应用
     snapshot = _snapshot_hashes((req_dir / "requirement.md").read_text(encoding="utf-8",
@@ -1022,19 +1374,31 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         else:
             rec["reason"] = r.get("reason") or "；".join(r.get("conflicts") or [])
         domains_rec[slug] = rec
-    attempts_append(req_dir, {
-        "attempt_id": attempt_id, "started_at": _now_iso(),
-        "domains": domains_rec,
-    })
     # 收口推进（复评 B-2 NF-A）：全部机器域 applied 且**无 skipped/failed/conflict**
     # 才推进——skipped 域（global_writeback_manual/domain_file_missing）的事实面
     # 机器未见证，机器不得代置已收口（§12.8 时序）；skipped 域列人工义务清单。
     status_advanced = False
+    merged_files: list[str] = []
+    merge_failed = False
     manual_duties = [f"域 {slug}：{r.get('reason') or r.get('skipped_reason') or 'skipped'}"
                      for slug, r in domain_results.items() if r["status"] == "skipped"]
-    if (domain_results
-            and all(r["status"] == "applied" for r in domain_results.values())
-            and not any(r["status"] == "skipped" for r in domain_results.values())):
+    all_applied = (bool(domain_results)
+                   and all(r["status"] == "applied" for r in domain_results.values())
+                   and not any(r["status"] == "skipped" for r in domain_results.values()))
+    # 需求变更收口：在置已收口前把本次 delta 并入 base 唯一需求事实（维护者底线：
+    # 外层 requirement.md/items.md 始终是唯一最新事实；变更节点只是本批 delta）。
+    is_change_node = (kind == "需求变更"
+                      and requirement_lineage_base(req_dir) != req_dir.resolve())
+    owned_merge_files: list[str] = []
+    if all_applied and is_change_node and not dry_report:
+        try:
+            current = merge_change_into_base(root, req_dir)
+            merged_files.extend(current.get("files") or [])
+            owned_merge_files.extend(current.get("owned_files") or [])
+        except Exception as exc:  # noqa: BLE001
+            gate["findings"].append(f"变更并入 base 失败：{exc}")
+            merge_failed = True
+    if all_applied and not merge_failed:
         doc = req_dir / "requirement.md"
         text = doc.read_text(encoding="utf-8")
         advanced = _advance_status_line(text)
@@ -1046,6 +1410,35 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             status_advanced = True
         else:
             gate["findings"].append("状态行不在 {已拆,已确认}，跳过推进")
+    # 同步存量已收口但未并入 base 的变更节点（幂等修复旧仓）。
+    if status_advanced and not dry_report:
+        try:
+            sync = sync_closed_changes_into_base(root, requirement_lineage_base(req_dir))
+            if sync.get("errors"):
+                gate["findings"].extend(
+                    f"存量变更并入失败：{item}" for item in sync["errors"])
+            for rel in sync.get("files") or []:
+                if rel not in merged_files:
+                    merged_files.append(rel)
+            for rel in sync.get("owned_files") or []:
+                if rel not in owned_merge_files:
+                    owned_merge_files.append(rel)
+        except Exception as exc:  # noqa: BLE001
+            gate["findings"].append(f"存量变更并入 base 失败：{exc}")
+    # 崩溃/部分成功重试：marker 已在 base 但上次没来得及记 attempt ⇒ 用 owned_files 补齐。
+    if owned_merge_files and not dry_report:
+        recorded = {str(f) for row in attempts_load(req_dir)
+                    for f in (row.get("merged_files") or [])}
+        for rel in owned_merge_files:
+            if rel not in recorded and rel not in merged_files:
+                merged_files.append(rel)
+    if merged_files and not dry_report:
+        _git_add(root, merged_files)
+    attempts_append(req_dir, {
+        "attempt_id": attempt_id, "started_at": _now_iso(),
+        "domains": domains_rec,
+        **({"merged_files": merged_files} if merged_files else {}),
+    })
     # 索引刷新（≥1 域 applied 才刷）
     if any_applied and not dry_report:
         try:
@@ -1061,7 +1454,9 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                                 + "（skipped 域机器未见证 ⇒ 不推进已收口）")
     gate["domains"] = domain_results
     gate["attempt_id"] = attempt_id
-    gate["written_files"] = applied_files
+    gate["written_files"] = applied_files + merged_files
+    if merged_files:
+        gate["merged_files"] = merged_files
     gate["status_advanced"] = status_advanced
     gate["status"] = _gate_status(domain_results, status_advanced, any_applied)
     return gate
@@ -1215,7 +1610,8 @@ def fact_writeback_allowed_files(root: Path, req_root_rel: str) -> set[str]:
     落点根 apply-attempts.jsonl）——治理链（guarded_continuation）经 meta 透传，
     CLI/非治理路径不消费本函数。"""
     root = Path(root).resolve()
-    from _support.workflow_plan import read_requirement_fields, resolve_requirement_root
+    from _support.workflow_plan import (
+        read_requirement_fields, requirement_lineage_base, resolve_requirement_root)
     rel = normalize_req_rel(root, req_root_rel)
     req_dir = resolve_requirement_root(root, rel)
     if req_dir is None:
@@ -1233,7 +1629,16 @@ def fact_writeback_allowed_files(root: Path, req_root_rel: str) -> set[str]:
         if global_flag:
             out.add(f"{base_rel}/{facts.global_name()}")
         out.add(f"{req_dir.relative_to(root).as_posix()}/requirement.md")
+        out.add(f"{req_dir.relative_to(root).as_posix()}/items.md")
         out.add(f"{req_dir.relative_to(root).as_posix()}/{ATTEMPTS_FILE}")
+        lineage_base = requirement_lineage_base(req_dir)
+        if lineage_base != req_dir.resolve():
+            base_doc_rel = lineage_base.relative_to(root).as_posix()
+            out.add(f"{base_doc_rel}/requirement.md")
+            out.add(f"{base_doc_rel}/items.md")
+        req_index = (load_layout(root).assets_root / "requirements" / "_index.md")
+        if req_index.exists():
+            out.add(req_index.relative_to(root).as_posix())
     except (LayoutError, ValueError, OSError):
         return out
     return out

@@ -23,6 +23,11 @@ for _p in (str(TESTS_DIR), str(DISPATCH_SCRIPTS_DIR)):
 from _platform import VALID_ENV_LABELS, VALID_SKIP_KINDS, env_label  # noqa: E402
 import pytest_dispatch  # noqa: E402
 
+
+def _norm_nodeid(raw: object) -> str:
+    """复用采集侧的只归一化路径段实现（避免两份逻辑漂移）。"""
+    return pytest_dispatch._norm_rel(str(raw))
+
 FIXED_KINDS = frozenset({"platform_exclusive", "capability_missing", "dependency_missing"})
 ALL_SKIP_KINDS = FIXED_KINDS | frozenset({"runtime_guard"})
 MAX_EXPIRES_DAYS = {
@@ -282,11 +287,11 @@ def load_collected_fixtures(root: Path) -> dict[str, tuple[set[str], set[str]]]:
         col_skips = data.get("collection_skipped_modules")
         if not isinstance(nodes, list) or not isinstance(col_skips, list):
             raise AssertionError(f"{f} 缺少列表字段 nodes/collection_skipped_modules")
-        node_set = {str(n).replace("\\", "/") for n in nodes}
+        node_set = {_norm_nodeid(n) for n in nodes}
         if not node_set and not col_skips:
             raise AssertionError(f"{f} nodes 与 collection_skipped_modules 同时为空")
         col_set = {
-            str(item["module"] if isinstance(item, dict) else item).replace("\\", "/")
+            _norm_nodeid(item["module"] if isinstance(item, dict) else item)
             for item in col_skips
         }
         out[env] = (node_set, col_set)
@@ -352,7 +357,7 @@ def validate_manifest_and_repo(
     triage_cache: dict[Path, str] = {}
 
     for idx, entry in enumerate(entries):
-        node = str(entry.get("node") or "").replace("\\", "/").strip()
+        node = _norm_nodeid(entry.get("node") or "").strip()
         kind = str(entry.get("kind") or "").strip()
         exp_on = list(entry.get("expected_on") or [])
         reason = str(entry.get("reason") or "").strip()

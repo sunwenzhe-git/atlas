@@ -575,7 +575,8 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
                   "requirement-items.md 已预填领取引用表；"
                   "开工前补全 coverage-matrix.md 四列覆盖（#73）")
         else:
-            print(f"  落点模式：条目正文唯一住址 = {req_rel}/items.md；"
+            print(f"  落点模式：本节点条目在 {req_rel}/items.md"
+                  "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
                   "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return 0
@@ -677,7 +678,7 @@ def _render_claim_table_migrated(title: str, req_rel: str, items: list[dict], ex
     lines = [
         f"# 需求条目领取表 — {title}",
         "",
-        f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{req_rel}/items.md`；"
+        f"> 落点模式（RFC-20261122-03）：本节点条目在 `{req_rel}/items.md`（需求变更节点收口时并入所属 base 的 items.md；base 是该需求唯一最新事实）；"
         "本卡**不复制正文**，只写领取引用行。",
         "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
         "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
@@ -1541,6 +1542,21 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         return die(str(exc), code=rc)
 
     res["change_backflow"] = res.get("bug_backflow")
+    # B3 收口门（RFC-20261128-01-B3 D6 宽车道）：finish_task 成功返回后过门——
+    # 主路径与 already 重跑路径都到这里（幂等补域；NB1：attempt written_files
+    # 已在 finish_task 侧并入新鲜度门 allowed_extra，重跑过得了 scope 门）。
+    # 2026-12-24：门必须同时对 --json 与文本模式生效（否则 JSON 调用路径绕过
+    # 产品事实写回与「需求变更收口并入 base」的收集）。
+    gate_req_root = target_task.get("requirement_root")
+    gate_closeout = res.get("requirement_closeout")
+    if gate_req_root and gate_closeout and \
+            gate_closeout.get("product_fact_writeback") == "required":
+        try:
+            from _support.fact_writeback import run_closeout_gate
+            gate_result = run_closeout_gate(root, str(gate_req_root))
+        except Exception as exc:  # noqa: BLE001 —— 门本体异常不吞 finish 成果
+            gate_result = {"status": "error", "findings": [f"收口门异常：{exc}"]}
+        res["writeback_gate"] = gate_result
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
@@ -1568,19 +1584,6 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         change = res.get("change_backflow") or {}
         if change.get("applicable"):
             print(f"  变更/缺陷回推：{len(change.get('artifacts') or [])} 个封印产物；审查锚 {change.get('review')}")
-        # B3 收口门（RFC-20261128-01-B3 D6 宽车道）：finish_task 成功返回后过门——
-        # 主路径与 already 重跑路径都到这里（幂等补域；NB1：attempt written_files
-        # 已在 finish_task 侧并入新鲜度门 allowed_extra，重跑过得了 scope 门）。
-        gate_req_root = target_task.get("requirement_root")
-        gate_closeout = res.get("requirement_closeout")
-        if gate_req_root and gate_closeout and \
-                gate_closeout.get("product_fact_writeback") == "required":
-            try:
-                from _support.fact_writeback import run_closeout_gate
-                gate_result = run_closeout_gate(root, str(gate_req_root))
-            except Exception as exc:  # noqa: BLE001 —— 门本体异常不吞 finish 成果
-                gate_result = {"status": "error", "findings": [f"收口门异常：{exc}"]}
-            res["writeback_gate"] = gate_result
         req_root = target_task.get("requirement_root")
         closeout = res.get("requirement_closeout")
         if req_root and closeout:

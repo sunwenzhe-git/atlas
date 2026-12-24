@@ -5,6 +5,7 @@
 > 关联 issue：[#83 需求变更落点应归属 base 需求的 changes/](https://github.com/sunwenzhe-git/atlas/issues/83)（2026-12-02 拉取正文，comments = 0）
 > 关联：`RFC-20261128-01`（需求变更包）、`RFC-20261124-01`（三类需求增量）、`RFC-20261122-03`（需求落点）
 > 范围：需求变更与缺陷两类增量节点都下沉到 base 需求目录；`changes/<CHG-id>/` 与 `bugs/<BUG-id>/` 并列，共用同一套台账白名单、解析、谱系与状态机判据。
+> 后注（2026-12-24，issue #119）：落点归属（`changes/` / `bugs/` 下沉）仍有效；本文「base 不可变 / `increment_never_mutates_base` / 谱系并集充当当前需求」口径已被维护者底线取代——base 的 `requirement.md`+`items.md` 是需求唯一最新事实，需求变更收口时并入 base（见 `shared/gates.md` 的 `merge_change_into_base` 行；M282 改归该门）。
 > 底稿：`/Users/sunwenzhe/Desktop/百炼/v3/docs/design/20261202-atlas需求变更落点模型-RFC.md`（v0.1，未修改、未删除）
 
 ## 0. 校准备注（接稿记录）

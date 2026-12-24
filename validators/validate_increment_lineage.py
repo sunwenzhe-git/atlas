@@ -23,6 +23,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 
 from _support.bug_record import RECORD_FILE
 from _support.layout import LayoutError, load_layout
+from _support.prd_tables import split_row_cells
 from _support.workflow_plan import (
     INCREMENT_CONTAINERS, INCREMENT_KIND, NODE_ID_PATTERNS, REQUIREMENT_RELATED_RE,
     iter_requirement_bases, read_requirement_fields, requirement_lineage_nodes,
@@ -62,7 +63,7 @@ def _table_rows(text: str) -> list[list[str]]:
     for start, line in enumerate(lines):
         if not line.lstrip().startswith("|"):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = [c.strip() for c in split_row_cells(line.strip())]
         if not any(c == "ID" or c.startswith("ID（") or c.startswith("ID(")
                    for c in cells):
             continue
@@ -73,8 +74,8 @@ def _table_rows(text: str) -> list[list[str]]:
                 if rows:
                     break
                 continue
-            cs = [c.strip() for c in s.strip("|").split("|")]
-            if all(set(c) <= set("-: ") for c in cs):
+            cs = [c.strip() for c in split_row_cells(s)]
+            if cs and all(set(c) <= set("-: ") for c in cs):
                 continue
             rows.append(cs)
         return rows[1:] if rows else []
@@ -83,6 +84,26 @@ def _table_rows(text: str) -> list[list[str]]:
 
 def _item_ids(text: str) -> list[str]:
     return [row[0].strip() for row in _table_rows(text) if row and row[0].strip()]
+
+
+def _is_merged_duplicate(base: Path, first: Path, second: Path,
+                         first_row: list[str], second_row: list[str]) -> bool:
+    """base 与已收口变更节点同条目：当 base requirement.md 带并入标记且行逐格相等。"""
+    change = next((node for node in (first, second) if node.parent.name == "changes"), None)
+    other = next((node for node in (first, second) if node != change), None)
+    if change is None or other is None or other != base:
+        return False
+    if [cell.strip() for cell in first_row] != [cell.strip() for cell in second_row]:
+        return False
+    if requirement_type(change) != "需求变更":
+        return False
+    if read_requirement_fields(change).get("状态") != "已收口":
+        return False
+    try:
+        text = (base / "requirement.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return f"<!-- atlas:merged-change:{change.name} -->" in text
 
 
 EXEMPTION_REL = Path("reviews") / "legacy-increment-landing.md"
@@ -403,22 +424,35 @@ def validate(root: Path) -> Result:
 
     for base in bases:
         base_rel = base.relative_to(root).as_posix()
-        seen: dict[str, str] = {}
+        seen: dict[str, tuple[Path, list[str]]] = {}
         for node in requirement_lineage_nodes(base):
             items = node / ITEMS_FILE
             if not items.is_file() or items.is_symlink():
                 continue
             try:
-                ids = _item_ids(items.read_text(encoding="utf-8", errors="replace"))
+                text = items.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             node_rel = node.relative_to(root).as_posix()
-            for item_id in ids:
-                if item_id in seen:
+            node_seen: set[str] = set()
+            for row in _table_rows(text):
+                if not row or not row[0].strip():
+                    continue
+                item_id = row[0].strip()
+                if item_id in node_seen:
                     res.add(f"lineage:{base_rel}", "FAIL",
-                            f"谱系条目 ID 复用：{item_id}（{seen[item_id]} / {node_rel}）")
+                            f"节点内条目 ID 重复：{item_id}（{node_rel}）")
+                    continue
+                node_seen.add(item_id)
+                if item_id in seen:
+                    prev_node, prev_row = seen[item_id]
+                    if _is_merged_duplicate(base, prev_node, node, prev_row, row):
+                        continue
+                    prev_rel = prev_node.relative_to(root).as_posix()
+                    res.add(f"lineage:{base_rel}", "FAIL",
+                            f"谱系条目 ID 复用：{item_id}（{prev_rel} / {node_rel}）")
                 else:
-                    seen[item_id] = node_rel
+                    seen[item_id] = (node, row)
     return res
 
 

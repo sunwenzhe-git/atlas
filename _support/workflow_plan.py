@@ -1792,7 +1792,7 @@ def write_claim_items(task_dir: Path, task: dict,
         path.write_text("\n".join([
             f"# 需求条目领取表 — {task['title']}",
             "",
-            f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{requirement_root_rel}/items.md`；"
+            f"> 落点模式（RFC-20261122-03）：本节点条目在 `{requirement_root_rel}/items.md`（需求变更节点收口时并入所属 base 的 items.md；base 是该需求唯一最新事实）；"
             "本卡**不复制正文**，只写领取引用行。",
             "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
             "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
@@ -1815,7 +1815,7 @@ def write_claim_items(task_dir: Path, task: dict,
         lines = [
             f"# 需求条目领取表 — {task['title']}",
             "",
-            f"> 落点模式（RFC-20261122-03）：条目正文唯一住址在需求落点 `{requirement_root_rel}/items.md`；"
+            f"> 落点模式（RFC-20261122-03）：本节点条目在 `{requirement_root_rel}/items.md`（需求变更节点收口时并入所属 base 的 items.md；base 是该需求唯一最新事实）；"
             "本卡**不复制正文**，只写领取引用行。",
             "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
             "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",

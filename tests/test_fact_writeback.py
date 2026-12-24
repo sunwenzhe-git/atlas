@@ -9,6 +9,7 @@ retire 依赖闭包〔候选文档基面，NF2〕/ 漂移逐行匹配 / attempt 
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -357,6 +358,270 @@ def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> No
     # 重跑幂等：已收口 ⇒ skipped
     gate2 = run_closeout_gate(root, "product/requirements/demo-req")
     assert gate2["skipped_reason"] == "already_closed"
+
+
+def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatch) -> None:
+    """M395：变更收口 delta 与条目并入 base，外层始终是唯一最新需求事实（可重跑幂等）。
+
+    禁用 `merge_change_into_base`（置空返回）⇒ 本用例必红（M395）。
+    """
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    base_gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert base_gate["status_advanced"] is True, base_gate
+    node = base / "changes" / "CHG-20261202-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-01\n\n"
+        "**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n"
+        "**基线需求状态**：已收口\n"
+        "**状态**：已拆\n"
+        "**affected_domains**：demo\n"
+        "**affects_global_fact**：否\n"
+        "**fact_snapshot**：—\n\n"
+        "> 审计台账：`record.json`；证据正文唯一住址：`work/变更请求.md`。\n\n"
+        "**变更原因**：把演示功能乙改名为演示功能丙。\n\n"
+        "## 1. 背景与目标\n\n把演示功能乙改名为演示功能丙。\n\n"
+        "## Delta 计算规则\n\n保留原文标题。\n\n"
+        "## 按域变更 delta\n\n### 域：demo\n\n"
+        "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+        "| modify | FN | FN-DEMO-001 | FN-DEMO-001 \\| 演示功能乙 | FN-DEMO-001 \\| 演示功能丙 |\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-02 | p2 | 变更 | 变更后的条目原文 |\n\n条目总数：1\n", encoding="utf-8")
+    gate = run_closeout_gate(root, "product/requirements/demo-req/changes/CHG-20261202-01")
+    assert gate["status_advanced"] is True, gate
+    base_text = (base / "requirement.md").read_text(encoding="utf-8")
+    assert "## 变更 CHG-20261202-01" in base_text
+    assert "把演示功能乙改名为演示功能丙。" in base_text
+    assert "**变更原因**：把演示功能乙改名为演示功能丙。" in base_text
+    assert "### Delta 计算规则" in base_text
+    assert "### 按域变更 表" in base_text and base_text.count("## 按域变更 delta") == 1
+    assert "<!-- atlas:merged-change:CHG-20261202-01 -->" in base_text
+    base_items = (base / "items.md").read_text(encoding="utf-8")
+    assert "| R-02 | p2 | 变更 | 变更后的条目原文 |" in base_items
+    assert "条目总数：2" in base_items
+    assert fw.merge_change_into_base(root, node)["merged"] is False
+    gate2 = run_closeout_gate(root, "product/requirements/demo-req/changes/CHG-20261202-01")
+    assert gate2["skipped_reason"] == "already_closed"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_text
+    assert (base / "items.md").read_text(encoding="utf-8") == base_items
+
+
+def test_change_closeout_merge_fail_closed_on_items_conflict(tmp_path: Path, monkeypatch) -> None:
+    """并入 items 冲突/结构非法 ⇒ fail-closed：不写 base、不推进已收口。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    assert run_closeout_gate(root, "product/requirements/demo-req")["status_advanced"] is True
+    node = base / "changes" / "CHG-20261202-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-01\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已收口\n"
+        "**状态**：已拆\n**affected_domains**：demo\n"
+        "**affects_global_fact**：否\n**fact_snapshot**：—\n\n"
+        "## 按域变更 delta\n\n### 域：demo\n\n"
+        "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+        "| modify | FN | FN-DEMO-001 | FN-DEMO-001 \\| 演示功能乙 | FN-DEMO-001 \\| 演示功能丙 |\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | p1 | §1 | 与 base 不同的改写 |\n\n条目总数：1\n", encoding="utf-8")
+    before_doc = (base / "requirement.md").read_bytes()
+    gate = run_closeout_gate(root, "product/requirements/demo-req/changes/CHG-20261202-01")
+    assert gate["status_advanced"] is False, gate
+    assert any("并入 base 失败" in finding for finding in gate["findings"]), gate
+    assert (base / "requirement.md").read_bytes() == before_doc
+    assert read_requirement_fields(node)["状态"] == "已拆"
+
+
+def test_sync_closed_changes_into_base_backfills_legacy_closed_node(tmp_path: Path) -> None:
+    """存量修复：已收口但未并入 base 的变更节点由 sync 幂等并回 base。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    import _support.fact_writeback as fw
+    node = base / "changes" / "CHG-20261202-02"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-02\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已拆\n"
+        "**状态**：已收口\n\n## 1. 背景与目标\n\n存量已收口变更正文。\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-03 | p3 | 存量 | 存量已收口条目 |\n\n条目总数：1\n", encoding="utf-8")
+    before = (base / "requirement.md").read_text(encoding="utf-8")
+    first = fw.sync_closed_changes_into_base(root, base)
+    assert first["merged"] == ["CHG-20261202-02"], first
+    after = (base / "requirement.md").read_text(encoding="utf-8")
+    assert after != before and "存量已收口变更正文。" in after
+    base_items = (base / "items.md").read_text(encoding="utf-8")
+    assert "| R-03 | p3 | 存量 | 存量已收口条目 |" in base_items
+    assert "条目总数：2" in base_items
+    second = fw.sync_closed_changes_into_base(root, base)
+    assert second["merged"] == [] and not second["files"], second
+    assert (base / "requirement.md").read_text(encoding="utf-8") == after
+
+
+def test_already_closed_gate_sync_backfills_and_records_attempt(
+        tmp_path: Path, monkeypatch) -> None:
+    """存量补并：already_closed 分支写入 base 并记入 attempt（不留无主暂存物）。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    assert run_closeout_gate(root, "product/requirements/demo-req")["status_advanced"] is True
+    node = base / "changes" / "CHG-20261202-02"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-02\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已拆\n"
+        "**状态**：已收口\n\n## 1. 背景与目标\n\n已收口存量正文。\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-03 | p3 | 存量 | 已收口存量条目 |\n\n条目总数：1\n", encoding="utf-8")
+    rel = "product/requirements/demo-req/changes/CHG-20261202-02"
+    gate = run_closeout_gate(root, rel)
+    assert gate["skipped_reason"] == "already_closed"
+    rel_base_doc = "product/requirements/demo-req/requirement.md"
+    rel_base_items = "product/requirements/demo-req/items.md"
+    assert {rel_base_doc, rel_base_items} <= set(gate["written_files"])
+    assert "已收口存量正文。" in (base / "requirement.md").read_text(encoding="utf-8")
+    assert "R-03" in (base / "items.md").read_text(encoding="utf-8")
+    rows = attempts_load(node)
+    assert any(rel_base_doc in (row.get("merged_files") or []) for row in rows)
+    count = len(rows)
+    gate2 = run_closeout_gate(root, rel)
+    assert gate2.get("skipped_reason") == "already_closed"
+    assert len(attempts_load(node)) == count
+
+
+def test_already_closed_gate_recovers_marker_without_attempt(
+        tmp_path: Path, monkeypatch) -> None:
+    """崩溃/部分成功重试：marker 已在 base 但无 attempt ⇒ owned_files 补齐台账。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    assert run_closeout_gate(root, "product/requirements/demo-req")["status_advanced"] is True
+    node = base / "changes" / "CHG-20261202-03"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-03\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已拆\n"
+        "**状态**：已收口\n\n## 1. 背景与目标\n\n已并入但缺 attempt。\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-05 | p5 | 补 | 补并条目 |\n\n条目总数：1\n", encoding="utf-8")
+    doc = base / "requirement.md"
+    doc.write_text(
+        doc.read_text(encoding="utf-8")
+        + "\n## 变更 CHG-20261202-03\n\n已并入但缺 attempt。\n\n"
+        + "<!-- atlas:merged-change:CHG-20261202-03 -->\n", encoding="utf-8")
+    rel = "product/requirements/demo-req/changes/CHG-20261202-03"
+    gate = run_closeout_gate(root, rel)
+    assert gate["skipped_reason"] == "already_closed"
+    assert "product/requirements/demo-req/requirement.md" in gate["written_files"]
+    assert "R-05" in (base / "items.md").read_text(encoding="utf-8")
+    rows = attempts_load(node)
+    assert any("product/requirements/demo-req/requirement.md"
+               in (row.get("merged_files") or []) for row in rows)
+
+
+def test_merge_detects_manual_heading_without_duplicate_body(tmp_path: Path) -> None:
+    """旧仓已手工并入同名 `## 变更` 节 ⇒ 只补 marker + 条目，不重复追加正文。"""
+    root = _git_repo(tmp_path)
+    # 独立最小 base（不经 gate），避免 git/快照依赖
+    base = root / "product" / "requirements" / "demo-req"
+    base.mkdir(parents=True)
+    (base / "requirement.md").write_text(
+        "# 演示需求\n\n**状态**：已收口\n\n## 变更 CHG-20261202-01\n\n手工内容。\n",
+        encoding="utf-8")
+    (base / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | p1 | §1 | 原文 |\n\n条目总数：1\n",
+        encoding="utf-8")
+    node = base / "changes" / "CHG-20261202-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-01\n\n**类型**：需求变更\n**状态**：已收口\n\n"
+        "## 1. 背景与目标\n\n机器内容。\n", encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-04 | p4 | 新增 | 新条目 |\n\n条目总数：1\n",
+        encoding="utf-8")
+    import _support.fact_writeback as fw
+    result = fw.merge_change_into_base(root, node)
+    assert result["manual_detected"] is True
+    text = (base / "requirement.md").read_text(encoding="utf-8")
+    assert text.count("## 变更 CHG-20261202-01") == 1
+    assert "手工内容。" in text and "机器内容。" not in text
+    assert "<!-- atlas:merged-change:CHG-20261202-01 -->" in text
+    assert "R-04" in (base / "items.md").read_text(encoding="utf-8")
+
+
+def test_finish_json_runs_writeback_gate(tmp_path: Path, monkeypatch, capsys) -> None:
+    """`finish --json` 必须触发收口门、回传 writeback_gate 且真实并入 base。"""
+    from scripts import atlas_workflow as workflow
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    node = base / "changes" / "CHG-20261202-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261202-01\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已拆\n"
+        "**状态**：已拆\n**affected_domains**：demo\n"
+        "**affects_global_fact**：否\n**fact_snapshot**：—\n\n"
+        "## 1. 背景与目标\n\nJSON finish 并入正文。\n\n"
+        "## 按域变更 delta\n\n### 域：demo\n\n"
+        "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+        "| modify | FN | FN-DEMO-001 | FN-DEMO-001 \\| 演示功能甲 | FN-DEMO-001 \\| 演示功能乙 |\n",
+        encoding="utf-8")
+    (node / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-02 | p2 | 变更 | JSON 并入条目 |\n\n条目总数：1\n", encoding="utf-8")
+    rel_node = "product/requirements/demo-req/changes/CHG-20261202-01"
+    task_dir = root / ".atlas" / "tasks" / "T-J"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-J", "title": "T-J", "status": "todo", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-11-22",
+        "requirement_root": rel_node,
+    }), encoding="utf-8")
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    monkeypatch.setattr(workflow, "_finish_change_backflow", lambda *a, **k: None)
+    fake_res = {
+        "bug_backflow": {"applicable": False},
+        "e2e_precondition": {"status": "SKIP", "reason": ""},
+        "structure_freshness": {"status": "SKIP", "reason": ""},
+        "impact_reconcile": {"status": "skip", "skip_reason": []},
+        "archived": {"status": "ok", "path": "p"},
+        "requirement_closeout": {
+            "product_fact_writeback": "required", "all_cards_closed": True,
+            "requirement_status_target": "已收口", "findings": []},
+        "completed_tasks": 1, "total_tasks": 1, "all_done": True,
+    }
+    monkeypatch.setattr(workflow, "finish_task", lambda *a, **k: fake_res)
+    args = argparse.Namespace(unit="T-J", json=True, dry_run=False, force=False)
+    rc = workflow.cmd_finish(args, root)
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert payload["writeback_gate"]["status_advanced"] is True, payload["writeback_gate"]
+    assert "## 变更 CHG-20261202-01" in (base / "requirement.md").read_text(encoding="utf-8")
+    assert "R-02" in (base / "items.md").read_text(encoding="utf-8")
 
 
 def test_closeout_gate_blocks_base_with_pending_increment(tmp_path: Path, monkeypatch) -> None:

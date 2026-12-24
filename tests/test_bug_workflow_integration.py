@@ -541,7 +541,7 @@ def test_nested_bug_node_flow_verify_then_finish(tmp_path: Path) -> None:
     before = base_doc.read_bytes()
     result = _finish(fixture)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert base_doc.read_bytes() == before, "finish 不得改写 base requirement.md"
+    assert base_doc.read_bytes() == before, "缺陷 finish 不得改写 base requirement.md"
 
 
 def test_verify_runs_increment_lineage_gate(tmp_path: Path) -> None:
@@ -814,15 +814,17 @@ def test_seal_bug_anchor_resolves_qualified_node_with_duplicate_bare_id(tmp_path
 
 
 def test_increment_finish_never_writes_base_status(tmp_path: Path) -> None:
-    """M282：finish 收口嵌套变更节点时不得写 base 的状态行（写集断言）。"""
+    """M282：finish 收口嵌套变更节点时不得改写 base 的**状态**行。
+
+    变更事实并入 base 由收口门的 `merge_change_into_base` 承载（另测），
+    本钉只守「增量收口不重写 base 生命周期状态」。
+    """
     fixture = _make_bug_fixture(
         tmp_path, kind="需求变更", slug="demo-req/changes/CHG-20261202-01")
     _write_review(fixture)
     base_doc = fixture.root / "product" / "requirements" / "demo-req" / "requirement.md"
-    before = base_doc.read_bytes()
     result = _finish(fixture)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert base_doc.read_bytes() == before, "finish 不得改写 base requirement.md"
     assert "**状态**：已确认" in base_doc.read_text(encoding="utf-8")
     from validators import validate_increment_lineage as lineage
     assert lineage.validate(fixture.root).status == "PASS"
