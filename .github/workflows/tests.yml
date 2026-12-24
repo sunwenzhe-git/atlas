@@ -21,16 +21,12 @@ on:
         description: "Pytest target/flags for Windows job(s)"
         type: string
         default: ""
-      macos_pytest:
-        description: "Pytest target/flags for macOS job"
-        type: string
-        default: ""
       posix_pytest:
         description: "Pytest target/flags for POSIX job"
         type: string
         default: ""
       full_suite:
-        description: "Run full pytest suite across all 4 jobs"
+        description: "Run full pytest suite across the 3 jobs (POSIX + Windows x2; macOS track is local-only)"
         type: choice
         options:
           - "false"
@@ -101,7 +97,6 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
           INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
-          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
           INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
           INPUT_FULL_SUITE: ${{ inputs.full_suite }}
           INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
@@ -247,173 +242,6 @@ jobs:
             ${{ runner.temp }}/full-suite-ok-*.json
           if-no-files-found: warn
 
-  macos:
-    name: macOS (core smoke / platform-neutral)
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      ATLAS_TEST_ENV: macos
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.expected_head_sha != '' && inputs.expected_head_sha || github.sha }}
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install pytest
-        run: python -m pip install --upgrade pytest
-
-      - name: Record runner info and verify expected SHA
-        id: meta
-        run: |
-          echo "PLAYWRIGHT_BROWSERS_PATH=${RUNNER_TEMP}/ms-playwright" >> "$GITHUB_ENV"
-          uname -a
-          head_sha="$(git rev-parse HEAD)"
-          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          exp="${{ inputs.expected_head_sha }}"
-          if [ -n "$exp" ]; then
-            exp_lc="$(printf '%s' "$exp" | tr '[:upper:]' '[:lower:]')"
-            if [ "$head_sha" != "$exp_lc" ]; then
-              echo "HEAD mismatch: $head_sha != $exp_lc" >&2
-              exit 1
-            fi
-          fi
-
-      - name: Validate dispatch inputs
-        if: inputs.baseline_mode != 'raw'
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
-          INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
-          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
-          INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
-          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
-          INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
-          INPUT_DISPATCH_NONCE: ${{ inputs.dispatch_nonce }}
-          INPUT_BASELINE_MODE: ${{ inputs.baseline_mode }}
-        run: python .github/scripts/pytest_dispatch.py --validate-inputs --check-head
-
-      - name: Install Playwright latest stable
-        id: pw_install
-        run: |
-          npm install --no-save --no-package-lock @playwright/test@latest
-          pw_ver="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
-          echo "pw_ver=$pw_ver" >> "$GITHUB_OUTPUT"
-          test -e node_modules/.bin/playwright
-          test -f node_modules/@playwright/test/cli.js
-
-      - name: Cache Playwright browsers
-        id: pw_cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: pw-${{ runner.os }}-${{ steps.pw_install.outputs.pw_ver }}
-
-      - name: Install Chromium browser
-        if: steps.pw_cache.outputs.cache-hit != 'true'
-        run: npx playwright install chromium
-
-      - name: Verify Playwright readiness and playground skip reason
-        if: inputs.baseline_mode != 'raw'
-        run: |
-          python - <<'PY'
-          import importlib.util, sys, tempfile
-          from pathlib import Path
-          root = Path(".").resolve()
-          sys.path.insert(0, str(root / "tests"))
-          spec = importlib.util.spec_from_file_location("pg", root / "tests" / "test_atlas_verify_playground.py")
-          pg = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(pg)
-          reason = pg._pw_skip_reason()
-          assert reason is None, f"Expected _pw_skip_reason() is None, got: {reason}"
-          pw = pg._load_pw_runner()
-          with tempfile.TemporaryDirectory() as td:
-              proj = Path(td) / "proj"
-              scripts_dir = proj / "product" / "e2e" / "scripts"
-              scripts_dir.mkdir(parents=True)
-              (proj / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
-              ok, why = pw.probe(scripts_dir)
-              assert ok, f"pw.probe failed: {why}"
-              bok, bwhy = pw.probe_browser(scripts_dir)
-              assert bok, f"pw.probe_browser failed: {bwhy}"
-          print("Playwright readiness verified")
-          PY
-
-      # --- Raw baseline capture mode ---
-      - name: Raw collect-only baseline
-        if: inputs.baseline_mode == 'raw'
-        continue-on-error: true
-        run: python -m pytest tests/ --collect-only -q > "${RUNNER_TEMP}/collected.txt" 2>&1
-
-      - name: Raw full pytest baseline
-        if: inputs.baseline_mode == 'raw' && always()
-        run: |
-          set -o pipefail
-          python -m pytest tests/ -q --junitxml="${RUNNER_TEMP}/junit.xml" | tee "${RUNNER_TEMP}/pytest-raw.log"
-
-      - name: Upload raw baseline artifact
-        if: inputs.baseline_mode == 'raw' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: baseline-macos-${{ steps.meta.outputs.head_sha }}
-          path: |
-            ${{ runner.temp }}/collected.txt
-            ${{ runner.temp }}/junit.xml
-            ${{ runner.temp }}/pytest-raw.log
-          if-no-files-found: warn
-
-      # --- Normal PR / push mode ---
-      - name: Run PR smoke list
-        if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
-        run: |
-          python .github/scripts/pytest_dispatch.py --smoke-list tests/ci_smoke.list
-          python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env macos --job "macOS (core smoke / platform-neutral)"
-
-      - name: Run dispatched macos_pytest
-        if: inputs.baseline_mode != 'raw' && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.macos_pytest != ''
-        env:
-          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
-        run: python .github/scripts/pytest_dispatch.py --run --mode selected --expr-env INPUT_MACOS_PYTEST --env macos --job "macOS (core smoke / platform-neutral)"
-
-      - name: Upload selected macOS artifact
-        if: inputs.baseline_mode != 'raw' && always() && github.event_name == 'workflow_dispatch' && inputs.full_suite != 'true' && inputs.macos_pytest != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: selected-macos-${{ steps.meta.outputs.head_sha }}
-          path: |
-            ${{ runner.temp }}/junit.xml
-            ${{ runner.temp }}/skip-audit.json
-            ${{ runner.temp }}/selected-ok-*.json
-          if-no-files-found: warn
-
-      # --- Normal full-suite mode ---
-      - name: Run full pytest suite
-        if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
-        run: python .github/scripts/pytest_dispatch.py --run --mode full --env macos --job "macOS (core smoke / platform-neutral)" --shards 2
-
-      - name: Verify full-suite marker and junit
-        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
-        run: python .github/scripts/pytest_dispatch.py --check-marker --mode full
-
-      - name: Upload full-suite macOS artifact
-        if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
-        uses: actions/upload-artifact@v4
-        with:
-          name: full-suite-macos-${{ steps.meta.outputs.head_sha }}
-          path: |
-            ${{ runner.temp }}/junit.xml
-            ${{ runner.temp }}/skip-audit.json
-            ${{ runner.temp }}/full-suite-ok-*.json
-          if-no-files-found: warn
-
   windows:
     name: Windows smoke (Git Bash / CLI)
     runs-on: windows-2022
@@ -471,7 +299,6 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
           INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
-          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
           INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
           INPUT_FULL_SUITE: ${{ inputs.full_suite }}
           INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
@@ -677,7 +504,6 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           INPUT_WINDOWS_TRACK: ${{ inputs.windows_track }}
           INPUT_WINDOWS_PYTEST: ${{ inputs.windows_pytest }}
-          INPUT_MACOS_PYTEST: ${{ inputs.macos_pytest }}
           INPUT_POSIX_PYTEST: ${{ inputs.posix_pytest }}
           INPUT_FULL_SUITE: ${{ inputs.full_suite }}
           INPUT_EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}

@@ -51,7 +51,7 @@ ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest p
 
 **为什么**：`tests/test_platform_skips.py` 的「实时 collected ⇔ fixture 漂移」校验
 （`check_live_collect`）**只在 `ATLAS_TEST_ENV` 设置时**才跑。裸 `pytest tests/` 会跳过它，
-于是「新增测试文件但没更新 `tests/fixtures/platform_collected/*.json`」在本机全绿、CI 四轨全红
+于是「新增测试文件但没更新 `tests/fixtures/platform_collected/*.json`」在本机全绿、CI 三轨全红（macOS 轨 2026-12-24 已从 CI 删、本地 `ATLAS_TEST_ENV=macos` 覆盖；平台夹具仍四轨）
 （2026-12-20 实测：`3ce402d` + `9ebb7fc` 两次踩同一个坑）。
 
 **改什么要连带更新**（三处同批）：

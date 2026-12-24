@@ -87,9 +87,10 @@ CI_DISPATCH_FIND_TIMEOUT_SEC = 180
 
 # 发版必须真实出现并通过的测试 job（与 .github/workflows/tests.yml 的 name: 逐字一致；
 # test_release_gate 解析该文件交叉校验，改名时提交即红）。
+# 2026-12-24 去 macOS 轨（D238）：GitHub 托管 macos-15 排队常取消 + 维护者本机即 macOS
+# （本地 ATLAS_TEST_ENV=macos 全量覆盖）⇒ CI 三轨（POSIX + Windows ×2）。
 REQUIRED_CI_JOBS = (
     "POSIX batch preflight",
-    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )
@@ -102,7 +103,6 @@ CI_BAD_CONCLUSIONS = {
 }
 EXPECTED_FULL_ARTIFACTS: dict[str, tuple[str, str]] = {
     "posix": ("POSIX batch preflight", "ubuntu-posix"),
-    "macos": ("macOS (core smoke / platform-neutral)", "macos"),
     "windows": ("Windows smoke (Git Bash / CLI)", "windows-git-bash"),
     "windows-native": ("Windows native (PowerShell, no bash)", "windows-native"),
 }
@@ -568,7 +568,6 @@ def _build_dispatch_inputs(head_sha: str, nonce: str) -> dict[str, str]:
     return {
         "windows_track": "both",
         "windows_pytest": "",
-        "macos_pytest": "",
         "posix_pytest": "",
         "full_suite": "true",
         "expected_head_sha": head_sha,
@@ -742,7 +741,9 @@ def verify_dispatch_artifacts(
     token: str,
     root: Path | None = ROOT_DIR,
 ) -> dict[str, dict]:
-    """下载并逐项校验四轨 full-suite artifact（marker + junit + skip_audit_passed + 互异覆盖）。"""
+    """下载并逐项校验三轨 full-suite artifact（marker + junit + skip_audit_passed + 互异覆盖）。
+
+    三轨 = POSIX + Windows ×2；macOS 轨已删（2026-12-24 D238），由本地 ATLAS_TEST_ENV=macos 覆盖。"""
     code, artifacts, _ = github_paginate(
         f"/repos/{slug}/actions/runs/{run_id}/artifacts?per_page=100",
         token,
@@ -840,7 +841,7 @@ def verify_dispatch_artifacts(
             verified[slug_key] = {"marker": marker, "junit": junit}
 
     if seen_pairs != set(EXPECTED_FULL_ARTIFACTS.values()):
-        raise RuntimeError(f"四轨 artifact 覆盖集合不完整：{seen_pairs}")
+        raise RuntimeError(f"三轨 artifact 覆盖集合不完整：{seen_pairs}")
     return verified
 
 
@@ -927,7 +928,7 @@ def _dispatch_full_gate_once(
     token: str,
     root: Path | None,
 ) -> str:
-    """单次 dispatch 四环境全量闸门：找 run → 等 jobs 结论 → 校验 artifacts / push runs / tip。
+    """单次 dispatch 三环境全量闸门：找 run → 等 jobs 结论 → 校验 artifacts / push runs / tip。
 
     仅当 run 的失败全由「排队取消」（cancelled ∧ 无 runner ∧ 零 step）构成时抛
     `DispatchQueueCancelledError`（由外层重 dispatch）；真失败给既有硬拦 RuntimeError。
@@ -955,7 +956,7 @@ def _dispatch_full_gate_once(
     find_deadline = min(poll_deadline, time.time() + find_timeout)
 
     print(
-        f"⏳ 已触发四环境全量 CI (nonce={nonce}, head={head_sha[:7]}, 超时 {timeout_sec}s)..."
+        f"⏳ 已触发三环境全量 CI (nonce={nonce}, head={head_sha[:7]}, 超时 {timeout_sec}s)..."
     )
     matched_run: dict | None = None
     while time.time() < find_deadline:
@@ -1010,7 +1011,7 @@ def _dispatch_full_gate_once(
                 )
             if verdict == "green":
                 matched_run = run_obj
-                print(f"  ✅ dispatch 全量 CI 四轨全绿 (run_id={run_id})")
+                print(f"  ✅ dispatch 全量 CI 三轨全绿 (run_id={run_id})")
                 break
             state = ", ".join(f"{j.get('name')}:{j.get('status')}" for j in jobs)
             if state != last_state or detail != last_detail:
@@ -1027,7 +1028,7 @@ def _dispatch_full_gate_once(
         time.sleep(CI_POLL_INTERVAL_SEC)
 
     verify_dispatch_artifacts(slug, run_id, head_sha, token, root=root)
-    print("  ✅ 四环境 full-suite artifact & junit 校验通过")
+    print("  ✅ 三环境 full-suite artifact & junit 校验通过")
     verify_head_push_workflows(slug, head_sha, token, deadline=poll_deadline)
     print("  ✅ push workflows（tests.yml / deploy.yml）校验通过")
     verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
@@ -1042,7 +1043,7 @@ def run_release_full_ci_and_wait(
     branch: str = "main",
     root: Path | None = None,
 ) -> str:
-    """发版前唯一 CI 闸门：校验 tip → dispatch 四环境全量 → 校验 jobs & artifacts → 校验 push runs → 复检 tip。
+    """发版前唯一 CI 闸门：校验 tip → dispatch 三环境全量 → 校验 jobs & artifacts → 校验 push runs → 复检 tip。
 
     队列容错（2026-12-24 维护者拍板）：GitHub 托管 runner 排队超时自动取消（cancelled ∧
     无 runner ∧ 零 step）可重 dispatch（默认 2 次尝试 = 首次 + 1 次重试；

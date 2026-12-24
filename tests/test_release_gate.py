@@ -144,7 +144,6 @@ def test_non_release_head_is_out_of_scope(tmp_path) -> None:
 
 REQUIRED_JOBS = (
     "POSIX batch preflight",
-    "macOS (core smoke / platform-neutral)",
     "Windows smoke (Git Bash / CLI)",
     "Windows native (PowerShell, no bash)",
 )
@@ -183,7 +182,7 @@ def test_required_jobs_match_workflow_file() -> None:
     text = (PKG_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     names = set(re.findall(r"^    name:\s*(.+?)\s*$", text, re.M))
     assert set(release.REQUIRED_CI_JOBS) == names
-    assert len(release.REQUIRED_CI_JOBS) == 4
+    assert len(release.REQUIRED_CI_JOBS) == 3
 
 
 def _make_artifact_zip(
@@ -208,7 +207,7 @@ def _make_artifact_zip(
     return buf.getvalue()
 
 
-def _good_four_artifacts_and_zips(head_sha: str, collected: int = 50) -> tuple[list[dict], dict[str, bytes]]:
+def _good_three_artifacts_and_zips(head_sha: str, collected: int = 50) -> tuple[list[dict], dict[str, bytes]]:
     artifacts: list[dict] = []
     zips: dict[str, bytes] = {}
     for idx, (slug_key, (job_name, env_label)) in enumerate(release.EXPECTED_FULL_ARTIFACTS.items(), start=1):
@@ -232,20 +231,20 @@ def _good_four_artifacts_and_zips(head_sha: str, collected: int = 50) -> tuple[l
 
 
 def test_ci_gate_blocks_red_runs(monkeypatch) -> None:
-    """CI 判定与 dispatch 失败、重复、跳过、startup_failure、0 jobs、缺失 macOS 均按规拦截。"""
+    """CI 判定与 dispatch 失败、重复、跳过、startup_failure、0 jobs、缺失必需 job 均按规拦截。"""
     assert release.ci_gate_verdict([])[0] == "waiting"
     all_ok = [_run(n) for n in REQUIRED_JOBS]
     assert release.ci_gate_verdict(all_ok) == ("green", "")
 
-    # macOS 缺失 / 失败 / startup_failure / skipped / 重名
-    assert release.ci_gate_verdict([r for r in all_ok if "macOS" not in r["name"]])[0] == "waiting"
+    # 必需 job 缺失 / 失败 / startup_failure / skipped / 重名
+    assert release.ci_gate_verdict([r for r in all_ok if "Windows native" not in r["name"]])[0] == "waiting"
     assert release.ci_gate_verdict(
-        [_run(n, "failure" if "macOS" in n else "success") for n in REQUIRED_JOBS]
+        [_run(n, "failure" if "Windows native" in n else "success") for n in REQUIRED_JOBS]
     )[0] == "bad"
     assert release.ci_gate_verdict(
         [_run(n, "startup_failure" if i == 0 else "success") for i, n in enumerate(REQUIRED_JOBS)]
     )[0] == "bad"
-    assert release.ci_gate_verdict(all_ok + [_run("macOS (core smoke / platform-neutral)")])[0] == "bad"
+    assert release.ci_gate_verdict(all_ok + [_run("POSIX batch preflight")])[0] == "bad"
     assert release.ci_gate_verdict(all_ok + [_run("Deploy", "in_progress", status="in_progress")])[0] == "waiting"
 
     # evaluate_workflow_run_and_jobs: run 级 conclusion != success / 0 jobs / completed 缺 job 均 bad
@@ -257,7 +256,7 @@ def test_ci_gate_blocks_red_runs(monkeypatch) -> None:
     )[0] == "bad"
     assert release.evaluate_workflow_run_and_jobs(
         {"id": 3, "status": "completed", "conclusion": "success"},
-        [_run(n) for n in REQUIRED_JOBS if "macOS" not in n],
+        [_run(n) for n in REQUIRED_JOBS if "Windows native" not in n],
         required_jobs=REQUIRED_JOBS,
     )[0] == "bad"
 
@@ -283,11 +282,11 @@ def test_release_order_versions_before_commit_and_tag_after_ci() -> None:
 
 
 def test_full_ci_gate_happy_path_pagination_date_and_latest_override(monkeypatch, tmp_path) -> None:
-    """验证 nonce dispatch、分页/Date 头窗口、run_attempt 过滤、4 artifact 校验、push 最新 run 覆盖历史 cancelled。"""
+    """验证 nonce dispatch、分页/Date 头窗口、run_attempt 过滤、3 artifact 校验、push 最新 run 覆盖历史 cancelled。"""
     sha = "a" * 40
     dispatched: list[dict] = []
     tip_checks: list[str] = []
-    artifacts, zips = _good_four_artifacts_and_zips(sha, collected=50)
+    artifacts, zips = _good_three_artifacts_and_zips(sha, collected=50)
 
     monkeypatch.setattr(release, "get_github_token", lambda: "tok")
     monkeypatch.setattr(release, "get_repo_slug", lambda: "a/b")
@@ -316,7 +315,7 @@ def test_full_ci_gate_happy_path_pagination_date_and_latest_override(monkeypatch
             return 200, {"id": 999, "status": "completed", "conclusion": "success", "run_attempt": 2}, {}
         if path.startswith("/repos/a/b/actions/runs/999/jobs"):
             return 200, {
-                "total_count": 5,
+                "total_count": 4,
                 "jobs": [
                     {"name": "POSIX batch preflight", "status": "completed", "conclusion": "failure", "run_attempt": 1},
                     *[{**_run(n), "run_attempt": 2} for n in REQUIRED_JOBS],
@@ -324,8 +323,8 @@ def test_full_ci_gate_happy_path_pagination_date_and_latest_override(monkeypatch
             }, {}
         if path.startswith("/repos/a/b/actions/runs/999/artifacts"):
             if "page=2" not in path:
-                return 200, {"total_count": 4, "artifacts": artifacts[:2]}, {}
-            return 200, {"total_count": 4, "artifacts": artifacts[2:]}, {}
+                return 200, {"total_count": 3, "artifacts": artifacts[:2]}, {}
+            return 200, {"total_count": 3, "artifacts": artifacts[2:]}, {}
         if path.startswith(f"/repos/a/b/actions/runs?head_sha={sha}"):
             deploy_calls["n"] += 1
             runs_list = [
@@ -406,9 +405,9 @@ def test_verify_dispatch_artifacts_rejects_forgery_and_small_collected(monkeypat
         return release.verify_dispatch_artifacts("a/b", 1, sha, "tok", root=root)
 
     # 1. selected-* 冒充
-    base_arts, base_zips = _good_four_artifacts_and_zips(sha, collected=50)
-    forged = [a for a in base_arts if "macos" not in a["name"]] + [{
-        "id": 999, "name": f"selected-macos-{sha}", "expired": False, "archive_download_url": "https://x/sel"
+    base_arts, base_zips = _good_three_artifacts_and_zips(sha, collected=50)
+    forged = [a for a in base_arts if "posix" not in a["name"]] + [{
+        "id": 999, "name": f"selected-posix-{sha}", "expired": False, "archive_download_url": "https://x/sel"
     }]
     with pytest.raises(RuntimeError, match="selected artifact 冒充全量"):
         run_check(forged, base_zips)
@@ -547,7 +546,7 @@ def test_push_workflow_zero_jobs_or_startup_failure_and_manifest_baseline_mismat
         json.dumps({"baselines": {"ubuntu-posix": {"collected": 3445}}}),
         encoding="utf-8",
     )
-    arts, zips = _good_four_artifacts_and_zips(sha, collected=50)
+    arts, zips = _good_three_artifacts_and_zips(sha, collected=50)
     monkeypatch.setattr(release, "github_paginate", lambda *a, **k: (200, arts, {}))
     monkeypatch.setattr(release, "github_download_artifact", lambda url, tok: zips[url])
     with pytest.raises(RuntimeError, match="manifest基线 3445"):
@@ -601,23 +600,23 @@ def _job(name: str, conclusion: str = "success", *, runner: str = "GitHub Action
 def test_queue_cancelled_dispatch_is_retryable_predicate() -> None:
     """任务4（2026-12-24 维护者拍板）：仅「cancelled ∧ 无 runner ∧ 零 steps」算排队取消可重试。"""
     good = {n: _job(n) for n in REQUIRED_JOBS}
-    queued_mac = _job("macOS (core smoke / platform-neutral)", "cancelled", runner="", steps=[])
+    queued_win = _job("Windows native (PowerShell, no bash)", "cancelled", runner="", steps=[])
     run = {"status": "completed", "conclusion": "failure", "run_attempt": 1}
-    others = [good[n] for n in REQUIRED_JOBS if not n.startswith("macOS")]
-    jobs = others + [queued_mac]
-    assert release.is_runner_queue_cancellation(queued_mac) is True
+    others = [good[n] for n in REQUIRED_JOBS if not n.startswith("Windows native")]
+    jobs = others + [queued_win]
+    assert release.is_runner_queue_cancellation(queued_win) is True
     assert release.dispatch_queue_only_cancellation(run, jobs) is True
     # 已分到 runner / 跑了步骤后才 cancelled ⇒ 真红，不重试
-    ran_cancelled = _job("macOS (core smoke / platform-neutral)", "cancelled",
+    ran_cancelled = _job("Windows native (PowerShell, no bash)", "cancelled",
                          runner="GitHub Actions 9", steps=[{"name": "run"}])
     assert release.is_runner_queue_cancellation(ran_cancelled) is False
     assert release.dispatch_queue_only_cancellation(run, others + [ran_cancelled]) is False
     # 其它 job 真失败 ⇒ 不重试
-    jobs3 = others + [queued_mac]
+    jobs3 = others + [queued_win]
     jobs3[0] = _job("POSIX batch preflight", "failure")
     assert release.dispatch_queue_only_cancellation(run, jobs3) is False
     # 必需 job 缺失 / run 未完成 ⇒ 不重试
-    assert release.dispatch_queue_only_cancellation(run, [queued_mac]) is False
+    assert release.dispatch_queue_only_cancellation(run, [queued_win]) is False
     assert release.dispatch_queue_only_cancellation(
         {"status": "in_progress", "run_attempt": 1}, jobs) is False
 

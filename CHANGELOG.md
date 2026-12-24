@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+### CI 去掉 macOS 轨（维护者 2026-12-24「我们本地就是mac，我不需要啊」）
+
+- ci(tests): `.github/workflows/tests.yml` 删 `macos` job（`macos_pytest` 输入与 env 一并去；`full_suite` 描述改 3 jobs）——macOS 轨由本地 `ATLAS_TEST_ENV=macos` 全量覆盖（维护者本机即 macOS）；`scripts/release.py` REQUIRED_CI_JOBS / EXPECTED_FULL_ARTIFACTS 四→三（POSIX + Windows ×2）、`_build_dispatch_inputs` 去 `macos_pytest`；`shared/gates.md :144`、`DESIGN.md` D238、`AGENTS.md` 同步；`tests/test_release_gate.py` 三轨化。平台夹具四轨（`platform_collected/*.json`）不变——本地 macOS 轨仍用 `macos.json`。
+
 ## [v0.7.0-beta.5] - 2026-12-24
 
 ### 零产品事实 delta 的变更收口（issue #120，2026-12-24）
