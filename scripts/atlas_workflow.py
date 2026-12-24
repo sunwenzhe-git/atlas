@@ -1621,8 +1621,12 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                 print(f"  回写提醒：缺陷 {req_root} 先比对既有产品事实；"
                       "仅当事实缺失或错误时回写，否则只关闭缺陷。")
             elif closeout["product_fact_writeback"] == "required":
-                print(f"  回写提醒：① 需求落点 {req_root} 的条目按域沉淀回产品事实"
-                      "（FN/R/AC/文案规范表 + 变更记录）；② 落点状态行推进为「已收口」。")
+                if (closeout.get("change_package") or {}).get("affected_domains") == []:
+                    print(f"  回写提醒：需求落点 {req_root} 未声明受影响域——零产品事实 delta"
+                          "时请在「按域变更 delta」节体内单独写一行「无」；收口门据此机器收口。")
+                else:
+                    print(f"  回写提醒：① 需求落点 {req_root} 的条目按域沉淀回产品事实"
+                          "（FN/R/AC/文案规范表 + 变更记录）；② 落点状态行推进为「已收口」。")
             else:
                 for finding in closeout.get("findings", []):
                     print(f"  回写阻断：{finding}")
@@ -1655,7 +1659,12 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                         line += "；冲突：" + "；".join(r["conflicts"][:2])
                     print(line)
                 if gate.get("status_advanced"):
-                    print("  ★ 全部域应用成功，落点状态行已推进为「已收口」")
+                    if gate.get("no_fact_delta"):
+                        print("  ★ 无产品事实 delta（delta 节已显式声明「无」）："
+                              "落点状态行已推进为「已收口」"
+                              + ("；确认稿已并入 base" if gate.get("merged_files") else ""))
+                    else:
+                        print("  ★ 全部域应用成功，落点状态行已推进为「已收口」")
                 elif gate.get("status") == "blocked_env":
                     print("  收口门未跑成（环境前置不满足）：机器未见证任何域，"
                           "保持已拆——按下面的人工义务清单处理后再重跑 finish")
@@ -1696,6 +1705,66 @@ def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
         print(f"fact_snapshot 预演（{result.get('diff')}）")
         return 0
     return die(f"fact_snapshot 未登记（{status}）", code=1)
+
+
+def cmd_sync_changes(args: argparse.Namespace, root: Path) -> int:
+    """存量已收口未并入 base 的变更节点补并（RFC-20261224-01 §2.6）。
+
+    默认只读预览三态（待并入 / 已并入 / 在途）；`--apply` 走既有
+    sync_closed_changes_into_base + git add + base 台账记账（持写锁由 main 接线）。
+    """
+    from _support.fact_writeback import (
+        apply_closed_changes_merge, closed_changes_merge_status)
+    from _support.workflow_plan import (
+        requirement_lineage_base, resolve_requirement_argument,
+        resolve_requirement_root)
+    req_root, ref_state, candidates = resolve_requirement_argument(root, args.requirement)
+    if ref_state == "ambiguous":
+        return die("需求落点引用有歧义（多个候选）："
+                   + "、".join(c.as_posix() for c in candidates) + "（请改传完整路径）")
+    if req_root is None:
+        return die(f"需求落点引用无法解析：{args.requirement}")
+    node = resolve_requirement_root(root, req_root)
+    if node is None:
+        return die(f"需求落点无法解析为唯一合法目录：{args.requirement}")
+    base = Path(requirement_lineage_base(node)).resolve()
+    try:
+        rel_parts = base.relative_to(Path(root).resolve()).parts
+    except ValueError:
+        rel_parts = base.parts
+    if "archive" in rel_parts:
+        return die("归档 base 只读：拒绝补并（归档不可改写）")
+    do_apply = bool(args.apply) and not bool(getattr(args, "dry_run", False))
+    if do_apply:
+        result = apply_closed_changes_merge(root, base)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"sync-changes @ {base.name}  --apply：并入 "
+                  f"{len(result.get('merged') or [])} 个变更节点")
+            for change_id in result.get("merged") or []:
+                print(f"  - 并入 {change_id}")
+            print(f"  写盘文件 {len(result.get('files') or [])}；"
+                  f"新增条目 {len(result.get('added_items') or [])}")
+            for err in result.get("errors") or []:
+                print(f"  ! {err}")
+        return 1 if result.get("errors") else 0
+    rows = closed_changes_merge_status(root, base)
+    counts = {state: sum(1 for r in rows if r["state"] == state)
+              for state in ("pending", "merged", "open")}
+    if args.json:
+        print(json.dumps({"base": base.name, "changes": rows,
+                          "pending": counts["pending"], "merged": counts["merged"],
+                          "open": counts["open"]}, ensure_ascii=False, indent=2))
+    else:
+        print(f"sync-changes @ {base.name}（只读预览；--apply 才写盘）")
+        print(f"  待并入 {counts['pending']} / 已并入 {counts['merged']}"
+              f" / 在途 {counts['open']}")
+        label = {"pending": "待并入", "merged": "已并入", "open": "在途"}
+        for row in rows:
+            print(f"  - {row['change_id']}：{label[row['state']]}"
+                  f"（状态 {row['status'] or '缺失'}）")
+    return 0
 
 
 def cmd_preview(args: argparse.Namespace, root: Path) -> int:
@@ -2221,6 +2290,15 @@ def main() -> int:
     p_wt.add_argument("--name", required=True, help="worktree 短名（分支 = wt-<name>）")
     p_wt.add_argument("--path", help="init 目标路径（缺省 ../<仓名>-wt-<name>）")
 
+    # sync-changes（RFC-20261224-01：存量已收口未并入 base 的变更节点预览 / 补并）
+    p_sync = sub.add_parser("sync-changes",
+                            help="存量已收口未并入 base 的变更节点：只读预览三态 / --apply 并入",
+                            parents=[common])
+    p_sync.add_argument("--requirement", required=True,
+                        help="需求落点（base 或其下任一节点；实体路径 / 逻辑 slug）")
+    p_sync.add_argument("--apply", action="store_true",
+                        help="执行并入（缺省只读预览；--dry-run 叠加时仍按预览处理）")
+
     args = ap.parse_args()
     root = Path(args.root).resolve()
 
@@ -2239,12 +2317,15 @@ def main() -> int:
         "fact-snapshot": cmd_fact_snapshot,
         "preview": cmd_preview,
         "worktree": cmd_worktree,
+        "sync-changes": cmd_sync_changes,
     }
     handler = dispatch_map.get(args.subcommand)
     if not handler:
         return die(f"未知子命令：{args.subcommand}")
     try:
-        if args.subcommand == "migrate-legacy":
+        if args.subcommand in ("migrate-legacy", "sync-changes"):
+            # sync-changes 同 migrate-legacy 口径：只有显式 --apply 才 mutating
+            # （merge_change_into_base 是非原子读改写，--apply 必须持写锁，A-M1）
             mutating = bool(getattr(args, "apply", False)) and not bool(
                 getattr(args, "dry_run", False))
         else:

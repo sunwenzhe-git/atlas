@@ -31,8 +31,15 @@ OPS = ("add", "modify", "retire")
 TARGET_TYPES = ("FN", "RULE", "AC", "COPY")
 GLOBAL_KEY = "__global__"
 ATTEMPTS_FILE = "apply-attempts.jsonl"
-DOMAIN_HEADING_RE = re.compile(r"^#{1,6}\s+.*按域变更.*delta\s*$", re.M)
+DELTA_HEADING_RE = re.compile(r"^#{1,6}\s+[^\n]*按域变更[^\n]*delta[^\n]*$", re.M)
 DOMAIN_SUB_RE = re.compile(r"^#{2,6}\s+域：(?P<slug>[a-z0-9][a-z0-9-]+|__global__)\s*$", re.M)
+NONE_DECL_RE = re.compile(r"^(?:[-*+]\s+)?(?:无|不适用)(?:\s*[（(].*[）)])?[。.．]?$")
+FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
+ZERO_FACT_DECL_FINDING = (
+    "本次变更未声明任何受影响域（affected_domains 键在值空、affects_global_fact≠是）："
+    "若确无产品事实 delta，请保留「按域变更 delta」节标题并在节体内单独写一行「无」"
+    "（或「不适用（理由…）」；整行写，自由句不算），节内不得留 delta 表或「域：」小节；"
+    "否则补全 affected_domains 与各域 delta 小节")
 # 与 validate_facts 同口径（待迁移债）：id → 定位正则
 TARGET_ID_RES = {"FN": FN_ID_RE, "RULE": RULE_ID_RE, "AC": AC_ID_RE}
 
@@ -89,6 +96,60 @@ def _prd_dir(root: Path) -> Path:
 
 # ───────────────────────── D2：delta 解析（fail-closed）─────────────────────────
 
+def _delta_section_span(req_text: str) -> tuple[int, int] | None:
+    """「按域变更 delta」节跨度 [标题行, 终止行)；找不到标题 ⇒ None。
+
+    节标题定位正则（DELTA_HEADING_RE，解析器现役模式语义，允许 delta 后带尾文）、
+    节跨度、域小节正则（DOMAIN_SUB_RE）、表格行判定与 parse_domain_deltas /
+    no_fact_delta_declared 共用（单源；旧死常量 DOMAIN_HEADING_RE 要求 delta 落
+    行尾，语义不同且零引用，已删）。
+    """
+    m = DELTA_HEADING_RE.search(req_text)
+    if not m:
+        return None
+    lines = req_text.splitlines()
+    start = req_text[:m.start()].count("\n")
+    level = len(m.group(0).strip().split(" ")[0])
+    stop = len(lines)
+    for j in range(start + 1, len(lines)):
+        if re.match(r"^(#{1,%d})\s" % level, lines[j]):
+            stop = j
+            break
+    return start, stop
+
+
+def no_fact_delta_declared(req_text, affected, affects_global) -> bool:
+    """零受影响事实面 ∧ delta 节显式声明「无」/「不适用」∧ 节内无残留 delta。
+
+    可无项必须显式（global-rules §5）：空域变更要过机器收口门，delta 节体内须有
+    整行 `无` / `不适用`（可带括号理由）；自由说明句不算。判定以 splitlines 逐行
+    为基面（CRLF 安全）；声明行只在围栏外计数，残留判定与解析器同观（raw、围栏
+    盲）——节内任何表格行 / 域小节行都判未声明（fail-closed：声明「无」却留 delta
+    表 = 静默丢 delta）。对一切异常输入返回 False，不得抛（verify 调用点在
+    `except Exception: pass` 内，抛异常会静默吞掉整段假收口检查）。
+    """
+    try:
+        if affected or affects_global or not isinstance(req_text, str):
+            return False
+        span = _delta_section_span(req_text)
+        if span is None:
+            return False
+        start, stop = span
+        lines = req_text.splitlines()
+        in_fence = False
+        declared = False
+        for line in lines[start + 1:stop]:
+            if FENCE_LINE_RE.match(line):
+                in_fence = not in_fence
+            if line.strip().startswith("|") or DOMAIN_SUB_RE.match(line):
+                return False
+            if not in_fence and NONE_DECL_RE.match(line.strip()):
+                declared = True
+        return declared
+    except Exception:  # noqa: BLE001 —— 不抛契约
+        return False
+
+
 def parse_domain_deltas(req_text: str,
                         affected: list[str],
                         affects_global: bool) -> dict[str, list[dict]]:
@@ -100,18 +161,11 @@ def parse_domain_deltas(req_text: str,
     批内重复目标 (类型, ID) ⇒ fail-closed（复评 A NF1：last-write-wins 丢 delta）。
     """
     findings: list[str] = []
-    m = re.search(r"^#{1,6}\s+[^\n]*按域变更[^\n]*delta[^\n]*$", req_text, re.M)
-    if not m:
+    span = _delta_section_span(req_text)
+    if span is None:
         raise DeltaParseError(["缺「按域变更 delta」节（已确认态必填，§12.6 建议结构第 5 节）"])
     lines = req_text.splitlines()
-    start = req_text[:m.start()].count("\n")
-    level = len(m.group(0).strip().split(" ")[0])
-    stop = len(lines)
-    for j in range(start + 1, len(lines)):
-        hm = re.match(r"^(#{1,%d})\s" % level, lines[j])
-        if hm:
-            stop = j
-            break
+    start, stop = span
     deltas: dict[str, list[dict]] = {}
     seen_keys: set[tuple[str, str, str]] = set()
     i = start + 1
@@ -727,6 +781,67 @@ def sync_closed_changes_into_base(root: Path, base_dir: Path) -> dict:
         result["owned_files"].extend(merged.get("owned_files") or [])
     return result
 
+def closed_changes_merge_status(root: Path, base_dir: Path) -> list[dict]:
+    """只读：base 下 changes/ 需求变更节点三态（待并入 / 已并入 / 在途）。
+
+    `pending` = 已收口 ∧ base 无幂等 marker；`merged` = base 带
+    `<!-- atlas:merged-change:<CHG-id> -->`；`open` = 未收口。零写盘。
+    """
+    root = Path(root).resolve()  # noqa: F841 —— 与 sync_closed_changes_into_base 同签名
+    base = Path(base_dir).resolve()
+    from _support.workflow_plan import read_requirement_fields
+    doc = base / "requirement.md"
+    base_text = doc.read_text(encoding="utf-8", errors="replace") if doc.is_file() else ""
+    out: list[dict] = []
+    changes_dir = base / "changes"
+    if not changes_dir.is_dir() or changes_dir.is_symlink():
+        return out
+    for child in sorted(changes_dir.iterdir()):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        fields = read_requirement_fields(child)
+        if fields.get("类型") != "需求变更":
+            continue
+        status = fields.get("状态")
+        merged = merged_change_marker(child.name) in base_text
+        state = "merged" if merged else ("pending" if status == "已收口" else "open")
+        out.append({"change_id": child.name, "status": status, "state": state})
+    return out
+
+
+def apply_closed_changes_merge(root: Path, base_dir: Path) -> dict:
+    """把 base 下已收口未并入的变更节点并入 base；返回 {merged, files, added_items, errors}。
+
+    `--apply` 语义（RFC-20261224-01 §2.6）：sync + git add 写盘文件 + 把 owned_files
+    中未记账者补进 files（同收口门 already_closed 分支的崩溃补齐语义）+ 向 **base**
+    的 apply-attempts.jsonl 追加记账行（行形状同 already_closed 分支；台账地址 =
+    base，有意选择——门内记账在被重跑节点的台账）。
+    """
+    root = Path(root).resolve()
+    base = Path(base_dir).resolve()
+    sync = sync_closed_changes_into_base(root, base)
+    files = [str(f) for f in sync.get("files") or []]
+    recorded = {str(f) for row in attempts_load(base)
+                for f in (row.get("merged_files") or [])}
+    for rel in sync.get("owned_files") or []:
+        if rel not in recorded and rel not in files:
+            files.append(str(rel))
+    if files:
+        _git_add(root, files)
+        current = current_attempt(base) or {}
+        merged_prev = list(dict.fromkeys(
+            [*(current.get("merged_files") or []), *files]))
+        attempts_append(base, {
+            "attempt_id": current.get("attempt_id") or f"merge-{base.name}",
+            "started_at": _now_iso(),
+            "domains": current.get("domains") or {},
+            "merged_files": merged_prev,
+        })
+    return {"merged": sync.get("merged") or [], "files": files,
+            "added_items": sync.get("added_items") or [],
+            "errors": sync.get("errors") or []}
+
+
 def _snapshot_hashes(req_text: str) -> dict[str, str]:
     """快照块 → {domain: sha256}。"""
     lines = req_text.splitlines()
@@ -1054,8 +1169,13 @@ def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[st
 
 
 def _advance_status_line(text: str) -> str | None:
-    """状态行推进：现值 ∈ {已拆, 已确认} ⇒ 已收口；否则 None（跳过记 finding）。"""
-    m = re.search(r"^(\*\*状态\*\*[：:])(已拆|已确认)\s*$", text, re.M)
+    """状态行推进：现值 ∈ {已拆, 已确认} ⇒ 已收口；否则 None（跳过记 finding）。
+
+    容忍冒号后的 `[ \\t]*` 与行尾空白（与 read_requirement_fields 同口径：
+    `**状态**： 已拆` 也是合法形态，否则域事实已写盘而节点永不推进 = 半收口）；
+    重写为规范形 `**状态**：已收口`（冒号原样保留）。
+    """
+    m = re.search(r"^(\*\*状态\*\*[：:])[ \t]*(已拆|已确认)[ \t]*$", text, re.M)
     if not m:
         return None
     return text[:m.start()] + m.group(1) + "已收口" + text[m.end():]
@@ -1065,7 +1185,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                       dry_report: bool = False) -> dict:
     """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
 
-    返回 {status, skipped_reason?, domains, report, written_files, status_advanced, findings}。
+    返回 {status, skipped_reason?, domains, report, written_files, status_advanced, no_fact_delta, findings}。
     """
     from _support.workflow_plan import (
         lineage_status, read_requirement_fields, requirement_lineage_base,
@@ -1151,18 +1271,31 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     if "affected_domains" not in fields or "fact_snapshot" not in fields:
         gate["skipped_reason"] = "change_package_incomplete"
         return gate
+    zero_expected = not affected and not global_flag
     try:
         deltas = parse_domain_deltas(
             (req_dir / "requirement.md").read_text(encoding="utf-8", errors="replace"),
             affected, global_flag)
     except DeltaParseError as exc:
         gate["skipped_reason"] = "delta_parse_failed"
-        gate["findings"] = exc.findings
+        gate["findings"] = list(exc.findings)
+        if zero_expected:
+            # 零域是同一缺陷的两种残缺形态之一（缺节/解析失败）⇒ 给同等质量的写法指针
+            gate["findings"].append(ZERO_FACT_DECL_FINDING)
         return gate
     closure = closure_check(deltas, affected, global_flag)
     if closure:
         gate["skipped_reason"] = "change_package_incomplete"
         gate["findings"] = closure
+        return gate
+    # 零受影响事实面：可无项必须显式（global-rules §5）——delta 节须有整行「无」声明，
+    # 空集才视为「全部事实面已应用」（vacuous）；否则按元数据不齐 skip 并给写法指引，
+    # 不写盘、不推进、不并入（与「忘了填域」不能同形：找不到 finding 就是漏填）。
+    if zero_expected and not no_fact_delta_declared(
+            (req_dir / "requirement.md").read_text(encoding="utf-8", errors="replace"),
+            affected, global_flag):
+        gate["skipped_reason"] = "change_package_incomplete"
+        gate["findings"] = [ZERO_FACT_DECL_FINDING]
         return gate
     # 父子切片门（复评 B-F8）：扫描 parent_requirement 反指
     try:
@@ -1377,12 +1510,15 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     # 收口推进（复评 B-2 NF-A）：全部机器域 applied 且**无 skipped/failed/conflict**
     # 才推进——skipped 域（global_writeback_manual/domain_file_missing）的事实面
     # 机器未见证，机器不得代置已收口（§12.8 时序）；skipped 域列人工义务清单。
+    # 零受影响事实面已显式声明（zero_expected，§2.1.1）：空集 vacuous applied——
+    # 未声明者在上面已提前 skip 返回，故到达此处 domain_results == {} ⇔ 已声明。
     status_advanced = False
     merged_files: list[str] = []
     merge_failed = False
     manual_duties = [f"域 {slug}：{r.get('reason') or r.get('skipped_reason') or 'skipped'}"
                      for slug, r in domain_results.items() if r["status"] == "skipped"]
-    all_applied = (bool(domain_results)
+    no_fact_delta = zero_expected
+    all_applied = ((no_fact_delta or bool(domain_results))
                    and all(r["status"] == "applied" for r in domain_results.values())
                    and not any(r["status"] == "skipped" for r in domain_results.values()))
     # 需求变更收口：在置已收口前把本次 delta 并入 base 唯一需求事实（维护者底线：
@@ -1439,8 +1575,8 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         "domains": domains_rec,
         **({"merged_files": merged_files} if merged_files else {}),
     })
-    # 索引刷新（≥1 域 applied 才刷）
-    if any_applied and not dry_report:
+    # 索引刷新（≥1 域 applied，或零事实面已声明推进后）
+    if (any_applied or status_advanced) and not dry_report:
         try:
             from _support.workflow_plan import write_requirements_index
             idx_warn = write_requirements_index(root)
@@ -1458,6 +1594,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     if merged_files:
         gate["merged_files"] = merged_files
     gate["status_advanced"] = status_advanced
+    gate["no_fact_delta"] = no_fact_delta
     gate["status"] = _gate_status(domain_results, status_advanced, any_applied)
     return gate
 

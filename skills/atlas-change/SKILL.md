@@ -48,6 +48,6 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 ## 权威边界
 
 - 类型、关联需求与状态以 `requirement.md` 为准；证据以对应报告（`work/` 或落点根）为准；审计元数据以 `record.json` 为准。
-- **一份需求一份唯一事实**：所属 `base` 的 `requirement.md`/`items.md` 是该需求的唯一最新事实；`changes/<CHG-id>/` 是本次变更的在途 delta，收口门会把变更正文与新增条目并入 `base`（幂等），缺陷默认只恢复既有行为。
+- **一份需求一份唯一事实**：所属 `base` 的 `requirement.md`/`items.md` 是该需求的唯一最新事实；`changes/<CHG-id>/` 是本次变更的在途 delta，收口门会把变更正文与新增条目并入 `base`（幂等），缺陷默认只恢复既有行为。零产品事实 delta 的变更：`**affected_domains**：` 键在值空 + `**fact_snapshot**：无`，delta 节体内单独写一行 `无`（或 `不适用（理由…）`；整行写，自由句不算；节内不得留 delta 表）——收口门据此机器收口并入 base。存量补并：`atlas workflow sync-changes --requirement <base>`（默认只读预览，`--apply` 才写）。
 - 语义冲突只报告，不替用户选边；精确改写必须来自签字决策文件。
 - 双落点规则与字段契约见 `.atlas/shared/single-source.md`、`.atlas/rings/facts/reference.md`、`.atlas/templates/bug/record.schema.json`。

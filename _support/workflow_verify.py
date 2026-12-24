@@ -392,10 +392,24 @@ def requirement_root_findings(root: Path) -> list[str]:
                                 if (d or {}).get("status") != "skipped")
                         for r in _rows)
                     if _meta_ok and not _machine_seen:
-                        findings.append(
-                            f"需求落点 {node_ref} 状态 = 已收口 但无机器写回 attempt "
-                            "（RFC-20261128-01-B3）：疑似人工假收口——按域应用无机器见证，"
-                            "请核对域产品事实是否已按 delta 沉淀")
+                        from _support.fact_writeback import (
+                            _parse_domain_list as _pdl, no_fact_delta_declared)
+                        _affected = _pdl(_fields.get("affected_domains"))
+                        _global = _fields.get("affects_global_fact") == "是"
+                        _doc_p = node / REQUIREMENT_DOC_FILE
+                        _doc_text = (_doc_p.read_text(encoding="utf-8", errors="replace")
+                                     if _doc_p.is_file() else "")
+                        # 零受影响事实面已显式声明（delta 节整行「无」）：机器可复算的
+                        # 见证就是这份声明，无写回面 ⇒ 不报假收口（RFC-20261224-01 §2.3）。
+                        if not no_fact_delta_declared(_doc_text, _affected, _global):
+                            _hint = ""
+                            if not _affected and not _global:
+                                _hint = ("；本次未声明任何受影响域：若确无产品事实 delta，"
+                                         "请在「按域变更 delta」节体内单独写一行「无」后重跑 verify")
+                            findings.append(
+                                f"需求落点 {node_ref} 状态 = 已收口 但无机器写回 attempt "
+                                "（RFC-20261128-01-B3）：疑似人工假收口——按域应用无机器见证，"
+                                f"请核对域产品事实是否已按 delta 沉淀{_hint}")
                 except Exception:  # noqa: BLE001 —— 软校验失败静默（不咬主判据）
                     pass
             if all_done and status != "已收口":

@@ -1191,3 +1191,377 @@ def test_gate_status_blocked_env_distinct_from_conflict(tmp_path: Path) -> None:
     assert fw._gate_status({"demo": {"status": "applied"}}, True, True) == "applied"
     # 空域集合不算 blocked_env（没东西可拦）
     assert fw._gate_status({}, False, False) == "conflict"
+
+
+# ── RFC-20261224-01（issue #120）：零产品事实 delta 的变更收口 ──────────────────
+
+def _make_zero_fact_change(base: Path, chg_id: str = "CHG-20261224-01", *,
+                           delta_body: str = "无（本次变更不改产品事实）",
+                           status: str = "已拆", with_items: bool = True) -> Path:
+    """已确认形态的零受影响事实面需求变更节点（delta 节 + 显式声明行）。"""
+    node = base / "changes" / chg_id
+    node.mkdir(parents=True)
+    text = (
+        f"# 需求变更 {chg_id}\n\n"
+        "**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n"
+        "**基线需求状态**：已收口\n"
+        f"**状态**：{status}\n"
+        "**affected_domains**：\n"
+        "**affects_global_fact**：否\n"
+        "**fact_snapshot**：无（本次变更不改产品事实）\n\n"
+        "> 审计台账：`record.json`；证据正文唯一住址：`work/变更请求.md`。\n\n"
+        "**变更原因**：调整交付切片顺序，不涉及任何域产品事实。\n\n"
+        "## 1. 背景与目标\n\n调整交付切片顺序。\n\n"
+        "## 按域变更 delta\n\n" + delta_body + "\n"
+    )
+    (node / REQUIREMENT_DOC_FILE).write_text(text, encoding="utf-8", newline="\n")
+    if with_items:
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-02 | p2 | 变更 | 切片二先于切片一交付 |\n\n条目总数：1\n",
+            encoding="utf-8", newline="\n")
+    return node
+
+
+def _closed_base_with_zero_fact_change(root: Path, monkeypatch, **kw):
+    """已收口 base（有域演示夹具已收口）+ 零域变更节点；返回 (base, node, rel_node)。"""
+    import _support.fact_writeback as fw
+    (root / ".atlas").mkdir()
+    base = _prepare_gate_fixture(root)
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    base_gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert base_gate["status_advanced"] is True, base_gate
+    node = _make_zero_fact_change(base, **kw)
+    _commit_all(root)
+    return base, node, "product/requirements/demo-req/changes/CHG-20261224-01"
+
+
+def test_zero_fact_delta_change_attested_closes_and_merges(tmp_path: Path, monkeypatch) -> None:
+    """M396/M400：已声明零产品事实 delta 的变更 ⇒ 照常并入 base、推进已收口、刷索引。"""
+    root = _git_repo(tmp_path)
+    base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    facts_path = root / "product" / "facts" / "demo-facts.md"
+    facts_before = facts_path.read_text(encoding="utf-8")
+    gate = run_closeout_gate(root, rel_node)
+    assert gate["status"] == "applied", gate
+    assert gate["status_advanced"] is True
+    assert gate["no_fact_delta"] is True
+    assert gate["domains"] == {}
+    assert read_requirement_fields(node)["状态"] == "已收口"
+    assert facts_path.read_text(encoding="utf-8") == facts_before  # 零写入域事实
+    base_text = (base / "requirement.md").read_text(encoding="utf-8")
+    assert "## 变更 CHG-20261224-01" in base_text
+    assert "<!-- atlas:merged-change:CHG-20261224-01 -->" in base_text
+    assert "调整交付切片顺序" in base_text
+    base_items = (base / "items.md").read_text(encoding="utf-8")
+    assert "| R-02 | p2 | 变更 | 切片二先于切片一交付 |" in base_items
+    rows = attempts_load(node)
+    assert rows and rows[-1]["domains"] == {}
+    assert rows[-1].get("merged_files") == [
+        "product/requirements/demo-req/requirement.md",
+        "product/requirements/demo-req/items.md",
+    ]
+    index_path = root / "product" / "requirements" / "_index.md"
+    assert index_path.is_file()
+    assert "| demo-req/changes/CHG-20261224-01 | 需求变更 | 已收口 |" in \
+        index_path.read_text(encoding="utf-8")
+    # 重跑幂等：already_closed 且 base 两文件逐字节不变
+    gate2 = run_closeout_gate(root, rel_node)
+    assert gate2.get("skipped_reason") == "already_closed"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_text
+    assert (base / "items.md").read_text(encoding="utf-8") == base_items
+
+
+@pytest.mark.parametrize("delta_body", ["", "无产品事实 delta", "这次不涉及产品事实"])
+def test_zero_fact_delta_without_explicit_declaration_is_skipped(
+        tmp_path: Path, monkeypatch, delta_body: str) -> None:
+    """M398：期望面为空但未显式声明 ⇒ skipped + 写法指引；零写入零推进。"""
+    root = _git_repo(tmp_path)
+    base, node, rel_node = _closed_base_with_zero_fact_change(
+        root, monkeypatch, delta_body=delta_body)
+    base_before = (base / "requirement.md").read_text(encoding="utf-8")
+    gate = run_closeout_gate(root, rel_node)
+    assert gate["skipped_reason"] == "change_package_incomplete", gate
+    assert gate["status_advanced"] is False
+    assert any("按域变更 delta" in f and "无" in f for f in gate["findings"]), gate["findings"]
+    assert read_requirement_fields(node)["状态"] == "已拆"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_before
+    assert attempts_load(node) == []  # 零写入（不落 attempt 行）
+
+
+@pytest.mark.parametrize("delta_body,expected_reason", [
+    # 3a 无域小节的裸表（解析器视野外 ⇒ 声明判定接住）
+    ("无（本次变更不改产品事实）\n\n"
+     "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+     "| modify | FN | FN-DEMO-001 | a | b |", "change_package_incomplete"),
+    # 3b 仅表头的域小节（零数据行 ⇒ parse 不报 ⇒ 声明判定接住）
+    ("无（本次变更不改产品事实）\n\n### 域：demo\n\n"
+     "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|",
+     "change_package_incomplete"),
+    # 3c 域小节带数据行 ⇒ parse 红（∉ affected_domains）⇒ delta_parse_failed + 指针
+    ("无（本次变更不改产品事实）\n\n### 域：demo\n\n"
+     "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+     "| modify | FN | FN-DEMO-001 | a | b |", "delta_parse_failed"),
+    # 3d 裸围栏示例表 ⇒ raw 基面判残留（与解析器同观、围栏盲）
+    ("无（本次变更不改产品事实）\n\n```\n"
+     "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+     "| modify | FN | FN-DEMO-001 | a | b |\n```", "change_package_incomplete"),
+])
+def test_zero_fact_delta_residual_delta_or_domain_section_not_attested(
+        tmp_path: Path, monkeypatch, delta_body: str, expected_reason: str) -> None:
+    """M399：声明行 + 残留 delta（表 / 域小节 / 围栏表）⇒ 判未声明，不推进。"""
+    root = _git_repo(tmp_path)
+    base, node, rel_node = _closed_base_with_zero_fact_change(
+        root, monkeypatch, delta_body=delta_body)
+    base_before = (base / "requirement.md").read_text(encoding="utf-8")
+    gate = run_closeout_gate(root, rel_node)
+    assert gate["skipped_reason"] == expected_reason, gate
+    assert gate["status_advanced"] is False
+    assert any("按域变更 delta" in f and "无" in f for f in gate["findings"]), gate["findings"]
+    assert read_requirement_fields(node)["状态"] == "已拆"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_before
+
+
+def test_zero_fact_delta_initial_requirement_closes(tmp_path: Path, monkeypatch) -> None:
+    """初始需求零域已声明 ⇒ 同样 vacuous 推进（门内判定不分节点类型）。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _make_req(root, status="已拆", metadata={
+        "affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"})
+    _make_domain(root)
+    doc = req / REQUIREMENT_DOC_FILE
+    doc.write_text(doc.read_text(encoding="utf-8") + "\n## 按域变更 delta\n\n无\n",
+                   encoding="utf-8")
+    _commit_all(root)
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert gate["status"] == "applied", gate
+    assert gate["status_advanced"] is True
+    assert gate["no_fact_delta"] is True
+    assert read_requirement_fields(req)["状态"] == "已收口"
+    assert attempts_load(req)[-1]["domains"] == {}
+
+
+def test_fake_closeout_warn_exempts_declared_zero_fact_delta(tmp_path: Path) -> None:
+    """M397：已声明零事实 delta 的已收口节点免报假收口；未声明照报且带写法指引。"""
+    from _support.workflow_verify import requirement_root_findings
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _make_req(root, status="已收口", metadata={
+        "affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"})
+    node = _make_zero_fact_change(base, status="已收口")
+    rel_node = "product/requirements/demo-req/changes/CHG-20261224-01"
+    (root / ".atlas" / "tasks").mkdir(parents=True)
+    task_dir = root / ".atlas" / "tasks" / "T-ZD"
+    task_dir.mkdir()
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-ZD", "title": "T-ZD", "status": "completed", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-12-24",
+        "requirement_root": rel_node}), encoding="utf-8")
+    (task_dir / "requirement-items.md").write_text(
+        f"| ID | 来源 |\n|---|---|\n| R-02 | {rel_node}#R-02 |\n", encoding="utf-8")
+    findings = requirement_root_findings(root)
+    assert not any("疑似人工假收口" in f for f in findings), findings
+    doc = node / REQUIREMENT_DOC_FILE
+    doc.write_text(doc.read_text(encoding="utf-8").replace(
+        "无（本次变更不改产品事实）", "无产品事实 delta"), encoding="utf-8")
+    findings2 = requirement_root_findings(root)
+    fake = [f for f in findings2 if "疑似人工假收口" in f]
+    assert fake, findings2
+    assert any("按域变更 delta" in f and "无" in f for f in fake), fake
+
+
+def test_zero_fact_delta_change_merge_failure_keeps_split(tmp_path: Path, monkeypatch) -> None:
+    """残余入口①：已声明零域变更并入 base 失败 ⇒ conflict + 可读 finding、不推进不写盘。"""
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    base_before = (base / "requirement.md").read_text(encoding="utf-8")
+    items_before = (base / "items.md").read_text(encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("写入失败")
+
+    monkeypatch.setattr(fw, "merge_change_into_base", boom)
+    gate = run_closeout_gate(root, rel_node)
+    assert gate["status"] == "conflict", gate
+    assert gate["status_advanced"] is False
+    assert any("变更并入 base 失败" in f for f in gate["findings"]), gate["findings"]
+    assert read_requirement_fields(node)["状态"] == "已拆"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_before
+    assert (base / "items.md").read_text(encoding="utf-8") == items_before
+
+
+def test_advance_status_line_tolerates_space_after_colon(tmp_path: Path, monkeypatch) -> None:
+    """§2.5 连带修正：冒号后空白与 read_requirement_fields 同口径（防域已写盘却不推进的半收口）。"""
+    assert _advance_status_line("**状态**： 已拆\n") == "**状态**：已收口\n"
+    assert _advance_status_line("**状态**:\t已确认\n") == "**状态**:已收口\n"
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    doc = req / REQUIREMENT_DOC_FILE
+    doc.write_text(doc.read_text(encoding="utf-8").replace(
+        "**状态**：已拆", "**状态**： 已拆"), encoding="utf-8")
+    _commit_all(root)
+    import _support.fact_writeback as fw
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert gate["status"] == "applied", gate
+    assert gate["status_advanced"] is True
+    assert read_requirement_fields(req)["状态"] == "已收口"
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_finish_zero_fact_delta_closeout_text_and_json(
+        tmp_path: Path, monkeypatch, capsys, json_mode: bool) -> None:
+    """finish 文本面与 JSON 面都回传/打印零产品事实 delta 的收口形态。"""
+    from scripts import atlas_workflow as workflow
+    import _support.fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    task_dir = root / ".atlas" / "tasks" / "T-Z"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "T-Z", "title": "T-Z", "status": "todo", "depends_on": [],
+        "affected_domains": [], "acs": [], "created_at": "2026-12-24",
+        "requirement_root": rel_node}), encoding="utf-8")
+    _commit_all(root)
+    monkeypatch.setattr(workflow, "_finish_change_backflow", lambda *a, **k: None)
+    fake_res = {
+        "bug_backflow": {"applicable": False},
+        "e2e_precondition": {"status": "SKIP", "reason": ""},
+        "structure_freshness": {"status": "SKIP", "reason": ""},
+        "impact_reconcile": {"status": "skip", "skip_reason": []},
+        "archived": {"status": "ok", "path": "p"},
+        "requirement_closeout": {
+            "product_fact_writeback": "required", "all_cards_closed": True,
+            "requirement_status_target": "已收口", "findings": [],
+            "change_package": {"affected_domains": []}},
+        "completed_tasks": 1, "total_tasks": 1, "all_done": True,
+    }
+    monkeypatch.setattr(workflow, "finish_task", lambda *a, **k: fake_res)
+    args = argparse.Namespace(unit="T-Z", json=json_mode, dry_run=False, force=False)
+    rc = workflow.cmd_finish(args, root)
+    out = capsys.readouterr().out
+    assert rc == 0
+    if json_mode:
+        payload = json.loads(out)
+        assert payload["writeback_gate"].get("no_fact_delta") is True, payload["writeback_gate"]
+        assert payload["writeback_gate"].get("status_advanced") is True, payload["writeback_gate"]
+    else:
+        assert "无产品事实 delta" in out, out
+        assert "落点状态行已推进为「已收口」" in out
+
+
+def test_no_fact_delta_declared_grammar() -> None:
+    """§2.1.1 声明文法正反例 + 不抛契约（splitlines 基面 / 围栏外计数 / raw 残留判定）。"""
+    from _support.fact_writeback import no_fact_delta_declared as declare
+
+    def doc(body: str, heading: str = "## 按域变更 delta") -> str:
+        return f"# 变更\n\n**状态**：已拆\n\n{heading}\n\n{body}\n"
+
+    for body in ("无", "无（本次变更不改产品事实）", "不适用（理由：纯文档）",
+                 "- 无", "* 不适用（理由：x）", "无。", "无(半角括号理由)",
+                 "无（外层（嵌套））"):
+        assert declare(doc(body), [], False) is True, body
+    # 标题带尾文仍成立（DELTA_HEADING_RE 取解析器内联模式语义）
+    assert declare(doc("无", heading="## 按域变更 delta（本次为空）"), [], False) is True
+    # CRLF 文本成立（splitlines 逐行基面）
+    assert declare(doc("无").replace("\n", "\r\n"), [], False) is True
+    # 反例：自由句 / 近义负例 / 列表编号 / 加粗 / 括号后尾文 / 空节
+    for body in ("无法确定", "无误", "无需写回", "无产品事实 delta",
+                 "1. 无", "**无**", "无（理由）如下", ""):
+        assert declare(doc(body), [], False) is False, body
+    # 围栏内的「无」样例行不算声明
+    assert declare(doc("```\n无\n```"), [], False) is False
+    # 有域 / 全局受影响 ⇒ 恒 False
+    assert declare(doc("无"), ["demo"], False) is False
+    assert declare(doc("无"), [], True) is False
+    # 缺 delta 节 / 非 str / 任意异常输入 ⇒ False 不抛（verify 调用点在 except 内）
+    assert declare("# 变更\n\n无\n", [], False) is False
+    assert declare(None, [], False) is False
+    assert declare(123, [], False) is False
+
+
+def test_closed_changes_merge_status_three_states(tmp_path: Path) -> None:
+    """§2.6 预览只读：三态（待并入 / 已并入 / 在途）+ 零写盘。"""
+    from _support.fact_writeback import closed_changes_merge_status
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _make_req(root, status="已收口", metadata={
+        "affected_domains": "demo", "affects_global_fact": "否", "fact_snapshot": "如下"})
+    _make_zero_fact_change(base, chg_id="CHG-20261224-01", status="已收口")
+    _make_zero_fact_change(base, chg_id="CHG-20261224-02", status="已收口")
+    base_doc = base / "requirement.md"
+    base_doc.write_text(base_doc.read_text(encoding="utf-8") + "\n"
+                        "<!-- atlas:merged-change:CHG-20261224-02 -->\n", encoding="utf-8")
+    _make_zero_fact_change(base, chg_id="CHG-20261224-03", status="已拆")
+    base_before = base_doc.read_text(encoding="utf-8")
+    items_before = (base / "items.md").read_text(encoding="utf-8")
+    rows = closed_changes_merge_status(root, base)
+    assert {r["change_id"]: r["state"] for r in rows} == {
+        "CHG-20261224-01": "pending",
+        "CHG-20261224-02": "merged",
+        "CHG-20261224-03": "open",
+    }
+    assert base_doc.read_text(encoding="utf-8") == base_before
+    assert (base / "items.md").read_text(encoding="utf-8") == items_before
+
+
+def test_sync_changes_apply_merges_records_and_is_idempotent(
+        tmp_path: Path, capsys) -> None:
+    """§2.6：--apply 并入 + base 台账记账 + 幂等；CLI 预览/并入/归档拒绝。"""
+    from scripts import atlas_workflow as workflow
+    from _support.fact_writeback import apply_closed_changes_merge
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _make_req(root, status="已收口", metadata={
+        "affected_domains": "demo", "affects_global_fact": "否", "fact_snapshot": "如下"})
+    _make_zero_fact_change(base, chg_id="CHG-20261224-01", status="已收口")
+    _make_zero_fact_change(base, chg_id="CHG-20261224-03", status="已拆")
+    _commit_all(root)
+    base_doc = base / "requirement.md"
+    base_before = base_doc.read_text(encoding="utf-8")
+    # CLI 预览：只读
+    args = argparse.Namespace(requirement="product/requirements/demo-req",
+                              apply=False, json=False, dry_run=False)
+    assert workflow.cmd_sync_changes(args, root) == 0
+    out = capsys.readouterr().out
+    assert "待并入 1" in out and "已并入 0" in out and "在途 1" in out, out
+    assert base_doc.read_text(encoding="utf-8") == base_before  # 预览零写盘
+    # 纯函数 --apply：并入 + 记账
+    result = apply_closed_changes_merge(root, base)
+    assert result["merged"] == ["CHG-20261224-01"], result
+    assert result["files"] == [
+        "product/requirements/demo-req/requirement.md",
+        "product/requirements/demo-req/items.md",
+    ], result
+    assert result["errors"] == []
+    merged_text = base_doc.read_text(encoding="utf-8")
+    assert "## 变更 CHG-20261224-01" in merged_text
+    assert "<!-- atlas:merged-change:CHG-20261224-01 -->" in merged_text
+    base_items = (base / "items.md").read_text(encoding="utf-8")
+    assert "| R-02 | p2 | 变更 | 切片二先于切片一交付 |" in base_items
+    rows = attempts_load(base)
+    assert rows and rows[-1]["attempt_id"] == "merge-demo-req"
+    assert rows[-1]["merged_files"] == result["files"]
+    # 重跑幂等
+    again = apply_closed_changes_merge(root, base)
+    assert again["merged"] == [] and again["files"] == [] and again["errors"] == []
+    assert base_doc.read_text(encoding="utf-8") == merged_text
+    assert (base / "items.md").read_text(encoding="utf-8") == base_items
+    # CLI --apply（已是收口态下再跑：幂等，不重复并入）
+    args2 = argparse.Namespace(requirement="product/requirements/demo-req",
+                               apply=True, json=False, dry_run=False)
+    assert workflow.cmd_sync_changes(args2, root) == 0
+    assert "并入 0 个变更节点" in capsys.readouterr().out
+    # 归档 base 拒绝（唯一归档实体、活跃无同名 ⇒ 解析成功 ⇒ 撞归档只读守卫）
+    arch = root / "product" / "requirements" / "archive" / "2026-12" / "archived-req"
+    arch.mkdir(parents=True)
+    (arch / "requirement.md").write_text("# 归档需求\n\n**状态**：已收口\n", encoding="utf-8")
+    args3 = argparse.Namespace(requirement="product/requirements/archive/2026-12/archived-req",
+                               apply=False, json=False, dry_run=False)
+    assert workflow.cmd_sync_changes(args3, root) != 0
+    assert "归档" in capsys.readouterr().err
