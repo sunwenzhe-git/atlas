@@ -1,6 +1,6 @@
 # RFC-20261224-03 · 联动税一键同步 + 发版闸对队列取消容错（维护者 2026-12-24 拍板「做3和4」）
 
-- **状态**：定稿（已落刀，2026-12-24）
+- **状态**：**已落刀（2026-12-24，提交 `943de80`）**
 - **日期**：2026-12-24 · **owner**：@sunwenzhe
 - **改号注记**：本稿初拟 `RFC-20261224-02`；同日并行会话另有 `proposals/RFC-20261224-02-process-lean-three-cuts.md`（草案 r1）先占 02 ⇒ 本稿顺延为 `RFC-20261224-03`（已落实现仍按本稿）。
 - **依据**：维护者 2026-12-24 会话原话「把联动税做成一个命令｜发版闸对 macOS 队列容错，做3和4」（对当日 issue #120 复盘建议 3/4 的选定）；`tests/test_platform_skips.py`（四轨夹具）/ `scripts/ledger_snapshot.py` / `tests/test_map_anchors.py`；`scripts/release.py::run_release_full_ci_and_wait`；实测 2026-12-24：两次 macOS 全量 job 排队 15 分钟无 runner 被 GitHub 自动取消（16:28 定时 / 19:17 发版闸；jobs API `runner_name=""`、`steps=[]`、`conclusion="cancelled"`），`release.py --auto` 因此停在打 tag 前。
@@ -63,3 +63,12 @@
 ## 4. 评审与留痕
 
 维护者 2026-12-24 会话原话「把联动税做成一个命令｜发版闸对 macOS 队列容错，做3和4」= 该范围授权直接落刀；未经 A/B 双评的取舍已如实登记（分诊行）。原话经 `atlas_ledger.py append` 记入 `duty-review/QUEUE.md` 已拍待落刀区；落刀后追加核销行。
+
+---
+
+### 落刀记录（2026-12-24）
+
+- 提交 `943de80`（21 文件）：`scripts/sync_artifacts.py`、`tests/test_sync_artifacts.py`、`scripts/pkg_digest.py`（NON_ASSEMBLED_SCRIPTS 登记 sync_artifacts）、`scripts/release.py`、`tests/test_map_anchors.py`、`tests/test_release_gate.py`、`tests/platform_skips.json` + 四轨夹具（3210→3216）、`shared/gates.md :144`、`docs/map/*`（由 sync 自身改写：〔数:出厂测试文件〕132→133 + html 计数串 3 处）、`AGENTS.md`、`DESIGN.md` D237、`CHANGELOG.md`（收拢入 `[v0.7.0-beta.5]` 段）、`docs/guide/changelog.md` 镜像重生成、`duty-review/QUEUE.md`（已拍/核销行）。
+- 验证：`sync_artifacts.py --check` 全绿；受影响子集（sync/map/release/platform_skips/canonical）全绿；pkg_digest 相关套件（assembly_surface / atlas_check / atlas_eval / copy_drift / sync_automation / tools）151 passed；`atlas_check --fast` OK；`test_install_selfcheck.py` PASS；空目录探针 rc=0（sync_artifacts 不随装配，NON_ASSEMBLED_SCRIPTS 生效）。
+- 首轮全量暴露 1 条：`test_assembly_surface` 报 `sync_artifacts` 依赖未装配脚本 `ledger_snapshot` ⇒ 登记 `pkg_digest.NON_ASSEMBLED_SCRIPTS` 后该套件复绿（该门有效）；全量四轨由发版闸在 943de80 上复核。
+- 发版实况：`v0.7.0-beta.5` 两次中止于打 tag 前——① GitHub 托管 macOS runner 排队 15 分钟无 runner 被自动取消（发版闸判红）；② 本地基线被 sync 改成 3216 与旧 run（3210）不匹配（artifacts 校验拦下）；本提交后对新 HEAD 重跑 `--publish-only 0.7.0-beta.5`（即由本批队列重试容错自身承接）。
