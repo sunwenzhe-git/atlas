@@ -1991,6 +1991,7 @@
     "tests/test_pytest_dispatch.py::test_split_command_cross_platform_quotes",
     "tests/test_pytest_dispatch.py::test_audit_check_exact_match_and_runtime_guard_rules",
     "tests/test_pytest_dispatch.py::test_skip_audit_plugin_collection_skip_xfail_and_marker",
+    "tests/test_pytest_dispatch.py::test_full_shards_merge_audit_junit_and_marker",
     "tests/test_recall_campaign.py::test_unapproved_budget_rc3_without_probe_or_agent",
     "tests/test_recall_campaign.py::test_probe_failure_rc3_without_agent",
     "tests/test_recall_campaign.py::test_off_sanitizes_and_preserves_project_files",

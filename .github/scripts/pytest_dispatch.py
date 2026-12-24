@@ -503,6 +503,165 @@ def _marker_filename(mode: str, head_sha: str) -> str:
     return f"{prefix}-ok-{head_sha}.json"
 
 
+def _discover_full_test_files(root: Path) -> list[str]:
+    """full 分片单元 = tests/test_*.py（当前仓测试文件全平铺在该目录）。"""
+    files = sorted(p.relative_to(root).as_posix()
+                   for p in (root / "tests").glob("test_*.py"))
+    if not files:
+        raise DispatchError(f"full 分片找不到测试文件：{root / 'tests' / 'test_*.py'}")
+    return files
+
+
+def _split_full_files(root: Path, files: list[str], shards: int) -> list[list[str]]:
+    """按文件字节数贪心（LPT）分片；shards ≤ 文件数时每片至少 1 个文件。"""
+    count = max(1, min(shards, len(files)))
+    weighted = sorted(((root / f).stat().st_size, f) for f in files)
+    buckets: list[list[str]] = [[] for _ in range(count)]
+    loads = [0] * count
+    for weight, rel in reversed(weighted):
+        i = min(range(count), key=lambda j: loads[j])
+        buckets[i].append(rel)
+        loads[i] += weight
+    return [sorted(b) for b in buckets if b]
+
+
+def _merge_junit_xml(junit_paths: list[Path], out_path: Path) -> None:
+    """把各分片 junit.xml 的 <testsuite> 并到一个 <testsuites>；缺/坏文件跳过。"""
+    root_el = ET.Element("testsuites")
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+    for jp in junit_paths:
+        if not jp.is_file():
+            continue
+        try:
+            r = ET.parse(jp).getroot()
+        except ET.ParseError:
+            continue
+        suites = [r] if r.tag == "testsuite" else list(r.findall("testsuite"))
+        for s in suites:
+            el = ET.SubElement(root_el, "testsuite", dict(s.attrib))
+            for child in list(s):
+                el.append(child)
+            for k in totals:
+                totals[k] += int(s.attrib.get(k, 0) or 0)
+    for k, v in totals.items():
+        root_el.set(k, str(v))
+    ET.ElementTree(root_el).write(out_path, encoding="utf-8", xml_declaration=True)
+
+
+def _merge_audit_dicts(parts: list[dict]) -> dict:
+    """合并分片 skip-audit.json：collected=并集；计数求和；跳过表/集合并集。"""
+    collected: set[str] = set()
+    skipped: dict[str, dict] = {}
+    collection_skips: list[dict] = []
+    xfailed: set[str] = set()
+    xpassed: set[str] = set()
+    empty: set[str] = set()
+    passed = failed = errors = 0
+    for d in parts:
+        collected.update(d.get("collected_nodes") or [])
+        skipped.update(d.get("skipped") or {})
+        collection_skips.extend(d.get("collection_skips") or [])
+        xfailed.update(d.get("xfailed") or [])
+        xpassed.update(d.get("xpassed") or [])
+        empty.update(d.get("empty_reasons") or [])
+        passed += int(d.get("passed_count") or 0)
+        failed += int(d.get("failed_count") or 0)
+        errors += int(d.get("error_count") or 0)
+    return {
+        "env_label": parts[0].get("env_label") if parts else "",
+        "collected_count": len(collected),
+        "collected_nodes": sorted(collected),
+        "skipped_nodes": sorted(skipped),
+        "skipped": {k: skipped[k] for k in sorted(skipped)},
+        "collection_skips": sorted(collection_skips,
+                                   key=lambda x: str(x.get("nodeid") or "")),
+        "xfailed": sorted(xfailed),
+        "xpassed": sorted(xpassed),
+        "passed_count": passed,
+        "failed_count": failed,
+        "error_count": errors,
+        "empty_reasons": sorted(empty),
+    }
+
+
+def run_full_sharded(*, root: Path, env_label: str, job_name: str,
+                     out_dir: Path, shards: int) -> int:
+    """full 模式 N 片并发（2026-12-24）：Windows 全量 ~22min 分片并行缩短墙钟。
+
+    子进程 = 同脚本 `--run --mode full --shard-files ... --baseline-mode raw`
+    （raw 只跳过子进程内 audit，仍写自己的 skip-audit.json / junit.xml）；父进程
+    合并 audit/junit，再跑与单进程 full 相同的 audit_check 与 marker 口径
+    （collected == baseline_collected == manifest 基线；collected 为并集）。
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    buckets = _split_full_files(root, _discover_full_test_files(root), shards)
+    if len(buckets) <= 1:
+        return run_pytest_with_audit(
+            root=root, mode="full", env_label=env_label, job_name=job_name,
+            out_dir=out_dir, files=buckets[0] if buckets else None)
+    procs: list[subprocess.Popen] = []
+    shard_dirs: list[Path] = []
+    for idx, bucket in enumerate(buckets):
+        sd = out_dir / f".shard-{idx + 1}"
+        shard_dirs.append(sd)
+        ff = out_dir / f".shard-{idx + 1}.files.txt"
+        ff.write_text("\n".join(bucket) + "\n", encoding="utf-8")
+        cmd = [
+            sys.executable, str(Path(__file__).resolve()),
+            "--root", str(root), "--run", "--mode", "full", "--env", env_label,
+            "--job", f"{job_name} [shard {idx + 1}/{len(buckets)}]",
+            "--out-dir", str(sd), "--shard-files", str(ff),
+            "--baseline-mode", "raw",
+        ]
+        procs.append(subprocess.Popen(cmd))
+
+    exit_codes = [p.wait() for p in procs]
+    rc = next((c for c in exit_codes if c != 0), 0)
+
+    parts: list[dict] = []
+    jpaths: list[Path] = []
+    for sd in shard_dirs:
+        ad = sd / "skip-audit.json"
+        if ad.is_file():
+            try:
+                parts.append(json.loads(ad.read_text(encoding="utf-8")))
+            except ValueError:
+                pass
+        jpaths.append(sd / "junit.xml")
+    audit = _merge_audit_dicts(parts)
+    _atomic_write_json(out_dir / "skip-audit.json", audit)
+    _merge_junit_xml(jpaths, out_dir / "junit.xml")
+
+    manifest = validate_manifest_complete(root / "tests" / "platform_skips.json")
+    baseline_collected = (manifest.get("baselines") or {}).get(env_label, {}).get("collected")
+    audit_passed = False
+    audit_errors: list[str] = []
+    try:
+        audit_passed, audit_errors = audit_check(
+            env_label=env_label, audit_data=audit, manifest=manifest, mode="full")
+    except DispatchError as exc:
+        audit_errors = [str(exc)]
+    if audit_errors:
+        print("skip audit 失败（分片合并后）：", file=sys.stderr)
+        for err in audit_errors:
+            print(f"  - {err}", file=sys.stderr)
+    head_sha = _current_head_sha(root)
+    marker = {
+        "mode": "full", "job": job_name, "env_label": env_label, "head_sha": head_sha,
+        "collected": audit["collected_count"], "baseline_collected": baseline_collected,
+        "passed": audit["passed_count"], "failed": audit["failed_count"],
+        "errors": audit["error_count"], "skipped": len(audit["skipped_nodes"]),
+        "skip_audit_passed": audit_passed, "audit_errors": audit_errors,
+        "pytest_exit_code": rc, "shards": len(buckets),
+    }
+    _atomic_write_json(out_dir / _marker_filename("full", head_sha), marker)
+    if rc != 0:
+        return rc
+    if not audit_passed:
+        return 1
+    return 0
+
+
 def run_pytest_with_audit(
     *,
     root: Path,
@@ -514,6 +673,7 @@ def run_pytest_with_audit(
     expr_env: str | None = None,
     expr_value: str | None = None,
     baseline_mode: str = "normal",
+    files: list[str] | None = None,
 ) -> int:
     if mode not in ("full", "smoke", "selected"):
         raise DispatchError(f"非法 --mode={mode!r}")
@@ -521,7 +681,7 @@ def run_pytest_with_audit(
         raise DispatchError(f"非法 --env={env_label!r}")
 
     if mode == "full":
-        pytest_args = ["tests/", "-q"]
+        pytest_args = [*(files or ["tests/"]), "-q"]
     elif mode == "smoke":
         smoke_path = smoke_list or (root / "tests" / "ci_smoke.list")
         targets, _ = check_smoke_list_budget(smoke_path, root)
@@ -636,6 +796,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--collected", default=None)
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--check-marker", action="store_true")
+    ap.add_argument("--shards", type=int, default=1,
+                    help="full 模式分片数：N>1 并发 N 个 pytest 子进程后合并 audit/junit/marker")
+    ap.add_argument("--shard-files", default="",
+                    help="内部：分片子进程的显式测试文件清单（每行一个相对路径）")
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -676,16 +840,28 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.run:
             smoke_path = Path(args.smoke_list) if args.smoke_list else None
+            files: list[str] | None = None
+            if args.shard_files:
+                files = [ln.strip() for ln in
+                         Path(args.shard_files).read_text(encoding="utf-8").splitlines()
+                         if ln.strip()]
+            env_label = args.env or os.environ.get("ATLAS_TEST_ENV", "")
+            if args.mode == "full" and not files and args.shards and args.shards > 1:
+                return run_full_sharded(
+                    root=root, env_label=env_label, job_name=args.job,
+                    out_dir=out_dir, shards=args.shards,
+                )
             return run_pytest_with_audit(
                 root=root,
                 mode=args.mode,
-                env_label=args.env or os.environ.get("ATLAS_TEST_ENV", ""),
+                env_label=env_label,
                 job_name=args.job,
                 out_dir=out_dir,
                 smoke_list=smoke_path,
                 expr_env=args.expr_env or None,
                 expr_value=args.expr,
                 baseline_mode=args.baseline_mode,
+                files=files,
             )
         ap.print_help()
         return 2

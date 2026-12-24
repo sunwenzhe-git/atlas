@@ -336,3 +336,44 @@ def test_skip_audit_plugin_collection_skip_xfail_and_marker(tmp_path: Path) -> N
     assert audit["skipped_nodes"] == ["tests/test_colskip.py::<collection-skip>"]
     assert audit["xfailed"] == ["tests/test_xf.py::test_xf"]
     pd.check_marker_and_junit(root=repo, mode="full", out_dir=out_dir)
+
+
+def test_full_shards_merge_audit_junit_and_marker(tmp_path: Path) -> None:
+    """2026-12-24：full 模式 --shards N 并发分片 → 合并 audit（collected=并集）/ junit / marker。"""
+    repo = _mk_mini_repo(tmp_path / "repo")
+    (repo / "tests" / "test_two.py").write_text(
+        "def test_a():\n    assert True\n\ndef test_b():\n    assert True\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_three.py").write_text(
+        "def test_c():\n    assert True\n", encoding="utf-8")
+    manifest = json.loads((repo / "tests" / "platform_skips.json").read_text(encoding="utf-8"))
+    manifest["product_path_modules"] = [
+        "tests/test_ok.py", "tests/test_two.py", "tests/test_three.py"]
+    for env in pd.VALID_ENV_LABELS:
+        manifest["baselines"][env]["collected"] = 5
+    (repo / "tests" / "platform_skips.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+    out_dir = tmp_path / "out-shards"
+    proc = subprocess.run(
+        [sys.executable, str(DISPATCH_PATH), "--root", str(repo), "--run",
+         "--mode", "full", "--env", "macos",
+         "--job", "macOS (core smoke / platform-neutral)",
+         "--out-dir", str(out_dir), "--shards", "2"],
+        cwd=str(PKG_ROOT), capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    audit = json.loads((out_dir / "skip-audit.json").read_text(encoding="utf-8"))
+    assert audit["collected_count"] == 5
+    assert audit["passed_count"] == 5
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    marker = json.loads((out_dir / f"full-suite-ok-{head}.json").read_text(encoding="utf-8"))
+    assert marker["shards"] == 2 and marker["skip_audit_passed"] is True
+    pd.check_marker_and_junit(root=repo, mode="full", out_dir=out_dir)

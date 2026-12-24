@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+### 发版闸全量分片（Windows 慢轨并行）+ 本地不重复全量（2026-12-24）
+
+- feat(ci): `.github/scripts/pytest_dispatch.py` 增 `--shards N`（full 模式）——按文件字节 LPT 分片并发 N 个 pytest 子进程（`--shard-files` + `--baseline-mode raw`），父进程合并 `skip-audit.json`（collected=并集、计数求和）/ `junit.xml`（拼 `<testsuites>`）/ marker（含 `shards`），再跑与单进程 full 相同的 `audit_check` 与基线口径；`.github/workflows/tests.yml` 四轨 full 步骤加 `--shards`（POSIX 2 / macOS 2 / Windows git-bash 3 / Windows native 3）；测试 `tests/test_pytest_dispatch.py::test_full_shards_merge_audit_junit_and_marker`。
+
 ## [v0.7.0-beta.4] - 2026-12-24
 
 ### 立项改判（合理 + 用户体验即可立项）+ 周评审重评与三件落地（2026-12-24）
