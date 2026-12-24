@@ -1,6 +1,6 @@
 # RFC-20261224-01 · 零产品事实 delta 的变更收口：显式声明「无」即机器收口并入 base（issue #120）
 
-- **状态**：定稿 r3（r1 经 A/B 双评「修后通过」；r2 按 §6 处置 findings；2026-12-24 维护者拍板：A′ 形态 + 存量补并 CLI 并入本批 + 现在落刀）
+- **状态**：**已落刀（2026-12-24，提交 `607a439`）**（r1 双评修后通过；r2 findings 处置；r3 = 维护者拍板口径〔A′ + 存量补并 CLI 并入本批〕；r2 复核待子代理额度恢复〔2026-12-24 21:14〕后补）
 - **日期**：2026-12-24 · **owner**：@sunwenzhe
 - **依据**：issue #120（流水线自感知上报，`design-conflict`）；`_support/fact_writeback.py:1064-1479`；`_support/workflow_verify.py:376-401`；`_support/workflow_finish.py:979-987`；`rings/facts/reference.md` §12.6 / §12.8 / §12.10；`shared/gates.md` 收口写回门行（`:64`）、verify 行（`:63`）、`merge_change_into_base` 行（`:91`）
 - **分诊**：路径=慢车道方案｜改动面=慢车道｜依据=issue #120 + 落点在 `_support/`（共享内核）、`scripts/atlas_workflow.py`、`rings/facts/reference.md`、`shared/gates.md`
@@ -280,7 +280,13 @@ python3 tests/test_install_selfcheck.py
 
 | 来源 | 编号 | 级别 | 处置 |
 |---|---|---|---|
-| A | A-M1 | Major | **采纳（随 §2.5 CLI 移出）**：§2.6 改为不在本批范围；写锁接线（mutating 元组 + `WriteLock`）与 base 台账记账两条要求记入独立 RFC 的必备接线 |
+| A | A-M1 | Major | **采纳（r3 维护者拍板并入本批后落地）**：`sync-changes` 进 mutating 判定（`apply ∧ ¬dry-run`）持 `WriteLock`、锁冲突 exit 2——已实现并有用例；A-m6 的 base 台账记账同批兑现 |
+
+### r2 → r3（维护者拍板 2026-12-24）
+
+- 维护者原话（已经 `atlas_ledger.py append` 入 `duty-review/QUEUE.md` 已拍待落刀区）：形态「A′：显式声明 + 机器收口」；范围「并入本批一起做」（覆盖 r1 双评 B-M1 / A-M1 的拆分建议，并以 A-M1 / A-m6 的接线为必备）；时机「现在落刀，r2 复核稍后补」。
+- 据此：§2.6 改为**并入本批**（含写锁接线 + base 台账记账两条硬接线）；§2.7 增「不重构 `already_closed` 分支」；§3 增 CLI 改动面；§4.1 增用例 10–11；§5 增并发风险条。
+- **r2 复核**：两位评审人续跑撞 5 小时子代理额度（提示 2026-12-24 21:14:13 重置）→ 顺延补做（对 r2 处置 + r3 拍板增量的只读复核）。
 | A | A-M2 | Major | **采纳**：§2.1.1 / §3① 改为取 `:103` 内联正则语义（逐字节等价）、删除零引用死常量 `DOMAIN_HEADING_RE`；用例 4 补「标题带尾文仍成立」 |
 | A | A-M3 | Major | **采纳**：§2.1.1 判据 3 定死 raw 基面、围栏盲（与解析器同观）；用例 3d 固化「裸围栏示例表」 |
 | A | A-m1 | Minor | **采纳**：§2.1.2 改述「常规路径不再触发；merge 失败 / 状态行异常两路残余且带 finding」；求值路径 ② 由 §2.5 连带修正收掉；用例 7 钉 merge 失败 |
@@ -290,7 +296,7 @@ python3 tests/test_install_selfcheck.py
 | A | A-m5 | Minor | **采纳**：§2.1.1 异常契约 + 用例 4「缺节 ⇒ False 不抛」 |
 | A | A-m6 | Minor | 随 §2.5 CLI 移出；记账地址要求记入 §2.6 独立 RFC 接线 |
 | A | A-m7 | Minor | **采纳**：§2.8 取证命令取小写 `grep -l`，并首选函数级判据 |
-| B | B-M1 | Major | **采纳**：§2.6 存量补并 CLI 移出本批（另立 RFC / 观察室二选一）；验收面回归单一 |
+| B | B-M1 | Major | **采纳（r2 处置）→ r3 维护者拍板改判**：r2 曾按双评建议把 CLI 移出本批；2026-12-24 维护者「并入本批一起做」⇒ 照此并入（§2.6 已回改，A-M1 / A-m6 接线为必备） |
 | B | B-M2 | Major | **采纳**：新增 M398（声明行判定）/ M399（残留判定）两钉 |
 | B | B-M3 | Major | **采纳**：用例 1 追加 `_index.md` 状态断言；并列 M400 钉索引刷新条件 |
 | B | B-M4 | Major | **采纳**：同 A-m1 改述 + 用例 7 |
@@ -302,8 +308,10 @@ python3 tests/test_install_selfcheck.py
 | B | B-m5 | Minor | **采纳**：按 D231 / D235 先例在 §12 补 D236；§3 列明 |
 | B | B-m6 | Minor | **采纳**：§3 docs/map 行精确化（`cli.md:19`、`atlas-map.html:568` 实测改；`e2egen.md`/`index.md` 不触；`shared/gates.md` 保持 215 行）；`_support/` 两文件无独立地图锚（实测） |
 
-### r2 → r3（维护者拍板 2026-12-24）
+### 落刀记录（2026-12-24）
 
-- 维护者原话（已经 `atlas_ledger.py append` 入 `duty-review/QUEUE.md` 已拍待落刀区）：形态「A′：显式声明 + 机器收口」；范围「并入本批一起做」（覆盖 r1 双评 B-M1 / A-M1 的拆分建议，并以 A-M1 / A-m6 的接线为必备）；时机「现在落刀，r2 复核稍后补」。
-- 据此：§2.6 改为**并入本批**（含写锁接线 + base 台账记账两条硬接线）；§2.7 增「不重构 `already_closed` 分支」；§3 增 CLI 改动面；§4.1 增用例 10–11；§5 增并发风险条。
-- **r2 复核**：两位评审人续跑撞 5 小时子代理额度（提示 2026-12-24 21:14:13 重置）→ 顺延补做（对 r2 处置 + r3 拍板增量的只读复核）。
+- 提交 `607a439`（21 文件；全量 3198 passed / 10 skipped / 14 subtests passed；`atlas_check --fast` OK；`test_install_selfcheck.py` PASS；空目录探针 rc=0；`atlas_defer.py report` 到期 0 / 临期 0）。
+- 变异证明 **M396–M400** 四段协议已跑：各钉「基线 GREEN → 注入 RED（断言失败）→ 逐字节还原（sha256 同）→ GREEN」。
+- 留出验证（§4.3 触发 (b) 取证）：`git diff --name-only` = 21 文件（`_support/fact_writeback.py`、`_support/workflow_verify.py`、`scripts/atlas_workflow.py`、`rings/facts/reference.md`、`shared/gates.md`、`skills/atlas-change/SKILL.md`、`DESIGN.md`、`docs/map/*`、`tests/*` 等）；`closeout_derive.py --diff-base 3531889` 命中步骤 1/2/3/5/7/13；DR4 段级锚路径族对照 = 不命中（`bugs.md` 六段无收口门族）⇒ 三态 = **单案修复（无留出集）**，待评审确认。
+- QUEUE：`RFC-20261224-01｜已拍 …｜待落` + 核销行已记；观察室「漏域信号」观察行已登记（§2.8）。
+- **r2 复核**：待两位评审人额度恢复（2026-12-24 21:14）后补做（对 r2 处置 + r3 拍板增量的只读复核）。
