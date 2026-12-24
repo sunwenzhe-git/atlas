@@ -1473,6 +1473,8 @@
     "tests/test_fact_writeback.py::test_no_fact_delta_declared_grammar",
     "tests/test_fact_writeback.py::test_closed_changes_merge_status_three_states",
     "tests/test_fact_writeback.py::test_sync_changes_apply_merges_records_and_is_idempotent",
+    "tests/test_fact_writeback.py::test_zero_fact_delta_multiple_delta_sections_not_attested",
+    "tests/test_fact_writeback.py::test_sync_changes_apply_holds_write_lock",
     "tests/test_facts_migration.py::test_preview_writes_nothing",
     "tests/test_facts_migration.py::test_json_preview_writes_nothing",
     "tests/test_facts_migration.py::test_apply_moves_renames_and_preserves_reviews",

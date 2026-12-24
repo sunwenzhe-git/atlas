@@ -1395,9 +1395,14 @@ def test_zero_fact_delta_change_merge_failure_keeps_split(tmp_path: Path, monkey
 
 
 def test_advance_status_line_tolerates_space_after_colon(tmp_path: Path, monkeypatch) -> None:
-    """§2.5 连带修正：冒号后空白与 read_requirement_fields 同口径（防域已写盘却不推进的半收口）。"""
+    """§2.5 连带修正：冒号后/行尾空白与 read_requirement_fields 同口径（防域已写盘却不推进的半收口）。"""
     assert _advance_status_line("**状态**： 已拆\n") == "**状态**：已收口\n"
     assert _advance_status_line("**状态**:\t已确认\n") == "**状态**:已收口\n"
+    # r2 复核补口（M-j1 / A-m3）：全角空格（U+3000）行尾与冒号后；围栏内示例行不算
+    assert _advance_status_line("**状态**：已拆\u3000") == "**状态**：已收口"
+    assert _advance_status_line("**状态**：\u3000已拆\n") == "**状态**：已收口\n"
+    fenced = "```\n**状态**： 已拆\n```\n**状态**：已拆\n"
+    assert _advance_status_line(fenced) == "```\n**状态**： 已拆\n```\n**状态**：已收口\n"
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
     req = _prepare_gate_fixture(root)
@@ -1468,6 +1473,12 @@ def test_no_fact_delta_declared_grammar() -> None:
         assert declare(doc(body), [], False) is True, body
     # 标题带尾文仍成立（DELTA_HEADING_RE 取解析器内联模式语义）
     assert declare(doc("无", heading="## 按域变更 delta（本次为空）"), [], False) is True
+    # 标题分隔符限同行空白 `[ \t]+`（A-m1）：跨行假标题不成立；TAB 分隔标题按真实级数
+    assert declare("##\n\n这是一段提到按域变更 delta 的普通段落\n", [], False) is False
+    assert declare(doc("### 段落\n\n无", heading="##\t按域变更 delta"), [], False) is True
+    # 多节（A-N1）：全文不止一个「按域变更 delta」节 ⇒ 声明不成立
+    two = doc("无") + "\n## 按域变更 delta（实现补充）\n\n说明\n"
+    assert declare(two, [], False) is False
     # CRLF 文本成立（splitlines 逐行基面）
     assert declare(doc("无").replace("\n", "\r\n"), [], False) is True
     # 反例：自由句 / 近义负例 / 列表编号 / 加粗 / 括号后尾文 / 空节
@@ -1565,3 +1576,54 @@ def test_sync_changes_apply_merges_records_and_is_idempotent(
                                apply=False, json=False, dry_run=False)
     assert workflow.cmd_sync_changes(args3, root) != 0
     assert "归档" in capsys.readouterr().err
+
+
+def test_zero_fact_delta_multiple_delta_sections_not_attested(
+        tmp_path: Path, monkeypatch) -> None:
+    """A-N1：多个「按域变更 delta」节（后节含真表）⇒ 声明不成立 ⇒ skip（不静默丢表）。"""
+    root = _git_repo(tmp_path)
+    body = ("无（本次变更不改产品事实）\n\n"
+            "## 按域变更 delta（实现补充）\n\n### 域：demo\n\n"
+            "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+            "| modify | FN | FN-DEMO-001 | a | b |")
+    base, node, rel_node = _closed_base_with_zero_fact_change(
+        root, monkeypatch, delta_body=body)
+    base_before = (base / "requirement.md").read_text(encoding="utf-8")
+    gate = run_closeout_gate(root, rel_node)
+    assert gate["skipped_reason"] == "change_package_incomplete", gate
+    assert gate["status_advanced"] is False
+    assert any("按域变更 delta" in f and "无" in f for f in gate["findings"]), gate["findings"]
+    assert read_requirement_fields(node)["状态"] == "已拆"
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_before
+
+
+def test_sync_changes_apply_holds_write_lock(tmp_path: Path) -> None:
+    """A-m2 / B-M-j2：sync-changes --apply 进写锁名单（持锁 ⇒ exit 2）；--apply --dry-run 走预览零写盘。"""
+    from _support.guarded_continuation import WriteLock
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _make_req(root, status="已收口", metadata={
+        "affected_domains": "demo", "affects_global_fact": "否", "fact_snapshot": "如下"})
+    _make_zero_fact_change(base, chg_id="CHG-20261224-01", status="已收口")
+    _commit_all(root)
+    base_before = (base / "requirement.md").read_text(encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py"
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+
+    def run(*extra: str):
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(root), "sync-changes",
+             "--requirement", "product/requirements/demo-req", *extra],
+            capture_output=True, text=True, timeout=60, env=env)
+
+    with WriteLock(root, holder="test-holder"):
+        p_locked = run("--apply")
+        assert p_locked.returncode == 2, (p_locked.returncode, p_locked.stderr)
+        assert "写链互斥锁冲突" in p_locked.stderr, p_locked.stderr
+        p_dry = run("--apply", "--dry-run")
+        assert p_dry.returncode == 0, p_dry.stderr
+        assert "待并入 1" in p_dry.stdout, p_dry.stdout
+    assert (base / "requirement.md").read_text(encoding="utf-8") == base_before
+    p_ok = run("--apply")
+    assert p_ok.returncode == 0, p_ok.stderr
+    assert "## 变更 CHG-20261224-01" in (base / "requirement.md").read_text(encoding="utf-8")

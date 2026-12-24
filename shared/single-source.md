@@ -56,7 +56,7 @@
 
 | 重复形态 | 已核事实 | 处置与理由 |
 |---|---|---|
-| `git checkout-index --all` 工作树快照 | `_support/workflow_finish.py:878` 与 `:903`、`_support/fact_writeback.py:657`、`scripts/atlas_workflow.py:408` | **保留**：同一 git 原语、`--prefix` 目标各不相同，调用窗窄；抽公共函数会把 git 细节耦合进内核。出现第 7 处时先评估抽 `_support/git_worktree.py` |
+| `git checkout-index --all` 工作树快照 | `_support/workflow_finish.py:878` 与 `:903`、`_support/fact_writeback.py:1156`、`scripts/atlas_workflow.py:408` | **保留**：同一 git 原语、`--prefix` 目标各不相同，调用窗窄；抽公共函数会把 git 细节耦合进内核。出现第 7 处时先评估抽 `_support/git_worktree.py` |
 | `sys.path` 随包引导前缀 | `scripts/`、`validators/`、`adapters/` 多文件同形 | **保留**：三行引导样板，不是判据；真正的加载单源是 `_support/siblings.py::load_module`（重复的是 import 前置，不是实现） |
 | 校验器结果对象的 `status` 属性 | `validators/` 内多份同形 | **保留**：各校验器局部结果塑形，非共享契约；若将来要统一，另立 RFC 抽 `_support` 结果类型 |
 

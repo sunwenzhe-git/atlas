@@ -31,13 +31,13 @@ OPS = ("add", "modify", "retire")
 TARGET_TYPES = ("FN", "RULE", "AC", "COPY")
 GLOBAL_KEY = "__global__"
 ATTEMPTS_FILE = "apply-attempts.jsonl"
-DELTA_HEADING_RE = re.compile(r"^#{1,6}\s+[^\n]*按域变更[^\n]*delta[^\n]*$", re.M)
+DELTA_HEADING_RE = re.compile(r"^#{1,6}[ \t]+[^\n]*按域变更[^\n]*delta[^\n]*$", re.M)
 DOMAIN_SUB_RE = re.compile(r"^#{2,6}\s+域：(?P<slug>[a-z0-9][a-z0-9-]+|__global__)\s*$", re.M)
 NONE_DECL_RE = re.compile(r"^(?:[-*+]\s+)?(?:无|不适用)(?:\s*[（(].*[）)])?[。.．]?$")
 FENCE_LINE_RE = re.compile(r"^\s*(```|~~~)")
 ZERO_FACT_DECL_FINDING = (
     "本次变更未声明任何受影响域（affected_domains 键在值空、affects_global_fact≠是）："
-    "若确无产品事实 delta，请保留「按域变更 delta」节标题并在节体内单独写一行「无」"
+    "若确无产品事实 delta，请只保留一个「按域变更 delta」节标题并在节体内单独写一行「无」"
     "（或「不适用（理由…）」；整行写，自由句不算），节内不得留 delta 表或「域：」小节；"
     "否则补全 affected_domains 与各域 delta 小节")
 # 与 validate_facts 同口径（待迁移债）：id → 定位正则
@@ -96,20 +96,27 @@ def _prd_dir(root: Path) -> Path:
 
 # ───────────────────────── D2：delta 解析（fail-closed）─────────────────────────
 
+def _is_delta_table_row(line: str) -> bool:
+    """delta 表格行判定（解析器数据行循环与声明残留判定共用：lstrip 后 `|` 开头）。"""
+    return line.lstrip().startswith("|")
+
+
 def _delta_section_span(req_text: str) -> tuple[int, int] | None:
     """「按域变更 delta」节跨度 [标题行, 终止行)；找不到标题 ⇒ None。
 
-    节标题定位正则（DELTA_HEADING_RE，解析器现役模式语义，允许 delta 后带尾文）、
-    节跨度、域小节正则（DOMAIN_SUB_RE）、表格行判定与 parse_domain_deltas /
-    no_fact_delta_declared 共用（单源；旧死常量 DOMAIN_HEADING_RE 要求 delta 落
-    行尾，语义不同且零引用，已删）。
+    节标题定位正则（DELTA_HEADING_RE：`#{1,6}[ \\t]+…按域变更…delta…`，分隔符
+    限同行空白——旧内联 `\\s+` 可跨行被普通段落冒领，且 `split(" ")[0]` 算级数
+    对 TAB 标题出错，均在 r2 复核后纠正；delta 后允许带尾文）、节跨度、域小节
+    正则（DOMAIN_SUB_RE）、表格行判定（`_is_delta_table_row`）与
+    parse_domain_deltas / no_fact_delta_declared 共用（单源；旧死常量
+    DOMAIN_HEADING_RE 已删）。
     """
     m = DELTA_HEADING_RE.search(req_text)
     if not m:
         return None
     lines = req_text.splitlines()
     start = req_text[:m.start()].count("\n")
-    level = len(m.group(0).strip().split(" ")[0])
+    level = len(re.match(r"^#+", lines[start]).group(0))
     stop = len(lines)
     for j in range(start + 1, len(lines)):
         if re.match(r"^(#{1,%d})\s" % level, lines[j]):
@@ -125,11 +132,15 @@ def no_fact_delta_declared(req_text, affected, affects_global) -> bool:
     整行 `无` / `不适用`（可带括号理由）；自由说明句不算。判定以 splitlines 逐行
     为基面（CRLF 安全）；声明行只在围栏外计数，残留判定与解析器同观（raw、围栏
     盲）——节内任何表格行 / 域小节行都判未声明（fail-closed：声明「无」却留 delta
-    表 = 静默丢 delta）。对一切异常输入返回 False，不得抛（verify 调用点在
-    `except Exception: pass` 内，抛异常会静默吞掉整段假收口检查）。
+    表 = 静默丢 delta）。**全文须恰有一个「按域变更 delta」节**（多节时解析器只看
+    首节，后续节里的真表会被静默忽略——零域已声明路径 fail-closed 拒认，A-N1）。
+    对一切异常输入返回 False，不得抛（verify 调用点在 `except Exception: pass`
+    内，抛异常会静默吞掉整段假收口检查）。
     """
     try:
         if affected or affects_global or not isinstance(req_text, str):
+            return False
+        if len(DELTA_HEADING_RE.findall(req_text)) != 1:
             return False
         span = _delta_section_span(req_text)
         if span is None:
@@ -141,7 +152,7 @@ def no_fact_delta_declared(req_text, affected, affects_global) -> bool:
         for line in lines[start + 1:stop]:
             if FENCE_LINE_RE.match(line):
                 in_fence = not in_fence
-            if line.strip().startswith("|") or DOMAIN_SUB_RE.match(line):
+            if _is_delta_table_row(line) or DOMAIN_SUB_RE.match(line):
                 return False
             if not in_fence and NONE_DECL_RE.match(line.strip()):
                 declared = True
@@ -205,7 +216,7 @@ def parse_domain_deltas(req_text: str,
         data_rows = 0
         for r in range(span[0] + 2, span[1]):
             line = lines[r]
-            if not line.lstrip().startswith("|"):
+            if not _is_delta_table_row(line):
                 continue
             cells = split_row_cells(line)
             if all(not c for c in cells):
@@ -1168,17 +1179,32 @@ def _differential_validate(root: Path, written: dict[str, str]) -> tuple[list[st
         return [ln for ln in after if ln not in base_set], []
 
 
+_STATUS_LINE_RE = re.compile(r"^(\*\*状态\*\*[：:])[^\S\n]*(已拆|已确认)[^\S\n]*$")
+
+
 def _advance_status_line(text: str) -> str | None:
     """状态行推进：现值 ∈ {已拆, 已确认} ⇒ 已收口；否则 None（跳过记 finding）。
 
-    容忍冒号后的 `[ \\t]*` 与行尾空白（与 read_requirement_fields 同口径：
-    `**状态**： 已拆` 也是合法形态，否则域事实已写盘而节点永不推进 = 半收口）；
-    重写为规范形 `**状态**：已收口`（冒号原样保留）。
+    与 `read_requirement_fields`（strip 后读值）同口径：
+    - 冒号后 / 行尾容忍任意非换行空白 `[^\\S\\n]*`（含全角空格 U+3000；旧版只
+      吃 `[ \\t]*` 比基线 `\\s*` 更窄，`**状态**：已拆　` 行尾全角空格会退回
+      「域事实已写盘而节点永不推进」的半收口）；
+    - 围栏内代码块里的示例状态行不算（`read_requirement_fields` 走 strip_fences
+      同观），只改写围栏外首个匹配行；重写为规范形 `**状态**：已收口`（冒号原样）。
     """
-    m = re.search(r"^(\*\*状态\*\*[：:])[ \t]*(已拆|已确认)[ \t]*$", text, re.M)
-    if not m:
-        return None
-    return text[:m.start()] + m.group(1) + "已收口" + text[m.end():]
+    lines = text.splitlines()
+    in_fence = False
+    for i, line in enumerate(lines):
+        if FENCE_LINE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = _STATUS_LINE_RE.match(line)
+        if m:
+            lines[i] = m.group(1) + "已收口"
+            return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return None
 
 
 def run_closeout_gate(root: Path, req_root_rel: str, *,
