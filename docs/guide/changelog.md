@@ -6,6 +6,26 @@
 
 ---
 
+## [v0.7.0-beta.4] - 2026-12-24
+
+### 立项改判（合理 + 用户体验即可立项）+ 周评审重评与三件落地（2026-12-24）
+
+- **改判（维护者 2026-12-24）**：`atlas-ablate` §3.5 立项判定——撤销 G1 双证据门槛（真实任务 n≥3 / 成本份额 >5%）与 G4 `budget_cap` 上界；G0 改「受益面」、判准 = 用户体验净改善（更省 token / 流程更顺更快 / 更少摩擦返工 / 更准更可靠 / 更省心）；**不等真实病案、不设改动大小门槛**。`scripts/decision_record_check.py` 只判材料齐套（可选数值字段可省）、`research/decisions/TEMPLATE.md` + `proposals/README.md` + `RFC-20261204-04` 注记同步；契约测试 `tests/test_skill_atlas_ablate.py` / `tests/test_decision_record_check.py` 同批修订。
+- feat(ablate): 编号唯一性查重（beads 抄件 A）——`scripts/ledger_snapshot.py` 新增 `declared_pin_sites`；`tests/test_canonical_consistency.py::check_pin_registration` 增「同号多声明 ⇒ 红」并设 `LEGACY_DUP_PINS` 棘轮基线（11 个历史存量，只许少不许多）；m193 用例扩「同号双声明必须红」。
+- feat(skill): `scripts/skill_contract_check.py`（gstack 抄件 B，WARN 试点）——只读核对 skill 声明产物在不在（试点 `atlas-structure` / `atlas-facts`），只提醒不阻断、exit 0 恒定；`tests/test_skill_frontmatter.py` +2。
+- feat(usage): `scripts/text_surface_usage.py --inventory` 增两项派生列——「被动 token 估」（skill frontmatter 粗估，gstack 抄件 C）与 `--retention-baseline <dir>` 「基线片段保留率」（hermes 抄件 D2；均只读、不设门）。
+- docs(ablation): `research/2026-11-21-ablation-outcome-campaign-runbook.md` §4 新增第 12 条「判分器自检三纪律」（gstack 抄件 A）；`duty-review/TRENDING-WEEKLY-PROMPT.md` 硬规则补「引文纪律」「锚自查」（icm 抄件 B/F）；`proposals/ANALYSIS-20261224-03-weekly-reviews-g1-recheck.md` 重评 15 份被旧门槛挡住的周评审（8 件候选 → 6 落 / 1 已在案〔`RFC-20261220-01`〕/ 1 维护者拍「先不做」）。
+- feat(workflow): 并行 worktree 产品化（2026-12-24 试点）——`research/2026-12-24-parallel-worktree-pilot.md`（双 worktree 各跑一卡，隔离成立/顺；摩擦 F1–F5 + 一页用法）；新子命令 `atlas workflow worktree init|merge --name <name>`（init=建 `wt-<name>` worktree + 拷 `.atlas` 装配件〔除 tasks/spec/runs〕+ refresh baseline；merge=合回并自动并集 `requirements/_index.md`）；`scripts/atlas_workflow.py` verify 幂等（同候选已 PASS 直接复用、不再开新 round，显式 `--round` 才开新轮；测试 `test_worktree_init_and_merge_smoke` + F5 断言）；`scripts/refresh_structure.py` 的 `baseline.branch` 只在首建缺省时填（消除多 worktree 合并 `_meta.json` 必冲突）；`patches/project-wiring/agent-pointer.md` 并行 worktree 条更新为 `worktree init/merge` 用法；`docs/map/cli.md` 行数锚 2103→2243 + 命令列补 worktree。
+
+### 一份需求一份唯一事实：需求变更收口并入 base（issue #119，2026-12-24）
+
+- fix(workflow): 恢复「外层 `requirements/<base>/requirement.md` + `items.md` = 需求唯一最新事实」——需求变更收口门（`_support/fact_writeback.py::run_closeout_gate`）在置 `已收口` 前把变更节点确认稿正文与 `items.md` 新增条目并入所属 base（`## 变更 <CHG-id>` 节 + `<!-- atlas:merged-change:<CHG-id> -->` 幂等标记；仅新增条目原样并入并同步 `条目总数`（同 ID 异内容/base 无 items 或缺表头 fail-closed）；旧仓已有 `## 变更 <CHG-id>` 手工节只补 marker + 条目不重复正文；base 状态行不动）；同批 `sync_closed_changes_into_base` 幂等补并存量已收口未并入节点；`merge_change_into_base` 取代 `increment_never_mutates_base`（`shared/gates.md`）；`validate_increment_lineage` 仅对带同标记且逐格相等的 base↔已收口变更重复条目放行。
+- fix(workflow): `atlas workflow finish` 的收口写回门不再只在文本分支调用——`--json` 与文本模式都过门（`writeback_gate` 进 JSON 输出），避免 JSON 调用路径绕过写回与并入 base；`fact_writeback_allowed_files` 授权集补 base `requirement.md`/`items.md`。
+- **升级注意（采纳仓）**：base `items.md` 若缺失或缺 `ID` 表头，而变更节点带条目表，变更收口会被 fail-closed 阻断；请先补齐 base 的 `items.md`（或把既有条目移回 base）。
+- docs(contracts): `shared/single-source.md`、`shared/layout.md`、`rings/facts/reference.md` §12、`shared/gates.md` 同步「base 是唯一最新需求事实，变更/缺陷是增量；需求变更收口并入 base，缺陷默认恢复既有行为」；`base 不可变`/冻结初始稿旧口径作废（`RFC-20261202-01` 的落点归属保留，事实归属改判）。
+
+---
+
 ## [v0.7.0-beta.3] - 2026-12-23
 
 ### 单仓暂存删除路径解析修复；多仓逐树封口（issue #117，2026-12-23）
