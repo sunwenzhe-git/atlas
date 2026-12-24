@@ -77,6 +77,7 @@ NON_ASSEMBLED_SCRIPTS = (
     "release.py",
     "run_playground_benchmark.py",
     "run_playground_full_workflow.py",
+    "sync_artifacts.py",
     "text_surface_usage.py",
 )
 _EXCLUDED_SCRIPT_RELS = frozenset(f"scripts/{name}" for name in NON_ASSEMBLED_SCRIPTS)

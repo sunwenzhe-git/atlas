@@ -623,6 +623,90 @@ def evaluate_workflow_run_and_jobs(
     return verdict, detail
 
 
+class DispatchQueueCancelledError(RuntimeError):
+    """dispatch 全量 run 只因 GitHub 托管 runner 排队超时被取消（可安全重 dispatch）。"""
+
+    def __init__(self, run_id: int | str, detail: str = "") -> None:
+        super().__init__(f"dispatch run {run_id} 仅排队取消：{detail}")
+        self.run_id = run_id
+        self.detail = detail
+
+
+def is_runner_queue_cancellation(job: dict) -> bool:
+    """GitHub 托管 runner 排队超时形态：conclusion=cancelled ∧ 无 runner_name ∧ 零 steps。
+
+    2026-12-24 实测：macOS 全量 job 两度排队 ~15 分钟未分到机器，被 GitHub 自动取消
+    （jobs API：`runner_name=""` / `steps=[]` / `conclusion="cancelled"`）。
+    跑了步骤之后才取消/失败的不算（那是真红，照旧拦）。
+    """
+    return (
+        job.get("conclusion") == "cancelled"
+        and not str(job.get("runner_name") or "").strip()
+        and not job.get("steps")
+    )
+
+
+def dispatch_queue_only_cancellation(
+    run: dict,
+    jobs: list[dict],
+    required_jobs: tuple[str, ...] = REQUIRED_CI_JOBS,
+) -> bool:
+    """dispatch 全量 run 是否**仅**由「排队取消」失败（可安全重 dispatch）。
+
+    条件：run 已完成；必需 job 无缺失；至少一个 job 是排队取消；其余 job 全 success。
+    任一真失败（failure / 跑了步骤才 cancelled / timed_out …）或必需 job 缺失 ⇒ False。
+    """
+    if run.get("status") != "completed":
+        return False
+    target_attempt = run.get("run_attempt")
+    attempt_jobs = [
+        j for j in jobs
+        if target_attempt is None or j.get("run_attempt") is None
+        or j.get("run_attempt") == target_attempt
+    ]
+    names = {str(j.get("name") or "") for j in attempt_jobs}
+    if not set(required_jobs) <= names:
+        return False
+    queued = [j for j in attempt_jobs if is_runner_queue_cancellation(j)]
+    if not queued:
+        return False
+    return all(
+        (j in queued) or (j.get("status") == "completed" and j.get("conclusion") == "success")
+        for j in attempt_jobs
+    )
+
+
+def _full_gate_dispatch_attempts() -> int:
+    """全量闸门 dispatch 尝试次数（默认 2 = 首次 + 1 次重 dispatch；ATLAS_CI_DISPATCH_ATTEMPTS 可覆盖）。"""
+    raw = os.environ.get("ATLAS_CI_DISPATCH_ATTEMPTS", "").strip()
+    if not raw:
+        return 2
+    val = int(raw)
+    if val <= 0:
+        raise ValueError(f"ATLAS_CI_DISPATCH_ATTEMPTS 必须为正整数，收到：{raw!r}")
+    return val
+
+
+def _full_gate_with_retries(attempt_fn, max_attempts: int, *, on_retry=None) -> str:
+    """外层重试：仅 `DispatchQueueCancelledError` 可重试；真失败/超时/其它异常直抛不重试。"""
+    attempts = max(1, int(max_attempts))
+    last: DispatchQueueCancelledError | None = None
+    for n in range(1, attempts + 1):
+        try:
+            return attempt_fn()
+        except DispatchQueueCancelledError as exc:
+            last = exc
+            if n >= attempts:
+                break
+            if on_retry is not None:
+                on_retry(n, exc)
+    detail = last.detail if last is not None else ""
+    raise RuntimeError(
+        f"全量 CI 闸门 dispatch {attempts} 次均仅排队取消（{detail or '未分到 runner'}）——"
+        "未打 tag / 未发布 npm；稍后可用 `--publish-only <版本>` 续跑。"
+    )
+
+
 def _parse_junit_counts_xml(raw_xml: bytes) -> dict[str, int]:
     root_el = ET.fromstring(raw_xml.decode("utf-8", errors="replace"))
     suites = [root_el] if root_el.tag == "testsuite" else list(root_el.findall("testsuite"))
@@ -835,22 +919,19 @@ def verify_head_push_workflows(
         time.sleep(CI_POLL_INTERVAL_SEC)
 
 
-def run_release_full_ci_and_wait(
+def _dispatch_full_gate_once(
+    slug: str,
+    branch: str,
     head_sha: str,
     version: str,
-    branch: str = "main",
-    root: Path | None = ROOT_DIR,
+    token: str,
+    root: Path | None,
 ) -> str:
-    """发版前唯一 CI 闸门：校验 tip → dispatch 四环境全量 → 校验 jobs & artifacts → 校验 push runs → 复检 tip。"""
-    token = get_github_token()
-    if not token:
-        raise RuntimeError(
-            "无法获取 GitHub token，不能触发/等待 CI 结果——已中止（未打 tag / 未发布 npm）。"
-            "请配置 GITHUB_TOKEN/gh/git 凭据后重试。"
-        )
-    slug = get_repo_slug()
-    verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
+    """单次 dispatch 四环境全量闸门：找 run → 等 jobs 结论 → 校验 artifacts / push runs / tip。
 
+    仅当 run 的失败全由「排队取消」（cancelled ∧ 无 runner ∧ 零 step）构成时抛
+    `DispatchQueueCancelledError`（由外层重 dispatch）；真失败给既有硬拦 RuntimeError。
+    """
     nonce = uuid.uuid4().hex[:12]
     expected_title = f"tests-{nonce}"
     dispatch_payload = {
@@ -921,6 +1002,8 @@ def run_release_full_ci_and_wait(
                 run_obj, jobs, required_jobs=REQUIRED_CI_JOBS
             )
             if verdict == "bad":
+                if dispatch_queue_only_cancellation(run_obj, jobs):
+                    raise DispatchQueueCancelledError(run_id, detail)
                 raise RuntimeError(
                     f"全量 CI 未通过（{detail}）——未打 tag / 未发布 npm；"
                     f"修复并 push 后可用 `--publish-only {version}` 续跑。"
@@ -949,6 +1032,40 @@ def run_release_full_ci_and_wait(
     print("  ✅ push workflows（tests.yml / deploy.yml）校验通过")
     verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
     return str(run_id)
+
+
+
+
+def run_release_full_ci_and_wait(
+    head_sha: str,
+    version: str,
+    branch: str = "main",
+    root: Path | None = None,
+) -> str:
+    """发版前唯一 CI 闸门：校验 tip → dispatch 四环境全量 → 校验 jobs & artifacts → 校验 push runs → 复检 tip。
+
+    队列容错（2026-12-24 维护者拍板）：GitHub 托管 runner 排队超时自动取消（cancelled ∧
+    无 runner ∧ 零 step）可重 dispatch（默认 2 次尝试 = 首次 + 1 次重试；
+    `ATLAS_CI_DISPATCH_ATTEMPTS` 可调）；真失败 / 超时 / 其它异常不重试（照旧中止在 tag 前）。
+    """
+    token = get_github_token()
+    if not token:
+        raise RuntimeError(
+            "无法获取 GitHub token，不能触发/等待 CI 结果——已中止（未打 tag / 未发布 npm）。"
+            "请配置 GITHUB_TOKEN/gh/git 凭据后重试。"
+        )
+    slug = get_repo_slug()
+    verify_remote_branch_tip(branch, head_sha, cwd=root or ROOT_DIR)
+    attempts = _full_gate_dispatch_attempts()
+
+    def _once() -> str:
+        return _dispatch_full_gate_once(slug, branch, head_sha, version, token, root)
+
+    def _on_retry(n: int, exc: DispatchQueueCancelledError) -> None:
+        print(f"↻ 全量 dispatch run {exc.run_id} 仅排队取消（{exc.detail}）"
+              f"——重新 dispatch（第 {n + 1}/{attempts} 次）")
+
+    return _full_gate_with_retries(_once, attempts, on_retry=_on_retry)
 
 
 def wait_for_ci_green(sha: str, version: str) -> None:

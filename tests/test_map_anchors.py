@@ -5,7 +5,7 @@
 先例：`tests/test_canonical_consistency.py` 守 shared/ 契约（同为「仓内文档 ⇔ 实码」，
 走出厂测试面而非 VALIDATORS——docs/map 是 atlas 自仓资产，不装配进 .atlas/）。
 
-三档语义（响亮原则；DRIFT 在本测试面一律置红，修法 = 改文档或 `--fix`）：
+三档语义（响亮原则；DRIFT 在本测试面一律置红，修法 = 改文档或 `--fix`〔符号行锚 + 行数/计数声明；§ 锚仍归手工〕）：
   * path_missing  —— 锚指路径不存在 ⇒ 红（含 atlas-map.html 的 DETAIL/tip 文件条目）；
   * symbol_drift  —— 符号仍在文件里、但不在锚定行窗口（±3）⇒ 红，报「旧 → 新」；
   * symbol_gone   —— 邻接符号在目标文件中已不存在 ⇒ 红；
@@ -324,6 +324,92 @@ def fix_drifts(repo: Path) -> int:
     return n
 
 
+def fix_linecounts(repo: Path) -> int:
+    """按实况重写 docs/map 的行数声明与 html 计数串（check_freshness 的可自动修面）。
+
+    覆盖：md 的 `` `path`(N 行 `` 与表格 `` | `path` | N | ``；html 文件条目描述里的
+    「N 行」；html 计数串「出厂测试 ×N / tests/ N 文件 / N 个测试文件 / 契约 ×N /
+    内核 ×N」。超出范围（不自动改）：版本串（发版纪律）、§ 锚、路径/符号锚
+    （符号行锚归 fix_drifts）。返回改写处数。"""
+    def _real(path_tok: str) -> int | None:
+        target = _resolve(_strip_section(path_tok), repo)
+        if target is None or not target.is_file():
+            return None
+        return len(target.read_text(encoding="utf-8").splitlines())
+
+    n = 0
+    for f in sorted((repo / "docs" / "map").glob("*.md")):
+        md_text = f.read_text(encoding="utf-8")
+
+        def _sub_paren(m: re.Match) -> str:
+            nonlocal n
+            real = _real(m.group(1))
+            if real is None or int(m.group(2)) == real:
+                return m.group(0)
+            n += 1
+            return f"`{m.group(1)}`({real} 行"
+
+        def _sub_row(m: re.Match) -> str:
+            nonlocal n
+            real = _real(m.group(1))
+            if real is None or int(m.group(2)) == real:
+                return m.group(0)
+            n += 1
+            return f"| `{m.group(1)}` | {real} |"
+
+        new_text = re.sub(r"`([^`]+)`\((\d+)\s*行", _sub_paren, md_text)
+        new_text = re.sub(r"\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|", _sub_row, new_text)
+        if new_text != md_text:
+            f.write_text(new_text, encoding="utf-8")
+
+    html_p = repo / "docs" / "map" / "atlas-map.html"
+    if not html_p.is_file():
+        return n
+    html = html_p.read_text(encoding="utf-8")
+    orig = html
+
+    def _sub_entry(m: re.Match) -> str:
+        nonlocal n
+        entry, desc = m.group(1), m.group(2)
+        if desc is None or not re.search(r"(\d+)\s*行", desc):
+            return m.group(0)
+        real = _real(re.sub(r":\d+$", "", entry))
+        if real is None:
+            return m.group(0)
+        changed = False
+
+        def _rep(dm: re.Match) -> str:
+            nonlocal changed, n
+            if int(dm.group(1)) == real:
+                return dm.group(0)
+            changed = True
+            n += 1
+            return f"{real} 行"
+
+        desc2 = re.sub(r"(\d+)\s*行", _rep, desc)
+        return f"['{entry}','{desc2}']" if changed else m.group(0)
+
+    html = HTML_FILE_RE.sub(_sub_entry, html)
+    derived = _derive_snapshot(repo)
+    for pat, key in ((r"出厂测试 ×(\d+)", "出厂测试文件"),
+                     (r"tests/ (\d+) 文件", "出厂测试文件"),
+                     (r"(\d+)\s*个测试文件", "出厂测试文件"),
+                     (r"契约 ×(\d+)", "共享契约"),
+                     (r"内核 ×(\d+)", "共享内核")):
+        def _rep_count(cm: re.Match, _key: str = key) -> str:
+            nonlocal n
+            real = derived.get(_key, -1)
+            if int(cm.group(1)) == real:
+                return cm.group(0)
+            n += 1
+            return cm.group(0).replace(cm.group(1), str(real), 1)
+
+        html = re.sub(pat, _rep_count, html)
+    if html != orig:
+        html_p.write_text(html, encoding="utf-8")
+    return n
+
+
 # ---------------- 「始终最新」保活（2026-10-25 用户要求：html 与活文档不许过期） ----------------
 # 三类可机器判的过期：版本串漂（index/html 锚定版本 ≠ package.json）、行数声明漂
 # （md 表格与括注里的「N 行」、html 文件条目描述里的「N 行」≠ 实况 wc）、计数串漂
@@ -518,9 +604,39 @@ def test_m154_bare_line_anchor_must_fail(tmp_path: Path) -> None:
 if __name__ == "__main__":
     if "--fix" in sys.argv:
         print(f"已改写 {fix_drifts(PKG_ROOT)} 处漂移锚")
+        print(f"已改写 {fix_linecounts(PKG_ROOT)} 处行数/计数声明")
     else:
         bad = collect_docs(PKG_ROOT) + check_snapshot(PKG_ROOT) + check_freshness(PKG_ROOT)
         for v in bad:
             print(f"[{v['code']}] {v['where']} {v['msg']}")
         print(f"docs/map 锚门：{'红 ' + str(len(bad)) + ' 条' if bad else '全绿'}")
         sys.exit(1 if bad else 0)
+
+
+def test_fix_linecounts_rewrites_md_and_html(tmp_path: Path) -> None:
+    """联动税（2026-12-24）：行数声明与 html 计数串按实况重写；幂等。"""
+    repo = _mk_repo(tmp_path)
+    (repo / "scripts" / "a.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_x.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    (repo / "shared").mkdir()
+    (repo / "shared" / "g.md").write_text("x\n", encoding="utf-8")
+    (repo / "_support").mkdir()
+    (repo / "_support" / "s.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "skills" / "k").mkdir(parents=True)
+    (repo / "rings" / "r").mkdir(parents=True)
+    (repo / "rings" / "r" / "reference.md").write_text("x\n", encoding="utf-8")
+    (repo / "docs" / "map" / "b.md").write_text(
+        "| `scripts/a.py` | 99 | 说明 |\n`scripts/a.py`(98 行) 旧数\n", encoding="utf-8")
+    (repo / "docs" / "map" / "atlas-map.html").write_text(
+        "files:[['scripts/a.py','脚本 97 行:演示']],blind:null,"
+        "count:'出厂测试 ×5 / 5 个测试文件 / 契约 ×2 / 内核 ×3'", encoding="utf-8")
+    n = fix_linecounts(repo)
+    assert n >= 5, n
+    md = (repo / "docs" / "map" / "b.md").read_text(encoding="utf-8")
+    assert "| `scripts/a.py` | 2 |" in md and "`scripts/a.py`(2 行)" in md
+    html = (repo / "docs" / "map" / "atlas-map.html").read_text(encoding="utf-8")
+    assert "脚本 2 行" in html
+    assert "出厂测试 ×1" in html and "1 个测试文件" in html
+    assert "契约 ×1" in html and "内核 ×1" in html
+    assert fix_linecounts(repo) == 0

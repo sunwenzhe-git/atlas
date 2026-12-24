@@ -17,6 +17,11 @@
 - fix(workflow): r2 复核补口（A-N1 / A-m1 / A-m3 / B-M-j1 / M-j2）——多「按域变更 delta」节拒认（判定须全文恰一节，防后节真表被静默忽略）；标题正则分隔符限同行空白 `[ \t]+` 且按行首 `#` 计级（旧 `\s+` 可跨行冒领 / TAB 标题级数错）；`_advance_status_line` 改 `[^\S\n]*` 容忍全角空格并跳过围栏示例行；表格行判定提公用 `_is_delta_table_row`；补 `main()` 级写锁测试（持锁 `--apply` exit 2 / `--apply --dry-run` 预览零写盘）；`gates.md:63` 登记 M397；`single-source.md` 行号锚校正。
 - **升级注意（采纳仓）**：零产品事实 delta 的需求变更要在收口前于「按域变更 delta」节体内单独写一行 `无`（或 `不适用（理由…）`）；存量人工置已收口的零域节点补写该行后 verify 假收口 WARN 即豁免，并入 base 可经 `atlas workflow sync-changes --requirement <base> --apply` 补齐。
 
+### 联动税一键同步 + 发版闸对队列取消容错（2026-12-24 维护者拍板「做3和4」）
+
+- feat(tooling): 新增 `scripts/sync_artifacts.py`（联动税一键同步，源仓自用，`RFC-20261224-03`）——四轨平台夹具（`tests/fixtures/platform_collected/*.json` 的 `nodes` 按实时 `pytest --collect-only` 整体重录 + `platform_skips.json` 四轨 `baselines.collected`）/ 派生数字占位（`shared/gates.md`、`DESIGN.md`、`docs/map/*.md` 的 `〔数:〕` 按 `ledger_snapshot` 唯一源）/ 地图符号行锚（`fix_drifts`）/ 地图行数·计数声明（`tests/test_map_anchors.py::fix_linecounts`，`--fix` 同步调用）一条命令幂等对齐；`--check` 只报告（有漂移 exit 1），前置失败 exit 2；测试 `tests/test_sync_artifacts.py`（3 条，含源仓 `--check` 集成自检）+ `test_fix_linecounts_rewrites_md_and_html`。
+- fix(release): `scripts/release.py` 全量闸门对「GitHub 托管 runner 排队超时被取消」（`conclusion=cancelled ∧ runner_name 空 ∧ steps 空`）自动重 dispatch（默认 2 次尝试：首次 + 1 次重试，`ATLAS_CI_DISPATCH_ATTEMPTS` 可调）；真失败 / 超时 / 缺必需 job 仍照旧中止在 tag 前（`is_runner_queue_cancellation` / `dispatch_queue_only_cancellation` / `_full_gate_with_retries` / `_dispatch_full_gate_once`；`tests/test_release_gate.py` +2）；`shared/gates.md :144` 发版闸行同步。
+
 ### 发版闸全量分片（Windows 慢轨并行）+ 本地不重复全量（2026-12-24）
 
 - feat(ci): `.github/scripts/pytest_dispatch.py` 增 `--shards N`（full 模式）——按文件字节 LPT 分片并发 N 个 pytest 子进程（`--shard-files` + `--baseline-mode raw`），父进程合并 `skip-audit.json`（collected=并集、计数求和）/ `junit.xml`（拼 `<testsuites>`）/ marker（含 `shards`），再跑与单进程 full 相同的 `audit_check` 与基线口径；`.github/workflows/tests.yml` 四轨 full 步骤加 `--shards`（POSIX 2 / macOS 2 / Windows git-bash 3 / Windows native 3）；测试 `tests/test_pytest_dispatch.py::test_full_shards_merge_audit_junit_and_marker`。

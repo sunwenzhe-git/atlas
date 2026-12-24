@@ -588,3 +588,70 @@ def test_cmd_publish_only_runs_full_ci_gate_and_tags_head_sha(monkeypatch, tmp_p
 def test_version_sensitive_tests_exist() -> None:
     for rel in release.VERSION_SENSITIVE_TESTS:
         assert (PKG_ROOT / rel).is_file(), rel
+
+
+def _job(name: str, conclusion: str = "success", *, runner: str = "GitHub Actions 1",
+         steps: list | None = None, status: str = "completed") -> dict:
+    return {"name": name, "status": status, "conclusion": conclusion,
+            "runner_name": runner,
+            "steps": steps if steps is not None else [{"name": "run"}],
+            "run_attempt": 1}
+
+
+def test_queue_cancelled_dispatch_is_retryable_predicate() -> None:
+    """任务4（2026-12-24 维护者拍板）：仅「cancelled ∧ 无 runner ∧ 零 steps」算排队取消可重试。"""
+    good = {n: _job(n) for n in REQUIRED_JOBS}
+    queued_mac = _job("macOS (core smoke / platform-neutral)", "cancelled", runner="", steps=[])
+    run = {"status": "completed", "conclusion": "failure", "run_attempt": 1}
+    others = [good[n] for n in REQUIRED_JOBS if not n.startswith("macOS")]
+    jobs = others + [queued_mac]
+    assert release.is_runner_queue_cancellation(queued_mac) is True
+    assert release.dispatch_queue_only_cancellation(run, jobs) is True
+    # 已分到 runner / 跑了步骤后才 cancelled ⇒ 真红，不重试
+    ran_cancelled = _job("macOS (core smoke / platform-neutral)", "cancelled",
+                         runner="GitHub Actions 9", steps=[{"name": "run"}])
+    assert release.is_runner_queue_cancellation(ran_cancelled) is False
+    assert release.dispatch_queue_only_cancellation(run, others + [ran_cancelled]) is False
+    # 其它 job 真失败 ⇒ 不重试
+    jobs3 = others + [queued_mac]
+    jobs3[0] = _job("POSIX batch preflight", "failure")
+    assert release.dispatch_queue_only_cancellation(run, jobs3) is False
+    # 必需 job 缺失 / run 未完成 ⇒ 不重试
+    assert release.dispatch_queue_only_cancellation(run, [queued_mac]) is False
+    assert release.dispatch_queue_only_cancellation(
+        {"status": "in_progress", "run_attempt": 1}, jobs) is False
+
+
+def test_full_gate_retry_policy_only_queue_cancelled(monkeypatch) -> None:
+    """任务4：仅 DispatchQueueCancelledError 重 dispatch（默认 2 次尝试）；真异常直抛一次。"""
+    calls: list[int] = []
+
+    def flaky() -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            raise release.DispatchQueueCancelledError(123, "run 结论为 failure")
+        return "999"
+
+    assert release._full_gate_with_retries(flaky, 2) == "999"
+    assert len(calls) == 2
+    calls.clear()
+
+    def always_queue() -> str:
+        calls.append(1)
+        raise release.DispatchQueueCancelledError(123, "queued")
+
+    with pytest.raises(RuntimeError):
+        release._full_gate_with_retries(always_queue, 2)
+    assert len(calls) == 2
+    calls.clear()
+
+    def real_red() -> str:
+        calls.append(1)
+        raise RuntimeError("全量 CI 未通过")
+
+    with pytest.raises(RuntimeError):
+        release._full_gate_with_retries(real_red, 2)
+    assert len(calls) == 1
+    assert release._full_gate_dispatch_attempts() == 2
+    monkeypatch.setenv("ATLAS_CI_DISPATCH_ATTEMPTS", "3")
+    assert release._full_gate_dispatch_attempts() == 3

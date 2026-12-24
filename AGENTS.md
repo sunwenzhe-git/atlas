@@ -84,6 +84,11 @@ ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest p
 `pytest tests/test_platform_skips.py tests/test_map_anchors.py tests/test_canonical_consistency.py -q`
 （约 10 秒），三层一次暴露，别等全量 10 分钟。
 
+**联动税一键对齐**（2026-12-24）：
+`uv run --offline --no-project --python 3.12 --with pytest python3 scripts/sync_artifacts.py`
+—— 四轨平台夹具 + `baselines.collected` / `〔数:〕` 派生占位 / 地图符号行锚 / 地图行数与计数声明
+一条命令幂等对齐（`--check` 只报告、有漂移 exit 1；须带 pytest 的解释器）。改完测试/代码先跑它，再跑三件套。
+
 **并行会话提交了新测试却没更新夹具时**：`HEAD` 自身就会红（2026-12-20 实测 `ac1337d` 即如此）。
 此时基线要按「实时 collected」重算，而不是按你自己的工作区增量——否则对方单独提交时基线又错。
 
