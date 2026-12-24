@@ -6,6 +6,21 @@
 
 ---
 
+## [v0.7.0-beta.5] - 2026-12-24
+
+### 零产品事实 delta 的变更收口（issue #120，2026-12-24）
+
+- fix(workflow): 收口门对「零受影响事实面」的需求变更不再死锁——delta 节体内显式声明一行 `无`/`不适用`（`_support/fact_writeback.py::no_fact_delta_declared`；围栏外计数、节内不得留表/域小节）后，空集视为全部事实面已应用（vacuous）：照常并入 base、推进「已收口」、记账、刷 `requirements/_index.md`（索引刷新条件改 `any_applied or status_advanced`），gate 回传 `no_fact_delta`；未声明/缺节/解析失败 ⇒ `change_package_incomplete`/`delta_parse_failed` + 写法 finding（不写盘不推进）。`all_applied` 去 `bool(domain_results)`（空集只经已声明路径到达）；删死常量 `DOMAIN_HEADING_RE`，节标题正则/节跨度/`DOMAIN_SUB_RE`/表格行判定与解析器共用（标题带尾文仍解析）。
+- fix(workflow): `workflow_verify` 人工假收口 WARN 对已声明零事实面节点豁免（与门同源判定），未声明照报并附「写一行 无」指引；连带修 `_advance_status_line` 不容忍冒号后空白（`**状态**： 已拆` 曾导致域事实已写盘而节点永不推进的半收口）。
+- feat(workflow): 新增 `atlas workflow sync-changes --requirement <落点> [--apply] [--json]`——存量已收口未并入 base 的变更节点只读预览三态（待并入/已并入/在途）/ `--apply` 经既有 `sync_closed_changes_into_base` 并入 + `git add` + base `apply-attempts.jsonl` 记账（`--apply` 持 `WriteLock`；归档 base 拒绝）。
+- docs(contracts): `rings/facts/reference.md` §12.6/§12.8/§12.10、`shared/gates.md`、`skills/atlas-change/SKILL.md` 同步零事实面写法与收口口径；`DESIGN.md` D236；`docs/map/cli.md` + `atlas-map.html` 锚同步（`tests/test_fact_writeback.py` 46→57 条，M396–M400）。
+- fix(workflow): r2 复核补口（A-N1 / A-m1 / A-m3 / B-M-j1 / M-j2）——多「按域变更 delta」节拒认（判定须全文恰一节，防后节真表被静默忽略）；标题正则分隔符限同行空白 `[ \t]+` 且按行首 `#` 计级（旧 `\s+` 可跨行冒领 / TAB 标题级数错）；`_advance_status_line` 改 `[^\S\n]*` 容忍全角空格并跳过围栏示例行；表格行判定提公用 `_is_delta_table_row`；补 `main()` 级写锁测试（持锁 `--apply` exit 2 / `--apply --dry-run` 预览零写盘）；`gates.md:63` 登记 M397；`single-source.md` 行号锚校正。
+- **升级注意（采纳仓）**：零产品事实 delta 的需求变更要在收口前于「按域变更 delta」节体内单独写一行 `无`（或 `不适用（理由…）`）；存量人工置已收口的零域节点补写该行后 verify 假收口 WARN 即豁免，并入 base 可经 `atlas workflow sync-changes --requirement <base> --apply` 补齐。
+
+### 发版闸全量分片（Windows 慢轨并行）+ 本地不重复全量（2026-12-24）
+
+- feat(ci): `.github/scripts/pytest_dispatch.py` 增 `--shards N`（full 模式）——按文件字节 LPT 分片并发 N 个 pytest 子进程（`--shard-files` + `--baseline-mode raw`），父进程合并 `skip-audit.json`（collected=并集、计数求和）/ `junit.xml`（拼 `<testsuites>`）/ marker（含 `shards`），再跑与单进程 full 相同的 `audit_check` 与基线口径；`.github/workflows/tests.yml` 四轨 full 步骤加 `--shards`（POSIX 2 / macOS 2 / Windows git-bash 3 / Windows native 3）；测试 `tests/test_pytest_dispatch.py::test_full_shards_merge_audit_junit_and_marker`。
+
 ## [v0.7.0-beta.4] - 2026-12-24
 
 ### 立项改判（合理 + 用户体验即可立项）+ 周评审重评与三件落地（2026-12-24）
