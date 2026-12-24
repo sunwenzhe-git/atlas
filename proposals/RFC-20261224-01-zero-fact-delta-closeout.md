@@ -1,6 +1,6 @@
 # RFC-20261224-01 · 零产品事实 delta 的变更收口：显式声明「无」即机器收口并入 base（issue #120）
 
-- **状态**：**已落刀（2026-12-24，提交 `607a439`）**（r1 双评修后通过；r2 findings 处置；r3 = 维护者拍板口径〔A′ + 存量补并 CLI 并入本批〕；r2 复核待子代理额度恢复〔2026-12-24 21:14〕后补）
+- **状态**：**已落刀（2026-12-24，提交 `607a439` + r2 复核补口 `9cb01bb`）**（r1 双评修后通过；r2 findings 处置；r3 = 维护者拍板口径〔A′ + 存量补并 CLI 并入本批〕；r2 复核 A/B 修后通过 → r4 补口落刀）
 - **日期**：2026-12-24 · **owner**：@sunwenzhe
 - **依据**：issue #120（流水线自感知上报，`design-conflict`）；`_support/fact_writeback.py:1064-1479`；`_support/workflow_verify.py:376-401`；`_support/workflow_finish.py:979-987`；`rings/facts/reference.md` §12.6 / §12.8 / §12.10；`shared/gates.md` 收口写回门行（`:64`）、verify 行（`:63`）、`merge_change_into_base` 行（`:91`）
 - **分诊**：路径=慢车道方案｜改动面=慢车道｜依据=issue #120 + 落点在 `_support/`（共享内核）、`scripts/atlas_workflow.py`、`rings/facts/reference.md`、`shared/gates.md`
@@ -8,7 +8,7 @@
 - **基线**：HEAD `3531889`；工作树干净，无并行在飞件
 - **档位 / 车道**：收口写回门判据修正，**慢车道**
 - **触发**：维护者 2026-12-24 会话原话「修一下这个问题」（指向 issue #120）
-- **双评留痕**：r1 A `proposals/REVIEW-20261224-01-a-zero-fact-delta-closeout.md`（修后通过，0C+3M+7m）／B `proposals/REVIEW-20261224-01-b-zero-fact-delta-closeout.md`（修后通过，0C+5M+6m）；r2 复核因 5 小时子代理额度（2026-12-24 21:14 重置）顺延，r3 为维护者拍板口径增量（不回退 r2 处置）
+- **双评留痕**：r1 A `proposals/REVIEW-20261224-01-a-zero-fact-delta-closeout.md`（修后通过，0C+3M+7m）／B `proposals/REVIEW-20261224-01-b-zero-fact-delta-closeout.md`（修后通过，0C+5M+6m）；r2 复核 A `proposals/REVIEW-20261224-01-a-r2-zero-fact-delta-closeout.md`（修后通过，0C+1M+4m）／B `proposals/REVIEW-20261224-01-b-r2-zero-fact-delta-closeout.md`（修后通过，0C+2M+6m）
 
 ---
 
@@ -80,14 +80,14 @@
 
 1. **期望事实面为空**：`affected_domains` 键在且值空，`affects_global_fact` ≠ `是`（与 `closure_check` 的 `expected` 集同口径）。
 2. **delta 节内有显式声明行**：节体内**围栏外**至少一行，去首尾空白与可选列表符号后为 `无` 或 `不适用`，可带一对括号理由、可带句末句号。机器文法 `^(?:[-*+]\s+)?(?:无|不适用)(?:\s*[（(].*[）)])?[。.．]?$`。自由说明文字（如「无产品事实 delta」「这次不涉及事实」）**不算**声明；括号后还有尾文（如 `无（理由）如下`）不匹配 = fail-closed；`无法确定` / `无误` / `无需写回` 等负例不匹配。**判定以 `splitlines()` 逐行为基面**，不得对 raw 文本施行多行正则（CRLF 安全）。
-3. **节体内无残留 delta**（**raw 基面、围栏盲**——与解析器同观；解析器逐行找 `|` 不看围栏，声明判定不得比解析器更宽）：不得有表格行（`lstrip()` 后以 `|` 开头）、不得有域小节行（`DOMAIN_SUB_RE = ^#{2,6}\s+域：(?P<slug>[a-z0-9][a-z0-9-]+|__global__)\s*$`）。围栏内的示例表同样算残留（fail-closed）；节内不要放示例表。
+3. **节体内无残留 delta**（**raw 基面、围栏盲**——与解析器同观；解析器逐行找 `|` 不看围栏，声明判定不得比解析器更宽）：不得有表格行（`lstrip()` 后以 `|` 开头）、不得有域小节行（`DOMAIN_SUB_RE = ^#{2,6}\s+域：(?P<slug>[a-z0-9][a-z0-9-]+|__global__)\s*$`）。围栏内的示例表同样算残留（fail-closed）；节内不要放示例表。**全文须恰有一个「按域变更 delta」节**（多节时解析器只读首节，后节真表会被静默忽略后照常收口——零域声明路径 fail-closed 拒认，r2 复核 A-N1）。
 
 **共用四件（解析器与声明判定同源，不得各写一套）**：
 
-- **delta 节标题定位正则**：以解析器现役内联模式（`:103`，`^#{1,6}\s+[^\n]*按域变更[^\n]*delta[^\n]*$`，允许 delta 后带尾文）为准提成模块常量，逐字节等价；**删除死常量 `DOMAIN_HEADING_RE`（`:34`，模式要求 delta 落行尾，语义不同且全仓零引用；既往评审已把「导出该常量当单源」定性为假单源，`proposals/reviews/2026-12-15-issue-87-plan-split-dual-review.md:23`）**。带尾文标题（如 `## 按域变更 delta（本次为空）`）必须继续被解析。
+- **delta 节标题定位正则**：`DELTA_HEADING_RE = ^#{1,6}[ \t]+[^\n]*按域变更[^\n]*delta[^\n]*$`（r2 复核 A-m1 纠正：旧内联 `\s+` 可跨行被普通段落冒领、级数 `split(" ")[0]` 对 TAB 标题算错，均改；允许 delta 后带尾文）；**删除死常量 `DOMAIN_HEADING_RE`（`:34`，模式要求 delta 落行尾，语义不同且全仓零引用；既往评审已把「导出该常量当单源」定性为假单源，`proposals/reviews/2026-12-15-issue-87-plan-split-dual-review.md:23`）**。带尾文标题（如 `## 按域变更 delta（本次为空）`）必须继续被解析。
 - **节跨度定位**（标题层级 → 下一个同级/更高级标题或 EOF）。
 - **`DOMAIN_SUB_RE`**（`:35`）。
-- **表格行判定**（`lstrip()` 后 `|` 开头）。
+- **表格行判定**（`_is_delta_table_row`：`lstrip()` 后以 `|` 开头；r2 复核 B-m3 提公用件）。
 
 **异常契约**：本函数对一切异常输入（delta 节缺失、非 str 等）返回 `False`，**不得抛**——verify 的调用点包在 `except Exception: pass`（`workflow_verify.py:399`）里，抛异常会静默吞掉整段假收口检查（fail-open）。
 
@@ -136,7 +136,7 @@
 
 实测（探针，2026-12-24）：节点写 `**状态**： 已拆`（冒号后一个空格）时，`read_requirement_fields`（`workflow_plan.py:593`）容忍并读得 `已拆` ⇒ 过门入口检查（`:1130`）；`_advance_status_line`（`:1058`，`^(\*\*状态\*\*[：:])(已拆|已确认)\s*$`）不容忍 ⇒ 收口门把域事实写进盘后 `status_advanced=False`、`status=partial`、节点停在已拆，finding 却是「状态行不在 {已拆,已确认}，跳过推进」（误导）；重跑还会撞上已应用的 delta。后果 = 半收口（域事实已改、节点未收口）。
 
-- **修**：`_advance_status_line` 正则容忍冒号后的 `[ \t]*` 与行尾空白（与 `read_requirement_fields` 同口径），重写为规范形 `**状态**：已收口`；不动其他状态行消费方。
+- **修**：`_advance_status_line` 改行基扫描：冒号后 / 行尾容忍任意非换行空白 `[^\S\n]*`（含全角空格 U+3000——r2 复核 B-M-j1：`[ \t]*` 比基线 `\s*` 窄，`**状态**：已拆　` 属回归；冒号后全角空格亦与 reader strip 对齐），跳过围栏内示例状态行（与 `read_requirement_fields` 走 `strip_fences` 同观，A-m3），重写为规范形 `**状态**：已收口`；不动其他状态行消费方。
 - 该缺陷由 A 路评审在核验「`_gate_status` 残余入口」时发现；因后果是半收口且修法一行，并入本批，单独列此节以便评审与拍板看清范围增量。
 
 ### 2.6 存量补并独立入口（r3：维护者拍板并入本批）
@@ -157,7 +157,6 @@ issue 另建议给 `sync_closed_changes_into_base` 一个独立 CLI 触发面（
 - 不改 `affected_domains` 值域；不改 B2 的键缺 WARN。
 - 不动 `run_closeout_gate(dry_report=True)` 分支（仓内零调用方）。
 - 不改缺陷 / 跨仓子需求的收口路径。
-- 不重构收口门 `already_closed` 分支。
 - 不新增 verify 提示面（§2.3 的可选低危提示不做）。
 - 不放宽声明文法（§2.2）。
 - 不重构收口门 `already_closed` 分支（§2.6 的辅助函数独立承载，门内不改调）。
@@ -191,18 +190,19 @@ issue 另建议给 `sync_closed_changes_into_base` 一个独立 CLI 触发面（
 
 | 文件 | 改动 |
 |---|---|
-| `_support/fact_writeback.py` | ① 删除死常量 `DOMAIN_HEADING_RE`（`:34`，零引用）；以解析器内联正则（`:103`）语义提成模块常量，**节标题正则 + 节跨度定位 + `DOMAIN_SUB_RE` + 表格行判定**四件与解析器共用（单源）。② 新增 `no_fact_delta_declared`（§2.1.1；不抛契约）。③ `run_closeout_gate`：`closure_check` 之后加零期望面判定；`delta_parse_failed` 分支在期望面为空时追加零域写法指针；`all_applied` 去 `bool(domain_results)`；索引刷新条件改 `(any_applied or status_advanced) and not dry_report`；回传 `no_fact_delta`。④ `_advance_status_line` 容忍冒号后 `[ \t]*`（§2.5）。⑤ 新增 `closed_changes_merge_status` / `apply_closed_changes_merge`（§2.6） |
+| `_support/fact_writeback.py` | ① 删除死常量 `DOMAIN_HEADING_RE`（`:34`，零引用）；以解析器内联正则（`:103`）语义提成模块常量，**节标题正则 + 节跨度定位 + `DOMAIN_SUB_RE` + 表格行判定**四件与解析器共用（单源）。② 新增 `no_fact_delta_declared`（§2.1.1；不抛契约）。③ `run_closeout_gate`：`closure_check` 之后加零期望面判定；`delta_parse_failed` 分支在期望面为空时追加零域写法指针；`all_applied` 去 `bool(domain_results)`；索引刷新条件改 `(any_applied or status_advanced) and not dry_report`；回传 `no_fact_delta`。④ `_advance_status_line` 行基 + 跳过围栏 + `[^\S\n]*`（§2.5；r2 补口）。⑤ 新增 `closed_changes_merge_status` / `apply_closed_changes_merge`（§2.6）。⑥（r2 复核补口）`DELTA_HEADING_RE` 分隔符 `[ \t]+` + 级数按行首 `#`（A-m1）；`no_fact_delta_declared` 全文须恰一节（A-N1）；表格行判定提 `_is_delta_table_row` 共用（B-m3） |
 | `_support/workflow_verify.py` | `requirement_root_findings` 假收口判定：补已声明豁免与未声明指引文案；调用 `no_fact_delta_declared`（沿用既有延迟导入，不新增异常出口） |
 | `scripts/atlas_workflow.py` | `cmd_finish` 文本面：`status_advanced ∧ no_fact_delta` 时打印「★ 无产品事实 delta（delta 节已显式声明「无」）：…落点状态行已推进为「已收口」」（替换「全部域应用成功」那句）；回写提醒对零域落点改述（不再说「按域沉淀」）。新增 `sync-changes` 子命令（§2.6）：argparse 接线 + `dispatch_map` + `cmd_sync_changes` + mutating 判定对 `sync-changes` 取 `apply ∧ ¬dry-run`（持 `WriteLock`，锁冲突 exit 2） |
 | `rings/facts/reference.md` | §12.6：delta 节零受影响事实面的写法（逐字：整行 `无` / `不适用`，可带括号理由；自由句不算；节内不得留表含围栏内示例；`**fact_snapshot**：无`）。§12.8 第 2 条：零事实面已声明 = 全部事实面已应用。§12.8 第 4 条机器面末句：verify 假收口 WARN 的已声明豁免。§12.10 第 4 条：收口条件的零域口径 |
 | `shared/gates.md` | `:64` 收口写回门行：判据列补零事实面分支与声明文法 + M396–M400；**「不查什么」列同步改述**（「人工回写路径的状态推进（无机器见证 ⇒ verify 假收口 WARN，不硬拦）」→ 注明零事实面已显式声明者除外）；`:63` verify 行：豁免 + M397；`:91`：触发面补零域变更 + `sync-changes`；用例数锚随实测改。**只行内改，保持 215 行**（否则同步 `docs/map/gates.md`） |
 | `DESIGN.md` | §12 追加 D236 决策行（按 D231 / D235 先例；被否列 = 方案 A 原形 / 方案 B / attempt 行承载豁免 / 独立 CLI 并入本批） |
+| `shared/single-source.md` | `:59` 的 `_support/fact_writeback.py:657` 行号锚校正为 `:1156`（既有漂移，B-Minor-5） |
 | `skills/atlas-change/SKILL.md` | 两句：零产品事实 delta 的变更怎么写（逐字）、怎么收口；存量补并入口 `atlas workflow sync-changes --requirement <base>`（默认预览，`--apply` 才写） |
 | `docs/map/cli.md` | `:19` 的 `scripts/atlas_workflow.py` 行数锚按实测改，子命令描述行补 `sync-changes`；同行如触其他符号锚按 `tests/test_map_anchors.py` 实测点名改 |
 | `docs/map/atlas-map.html` | `:568` 的 `_support/workflow_verify.py` 行数锚（「verify 504 行」）按实测改；`:531` 的符号锚（`:5` / `:115`）不受 376 行之后的改动影响（实测确认） |
-| `tests/test_fact_writeback.py` | §4.1 新增用例 1–11 + M396–M400 钉 |
-| `tests/platform_skips.json`、`tests/fixtures/platform_collected/{macos,ubuntu-posix,windows-git-bash,windows-native}.json` | 三层联动：两文件已在 `product_path_modules`（分区不动）；四轨 `nodes` 按实时 collected 整体重录；`baselines.collected` 同步 |
-| `CHANGELOG.md` | `[Unreleased]` 一行 |
+| `tests/test_fact_writeback.py` | §4.1 新增用例 1–13 + M396–M400 钉（r2 补口：用例 12 多节拒认 / 用例 13 写锁 `main()` 级；用例 4/8 各补边界断） |
+| `tests/platform_skips.json`、`tests/fixtures/platform_collected/{macos,ubuntu-posix,windows-git-bash,windows-native}.json` | 三层联动：两文件已在 `product_path_modules`（分区不动）；四轨 `nodes` 按实时 collected 整体重录（r4 复核后 3210）；`baselines.collected` 同步 |
+| `CHANGELOG.md` | `[Unreleased]` 两行（主行 + r2 复核补口行） |
 | `duty-review/QUEUE.md` | 已拍待落刀区：维护者原话（已记 `RFC-20261224-01｜已拍 …｜待落`；落刀批收口时追加核销行）；观察室：漏域观察行（§2.8） |
 
 **不触**：`validators/`、`templates/`、`patches/`、`install.py`、`_support/workflow_plan.py`、`_support/workflow_finish.py`、`scripts/atlas_continue.py`（只透传门的 `status` / `written_files`；已声明路径下 = `applied` / base 两文件，均在 `fact_writeback_allowed_files` 内）；`docs/map/e2egen.md`、`docs/map/index.md`（本批不触其载体，实测若无锚漂移则不改）；`tests/test_atlas_workflow.py`（新用例全部落 `tests/test_fact_writeback.py`，用例数锚 214 不动）。
@@ -223,14 +223,16 @@ issue 另建议给 `sync_closed_changes_into_base` 一个独立 CLI 触发面（
    - 3c 声明行 + `### 域：demo` 带数据行 ⇒ parse 红（「∉ affected_domains」）⇒ `delta_parse_failed` + 既有 finding + 零域写法指针；
    - 3d 声明行 + 裸围栏示例表（``` 包裹的表）⇒ raw 基面判残留 ⇒ `change_package_incomplete` + 写法 finding。
    四形态共同断言：`status_advanced is False`、节点仍已拆、base 无变更节。
-4. `test_no_fact_delta_declared_grammar`：纯函数正反例 + 不抛契约。真：`无` / `无（本次变更不改产品事实）` / `不适用（理由：纯文档）` / `- 无` / `无。` / 半角括号、嵌套括号；标题带尾文（`## 按域变更 delta（本次为空）`）仍成立；CRLF 文本成立；**缺 delta 节 ⇒ False 不抛**。假：`无法确定` / `无误` / `无需写回` / `无产品事实 delta` / `1. 无` / `**无**` / `无（理由）如下` / 围栏内的 `无` 样例行 / 有域 / `affects_global_fact=是`。
+4. `test_no_fact_delta_declared_grammar`：纯函数正反例 + 不抛契约。真：`无` / `无（本次变更不改产品事实）` / `不适用（理由：纯文档）` / `- 无` / `无。` / 半角括号、嵌套括号；标题带尾文（`## 按域变更 delta（本次为空）`）仍成立；CRLF 文本成立；**缺 delta 节 ⇒ False 不抛**。假：`无法确定` / `无误` / `无需写回` / `无产品事实 delta` / `1. 无` / `**无**` / `无（理由）如下` / 围栏内的 `无` 样例行 / 有域 / `affects_global_fact=是`；r2 复核补断：跨行假标题不成立、TAB 分隔标题按真实级数、多节文本 ⇒ False。
 5. `test_zero_fact_delta_initial_requirement_closes`：初始需求零域已声明 ⇒ `status_advanced is True`、节点已收口、无并入动作、attempt 行 `domains == {}`。
 6. `test_fake_closeout_warn_exempts_declared_zero_fact_delta`（**M397**）：人工置已收口 + 已声明 ⇒ `requirement_root_findings` 无「疑似人工假收口」；同夹具删声明行 ⇒ 有，且文案含写法指引。M275（有域人工收口仍报）不动。
 7. `test_zero_fact_delta_change_merge_failure_keeps_split`：monkeypatch `merge_change_into_base` 抛 `RuntimeError` ⇒ `status == conflict`、`status_advanced is False`、finding 含「变更并入 base 失败」、节点仍已拆、base 与域文件逐字节不变。
-8. `test_advance_status_line_tolerates_space_after_colon`：`**状态**： 已拆` / `**状态**:\t已确认` ⇒ 推进为规范形 `**状态**：已收口`；门级：`**状态**： 已拆` 的夹具 ⇒ `status_advanced is True`、节点已收口。
+8. `test_advance_status_line_tolerates_space_after_colon`：`**状态**： 已拆` / `**状态**:\t已确认` ⇒ 推进为规范形 `**状态**：已收口`；门级：`**状态**： 已拆` 的夹具 ⇒ `status_advanced is True`、节点已收口；r2 补断：行尾全角空格 / 冒号后全角空格 / 围栏内示例行不被改写、改写围栏外首个匹配行。
 9. `test_finish_text_reports_zero_fact_delta_closeout`：文本模式 `cmd_finish`（照已有 `test_finish_json_runs_writeback_gate` 的 monkeypatch 驱动）输出含「无产品事实 delta」收口行；JSON 的 `writeback_gate.no_fact_delta is True`。
 10. `test_closed_changes_merge_status_three_states`（§2.6 预览只读）：base 下三形态节点（已收口未并 / 已收口已并带 marker / 在途）⇒ `closed_changes_merge_status` 分别回 `pending` / `merged` / `open`；调用前后 base 两文件逐字节不变。
 11. `test_sync_changes_apply_merges_records_and_is_idempotent`（§2.6）：`apply_closed_changes_merge` ⇒ `merged == [CHG]`、`files` 含 base 两文件、base 两文件含变更节与条目、base 的 `apply-attempts.jsonl` 新增一行含 `merged_files`、`errors == []`；重跑幂等（`merged == []`、`files == []`）；CLI 层（`workflow.cmd_sync_changes`）：预览 rc 0 且输出含「待并入 1」；`--apply` 后 base 含变更节；归档 base ⇒ rc 非 0 且消息含「归档」。
+12. `test_zero_fact_delta_multiple_delta_sections_not_attested`（**A-N1**）：声明行 + 第二个 `## 按域变更 delta（实现补充）` 节含 `### 域：demo` 真表 ⇒ `skipped_reason == change_package_incomplete`、不推进、base 无变更节（防多节真表被静默丢）。
+13. `test_sync_changes_apply_holds_write_lock`（**A-m2 / B-M-j2**）：`WriteLock` 占位下 `--apply` ⇒ exit 2 且 stderr 含「写链互斥锁冲突」；`--apply --dry-run` ⇒ rc 0 预览（「待并入 1」）且 base 逐字节不变；释锁后 `--apply` ⇒ 并入。
 
 ### 4.2 变异证明（四段协议：基线 GREEN → 注入 RED → 逐字节还原 → GREEN；一钉一注入）
 
@@ -264,7 +266,7 @@ python3 tests/test_install_selfcheck.py
 ## 5. 风险与兼容
 
 - **存量零域节点（停在已确认 / 已拆）**：升级后在 delta 节补一行 `无`，重跑 `finish` ⇒ 机器收口并入 base。不补 ⇒ 得到一条写明怎么改的 finding（此前是无原因的 `conflict`）。
-- **存量人工置已收口的零域节点**：verify 是否免报取决于文档有没有显式声明；并入 base 由收口门既有的两处 `sync_closed_changes_into_base` 覆盖（§2.6 的独立入口若拍板另立 RFC 单评）。
+- **存量人工置已收口的零域节点**：verify 是否免报取决于文档有没有显式声明；并入 base 由收口门既有的两处 `sync_closed_changes_into_base` 覆盖（§2.6 的 `atlas workflow sync-changes --apply` 亦可直接补并）。
 - **非零域节点**：表达式等价，行为不变；既有钉 M271–M275、M395 全部保留并应保持绿。
 - **新增必填前置的旧资产兼容**（`RFC-20261204-02` §6，T3）：本改动不在 `validators/` 或 `atlas_check._gate_preconditions` 新增必填；零域机器收口是新增能力，上一发布版对该形态本就不可机器收口 ⇒ 无回归面。
 - **状态行空白形（§2.5）**：本批顺带修掉由「冒号后空白」造成的半收口；已是规范形的节点不受影响。
@@ -280,21 +282,15 @@ python3 tests/test_install_selfcheck.py
 
 | 来源 | 编号 | 级别 | 处置 |
 |---|---|---|---|
-| A | A-M1 | Major | **采纳（r3 维护者拍板并入本批后落地）**：`sync-changes` 进 mutating 判定（`apply ∧ ¬dry-run`）持 `WriteLock`、锁冲突 exit 2——已实现并有用例；A-m6 的 base 台账记账同批兑现 |
-
-### r2 → r3（维护者拍板 2026-12-24）
-
-- 维护者原话（已经 `atlas_ledger.py append` 入 `duty-review/QUEUE.md` 已拍待落刀区）：形态「A′：显式声明 + 机器收口」；范围「并入本批一起做」（覆盖 r1 双评 B-M1 / A-M1 的拆分建议，并以 A-M1 / A-m6 的接线为必备）；时机「现在落刀，r2 复核稍后补」。
-- 据此：§2.6 改为**并入本批**（含写锁接线 + base 台账记账两条硬接线）；§2.7 增「不重构 `already_closed` 分支」；§3 增 CLI 改动面；§4.1 增用例 10–11；§5 增并发风险条。
-- **r2 复核**：两位评审人续跑撞 5 小时子代理额度（提示 2026-12-24 21:14:13 重置）→ 顺延补做（对 r2 处置 + r3 拍板增量的只读复核）。
-| A | A-M2 | Major | **采纳**：§2.1.1 / §3① 改为取 `:103` 内联正则语义（逐字节等价）、删除零引用死常量 `DOMAIN_HEADING_RE`；用例 4 补「标题带尾文仍成立」 |
+| A | A-M1 | Major | **采纳（r3 维护者拍板并入本批后落地）**：`sync-changes` 进 mutating 判定（`apply ∧ ¬dry-run`）持 `WriteLock`、锁冲突 exit 2——已实现，r4 补 `main()` 级用例 13 |
+| A | A-M2 | Major | **采纳**：§2.1.1 / §3① 取解析器内联正则语义提成模块常量、删除零引用死常量 `DOMAIN_HEADING_RE`；用例 4 补「标题带尾文仍成立」 |
 | A | A-M3 | Major | **采纳**：§2.1.1 判据 3 定死 raw 基面、围栏盲（与解析器同观）；用例 3d 固化「裸围栏示例表」 |
 | A | A-m1 | Minor | **采纳**：§2.1.2 改述「常规路径不再触发；merge 失败 / 状态行异常两路残余且带 finding」；求值路径 ② 由 §2.5 连带修正收掉；用例 7 钉 merge 失败 |
 | A | A-m2 | Minor | **采纳**：§2.1.1 判据 2 写明 splitlines 逐行基面（CRLF 安全） |
 | A | A-m3 | Minor | **采纳**：用例 3 拆 3a–3d 四形态，3c 断言 `delta_parse_failed` + 指针 |
 | A | A-m4 | Minor | **接受为残留风险**（§2.3 / §5）；不做可选低危提示（§2.7） |
 | A | A-m5 | Minor | **采纳**：§2.1.1 异常契约 + 用例 4「缺节 ⇒ False 不抛」 |
-| A | A-m6 | Minor | 随 §2.5 CLI 移出；记账地址要求记入 §2.6 独立 RFC 接线 |
+| A | A-m6 | Minor | **采纳（r3 并入本批后落地）**：`apply_closed_changes_merge` 记账落 base 的 `apply-attempts.jsonl`（docstring 明写台账地址 = base，有意选择） |
 | A | A-m7 | Minor | **采纳**：§2.8 取证命令取小写 `grep -l`，并首选函数级判据 |
 | B | B-M1 | Major | **采纳（r2 处置）→ r3 维护者拍板改判**：r2 曾按双评建议把 CLI 移出本批；2026-12-24 维护者「并入本批一起做」⇒ 照此并入（§2.6 已回改，A-M1 / A-m6 接线为必备） |
 | B | B-M2 | Major | **采纳**：新增 M398（声明行判定）/ M399（残留判定）两钉 |
@@ -303,15 +299,47 @@ python3 tests/test_install_selfcheck.py
 | B | B-M5 | Major | **采纳**：§3 `:64` 行含「不查什么」列同步改述 |
 | B | B-m1 | Minor | **采纳（解法取「文档面逐字收紧」）**：§2.2 / §12.6 / SKILL 写明整行文法、自由句不算；文法不放宽 |
 | B | B-m2 | Minor | **采纳**：§2.8 / §2.6 观察行补齐 owner、补验期限、升室/出室判据、车道 |
-| B | B-m3 | Minor | **采纳**：§2.1.1 / §3① 列全共用四件（标题正则 + 节跨度 + `DOMAIN_SUB_RE` + 表格行判定） |
+| B | B-m3 | Minor | **采纳**：§2.1.1 / §3① 列全共用四件（标题正则 + 节跨度 + `DOMAIN_SUB_RE` + 表格行判定）；表格行判定 r4 提为 `_is_delta_table_row` 公用件 |
 | B | B-m4 | Minor | **采纳**：`delta_parse_failed` 分支为零期望面追加零域写法指针（§2.1.2 表第 3 行；用例 3c） |
 | B | B-m5 | Minor | **采纳**：按 D231 / D235 先例在 §12 补 D236；§3 列明 |
 | B | B-m6 | Minor | **采纳**：§3 docs/map 行精确化（`cli.md:19`、`atlas-map.html:568` 实测改；`e2egen.md`/`index.md` 不触；`shared/gates.md` 保持 215 行）；`_support/` 两文件无独立地图锚（实测） |
 
+### r2 → r3（维护者拍板 2026-12-24）
+
+- 维护者原话（已经 `atlas_ledger.py append` 入 `duty-review/QUEUE.md` 已拍待落刀区）：形态「A′：显式声明 + 机器收口」；范围「并入本批一起做」（覆盖 r1 双评 B-M1 / A-M1 的拆分建议，并以 A-M1 / A-m6 的接线为必备）；时机「现在落刀，r2 复核稍后补」。
+- 据此：§2.6 改为**并入本批**（含写锁接线 + base 台账记账两条硬接线）；§2.7 增「不重构 `already_closed` 分支」；§3 增 CLI 改动面；§4.1 增用例 10–11；§5 增并发风险条。
+
+### r2 复核（2026-12-24；fresh 评审人，A/B 均「修后通过」）→ r4 补口
+
+- 留痕：A `proposals/REVIEW-20261224-01-a-r2-zero-fact-delta-closeout.md`（0C+1M+4m）／B `proposals/REVIEW-20261224-01-b-r2-zero-fact-delta-closeout.md`（0C+2M+6m）。r1 处置核对：A 路 10 条全部确认；B 路 11 条中 9 条确认、B-M1 / B-m3 为「部分处置（残留文本 / 表格行未提公用件）」。
+- 处置（r4 补口提交 `9cb01bb`）：
+  - **A-N1（Major）**：多「按域变更 delta」节（后节含真表）被静默忽略后 vacuous 收口 ⇒ `no_fact_delta_declared` 要求全文恰一节；用例 12 + 文法用例补「多节 ⇒ False」。
+  - **A-m1**：`DELTA_HEADING_RE` `\s+` → `[ \t]+`、级数按行首 `#` 计数；文法用例补跨行假标题 / TAB 级数两断。
+  - **A-m2 / B-M-j2（Major）**：写锁接线补 `main()` 级用例 13（持锁 `--apply` exit 2 / `--apply --dry-run` 预览零写盘 / 释锁后并入）。
+  - **B-M-j1（Major）**：`_advance_status_line` `[ \t]*` → `[^\S\n]*`（行尾 / 冒号后全角空格；旧版比基线窄属回归）；用例 8 补三断。
+  - **A-m3**：状态行扫描改行基并跳过围栏内示例行；用例 8 补围栏断。
+  - **B-Minor-1**：`shared/gates.md:63` 登记 M397（verify 行）；`:64` 补节数与标题分隔符。
+  - **B-Minor-2 / B-m3 收尾**：表格行判定提 `_is_delta_table_row` 共用件。
+  - **B-Minor-3**：§5 / §6 A-m6 的旧口径残留清理；§2.7 去重。
+  - **B-Minor-4**：本节落刀记录补注入 diff / sha256 / 命令原样输出（见下）。
+  - **B-Minor-5**：`shared/single-source.md:59` 行号锚 657→1156（本批前已漂）。
+  - **B-Minor-6**：契约 §12.6 补「全文只保留一个本节点 + 域小节须为 delta 节的下级标题；全文多节视为声明不成立」。
+  - **A-m4（残留）**：文档级见证伪造面（§2.3 / §5），接受。
+
 ### 落刀记录（2026-12-24）
 
-- 提交 `607a439`（21 文件；全量 3198 passed / 10 skipped / 14 subtests passed；`atlas_check --fast` OK；`test_install_selfcheck.py` PASS；空目录探针 rc=0；`atlas_defer.py report` 到期 0 / 临期 0）。
-- 变异证明 **M396–M400** 四段协议已跑：各钉「基线 GREEN → 注入 RED（断言失败）→ 逐字节还原（sha256 同）→ GREEN」。
-- 留出验证（§4.3 触发 (b) 取证）：`git diff --name-only` = 21 文件（`_support/fact_writeback.py`、`_support/workflow_verify.py`、`scripts/atlas_workflow.py`、`rings/facts/reference.md`、`shared/gates.md`、`skills/atlas-change/SKILL.md`、`DESIGN.md`、`docs/map/*`、`tests/*` 等）；`closeout_derive.py --diff-base 3531889` 命中步骤 1/2/3/5/7/13；DR4 段级锚路径族对照 = 不命中（`bugs.md` 六段无收口门族）⇒ 三态 = **单案修复（无留出集）**，待评审确认。
-- QUEUE：`RFC-20261224-01｜已拍 …｜待落` + 核销行已记；观察室「漏域信号」观察行已登记（§2.8）。
-- **r2 复核**：待两位评审人额度恢复（2026-12-24 21:14）后补做（对 r2 处置 + r3 拍板增量的只读复核）。
+- 提交 `607a439`（主落刀，21 文件：代码 / 测试 / 契约 / 门册 / 地图 / D236 / CHANGELOG / 四轨夹具 / 提案与 r1 评审）；`be38b86`（RFC 回填 + QUEUE 核销 / 观察行）；`9cb01bb`（r2 复核补口，11 文件）。
+- 验证（`607a439` 上实测）：全量 3198 passed / 10 skipped / 14 subtests；`atlas_check --fast` OK；`test_install_selfcheck.py` PASS；空目录探针 rc=0；`atlas_defer.py report` open 10 / 到期 0 / 临期 0。`9cb01bb` 上：目标子集 106 passed；全量 **3200 passed / 10 skipped**；`atlas_check --fast` OK；`test_fact_writeback.py` 59 `def test_`；四轨夹具 3210 节点 + `baselines.collected` 同步。
+- **变异证明 M396–M400（四段协议；`9cb01bb` 上重跑通过：基线 GREEN → 注入 RED（断言失败）→ 逐字节还原 → GREEN）**：
+
+| 钉 | 文件 | 注入（原 → 注入） | sha256[:16]（前 → 注入后） | 必红用例 |
+|---|---|---|---|---|
+| M396 | `_support/fact_writeback.py` | `all_applied = ((no_fact_delta or bool(domain_results))` → `((bool(domain_results))` | `91ca1de365d25596` → `3c5595e7a9c1c40a` | `test_zero_fact_delta_change_attested_closes_and_merges` |
+| M397 | `_support/workflow_verify.py` | `if not no_fact_delta_declared(_doc_text, _affected, _global):` → `if not False:  # M397` | `bb190f479c23abe9` → `6d075edf9adb9f10` | `test_fake_closeout_warn_exempts_declared_zero_fact_delta` |
+| M398 | `_support/fact_writeback.py` | `no_fact_delta_declared` 内 `if span is None: return False` 后追加 `return True  # M398` | `91ca1de365d25596` → `eb81394af24e9dbf` | `test_zero_fact_delta_without_explicit_declaration_is_skipped` |
+| M399 | `_support/fact_writeback.py` | `if _is_delta_table_row(line) or DOMAIN_SUB_RE.match(line):` → `if False:  # M399` | `91ca1de365d25596` → `6d3503890473df1f` | `test_zero_fact_delta_residual_delta_or_domain_section_not_attested` |
+| M400 | `_support/fact_writeback.py` | `if (any_applied or status_advanced) and not dry_report:` → `if any_applied and not dry_report:` | `91ca1de365d25596` → `6254d6a5c5879fff` | `test_zero_fact_delta_change_attested_closes_and_merges` |
+
+- **留出验证定档（§4.3 触发 (b) 取证）**：`git diff --name-only 3531889..607a439` = 21 文件（`CHANGELOG.md`、`DESIGN.md`、`_support/fact_writeback.py`、`_support/workflow_verify.py`、`docs/map/atlas-map.html`、`docs/map/cli.md`、`docs/map/gates.md`、`duty-review/QUEUE.md`、`rings/facts/reference.md`、`scripts/atlas_workflow.py`、`shared/gates.md`、`skills/atlas-change/SKILL.md`、4 轨平台夹具、`tests/platform_skips.json`、`tests/test_fact_writeback.py` + 3 个 `proposals/` 文件）；`python3 scripts/closeout_derive.py --diff-base 3531889` 原样输出："本清单不含语义触发行，正文自查" / "本轮改动 21 个文件（atlas 自有对账面 13 个；业务面 8 个，只计条数）" / `[自动]` 步骤 1、2 / `[人工]` 步骤 3、5、7、13；`duty-review/bugs.md` 六段标题（structure / E2E / 执行层回收 / 安装与装配 / 图谱通道 / 自感知上报）不含收口门路径族 ⇒ 三态 = **单案修复（无留出集）**，待评审确认（r2 两路独立复算一致）。
+- QUEUE：`RFC-20261224-01｜已拍 …｜待落` + 核销行已记（`607a439`）；观察室「漏域信号」观察行已登记；漏域证伪条件、owner、期限、升室/出室判据、车道齐全。
+- issue #120：已评论修复说明 + 关闭。
