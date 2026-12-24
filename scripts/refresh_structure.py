@@ -955,8 +955,12 @@ def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
         log(f"  baseline: 已与当前 HEAD 对齐（{old}）⇒ 不重复推进")
         return
     branch = (meta.get("baseline") or {}).get("branch") or ""
-    ok3, abbrev = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    branch = abbrev or branch
+    if not branch:
+        # 2026-12-24（并行 worktree 试点 F3）：branch 只在首建缺省时填、不再每次覆写当前
+        # 分支名——多 worktree 并行时各分支名不同会让这份受跟踪文件必冲突（该字段无判据
+        # 消费方，仅是记录）。
+        ok3, abbrev = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        branch = abbrev or branch
     meta["baseline"] = {"branch": branch, "commit": cur}
     meta_path = root / ".atlas" / "spec" / "structure" / "_meta.json"
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

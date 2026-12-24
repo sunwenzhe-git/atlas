@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """`skills/atlas-ablate/SKILL.md` §3.5 立项判定的契约测试集。
 
-证明力边界：本文件只做字面与位置匹配，证明「五道闸 + 三值 + 检查器入口」写在
-预期章节且没被悄悄删改；**不证明模型会照做，也不替代维护者拍板**。
+证明力边界：本文件只做字面与位置匹配，证明「立项判据（受益面/合理性/证伪预登记/护栏）+ 三值 + 检查器入口」写在
+预期章节且没被悄悄删改（2026-12-24 改判：合理即可立案，不等真实病案、不设改动大小门槛）；**不证明模型会照做，也不替代维护者拍板**。
 
 每条变异必须命中预期违规码；位置断言另配「移动句子」变异，防只删不移的假绿。
 """
@@ -36,8 +36,8 @@ E_CHECKER = "E_CHECKER"
 E_BLIND = "E_BLIND_TOOL"
 E_POSITION = "E_POSITION"
 
-_MARKERS = ("五道闸缺一不立项", "无消费者直接不立项", "真实任务 n≥3，或成本份额 >5%",
-            "G2 证伪预登记", "直接复用 §3 两护栏", "budget_cap",
+_MARKERS = ("2026-12-24 改判：合理即可立案", "G0 受益面", "agent 分析论证「比现实现方式更好或更合理」即可",
+            "G2 证伪预登记", "直接复用 §3 两护栏", "改动大小不设门槛",
             "三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）",
             "scripts/decision_record_check.py")
 _BLIND_MARK = "盲评包与判词核对走 `scripts/blind_arms.py`，规则见 runbook §4 与 rubric v1"
@@ -51,17 +51,17 @@ def _read_skill() -> str:
 
 def _violations(text: str) -> list[str]:
     bad: list[str] = []
-    if "五道闸缺一不立项" not in text:
+    if "2026-12-24 改判：合理即可立案" not in text:
         bad.append(E_FIVE)
-    if "无消费者直接不立项" not in text:
+    if "G0 受益面" not in text:
         bad.append(E_G0)
-    if "真实任务 n≥3，或成本份额 >5%" not in text:
+    if "agent 分析论证「比现实现方式更好或更合理」即可" not in text:
         bad.append(E_G1)
     if "G2 证伪预登记" not in text:
         bad.append(E_G2)
     if "直接复用 §3 两护栏" not in text:
         bad.append(E_G3)
-    if "budget_cap" not in text:
+    if "改动大小不设门槛" not in text:
         bad.append(E_G4)
     if "三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）" not in text:
         bad.append(E_VALUES)
@@ -92,16 +92,16 @@ def _relocate(text: str, needle: str, before: str) -> str:
 
 
 _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
-    (_drop("五道闸缺一不立项"), E_FIVE),
-    (_drop("无消费者直接不立项"), E_G0),
-    (_drop("真实任务 n≥3，或成本份额 >5%"), E_G1),
+    (_drop("2026-12-24 改判：合理即可立案"), E_FIVE),
+    (_drop("G0 受益面"), E_G0),
+    (_drop("agent 分析论证「比现实现方式更好或更合理」即可"), E_G1),
     (_drop("G2 证伪预登记"), E_G2),
     (_drop("直接复用 §3 两护栏"), E_G3),
-    (_drop("budget_cap"), E_G4),
+    (_drop("改动大小不设门槛"), E_G4),
     (_drop("三值：立项 / 观察（带触发条件）/ 暂不立项（带重开条件）"), E_VALUES),
     (_drop("scripts/decision_record_check.py"), E_CHECKER),
     (_drop(_BLIND_MARK), E_BLIND),
-    (lambda t: _relocate(t, "无消费者直接不立项", "## 5. token 与时间面"), E_POSITION),
+    (lambda t: _relocate(t, "G0 受益面", "## 5. token 与时间面"), E_POSITION),
     (lambda t: _relocate(t, "scripts/decision_record_check.py", "## 5. token 与时间面"),
      E_POSITION),
 ]

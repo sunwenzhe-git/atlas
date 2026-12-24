@@ -95,3 +95,44 @@ def test_description_forms_are_recognized(text: str) -> None:
 def test_bad_forms_are_rejected(text: str, expected: str) -> None:
     problems = _problems(text, "demo")
     assert any(expected in problem for problem in problems), problems
+
+
+# ---- skill 契约产物核对（WARN 试点，2026-12-24，gstack 抄件 B）----
+
+def _load_skill_contract_check():
+    import importlib.util
+
+    script = PKG_ROOT / "scripts" / "skill_contract_check.py"
+    spec = importlib.util.spec_from_file_location("skill_contract_check", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_skill_contract_check_warns_on_missing_artifacts(tmp_path) -> None:
+    """产物缺失 ⇒ 列出缺失项，但退出码仍 0（WARN 试点，只提醒不阻断）。"""
+    mod = _load_skill_contract_check()
+    root = tmp_path / "proj"
+    (root / ".atlas" / "spec" / "structure").mkdir(parents=True)
+    rows = mod.check(root)
+    missing = {r["pattern"] for r in rows if not r["present"]}
+    assert missing == {
+        ".atlas/spec/structure/_meta.json",
+        ".atlas/spec/structure/tour.md",
+        "product/facts/facts.md",
+    }
+    assert mod.main(["--root", str(root)]) == 0, "WARN 试点不得阻断"
+
+
+def test_skill_contract_check_clean_when_artifacts_exist(tmp_path) -> None:
+    """声明产物齐备 ⇒ 全部 present，请求无 WARN。"""
+    mod = _load_skill_contract_check()
+    root = tmp_path / "proj"
+    for rel in (".atlas/spec/structure/_meta.json", ".atlas/spec/structure/tour.md",
+                "product/facts/facts.md"):
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x", encoding="utf-8")
+    rows = mod.check(root)
+    assert rows and all(r["present"] for r in rows)
+    assert mod.main(["--root", str(root)]) == 0

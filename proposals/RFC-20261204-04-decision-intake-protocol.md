@@ -2,7 +2,7 @@
 
 > 提案编号：RFC-20261204-04
 > 提案作者：@sunwenzhe
-> 关联状态：已定案（Accepted）——实现、双评与修复已完成，未提交
+> 关联状态：已定案（Accepted）——实现、双评与修复已完成，未提交；**2026-12-24 维护者改判：G1 双证据（n≥3 / 成本份额 >5%）与 G4 成本上界门槛撤销——合理即可立案、不等真实病案、不设改动大小门槛，判准 = 用户体验有净改善（更省 token / 流程更顺更快 / 更少摩擦返工 / 更准更可靠 / 更省心）；见 `skills/atlas-ablate/SKILL.md` §3.5 与 `scripts/decision_record_check.py` 已同步修订**
 > 影响范围：脚本工具 (scripts) | 消融 skill (skills/atlas-ablate) | 决策台账 (research/decisions)
 >
 > 评审留痕：§5（并行双评 A/B，同一冻结输入；delta 复审两轮）

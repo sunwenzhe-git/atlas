@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """立项决策记录的材料齐套检查（只读；`skills/atlas-ablate/SKILL.md` §3.5）。
 
-判据边界：本器只判「机器可读块是否齐套 + 阈值是否达标」，**不代拍板**。
-G3（复用 §3 两护栏）与 G4（三元成本上界）仍由维护者人工签字；退役走 §3，不在本器。
+判据边界：本器只判「机器可读块是否齐套」，**不代拍板**。
+2026-12-24 维护者改判：立项不再要求真实病案或成本阈值（原 G1 / G4 门槛撤销）——
+「合理 + 用户体验更好」由 agent 分析论证、维护者签字；本器只判材料齐套，不设阈值。
+G3（复用 §3 两护栏）仍由维护者人工签字；退役走 §3，不在本器。
 
 输入：`research/decisions/*.md`（缺省扫描，跳过 `TEMPLATE.md`），文件内须含一个
 ```yaml 代码块，键集见 `research/decisions/TEMPLATE.md`。
 
 判定：
-* 所有决策：`consumer` / `evidence_problem` / `evidence_benefit` / `budget_cap` /
+* 所有决策：`consumer` / `evidence_problem` / `evidence_benefit` /
   `falsification` / `deadline` / `stop_loss` / `rollback` / `owner` 非空且非占位符
   （`<...>` / `无` / `TODO` / `N/A` / `-`）；`decision` 在三值内；
-  `sample_n` / `cost_share_pct` 为非负数；`min_generations >= 1`；
   `insurance_exemption` ∈ {是, 否}。
-* `立项`：`sample_n >= 3` 或 `cost_share_pct > 5`；`min_generations >= 2`；deadline 合法。
-* `暂不立项` / `观察`：`reopen_condition` 非空。
+* 可选数值字段（`sample_n` / `cost_share_pct` / `min_generations`）：
+  出现即校验形态（非负 / 合法 / `min_generations >= 1`），**不设门槛、可省**；
+  `budget_cap` 保留为纯说明字段、不校验。
+* 暂不立项 / 观察：`reopen_condition` 非空。
 * `退役` 不在本器（走 `atlas-ablate` §3 两护栏），出现即判 `E_DECISION_ENUM`。
 
 退出码：0 全通过；1 有违规；2 输入错误（目录/文件不存在 / 无可检查文件）。
@@ -34,9 +37,8 @@ INLINE_COMMENT_RE = re.compile(r"\s+#\s.*$")
 DECISIONS = ("立项", "观察", "暂不立项")
 PLACEHOLDERS = {"无", "TODO", "N/A", "NA", "-", "—", "–"}
 REQUIRED = ("decision", "consumer", "evidence_problem", "evidence_benefit",
-            "sample_n", "cost_share_pct", "budget_cap", "falsification", "deadline",
-            "stop_loss", "insurance_exemption", "rollback", "min_generations",
-            "reopen_condition", "owner")
+            "falsification", "deadline", "stop_loss", "insurance_exemption",
+            "rollback", "reopen_condition", "owner")
 DEFAULT_DIR = Path("research") / "decisions"
 
 
@@ -102,7 +104,7 @@ def check_record(text: str) -> list[str]:
     if decision not in DECISIONS:
         violations.append("E_DECISION_ENUM")
 
-    for key in ("consumer", "evidence_problem", "evidence_benefit", "budget_cap",
+    for key in ("consumer", "evidence_problem", "evidence_benefit",
                 "falsification", "deadline", "stop_loss", "rollback", "owner"):
         if _is_placeholder(fields.get(key, "")):
             violations.append(f"E_PLACEHOLDER:{key}")
@@ -110,16 +112,19 @@ def check_record(text: str) -> list[str]:
     if fields.get("insurance_exemption") not in ("是", "否"):
         violations.append("E_INSURANCE_ENUM")
 
-    sample_n = _as_int(fields, "sample_n", violations)
-    cost = _as_float(fields, "cost_share_pct", violations)
-    generations = _as_int(fields, "min_generations", violations)
-
-    if sample_n is not None and sample_n < 0:
-        violations.append("E_NEGATIVE:sample_n")
-    if cost is not None and cost < 0:
-        violations.append("E_NEGATIVE:cost_share_pct")
-    if generations is not None and generations < 1:
-        violations.append("E_MIN_GENERATIONS")
+    # 2026-12-24 改判：数值字段可省（不再作门槛）；出现即校验形态。
+    if "sample_n" in fields:
+        sample_n = _as_int(fields, "sample_n", violations)
+        if sample_n is not None and sample_n < 0:
+            violations.append("E_NEGATIVE:sample_n")
+    if "cost_share_pct" in fields:
+        cost = _as_float(fields, "cost_share_pct", violations)
+        if cost is not None and cost < 0:
+            violations.append("E_NEGATIVE:cost_share_pct")
+    if "min_generations" in fields:
+        generations = _as_int(fields, "min_generations", violations)
+        if generations is not None and generations < 1:
+            violations.append("E_MIN_GENERATIONS")
 
     deadline = fields.get("deadline", "")
     if deadline:
@@ -128,13 +133,7 @@ def check_record(text: str) -> list[str]:
         except ValueError:
             violations.append("E_DEADLINE")
 
-    if decision == "立项":
-        if not ((sample_n is not None and sample_n >= 3)
-                or (cost is not None and cost > 5)):
-            violations.append("E_SAMPLE_OR_COST")
-        if generations is not None and generations < 2:
-            violations.append("E_MIN_GENERATIONS")
-    elif decision in ("暂不立项", "观察"):
+    if decision in ("暂不立项", "观察"):
         if _is_placeholder(fields.get("reopen_condition", "")):
             violations.append("E_REOPEN")
 

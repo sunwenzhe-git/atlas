@@ -471,6 +471,10 @@ def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert (r_dir / "review.json").is_file()
 
+    # F5 幂等（2026-12-24，并行 worktree 试点）：PASS 后复跑 verify 不再开新轮
+    p2b = run(root, "verify", "--unit", "T-12")
+    assert p2b.returncode == 0 and "幂等" in p2b.stdout, p2b.stdout + p2b.stderr
+
     p3 = run(root, "finish", "--unit", "T-12")
     assert p3.returncode == 0, p3.stdout + p3.stderr
     meta = json.loads((root / ".atlas" / "tasks" / "archive" / _month() / "T-12"
@@ -3959,5 +3963,37 @@ def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> Non
     assert f.returncode == 2, f.stdout + f.stderr
     assert "任务组标识" in f.stderr, f.stderr
     assert "T-77-01" in f.stderr, f.stderr
+
+
+def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
+    """2026-12-24 并行 worktree 试点 F1/F2/F3：init（建树+拷装配）与 merge 合回。"""
+    root = make_clean_project(tmp_path / "repo")
+    subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
+    subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
+    (root / ".atlas" / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / ".atlas" / "scripts" / "refresh_structure.py").write_text(
+        "import sys\nsys.exit(0)\n", encoding="utf-8")
+    (root / ".atlas" / "config.yaml").write_text("workflow: {}\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True)
+    # 未入库装配件（.atlas/* 被 ignore 的那类）→ 只有 init 的拷贝能带过去
+    (root / ".atlas" / "untracked-note.txt").write_text("asm\n", encoding="utf-8")
+
+    wt = tmp_path / "wt-a"
+    p = run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert (wt / ".atlas" / "untracked-note.txt").is_file(), "未入库装配件没拷过去（F1）"
+    assert "refresh rc=0" in p.stdout, p.stdout
+    assert "wt-a" in subprocess.run(
+        ["git", "branch", "--list", "wt-a"], cwd=str(root),
+        capture_output=True, text=True).stdout
+
+    (wt / "new.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "add", "new.txt"], cwd=str(wt), check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "wt-a change"], cwd=str(wt), check=True)
+    p2 = run(root, "worktree", "merge", "--name", "a")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert (root / "new.txt").is_file()
 
 

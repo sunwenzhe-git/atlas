@@ -1,7 +1,10 @@
 # 决策记录模板（投入面 / `atlas-ablate` §3.5）
 
-> 复制到 `research/decisions/<YYYY-MM-DD>-<主题>.md`。机器只判材料齐套与阈值
-> （`scripts/decision_record_check.py`），不代拍板；G3 / G4 人工，维护者签字。
+> 复制到 `research/decisions/<YYYY-MM-DD>-<主题>.md`。机器只判材料齐套
+> （`scripts/decision_record_check.py`），不代拍板；G3 人工，维护者签字。
+> **2026-12-24 改判：合理即可立案——不等真实病案、不设改动大小门槛；立项看
+> 「比现实现方式更好或更合理」+「用户体验有净改善」**（更省 token / 流程更顺更快 /
+> 更少摩擦返工 / 更准更可靠 / 更省心）。
 
 ## 1. 触发
 
@@ -15,18 +18,18 @@
 
 ```yaml
 decision: 暂不立项        # 立项 | 观察 | 暂不立项（退役走 atlas-ablate §3）
-consumer: <谁读 / 谁跑；无消费者直接不立项>
-evidence_problem: <问题证据（可复现症状 / 日志 / 案例）>
-evidence_benefit: <收益证据（质量 / 速度 / token 至少一项）>
-sample_n: 0              # 真实任务样本数；立项需 >=3
-cost_share_pct: 0        # 成本份额；与 sample_n 二者其一超阈（>5）可立项
-budget_cap: <质量 / 速度 / token 的上限与计量口径>
+consumer: <谁受益：更省 token / 流程更顺更快 / 更少摩擦返工 / 更准更可靠 / 更省心，写清受益面>
+evidence_problem: <现状哪里不够好（不要求真实病案；写清现实现方式的痛点/改进点）>
+evidence_benefit: <收益预期：质量 / 速度 / token / 摩擦至少一项，比现实现方式更好或更合理>
+sample_n: 0              # 可选：真实任务样本数（仅记录，不再作门槛）
+cost_share_pct: 0        # 可选：成本份额（仅记录，不再作门槛）
+budget_cap: <可选：质量 / 速度 / token 的上限与计量口径（不再设门槛）>
 falsification: <阈值可判真假的证伪条件>
 deadline: 2026-12-31     # 复评期限
 stop_loss: <触发即停的动作>
 insurance_exemption: 否  # 是/否：命中保险型豁免时只缩小可摘面，不改判定
 rollback: <回滚方式>
-min_generations: 2       # 最小持续代际（立项 >=2）
+min_generations: 2       # 可选：最小持续代际（仅记录，不再作门槛）
 reopen_condition: <观察 / 暂不立项 的重开条件；立项可写 N/A>
 owner: <维护者>
 ```

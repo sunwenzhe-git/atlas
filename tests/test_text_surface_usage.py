@@ -35,7 +35,8 @@ def wire(atlas_dest):
     _write(root / "shared/global-rules.md", "# 规则\n\n```text\nkey: value\n```\n")
     _write(root / "shared/gates.md", "# 门册\n\n散文\n")
     _write(root / "templates/facts/domain.md", "# 模板\n")
-    _write(root / "skills/demo/SKILL.md", "# 技能\n")
+    _write(root / "skills/demo/SKILL.md",
+           "---\nname: demo\ndescription: 演示技能\n---\n\n# 技能\n")
     _write(root / "AGENTS.md", "# 指针\n")
     _write(root / "NOTICE", "许可\n")
     return root
@@ -63,6 +64,9 @@ def test_inventory_bytes_match_disk_and_mirror_class(tmp_path):
         assert row["bytes"] == (root / rel).stat().st_size
     assert inv["templates/facts/domain.md"]["class"] == "mirror"
     assert inv["shared/gates.md"]["class"] == "judgment"
+    # 2026-12-24：被动 token 估（gstack 抄件 C）——仅 skill 行有值，非 skill 行为 None
+    assert inv["skills/demo/SKILL.md"]["passive_token_est"] > 0
+    assert inv["shared/gates.md"]["passive_token_est"] is None
 
 
 def test_enforceable_follows_code_block_ratio(tmp_path):
@@ -120,6 +124,15 @@ def test_main_json_is_machine_readable(tmp_path, capsys):
     assert mod.main(["--root", str(root), "--inventory", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert any(row["path"] == "shared/gates.md" for row in data)
+    # 内容保留率派生列（2026-12-24，hermes 抄件 D2）：只读派生、不设门
+    baseline = tmp_path / "baseline"
+    _write(baseline / "shared" / "gates.md", "```text\n唯一片段 alpha\n```\n")
+    assert mod.main(["--root", str(root), "--inventory", "--json",
+                     "--retention-baseline", str(baseline)]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    gates = next(row for row in rows if row["path"] == "shared/gates.md")
+    assert gates["retention"] == 0.0, "基线片段在现文本里不存在 ⇒ 0"
+    assert mod.retention_ratio("```\nfoo   bar\n```", "见 `foo bar` 一词") == 1.0
 
 
 def test_main_missing_root_returns_2(tmp_path):

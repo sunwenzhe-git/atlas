@@ -4,7 +4,9 @@
 问题：`ablate_all.py` 只消融门 / 校验器，面向智能体的文本（shared 契约、skill、
 AGENTS 指针段）从未被测量「真实会话里被打开过几次」。本器只读取证，不做判断：
 
-* `--inventory`：输出装配面文本账本（路径 / 字节 / 注入方式 / 初审分类 / 修改时间）；
+* `--inventory`：输出装配面文本账本（路径 / 字节 / 注入方式 / 初审分类 /
+  被动 token 估 / 修改时间；被动 token 估 = skill frontmatter 的 token 粗估
+  〔3 字符 ≈ 1 token〕，非 skill 行记空——常驻成本可见化，2026-12-24 增补）；
 * `--transcripts <dir|file>`：统计每份文本在宿主导出的会话记录里被读取的次数、
   会话覆盖率与首次读取回合；
 * `--include <glob>`：追加装配清单之外的候选文本（可多次）。
@@ -110,6 +112,55 @@ def _fenced_lines(text: str) -> int:
     return count
 
 
+def _frontmatter(text: str) -> str:
+    """取 `---` 包裹的 YAML frontmatter 正文；无则空串。"""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ""
+    for idx, line in enumerate(lines[1:], start=1):
+        if line.strip() == "---":
+            return "\n".join(lines[1:idx])
+    return ""
+
+
+def _passive_token_est(text: str) -> int:
+    """skill frontmatter 的 token 粗估（3 字符 ≈ 1 token，中英混排保守口径）。"""
+    return round(len(_frontmatter(text)) / 3)
+
+
+def extract_snippets(text: str) -> set[str]:
+    """提取「代码片段」：围栏代码块内的行 + 行内反引号片段（空白归一）。"""
+    snippets: set[str] = set()
+    in_fence = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            norm = " ".join(line.split())
+            if norm:
+                snippets.add(norm)
+        else:
+            for m in re.finditer(r"`([^`\n]+)`", raw):
+                norm = " ".join(m.group(1).split())
+                if norm:
+                    snippets.add(norm)
+    return snippets
+
+
+def retention_ratio(base_text: str, cur_text: str) -> float | None:
+    """基线代码片段在当前文本的保留率（0..1）；基线无片段返回 None。
+
+    内容保留率派生列（2026-12-24，hermes 抄件 D2 简化版）：只读、不设门——
+    防减法/改写时把硬获细节悄悄删掉却无人看见。
+    """
+    base = extract_snippets(base_text)
+    if not base:
+        return None
+    return round(len(base & extract_snippets(cur_text)) / len(base), 3)
+
+
 def classify(root: Path, rel: str) -> tuple[str, float]:
     """初审分类 + 代码块行占比；仅 `mirror` 是确定性判定。"""
     if rel.startswith(MIRROR_PREFIXES) or "/node_modules/" in rel:
@@ -130,13 +181,21 @@ def build_inventory(root: Path, manifest: list[dict]) -> list[dict]:
     for item in manifest:
         path: Path = item["file"]
         cls, ratio = classify(root, item["path"])
-        rows.append({
+        row = {
             **item,
             "bytes": path.stat().st_size,
             "mtime": datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds"),
             "class": cls,
             "code_ratio": round(ratio, 3),
-        })
+            "passive_token_est": None,
+        }
+        if item["inject"] == "skill":
+            try:
+                row["passive_token_est"] = _passive_token_est(
+                    path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                row["passive_token_est"] = 0
+        rows.append(row)
     return rows
 
 
@@ -272,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--read-cmd-pattern", default="",
                     help="读取工具名的正则（优先于 --read-tools）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument("--retention-baseline", default="",
+                    help="基线目录：逐文件算「基线代码片段保留率」派生列（只读；不设门）")
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -292,12 +353,24 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[FAIL] {exc}", file=sys.stderr)
         return 2
 
+    baseline_dir = Path(args.retention_baseline).resolve() if args.retention_baseline else None
     rows = []
     for item in inventory:
         row = dict(item)
-        row.pop("file", None)
+        file_path = row.pop("file", None)
         if usage:
             row.update({k: v for k, v in usage[item["path"]].items()})
+        if baseline_dir is not None and file_path is not None:
+            base = baseline_dir / item["path"]
+            if base.is_file():
+                try:
+                    row["retention"] = retention_ratio(
+                        base.read_text(encoding="utf-8", errors="replace"),
+                        Path(file_path).read_text(encoding="utf-8", errors="replace"))
+                except OSError:
+                    row["retention"] = None
+            else:
+                row["retention"] = None
         rows.append(row)
 
     if args.json:
@@ -305,10 +378,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     columns = [("path", "路径"), ("bytes", "字节"), ("inject", "注入方式"),
-               ("class", "分类"), ("mtime", "修改时间")]
+               ("class", "分类"), ("passive_token_est", "被动 token 估"),
+               ("mtime", "修改时间")]
     if usage:
         columns += [("read_count", "读取次数"), ("sessions_read", "覆盖会话"),
                     ("first_turn", "首读回合"), ("zero_read", "零读取")]
+    if baseline_dir is not None:
+        columns += [("retention", "基线片段保留率")]
     print(_fmt_table(rows, columns))
     return 0
 

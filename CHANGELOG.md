@@ -13,6 +13,7 @@
 - feat(skill): `scripts/skill_contract_check.py`（gstack 抄件 B，WARN 试点）——只读核对 skill 声明产物在不在（试点 `atlas-structure` / `atlas-facts`），只提醒不阻断、exit 0 恒定；`tests/test_skill_frontmatter.py` +2。
 - feat(usage): `scripts/text_surface_usage.py --inventory` 增两项派生列——「被动 token 估」（skill frontmatter 粗估，gstack 抄件 C）与 `--retention-baseline <dir>` 「基线片段保留率」（hermes 抄件 D2；均只读、不设门）。
 - docs(ablation): `research/2026-11-21-ablation-outcome-campaign-runbook.md` §4 新增第 12 条「判分器自检三纪律」（gstack 抄件 A）；`duty-review/TRENDING-WEEKLY-PROMPT.md` 硬规则补「引文纪律」「锚自查」（icm 抄件 B/F）；`proposals/ANALYSIS-20261224-03-weekly-reviews-g1-recheck.md` 重评 15 份被旧门槛挡住的周评审（8 件候选 → 6 落 / 1 已在案〔`RFC-20261220-01`〕/ 1 维护者拍「先不做」）。
+- feat(workflow): 并行 worktree 产品化（2026-12-24 试点）——`research/2026-12-24-parallel-worktree-pilot.md`（双 worktree 各跑一卡，隔离成立/顺；摩擦 F1–F5 + 一页用法）；新子命令 `atlas workflow worktree init|merge --name <name>`（init=建 `wt-<name>` worktree + 拷 `.atlas` 装配件〔除 tasks/spec/runs〕+ refresh baseline；merge=合回并自动并集 `requirements/_index.md`）；`scripts/atlas_workflow.py` verify 幂等（同候选已 PASS 直接复用、不再开新 round，显式 `--round` 才开新轮；测试 `test_worktree_init_and_merge_smoke` + F5 断言）；`scripts/refresh_structure.py` 的 `baseline.branch` 只在首建缺省时填（消除多 worktree 合并 `_meta.json` 必冲突）；`patches/project-wiring/agent-pointer.md` 并行 worktree 条更新为 `worktree init/merge` 用法；`docs/map/cli.md` 行数锚 2103→2243 + 命令列补 worktree。
 
 ### 一份需求一份唯一事实：需求变更收口并入 base（issue #119，2026-12-24）
 

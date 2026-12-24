@@ -17,6 +17,7 @@
   - 大的需求里如果有**能独立验证**的部分，拆开并行做（子 agent / 多会话都行），别串行硬扛；小需求别硬拆。
   - 多卡收口次序固定：全部写完 → 统一暂存 → 逐卡交错 `verify A → finish A → verify B → finish B`；别先全量 verify 再逐个 finish——变更/缺陷节点 verify / finish 会自动暂存产物，早先的 verify 会撞 `scope_stale` 判红扣预算。
   - 每张卡 verify 审的是**整个暂存区**：`review_scope.files` 含其他卡的改动，门不拦，全绿 ≠ 只审过本卡；卡自带 `paths` / 覆盖矩阵，独立审查才能把改动对到本卡（拆卡与验收全口径见 `.atlas/rings/facts/reference.md` §12.3）。
+  - 需要**真并行**多张卡时：一张卡一个 worktree——主树跑 `atlas workflow worktree init <name>`（建分支 `wt-<name>` + 拷 `.atlas` 装配件 + refresh baseline）；在新 worktree 内照常 `requirement → plan → dispatch → 实现+git add → verify → finish → git commit`；回主树 `atlas workflow worktree merge <name>`（自动并集 `requirements/_index.md`）；**合完跑 `atlas_check --fast`**（`finish` 放行 ≠ check 绿）；`verify` 幂等（PASS 后复跑直接复用，不再开新轮；显式 `--round` 才开新轮）。
 - 口头报缺陷：先判有无父级需求落点——有 ⇒ `atlas change --unit <落点slug> --requirement <base#R-NN> --report <报告.md> --stage prod|integration|test`；无 ⇒ 自建初始需求落点当父级：`atlas workflow requirement --slug <slug> --text <缺陷应有行为；报告原文可进正文>` → 置 `已确认` → `atlas workflow plan --unit <任务卡ID> --requirement <落点>`（不建缺陷节点、不建 record.json，报告原文只进 requirement.md 正文或 work/ 其它文件名）
 - 提交前：`atlas workflow verify --unit <ID>`（未通过不得提交或收口）
 - 收口：`atlas workflow finish --unit <ID>`（读独立审查 PASS + 本任务 AC 关联的 E2E 结论：`red` 阻断，缺数据显式 `SKIP`；完成后任务移入 `.atlas/tasks/archive/<YYYY-MM>/`）

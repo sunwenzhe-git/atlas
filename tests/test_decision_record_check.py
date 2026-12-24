@@ -56,15 +56,17 @@ def test_missing_field_is_named():
     assert "E_FIELD_MISSING:consumer" in mod.check_record(text)
 
 
-def test_start_requires_sample_or_cost():
+def test_start_without_sample_or_cost_passes():
+    """2026-12-24 改判：立项不再要求真实病案/成本阈值（原 G1/G4 门槛撤销）。"""
     mod = _load()
-    codes = mod.check_record(_record(decision="立项", sample_n="1", cost_share_pct="0"))
-    assert "E_SAMPLE_OR_COST" in codes
+    assert mod.check_record(_record(decision="立项", sample_n="0", cost_share_pct="0")) == []
 
 
-def test_start_passes_with_cost_threshold():
+def test_optional_numbers_still_validated():
+    """可选数值字段出现时仍校验形态（非法即违规，但不设门槛）。"""
     mod = _load()
-    assert mod.check_record(_record(decision="立项", sample_n="0", cost_share_pct="6")) == []
+    codes = mod.check_record(_record(sample_n="abc"))
+    assert "E_BAD_NUMBER:sample_n" in codes
 
 
 def test_defer_requires_reopen_condition():

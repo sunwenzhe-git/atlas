@@ -20,6 +20,7 @@
   atlas workflow progress --unit <ID>   # 只读进度探针（RFC-20261122-02，不写盘不改状态）
   atlas workflow archive [--unit <ID>]
   atlas workflow run --unit <ID> --requirement <需求落点> [--check-cmd <CMD>]
+  atlas workflow worktree init|merge --name <name> [--path DIR]  # 并行 worktree 辅助（2026-12-24）
 
 退出码（封闭分配，RFC-20261122-07，单源 `_support/workflow_causes.py`）：
   0 成功；1 判定失败·门红（charged 类）；2 用法错误/前置不满足/环境异常/流程顺序；
@@ -1387,6 +1388,35 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     change_rc = _verify_change_backflow(args, root, change_task)
     if change_rc is not None:
         return change_rc
+    # F5 幂等（2026-12-24，并行 worktree 试点）：当前候选已有合规 PASS 审查 ⇒ 直接
+    # 返回 0，不再开新 round——旧行为 `_next_review_round` 恒取 max+1，PASS 后复跑
+    # 会归档旧 cli.json 并要求重审。显式 `--round` 仍按用户指定走新轮。
+    if not args.dry_run and getattr(args, "round", None) is None:
+        _extras0 = review_allowed_extras(root, change_task) if change_task else set()
+        _passed0, _dir0, _ = check_task_review_passed(
+            root, args.unit, bug_artifacts=_extras0 or None)
+        # 仅当真有落盘的 review.json 才认幂等（`check_task_review_passed` 在测试里可能被
+        # 替身恒 True——没有报告的「通过」不是已经审过的候选）。
+        if _passed0 and _dir0 and (Path(_dir0) / "review.json").is_file():
+            hint = project_tests_hint(root, args.check_cmd)
+            if hint:
+                print(f"  {hint}", file=sys.stderr)
+            if args.json:
+                payload: dict = {"unit": args.unit, "status": "ok", "idempotent": True}
+                json_req_root = _verify_target_requirement_root(root, args.unit)
+                if json_req_root is not None:
+                    payload["requirement"] = requirement_change_package_summary(
+                        root, json_req_root)
+                    try:
+                        payload["lineage"] = lineage_status(
+                            requirement_lineage_base(json_req_root))
+                    except (LayoutError, OSError):
+                        pass
+                print(json.dumps(payload, ensure_ascii=False))
+            else:
+                print(f"atlas workflow verify @ {args.unit} 当前候选已有 PASS 审查"
+                      f"（{_dir0}）：verify 幂等复用，不开新轮次（显式 --round 可强制新轮）")
+            return 0
     round_no = getattr(args, "round", None) or _next_review_round(root, args.unit)
     cmd = build_verify_review_cmd(args, root, round_no, review_script, trees=trees)
 
@@ -1939,6 +1969,130 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
     return cmd_finish(_with_unit(sub_args, run_unit, lock_held=True), root)
 
 
+WORKTREE_ASM_SKIP = ("tasks", "spec", "runs")  # tracked / 运行态，不随装配拷贝
+
+REQUIREMENTS_INDEX_REL = "product/requirements/_index.md"
+
+
+def _run_git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=str(root), text=True, capture_output=True)
+
+
+def _copy_worktree_assembly(root: Path, dest: Path) -> list[str]:
+    """把当前工作树 `.atlas` 的装配件（除 tasks/spec/runs）拷到新 worktree。
+
+    新 worktree 出来是未装配态（`.atlas/*` 未入库，只 tasks/spec 跟踪）⇒ 并行
+    worktree 试点 F1 的解法（原来要手工跑源包 install.sh --update）。"""
+    src_atlas = root / ".atlas"
+    copied: list[str] = []
+    if not src_atlas.is_dir():
+        return copied
+    dst_atlas = dest / ".atlas"
+    dst_atlas.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(src_atlas.iterdir()):
+        if entry.name in WORKTREE_ASM_SKIP or entry.is_symlink():
+            continue
+        target = dst_atlas / entry.name
+        if entry.is_dir():
+            shutil.copytree(entry, target, dirs_exist_ok=True)
+        else:
+            shutil.copy2(entry, target)
+        copied.append(entry.name)
+    return copied
+
+
+def cmd_worktree(args: argparse.Namespace, root: Path) -> int:
+    """并行 worktree 辅助（2026-12-24，试点 F1/F2/F3 打包）。
+
+    `action=init`：建分支 `wt-<name>` 的 worktree → 拷 `.atlas` 装配件（除
+    tasks/spec/runs）→ 新树跑 `refresh_structure --chain --advance-baseline`
+    （补 F2 的 baseline≡HEAD）。
+    `action=merge`：`git merge wt-<name>`；若冲突只在派生索引
+    `product/requirements/_index.md` ⇒ 取 ours + 重生成该索引解冲突并自动
+    commit（其它冲突留给人工，不自动 abort）。
+    """
+    name = str(getattr(args, "name", "") or "").strip()
+    if not name or "/" in name or "\\" in name or name.startswith("-"):
+        return die("worktree 需要合法 --name（分支名 = wt-<name>）")
+    branch = f"wt-{name}"
+    action = args.action
+    if action == "init":
+        dest = (Path(args.path).expanduser() if args.path
+                else root.parent / f"{root.name}-wt-{name}")
+        dest = dest.resolve()
+        if bool(getattr(args, "dry_run", False)):
+            print(f"[dry-run] 将建 worktree {dest}（分支 {branch}）+ 拷 .atlas 装配件 + "
+                  "refresh baseline")
+            return 0
+        if dest.exists():
+            return die(f"目标路径已存在：{dest}")
+        g = _run_git(root, "worktree", "add", "-b", branch, str(dest), "HEAD")
+        if g.returncode != 0:
+            return die(f"git worktree add 失败：{(g.stderr or g.stdout).strip()}")
+        copied = _copy_worktree_assembly(root, dest)
+        refreshed = None
+        rs = dest / ".atlas" / "scripts" / "refresh_structure.py"
+        if rs.is_file():
+            r = subprocess.run([sys.executable, str(rs), "--root", str(dest),
+                                "--chain", "--advance-baseline"],
+                               text=True, capture_output=True)
+            refreshed = r.returncode
+        if args.json:
+            print(json.dumps({"action": "init", "worktree": str(dest), "branch": branch,
+                              "copied": copied, "refresh_rc": refreshed},
+                             ensure_ascii=False))
+        else:
+            print(f"worktree 就绪：{dest}（分支 {branch}；装配拷贝 {len(copied)} 项；"
+                  f"refresh rc={refreshed}）")
+            print("下一步：cd 进该 worktree → atlas workflow requirement/plan/dispatch → "
+                  "实现 + git add → verify → finish → git commit")
+        return 0
+    if action == "merge":
+        if bool(getattr(args, "dry_run", False)):
+            print(f"[dry-run] 将合并 {branch}（仅冲突在 {REQUIREMENTS_INDEX_REL} 时自动并集）")
+            return 0
+        g = _run_git(root, "merge", branch, "--no-edit")
+        if g.returncode == 0:
+            if args.json:
+                print(json.dumps({"action": "merge", "branch": branch,
+                                  "status": "merged"}, ensure_ascii=False))
+            else:
+                print(f"已合并 {branch}（合并后请跑 atlas_check --fast）")
+            return 0
+        u = _run_git(root, "diff", "--name-only", "--diff-filter=U")
+        conflicted = [ln.strip() for ln in (u.stdout or "").splitlines() if ln.strip()]
+        if conflicted and set(conflicted) <= {REQUIREMENTS_INDEX_REL}:
+            _run_git(root, "checkout", "--ours", "--", REQUIREMENTS_INDEX_REL)
+            try:
+                from _support.workflow_plan import write_requirements_index
+                warn = write_requirements_index(root)
+            except Exception as exc:  # noqa: BLE001 — 解冲突失败按文本报告
+                warn = f"{type(exc).__name__}: {exc}"
+            if warn:
+                return die(f"索引重生成失败（{warn}）；冲突原样保留，请手工处理：{conflicted}")
+            _run_git(root, "add", REQUIREMENTS_INDEX_REL)
+            c = _run_git(root, "commit", "--no-edit")
+            if c.returncode != 0:
+                return die(f"merge 提交失败：{(c.stderr or c.stdout).strip()}")
+            if args.json:
+                print(json.dumps({"action": "merge", "branch": branch, "status": "merged",
+                                  "auto_resolved": [REQUIREMENTS_INDEX_REL]},
+                                 ensure_ascii=False))
+            else:
+                print(f"已合并 {branch}；自动并集了 {REQUIREMENTS_INDEX_REL}（重生成）。"
+                      "请跑 atlas_check --fast。")
+            return 0
+        if not args.json:
+            if conflicted:
+                print(f"合并 {branch} 有冲突未自动解：{conflicted}；解决后 git add + "
+                      "git commit，再 atlas_check --fast")
+            else:
+                print(f"合并 {branch} 失败（无冲突标记）："
+                      f"{(g.stderr or g.stdout).strip()}")
+        return 1
+    return die(f"未知 worktree action：{action}")
+
+
 def main() -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", default=argparse.SUPPRESS, help="项目根目录（缺省当前目录）")
@@ -2058,6 +2212,15 @@ def main() -> int:
     p_prev.add_argument("--requirement", required=True, help="需求落点路径或逻辑 slug")
     p_prev.add_argument("--out", help="落盘到落点来源材料区（缺省 stdout）")
 
+    # worktree（2026-12-24，并行 worktree 试点 F1/F2/F3 打包）
+    p_wt = sub.add_parser("worktree",
+                          help="并行 worktree 辅助：init（建树+拷装配+refresh baseline）/ "
+                               "merge（合回+并集 requirements/_index.md）",
+                          parents=[common])
+    p_wt.add_argument("action", choices=("init", "merge"))
+    p_wt.add_argument("--name", required=True, help="worktree 短名（分支 = wt-<name>）")
+    p_wt.add_argument("--path", help="init 目标路径（缺省 ../<仓名>-wt-<name>）")
+
     args = ap.parse_args()
     root = Path(args.root).resolve()
 
@@ -2075,6 +2238,7 @@ def main() -> int:
         "run": cmd_run,
         "fact-snapshot": cmd_fact_snapshot,
         "preview": cmd_preview,
+        "worktree": cmd_worktree,
     }
     handler = dispatch_map.get(args.subcommand)
     if not handler:
@@ -2085,7 +2249,7 @@ def main() -> int:
                 getattr(args, "dry_run", False))
         else:
             mutating = args.subcommand in ("plan", "requirement", "dispatch", "verify", "finish",
-                                           "archive", "run", "fact-snapshot")
+                                           "archive", "run", "fact-snapshot", "worktree")
         if mutating and not getattr(args, "dry_run", False):
             with WriteLock(root, holder=f"workflow-{args.subcommand}", unit=getattr(args, "unit", None) or ""):
                 args._lock_held = True

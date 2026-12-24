@@ -190,22 +190,30 @@ def derive(root: Path) -> dict[str, str]:
     return facts
 
 
-def declared_pin_ids(root: Path) -> set[str]:
-    """测试侧声明的变异钉：测试函数 docstring 首段以 `M<id>` 开头的那些。
+def declared_pin_sites(root: Path) -> dict[str, list[str]]:
+    """测试侧声明的变异钉及其声明位置（id → [rel::func, ...]）。
 
-    约定即登记面（新增钉写 docstring 是既有做法），只取首段是为了避开正文里的
-    「承 M10 教训」这类引用，不把它们误算成新钉。
+    同一 id 出现 ≥2 个声明位置 = 撞号/重复登记（2026-12-24 增补，beads 抄件 A）；
+    唯一性判据由 `check_pin_registration` 消费本函数。约定即登记面（新增钉写
+    docstring 是既有做法），只取首段是为了避开正文里的「承 M10 教训」这类引用，
+    不把它们误算成新钉。
     """
-    ids: set[str] = set()
+    sites: dict[str, list[str]] = {}
     for p in sorted(_require_dir(root, "tests").glob(TESTS_GLOB)):
+        rel = p.relative_to(root).as_posix()
         for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
             if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                     and node.name.startswith("test_")):
                 doc = ast.get_docstring(node)
                 m = PIN_DECL_RE.match(doc) if doc else None
                 if m:
-                    ids.add(m.group(1))
-    return ids
+                    sites.setdefault(m.group(1), []).append(f"{rel}::{node.name}")
+    return sites
+
+
+def declared_pin_ids(root: Path) -> set[str]:
+    """测试侧声明的变异钉 id 集合（`declared_pin_sites` 的键集）。"""
+    return set(declared_pin_sites(root))
 
 
 def rewrite(text: str, facts: dict[str, str]) -> tuple[str, list[tuple[str, str, str]]]:

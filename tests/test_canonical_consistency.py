@@ -433,18 +433,27 @@ def check_skill_budget() -> dict:
                             % (len(skill_files), SKILL_BUDGET_CHARS, "、".join(measured)))}
 
 
+# 2026-12-24 建立（beads 抄件 A）：同号多声明的**历史存量基线**（同号多测试 = 一颗钉
+# 多个用例，或早期撞号遗留）——棘轮：只许少不许多，新增同号声明即红。
+LEGACY_DUP_PINS = frozenset({
+    "M1", "M2", "M3", "M7", "M48", "M102", "M194", "M219", "M259", "M299", "M330",
+})
+
+
 def check_pin_registration() -> dict:
-    """**变异钉登记完整性**：测试里声明的钉必须出现在门册（单向）。
+    """**变异钉登记完整性**：测试里声明的钉必须出现在门册（单向）+ 同号唯一性。
 
     判定面 = 测试函数 docstring 首段以 `M<id>` 开头的声明；门册侧按字面 + 区间
     （`M1–M14` 展开）合并。单向只治「新增钉忘登记」；反向的幽灵钉（登记了但代码
     没有，如曾经的 M20–M24）机器分不清历史与现实，仍归人。
+    2026-12-24 增补**同号查重**（beads 抄件 A；M307 曾被两会话同日各占一颗）：
+    同一 id 被多个测试函数声明 ⇒ 除 `LEGACY_DUP_PINS` 基线外一律红（登记时查已占用集合）。
     """
     import sys as _sys
     scripts = str(PKG_ROOT / "scripts")
     if scripts not in _sys.path:
         _sys.path.insert(0, scripts)
-    from ledger_snapshot import declared_pin_ids
+    from ledger_snapshot import declared_pin_sites
 
     gates = PKG_ROOT / "shared" / "gates.md"
     if not gates.is_file():
@@ -454,11 +463,19 @@ def check_pin_registration() -> dict:
     for a, b in re.findall(
             r"(?<![A-Za-z0-9_])M(\d+)[a-z]?\s*[–\-~]\s*M(\d+)[a-z]?(?![A-Za-z0-9_])", text):
         registered |= {f"M{i}" for i in range(int(a), int(b) + 1)}
-    miss = sorted(declared_pin_ids(PKG_ROOT) - registered,
-                  key=lambda s: (int(re.sub(r"\D", "", s)), s))
-    return {"check": "变异钉登记", "ok": not miss, "skip": False,
-            "detail": f"测试已声明但门册未登记：{miss}" if miss
-            else "测试侧声明的钉全部在门册出现"}
+    sites = declared_pin_sites(PKG_ROOT)
+    key = lambda s: (int(re.sub(r"\D", "", s)), s)  # noqa: E731
+    miss = sorted(set(sites) - registered, key=key)
+    dup = sorted({pid for pid, where in sites.items() if len(where) > 1} - LEGACY_DUP_PINS,
+                 key=key)
+    parts = []
+    if miss:
+        parts.append(f"测试已声明但门册未登记：{miss}")
+    if dup:
+        parts.append(f"同号多声明（新撞号，除基线）：{dup}——若确属一钉多测试（合法），把 id 并入 LEGACY_DUP_PINS 并写注释")
+    return {"check": "变异钉登记", "ok": not parts, "skip": False,
+            "detail": "；".join(parts) if parts
+            else "测试侧声明的钉全部在门册出现且无新撞号"}
 
 
 def check_pin_implementation() -> dict:
@@ -590,6 +607,11 @@ def test_m193_declared_pin_must_be_registered(tmp_path, monkeypatch) -> None:
     gates = repo / "shared" / "gates.md"
     gates.write_text(gates.read_text(encoding="utf-8") + "| x | M0 |\n", encoding="utf-8")
     assert check_pin_registration()["ok"], "登记后必须复绿"
+    # 2026-12-24（beads 抄件 A）：同号多声明（新撞号）⇒ 红；基线外一律不算数
+    (repo / "tests" / "test_z.py").write_text(
+        'def test_pin2():\n    """M0：第二个声明（同号）。"""\n    pass\n', encoding="utf-8")
+    res = check_pin_registration()
+    assert not res["ok"] and "M0" in res["detail"], "同号双声明（新撞号）必须红"
 
 
 def test_pin_registration_real_repo() -> None:
