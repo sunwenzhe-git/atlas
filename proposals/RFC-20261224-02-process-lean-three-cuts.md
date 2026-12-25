@@ -1,6 +1,6 @@
 # RFC-20261224-02 · 流程减负：复核收窄 · 发版不重复本地全量（第三刀已随 RFC-20261224-03 落地）
 
-- **状态**：定稿 r3（r1 双评：A 修后通过〔0C+6M+9m〕／B 不通过〔2C+5M+6m〕→ 刀 3 撤回并归属 RFC-20261224-03；r2 复核 A/B 均「修后通过」→ 必修 A-r2-M1／B-M6〔preflight rc 收紧误伤 CI〕与 B-M7〔D238 去 macOS 轨，文案须改〕已收口；待 r3 复核）
+- **状态**：**已落刀（2026-12-25，提交 `cb3cc7a`）**（r1→r3 双评全通过〔r3 复核 A/B 均「通过」〕；维护者 2026-12-25「落」拍板；落刀记录见 §6）
 - **日期**：2026-12-24 · **owner**：@sunwenzhe
 - **依据**：维护者 2026-12-24「可以」（对「三刀写成一张流程减负 RFC 走评审」）；A `proposals/REVIEW-20261224-02-a-process-lean-three-cuts.md`、B `proposals/REVIEW-20261224-02-b-process-lean-three-cuts.md`（r1）；r2 复核留痕见 §6；`skills/atlas-issue-fix/SKILL.md:63-68`；`~/.agents/skills/project-release/SKILL.md:38`；`scripts/release.py:484-516`；`scripts/preflight.py:236-241`；`.github/workflows/tests.yml`（D238 后 `posix` / `windows` 两 job、三轨 `REQUIRED_CI_JOBS`）；`6f970f8`（D238）
 - **分诊**：路径=慢车道方案｜改动面=慢车道｜依据=触 `skills/`、`scripts/preflight.py`、`scripts/release.py`（一处参数）、`tests/`、用户级 project-release 技能
@@ -233,3 +233,12 @@ ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest p
 
 - 留痕：A `proposals/REVIEW-20261224-02-a-r3-process-lean-three-cuts.md`（通过）／B `proposals/REVIEW-20261224-02-b-r3-process-lean-three-cuts.md`（通过）。两路确认 A-r2-M1/B-M6（opt-in 旗标）、B-M7（D238 三轨口径）及全部 r2 minors 实质处置，r3 新增面（opt-in 旗标、`release.py` 一处参数、§4.1 两条用例、§6 表）无新 Critical/Major。
 - 余措辞级 3 条随本批修：§2.2(a) 不把 `--require-tests` 写成可敲参数（release 侧自动带）；§5 字样 r2→r3；§4.1 用例 2 补「fake `_last_release_tag` 非空」提示。
+
+
+### 落刀记录（2026-12-25）
+
+- 提交 `cb3cc7a`（12 文件）：`skills/atlas-issue-fix/SKILL.md`、`scripts/preflight.py`（opt-in `--require-tests` + docstring）、`scripts/release.py`（一处参数）、`tests/test_preflight.py` +1、`tests/test_release_gate.py` +1、四轨夹具 + `platform_skips.json`（`sync_artifacts.py` 对齐 3216→3218）、`CHANGELOG.md`、`duty-review/QUEUE.md`。仓外：`~/.agents/skills/project-release/SKILL.md` atlas 节第 3 步（不进提交）。
+- 验证：目标 `test_preflight + test_release_gate` 29 passed / 1 skipped；三件套 41 passed；`atlas_check --fast` OK；全量 **3208 passed / 10 skipped / 14 subtests**（8:10）。
+- QUEUE：`RFC-20261224-02｜已拍 2026-12-25（原话「落」）｜待落` + 核销行已记；观察室「流程减负两刀的证伪信号」行已登记（§2.5 两条件）。
+- 未推送（本地 main）。
+
