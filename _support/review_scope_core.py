@@ -371,6 +371,15 @@ def _base_blob(root: Path, base: str, rel: str) -> bytes | None:
     return None
 
 
+def base_blob_sha256(root: Path, base: str, rel: str) -> str | None:
+    """复算指定基线的文件内容锚，路径在基线中缺席时返回 None。"""
+    try:
+        blob = _base_blob(root, base, rel)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ScopeError(f"读取基线对象失败：{base}（{rel}）：{exc}") from exc
+    return hashlib.sha256(blob).hexdigest() if blob is not None else None
+
+
 def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
               hash_source: str = "worktree", head: str | None = None,
               base: str | None = None, schema_version: int = 1) -> dict:
@@ -391,10 +400,10 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
         item = {"path": rel, "status": "D", "sha256": HASH_ABSENT,
                 "size": 0, "hash_mode": HASH_ABSENT}
         if schema_version == 2:
-            blob = _base_blob(root, base or "", rel)
-            if blob is None:
+            base_sha256 = base_blob_sha256(root, base or "", rel)
+            if base_sha256 is None:
                 raise ScopeError(f"基线中不存在删除路径：{rel}（base={base or '<empty>'}）")
-            item["base_sha256"] = hashlib.sha256(blob).hexdigest()
+            item["base_sha256"] = base_sha256
         return item
 
     if hash_source == "worktree":
