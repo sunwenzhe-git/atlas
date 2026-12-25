@@ -28,9 +28,10 @@ from pathlib import Path
 from typing import Callable
 
 from _support import review_scope_core as scope_core
+from _support.layout import review_artifact_prefixes
 from _support.workflow_context import hit_path
 from _support.workflow_finish import (
-    REVIEW_PREFIXES, declared_review_extras, review_report_passed, review_report_state,
+    declared_review_extras, review_report_passed, review_report_state,
     scan_review_rounds, staged_files,
 )
 from _support.workflow_plan import load_tasks
@@ -236,8 +237,9 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
             continue
         if current != recorded[p]:
             changed.append(p)
-    extra_review = [q for q in extra if q.startswith(REVIEW_PREFIXES)]
-    extra_other = [q for q in extra if not q.startswith(REVIEW_PREFIXES) and q not in allowed_extra]
+    prefixes = review_artifact_prefixes(root)
+    extra_review = [q for q in extra if q.startswith(prefixes)]
+    extra_other = [q for q in extra if not q.startswith(prefixes) and q not in allowed_extra]
     # 未进暂存面的实审文件：tracked 且与 HEAD 无差异的文件 `git add` 不产生条目——其内容仍
     # 等于实审记录才算满足；读不到（未 tracked / 已取消暂存）即「未暂存」。
     still_missing = []

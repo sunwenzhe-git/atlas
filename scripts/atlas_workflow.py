@@ -2343,7 +2343,7 @@ def main() -> int:
         if args.subcommand == "verify":
             return _verify_paused(args, args.unit, "environment", f"写链互斥锁冲突：{exc}")
         return die(f"写链互斥锁冲突：{exc}", code=2)
-    except PlanError as exc:
+    except (PlanError, LayoutError) as exc:
         return die(str(exc))
 
 

@@ -531,6 +531,15 @@ def load_layout(root: Path, config_path: Path | None = None) -> Layout:
     return Layout(root=root, assets_root=assets_root, adr_dir=adr_dir)
 
 
+def review_artifact_prefixes(root: Path) -> tuple[str, str]:
+    """审查产物和 E2E 留档的项目根相对路径前缀。"""
+    try:
+        layout = load_layout(root)
+    except LayoutError:
+        return ("product/reviews/", "product/e2e/reviews/")
+    return (f"{layout.print_value('reviews')}/", f"{layout.print_value('e2e_reviews')}/")
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="atlas 项目级资产根布局解析")
     parser.add_argument("--root", type=Path, default=Path("."), help="项目根目录")

@@ -42,7 +42,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
-from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.layout import LayoutError, load_layout, review_artifact_prefixes  # noqa: E402
 from _support.win_compat import subprocess_target  # noqa: E402
 from _support import proc_group  # noqa: E402
 from _support import change_set  # noqa: E402
@@ -382,6 +382,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
                          task_paths: list[str] | None = None) -> Path:
     """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（单源内联三问与越界清单）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
+    reviews_prefix, _ = review_artifact_prefixes(root)
     manifest_ptr = (f"- 输入清单：`{inputs_dir / 'MANIFEST.json'}`（按清单读当前文件，不拷贝）"
                     if inputs_dir is not None else "- 输入清单：未生成（缺资产，按当前代码事实调查）")
     skeleton = {
@@ -439,7 +440,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
         "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
-        "- 禁入 `product/reviews/`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
+        f"- 禁入 `{reviews_prefix}`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
         "round ≥ 2 的复审只审「增量复审覆盖」点名的上轮问题文件、其直接引用、"
         "以及「本轮必审」清单；上轮已审且未变化的暂存文件自动继承封口，不占本轮实审。",
         "- 逃生门：发现流程异常（脏工作区 / 轮次产物矛盾）允许扩面，"
@@ -482,16 +483,6 @@ def _git_bytes(root: Path, *argv: str) -> bytes:
     return pr.stdout
 
 
-def _review_artifact_prefixes(root: Path) -> tuple[str, ...]:
-    """审查产物目录（报告目录 / E2E 验收留档）的项目根相对前缀；布局不可解析回退默认。"""
-    try:
-        lay = load_layout(root)
-        dirs = (lay.reviews_dir, lay.e2e_reviews_dir)
-        return tuple(d.relative_to(root).as_posix().rstrip("/") + "/" for d in dirs)
-    except (LayoutError, ValueError):
-        return ("product/reviews/", "product/e2e/reviews/")
-
-
 def _candidate_digest(base: str, head: str, files: list[dict],
                       trees: list[dict] | None = None) -> str:
     """候选摘要 = (base, head, 树钉) 与路径序逐条规范化 JSON 的 sha256。"""
@@ -506,7 +497,7 @@ def _candidate_digest(base: str, head: str, files: list[dict],
 
 
 def _tree_artifact_prefixes(root: Path, tr: str) -> tuple[str, ...]:
-    exempt = _review_artifact_prefixes(root)
+    exempt = review_artifact_prefixes(root)
     if tr == ".":
         return exempt
     prefix = tr + "/"
@@ -518,7 +509,7 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
     if not trees or len(trees) <= 1:
         raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
         records = [item for item in raw.split(b"\0") if item]
-        exempt = _review_artifact_prefixes(root)
+        exempt = review_artifact_prefixes(root)
         files: list[dict] = []
         for i in range(0, len(records) - 1, 2):
             meta, path = records[i], records[i + 1]
@@ -575,7 +566,7 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
                 raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
         base, head = _commit(ref_from), _commit(ref_to)
         names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
-        exempt = _review_artifact_prefixes(root)
+        exempt = review_artifact_prefixes(root)
         paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
                         for p in names.split(b"\0") if p})
         entries, _skipped = change_set.digest(
@@ -770,7 +761,7 @@ def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
 
 def _staged_candidates(root: Path, trees: list[dict] | None = None) -> list[str]:
     """增量继承 / 派工候选口径：暂存面剔除审查产物目录（同 finish 封口门的豁免面）。"""
-    exempt = _review_artifact_prefixes(root)
+    exempt = review_artifact_prefixes(root)
     return [p for p in _staged_paths(root, trees) if not p.startswith(exempt)]
 
 
@@ -939,7 +930,7 @@ def main() -> int:
     ap.add_argument("--requirement", help="需求卡路径（background 指针）")
     ap.add_argument("--prd", help="域级产品事实目录/文件（background 指针）")
     ap.add_argument("--cases", help="用例分片目录（background 指针）")
-    ap.add_argument("--out", help="报告目录（默认 product/reviews/<日期>-impl-review-<unit>）")
+    ap.add_argument("--out", help="报告目录（默认 <assets_root>/reviews/<日期>-impl-review-<unit>）")
     ap.add_argument("--inputs", dest="inputs", action="store_true", default=True,
                     help="运行 make_review_inputs 生成指针清单（默认开）")
     ap.add_argument("--no-inputs", dest="inputs", action="store_false")
@@ -996,14 +987,17 @@ def main() -> int:
         return typed_failure("review_executor_error",
                              die(f"impl_review.cli 不存在/不可执行：{cli}"))
 
+    try:
+        reviews_root = load_layout(root).reviews_dir
+    except LayoutError as exc:
+        return die(str(exc), code=2)
     outdir = Path(args.out) if args.out else (
-        root / "product" / "reviews" / f"{datetime.now().date().isoformat()}-impl-review-{args.unit}")
+        reviews_root / f"{datetime.now().date().isoformat()}-impl-review-{args.unit}")
     if not outdir.is_absolute():
         outdir = root / outdir
     # 树集合只来自显式 --tree / solution 声明 / 最近同 unit 报告的延续回退；不扫 .gitmodules。
     prior_scope = None
     candidate_reports = [outdir / "review.json"]
-    reviews_root = root / "product" / "reviews"
     if reviews_root.is_dir():
         candidate_reports.extend(sorted(
             (p / "review.json" for p in reviews_root.iterdir()

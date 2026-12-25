@@ -29,7 +29,7 @@ from _support.ac_coverage import iter_md_tables, split_acs, strip_md_cell
 from _support.bug_backflow import declared_artifacts, validate_backflow
 from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
-from _support.layout import Layout, LayoutError, load_layout
+from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
 from _support.prd_tables import section_text
 from _support.review_policy import validate_v4_report_fields
 from _support.workflow_plan import (
@@ -57,8 +57,6 @@ class FinishError(ValueError):
 
 
 REVIEW_DIR_PREFIX_RE = r"^\d{4}-\d{2}-\d{2}-impl-review-"
-# 审查产物目录前缀（封口门分类 extra_review 用；进度探针同口径）
-REVIEW_PREFIXES = ("product/reviews/", "product/e2e/reviews/")
 
 # 审查证据命名契约单源（RFC-20261122-02）：目录 `<date>-impl-review-<unit>/findings/<unit>.r<N>.json`。
 # 取号（当日）与跨日扫描（进度探针）双方 import 同一构造，命名契约改名时全部消费点自动跟随。
@@ -68,7 +66,7 @@ _FINDINGS_FILE_TMPL = "{unit}.r{round}.json"
 
 def review_findings_dir(root: Path, day: str, unit: str) -> Path:
     """某日某任务的审查 findings 目录构造（`_next_review_round` 取号用）。"""
-    return root / "product" / "reviews" / f"{day}-impl-review-{unit}" / "findings"
+    return load_layout(root).reviews_dir / f"{day}-impl-review-{unit}" / "findings"
 
 
 def scan_review_rounds(root: Path, unit: str, *,
@@ -79,7 +77,7 @@ def scan_review_rounds(root: Path, unit: str, *,
     `day` 限定单日（当日取号用）；缺省扫全部日期（进度探针用）。
     返回 `(date_str, round, findings_file_path)` 三元组列表。
     """
-    base = root / "product" / "reviews"
+    base = load_layout(root).reviews_dir
     if not base.is_dir():
         return []
     rounds: list[tuple[str, int, Path]] = []
@@ -208,9 +206,10 @@ def _scope_matches(root: Path, data: dict, *,
         entry = (m.get("files") or [{}])[0]
         if entry.get("sha256") != recorded.get(p):
             changed.append(p)
-    extra_review = [q for q in extra if q.startswith(REVIEW_PREFIXES)]
+    prefixes = review_artifact_prefixes(root)
+    extra_review = [q for q in extra if q.startswith(prefixes)]
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
-    extra_other = [q for q in extra if not q.startswith(REVIEW_PREFIXES) and q not in (allowed_extra or set())]
+    extra_other = [q for q in extra if not q.startswith(prefixes) and q not in (allowed_extra or set())]
     # 未改动的 tracked 文件进不了暂存面（`git add` 不产生条目）：索引/工作树与 HEAD
     # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。v2 的已提交删除同样靠按树重建判定。
     still_missing = []
@@ -274,7 +273,10 @@ def review_allowed_extras(root: Path, task: dict, backflow: dict | None = None) 
 
 def latest_review_dir(root: Path, unit: str) -> Path | None:
     """最新审查目录 `<date>-impl-review-<unit>`（按目录名排序取末位）；无 ⇒ None。"""
-    reviews_dir = Path(root).resolve() / "product" / "reviews"
+    return _latest_review_dir(load_layout(Path(root).resolve()).reviews_dir, unit)
+
+
+def _latest_review_dir(reviews_dir: Path, unit: str) -> Path | None:
     if not reviews_dir.is_dir():
         return None
     candidates = sorted(
@@ -328,11 +330,15 @@ def review_report_state(root: Path, unit: str) -> tuple[dict | None, str, str]:
 
     逐轮 `findings/*.rN.json` 只是轮次历史，不构成报告：最新目录缺 review.json ⇒
     `no_review_report`。报告体非 None 时 PASS 与否由 `review_report_passed` 判。"""
-    root = Path(root).resolve()
-    latest = latest_review_dir(root, unit)
+    try:
+        layout = load_layout(Path(root).resolve())
+    except LayoutError as exc:
+        return None, f"审查报告布局不可读：{exc}", "environment"
+    latest = _latest_review_dir(layout.reviews_dir, unit)
     if latest is None:
-        if not (root / "product" / "reviews").is_dir():
-            return None, f"未找到 product/reviews 目录（尚未执行独立审查；须先运行 atlas workflow verify --unit {unit}）", "no_review_report"
+        if not layout.reviews_dir.is_dir():
+            return None, (f"未找到 {layout.print_value('reviews')} 目录（尚未执行独立审查；"
+                          f"须先运行 atlas workflow verify --unit {unit}）"), "no_review_report"
         return None, f"未找到任务 {unit} 的审查报告（须先执行 atlas workflow verify --unit {unit}，其内含独立审查）", "no_review_report"
     review_file = latest / "review.json"
     if not review_file.is_file():
@@ -435,7 +441,6 @@ def deferred_open_count(t_dir: Path) -> int:
 def plan_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
     """只读计算最新轮审查报告中待登记的存量缺陷，不写磁盘。"""
     root = Path(root).resolve()
-    reviews_dir = root / "product" / "reviews"
     unit = str(task.get("id") or "")
     deferred_path = Path(t_dir) / DEFERRED_FILE
     empty = {
@@ -445,17 +450,11 @@ def plan_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
         "content": None,
         "shown": "",
     }
-    if not reviews_dir.is_dir() or not unit:
-        return empty
-    candidates = sorted(
-        p for p in reviews_dir.iterdir()
-        if p.is_dir() and re.fullmatch(
-            REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$", p.name)
-    )
-    if not candidates:
+    latest = latest_review_dir(root, unit) if unit else None
+    if latest is None:
         return empty
     try:
-        data = json.loads((candidates[-1] / "review.json").read_text(encoding="utf-8"))
+        data = json.loads((latest / "review.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return empty
     checks = data.get("checks") or []
@@ -519,19 +518,12 @@ def extract_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
     只登记不分诊（bmad-loop sweep 的 LLM 分诊轮明确不吸收，`RFC-20261119-03` R1 同源）。
     返回 `{registered, blocking}`（registered = 本次**新**登记条数）。"""
     root = Path(root).resolve()
-    reviews_dir = root / "product" / "reviews"
     unit = str(task.get("id") or "")
-    if not reviews_dir.is_dir() or not unit:
-        return {"registered": 0, "blocking": 0}
-    candidates = sorted(
-        p for p in reviews_dir.iterdir()
-        if p.is_dir() and re.fullmatch(
-            REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$", p.name)
-    )
-    if not candidates:
+    latest = latest_review_dir(root, unit) if unit else None
+    if latest is None:
         return {"registered": 0, "blocking": 0}
     try:
-        data = json.loads((candidates[-1] / "review.json").read_text(encoding="utf-8"))
+        data = json.loads((latest / "review.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"registered": 0, "blocking": 0}  # 报告损坏：登记面沉默（损坏由审查门点名）
     checks = data.get("checks") or []

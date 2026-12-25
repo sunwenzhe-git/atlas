@@ -458,23 +458,36 @@ def test_plan_writes_atlas_store(tmp_path: Path) -> None:
     assert (root / ".atlas" / "tasks" / "T-11" / "task.json").is_file()
 
 
-def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
+@pytest.mark.parametrize("assets_root", ["product", "docs"])
+def test_verify_session_executor_unblocks_finish(tmp_path: Path, assets_root: str) -> None:
     """无审查 CLI 的宿主：verify 先待审（派工包），子代理产物落盘后复跑即可收口（issue #68）。"""
     root = make_clean_project(tmp_path)
+    requirement = text_req(root, "落实 AC-HOME-001")
+    if assets_root != "product":
+        (root / "product").rename(root / assets_root)
+        (root / "atlas.config.yaml").write_text(
+            f"version: 1\nlayout:\n  assets_root: {assets_root}\n", encoding="utf-8")
+        requirement = requirement.replace("product/", f"{assets_root}/", 1)
     subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
-    run(root, "plan", "--unit", "T-12", "--requirement", text_req(root, "落实 AC-HOME-001"))
-    run(root, "dispatch", "--unit", "T-12")
+    plan = run(root, "plan", "--unit", "T-12", "--requirement", requirement)
+    assert plan.returncode == 0, plan.stdout + plan.stderr
+    dispatch = run(root, "dispatch", "--unit", "T-12")
+    assert dispatch.returncode == 0, dispatch.stdout + dispatch.stderr
     subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
 
     p1 = run(root, "verify", "--unit", "T-12")
     assert p1.returncode == 2, p1.stdout + p1.stderr
     assert "PENDING" in p1.stdout and "review-request.md" in p1.stdout
 
-    r_dir = root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-T-12"
+    r_dir = root / assets_root / "reviews" / f"{date.today().isoformat()}-impl-review-T-12"
+    assert (r_dir / "review-request.md").is_file()
+    assert f"禁入 `{assets_root}/reviews/`" in (r_dir / "review-request.md").read_text(encoding="utf-8")
+    if assets_root != "product":
+        assert not (root / "product/reviews").exists()
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
         "executor": "session-subagent",
@@ -495,10 +508,27 @@ def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
     p2 = run(root, "verify", "--unit", "T-12")
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert (r_dir / "review.json").is_file()
+    progress = run(root, "progress", "--unit", "T-12", "--json")
+    assert progress.returncode == 0, progress.stdout + progress.stderr
+    assert json.loads(progress.stdout)["stages"]["review"]["latest"]["round"] == 1
+    if assets_root != "product":
+        old = root / "product/reviews/2099-01-01-impl-review-T-12"
+        old.mkdir(parents=True)
+        (old / "review.json").write_text('{"status":"FAIL"}', encoding="utf-8")
 
     # F5 幂等（2026-12-24，并行 worktree 试点）：PASS 后复跑 verify 不再开新轮
     p2b = run(root, "verify", "--unit", "T-12")
     assert p2b.returncode == 0 and "幂等" in p2b.stdout, p2b.stdout + p2b.stderr
+
+    if assets_root != "product":
+        report = f"{assets_root}/reviews/{r_dir.name}/review.json"
+        subprocess.run(["git", "add", report], cwd=root, check=True)
+        blocked = run(root, "finish", "--unit", "T-12")
+        assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+        assert f"git restore --staged {report}" in blocked.stderr
+        progress = run(root, "progress", "--unit", "T-12", "--json")
+        assert "git restore --staged" in json.loads(progress.stdout)["next_step"]["summary"]
+        subprocess.run(["git", "rm", "--cached", report], cwd=root, check=True)
 
     p3 = run(root, "finish", "--unit", "T-12")
     assert p3.returncode == 0, p3.stdout + p3.stderr
@@ -913,13 +943,17 @@ def test_finish_scope_mismatch_blocks_stale_review(tmp_path: Path) -> None:
     assert not ok and "已变化" in why and "重新审查" in why
 
 
-def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path) -> None:
+@pytest.mark.parametrize("review_path", ["product/reviews", "docs/reviews", "docs/e2e/reviews"])
+def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path, review_path: str) -> None:
     """审查产物误入暂存面 ⇒ 指名路径 + unstage 指引（实审文件未变时重跑 verify 无效）。"""
     sys.path.insert(0, str(PKG_ROOT))
     from _support import review_scope_core as scope_core
     from _support.workflow_finish import _scope_matches
 
     root = make_clean_project(tmp_path)
+    if review_path.startswith("docs/"):
+        (root / "atlas.config.yaml").write_text(
+            "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
     assert subprocess.run(["git", "init", "-q"], cwd=root).returncode == 0
     (root / "app.txt").write_text("v1", encoding="utf-8")
     subprocess.run(["git", "add", "app.txt"], cwd=root, check=True)
@@ -928,13 +962,13 @@ def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path) ->
                              "files": manifest["files"]}}
     assert _scope_matches(root, data)[0]
     # 审查产物进入暂存面（实审文件 app.txt 未动）
-    rev = root / "product" / "reviews" / "2026-11-21-impl-review-X"
+    rev = root / review_path / "2026-11-21-impl-review-X"
     rev.mkdir(parents=True)
     (rev / "review.json").write_text("{}", encoding="utf-8")
-    subprocess.run(["git", "add", "product/reviews/"], cwd=root, check=True)
+    subprocess.run(["git", "add", review_path], cwd=root, check=True)
     ok, why = _scope_matches(root, data)
     assert not ok
-    assert "git restore --staged product/reviews/2026-11-21-impl-review-X/review.json" in why
+    assert f"git restore --staged {review_path}/2026-11-21-impl-review-X/review.json" in why
     assert "重跑 verify 无效" in why
 
 

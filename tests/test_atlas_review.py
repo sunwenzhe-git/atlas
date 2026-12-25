@@ -223,6 +223,39 @@ def test_session_executor_completes_after_cli_json(tmp_path: Path) -> None:
     assert review["review_scope"]["files"][0]["path"] == "src/a.ts"
 
 
+def test_review_reads_configured_history_with_explicit_output(tmp_path: Path) -> None:
+    root = make_project(tmp_path, impl_review=False)
+    (root / "atlas.config.yaml").write_text(
+        "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
+    init_git(root)
+    member = root / "member"
+    member.mkdir()
+    (member / "data").write_text("base", encoding="utf-8")
+    init_git(member)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(member, "data", "new")
+    prior = root / "docs/reviews/2000-01-01-impl-review-U"
+    prior.mkdir(parents=True)
+    (prior / "review.json").write_text(json.dumps(
+        {"review_scope": {"trees": [{"root": "."}, {"root": "member"}]}}
+    ), encoding="utf-8")
+    stale = root / "product/reviews/2001-01-01-impl-review-U"
+    stale.mkdir(parents=True)
+    (stale / "review.json").write_text(json.dumps(
+        {"review_scope": {"trees": [{"root": "."}]}}
+    ), encoding="utf-8")
+
+    out = root / "custom-output"
+    p = run(root, "--unit", "U", "--staged", "--out", out.name)
+    assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
+    binding = json.loads((out / "review-dispatch.json").read_text(encoding="utf-8"))
+    assert [tree["root"] for tree in binding["candidate"].get("trees", [])] == [".", "member"]
+    assert sorted(file["path"] for file in binding["candidate"]["files"]) == [
+        "member/data", "src/a.ts"]
+    assert len(list((root / "docs/reviews").iterdir())) == 1
+    assert len(list((root / "product/reviews").iterdir())) == 1
+
+
 def test_session_executor_requires_n(tmp_path: Path) -> None:
     """缺 coverage.selected 且未给 --expected-files ⇒ 应审 N 不可得，拒绝产出。"""
     root = make_project(tmp_path, impl_review=False)
