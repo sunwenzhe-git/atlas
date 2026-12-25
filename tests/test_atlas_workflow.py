@@ -344,11 +344,11 @@ def test_finish_succeeds_with_valid_review(tmp_path: Path) -> None:
     run(root, "plan", "--unit", "T-05", "--requirement", text_req(root, "测试收口"))
     run(root, "dispatch", "--unit", "T-05")
 
-    # 构造与 cli_review_convert 实际产出一致的审查报告（status/ok/checks；无 summary 键）
+    # 构造不带内容锚的历史审查报告（status/ok/checks；无 summary 键）
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-05"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
 
     p = run(root, "finish", "--unit", "T-05")
@@ -382,7 +382,7 @@ def test_finish_blocks_warn_report(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-07"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "WARN",
+        "schema_version": 3, "ok": True, "status": "WARN",
         "checks": [{"id": "D1", "level": "Major", "check": "design_consistency",
                     "target": "src/a.ts:1-2", "detail": "x", "disposition": "open"}],
     }), encoding="utf-8")
@@ -390,6 +390,25 @@ def test_finish_blocks_warn_report(tmp_path: Path) -> None:
     p = run(root, "finish", "--unit", "T-07")
     assert p.returncode == 1
     assert "WARN" in p.stderr
+
+
+def test_finish_rejects_incomplete_v4_review_scope(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    _plan_and_dispatch(root, "T-V4")
+    report_dir = root / "product/reviews/2026-12-25-impl-review-T-V4"
+    report_dir.mkdir(parents=True)
+    report = report_dir / "review.json"
+    data = {"schema_version": 4, "ok": True, "status": "PASS"}
+
+    for fields, diagnostic in (({}, "review_scope"),
+                               ({"review_scope": {"manifest": "scope-manifest.json", "files": []}}, "review_scope"),
+                               ({"schema_version": "4"}, "schema_version")):
+        report.write_text(json.dumps({**data, **fields}), encoding="utf-8")
+        result = run(root, "finish", "--unit", "T-V4", "--json")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert diagnostic in result.stderr
+        assert json.loads((root / ".atlas/tasks/T-V4/task.json").read_text(encoding="utf-8"))["status"] == "in_progress"
 
 
 def test_replan_preserves_advanced_status(tmp_path: Path) -> None:
@@ -543,7 +562,7 @@ def test_finish_does_not_match_longer_unit(tmp_path: Path) -> None:
     reviews = root / "product" / "reviews"
     (reviews / "2026-11-19-impl-review-T-10").mkdir(parents=True)
     (reviews / "2026-11-19-impl-review-T-10" / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-1")
     # 退出码随 cause 分流更新（RFC-20261122-07：no_review_report ⇒ 2；v1 口径 rc==1 已废）
     assert p.returncode == 2, "T-1 不得复用 T-10 的 PASS 报告"
@@ -557,7 +576,7 @@ def test_dispatch_refuses_completed_and_blocked(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-11"
     r_dir.mkdir(parents=True)
     (r_dir / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
     assert run(root, "finish", "--unit", "T-11").returncode == 0
 
     p = run(root, "dispatch", "--unit", "T-11")
@@ -1909,7 +1928,7 @@ def test_finish_requirement_root_writeback_reminder(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-13"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-13")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -2155,7 +2174,7 @@ def test_finish_waits_for_all_requirement_cards(
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-A"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-A", "--json")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -2620,7 +2639,7 @@ def test_finish_task_load_error_does_not_report_all_done(
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-32"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
 
     def fail(*_args, **_kwargs):
@@ -3047,14 +3066,25 @@ def test_finish_c1_staged_impl_with_scope_seal_passes(tmp_path: Path) -> None:
     (root / "src").mkdir()
     (root / "src" / "impl.py").write_text("impl v2\n", encoding="utf-8")
     subprocess.run(["git", "add", "src/impl.py"], cwd=str(root), check=True, capture_output=True)
-    manifest = scope_core.build_manifest(root, ["src/impl.py"])
+    manifest = scope_core.build_manifest(root, ["src/impl.py"], trees=["."],
+                                         hash_source="index", round_no=1)
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-S10"
     r_dir.mkdir(parents=True)
-    (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS",
-        "review_scope": {"sha256": manifest["scope_sha256"], "files": manifest["files"]},
-    }), encoding="utf-8")
+    scope = {"manifest": "scope-manifest.json", "sha256": manifest["scope_sha256"],
+             "schema_version": 2, "hash_source": "index", "trees": manifest["trees"],
+             "files": manifest["files"]}
+    report = r_dir / "review.json"
+    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1, "reviewed": 1}
+    tampered = {**scope, "files": [{**scope["files"][0], "sha256": "a" * 64}]}
+    report.write_text(json.dumps({**data, "review_scope": tampered}), encoding="utf-8")
     _plan_and_dispatch(root, "T-S10")
+
+    rejected = run(root, "finish", "--unit", "T-S10", "--json")
+    assert rejected.returncode == 2, rejected.stdout + rejected.stderr
+    assert json.loads(rejected.stdout)["paused_reason"] == "review_artifact_incomplete"
+    assert "manifest_digest" in rejected.stderr
+
+    report.write_text(json.dumps({**data, "review_scope": scope}), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-S10")
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-S10/task.json")
@@ -3311,7 +3341,7 @@ def _write_warn_report(root: Path, unit: str, *, checks: list, round_no: int = 1
     r_dir = root / "product" / "reviews" / f"2026-11-22-impl-review-{unit}"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "WARN", "round": round_no,
+        "schema_version": 3, "ok": True, "status": "WARN", "round": round_no,
         "checks": checks,
     }), encoding="utf-8")
 

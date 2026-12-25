@@ -785,7 +785,8 @@ def test_allowed_extra_nb1_M274(tmp_path: Path) -> None:
     review.mkdir(parents=True)
     (review / "review.json").write_text(json.dumps({
         "status": "PASS", "ok": True, "schema_version": 4,
-        "review_scope": {"sha256": manifest["scope_sha256"], "files": manifest["files"],
+        "review_scope": {"manifest": "scope-manifest.json", "sha256": manifest["scope_sha256"],
+                         "files": manifest["files"],
                          "hash_source": "worktree"},
     }), encoding="utf-8")
     # 写回文件已暂存（attempt written_files）

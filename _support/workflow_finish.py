@@ -31,6 +31,7 @@ from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, 
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
 from _support.layout import Layout, LayoutError, load_layout
 from _support.prd_tables import section_text
+from _support.review_policy import validate_v4_report_fields
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
     load_tasks,
@@ -287,7 +288,7 @@ def latest_review_dir(root: Path, unit: str) -> Path | None:
 def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     """读正式报告并判完整性（只读、零 git）：返回 `(报告体, 原因, cause)`。
 
-    报告体非 None ⇔ 可解析且带合法 `status`；是否通过与内容封口由调用方按
+    报告体非 None ⇔ 可解析且带合法 `status` 和 v4 必填范围；是否通过与内容封口由调用方按
     `review_report_passed` / `_scope_matches` 判。报告体为 None 时 cause ∈
     {`environment`（不可读）, `review_artifact_incomplete`（半截 / 缺合法 status）}。"""
     try:
@@ -309,6 +310,15 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     if status not in {"PASS", "WARN", "FAIL"}:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} 缺合法 status"
                       f"（当前: {status_raw!r}）"), "review_artifact_incomplete"
+    version = data.get("schema_version", 1)
+    if type(version) is not int or version < 1:
+        return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                      "schema_version 必须为正整数"), "review_artifact_incomplete"
+    if version >= 4:
+        errors = validate_v4_report_fields(data)
+        if errors:
+            return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                          + "；".join(errors)), "review_artifact_incomplete"
     return data, "", ""
 
 

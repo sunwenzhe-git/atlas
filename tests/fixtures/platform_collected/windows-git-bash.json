@@ -706,6 +706,7 @@
     "tests/test_atlas_workflow.py::test_finish_blocks_without_review",
     "tests/test_atlas_workflow.py::test_finish_succeeds_with_valid_review",
     "tests/test_atlas_workflow.py::test_finish_blocks_warn_report",
+    "tests/test_atlas_workflow.py::test_finish_rejects_incomplete_v4_review_scope",
     "tests/test_atlas_workflow.py::test_replan_preserves_advanced_status",
     "tests/test_atlas_workflow.py::test_dispatch_group_prefix_resolves_first_subtask",
     "tests/test_atlas_workflow.py::test_run_stops_before_verify_when_index_empty",
