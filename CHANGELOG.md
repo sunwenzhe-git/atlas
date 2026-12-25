@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### 流程减负：复核收窄 + 发版不重复本地全量（RFC-20261224-02，2026-12-25 落刀）
+
+- docs(skill): `atlas-issue-fix` §2.3 定义 r2+ 复核范围五项（r1 findings / §6 处置表 / 自批基线 diff〔批基线 = r1 留痕 HEAD sha，不用 tag〕/ 新增改动测试 / 落刀记录）+「跑相关测试 + 最小探针」「无处置 hunk 单列」「以五项为界、不扩为全仓复读」；§2.2 派工句。
+- feat(release): `scripts/preflight.py` 新增 opt-in `--require-tests`（带旗标且没有可运行的测试 ⇒ exit 2「按无法界定处理」；不带旗标 = CI push/PR 既有入口保持 0；`--list` 仍 0）；`scripts/release.py` 的 `run_test_suite` preflight 调用加该旗标 ⇒ 发版本地 `--check` 遇无可运行测试自动退全量；模块 docstring 退出码句同步。
+- docs(skill): 用户级 `project-release` atlas 节第 3 步改为「默认不加 `--full-tests`；全量归发版闸 CI 三轨 + 批末本地 macOS 全量」。
+- 测试：`tests/test_preflight.py` +1（旗标三态）/ `tests/test_release_gate.py` +1（release 传旗标断言）；夹具/计数由 `sync_artifacts.py` 对齐。
+
 ### CI 去掉 macOS 轨（维护者 2026-12-24「我们本地就是mac，我不需要啊」）
 
 - ci(tests): `.github/workflows/tests.yml` 删 `macos` job（`macos_pytest` 输入与 env 一并去；`full_suite` 描述改 3 jobs）——macOS 轨由本地 `ATLAS_TEST_ENV=macos` 全量覆盖（维护者本机即 macOS）；`scripts/release.py` REQUIRED_CI_JOBS / EXPECTED_FULL_ARTIFACTS 四→三（POSIX + Windows ×2）、`_build_dispatch_inputs` 去 `macos_pytest`；`shared/gates.md :144`、`DESIGN.md` D238、`AGENTS.md` 同步；`tests/test_release_gate.py` 三轨化。平台夹具四轨（`platform_collected/*.json`）不变——本地 macOS 轨仍用 `macos.json`。

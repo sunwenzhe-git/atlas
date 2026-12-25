@@ -654,3 +654,25 @@ def test_full_gate_retry_policy_only_queue_cancelled(monkeypatch) -> None:
     assert release._full_gate_dispatch_attempts() == 2
     monkeypatch.setenv("ATLAS_CI_DISPATCH_ATTEMPTS", "3")
     assert release._full_gate_dispatch_attempts() == 3
+
+
+def test_run_test_suite_passes_require_tests_to_preflight(monkeypatch) -> None:
+    """RFC-20261224-02：发版闸的批次预检调用必须带 --require-tests
+    （「无可运行测试」在发版侧按无法界定处理 ⇒ release.py 自动退全量）。"""
+    calls: list[list[str]] = []
+
+    class _Res:
+        returncode = 0
+        stdout = "将运行 1 个测试文件：tests/test_preflight.py"
+        stderr = ""
+
+    def fake_run_cmd(cmd, check=False, **kw):  # noqa: ARG001 —— 形状对齐 release.run_cmd
+        calls.append(list(cmd) if isinstance(cmd, list) else [str(cmd)])
+        return _Res()
+
+    monkeypatch.setattr(release, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(release, "_last_release_tag", lambda: "v0.7.0-beta.5")
+    release.run_test_suite(full=False)
+    preflight_calls = [c for c in calls if any("preflight.py" in str(x) for x in c)]
+    assert preflight_calls, calls
+    assert "--require-tests" in preflight_calls[0], preflight_calls[0]

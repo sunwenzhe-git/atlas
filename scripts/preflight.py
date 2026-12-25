@@ -20,6 +20,8 @@
   * 过近似会让「改内核 ⇒ 跑很多测试」，这是刻意的取舍，不是缺陷。
 
 退出码：0 全部通过（允许存在无覆盖，但会显式列出）；1 有用例失败；2 输入/环境错误。
+带 `--require-tests` 时「没有可运行的测试（全部无覆盖）」按无法界定记 2（release 发版闸
+用；CI push/PR 入口不带此旗标，保持 0）。
 """
 from __future__ import annotations
 
@@ -208,6 +210,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="显式指定改动文件（相对仓根），跳过 git 解析")
     ap.add_argument("--root", default=str(PKG_ROOT), help="仓库根")
     ap.add_argument("--list", action="store_true", help="只打印映射，不跑测试")
+    ap.add_argument("--require-tests", action="store_true",
+                    help="没有可运行的测试（全部无覆盖）⇒ exit 2（release 发版闸用；"
+                         "CI 入口不带此旗标，保持 0）")
     args = ap.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -237,6 +242,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         return 0
     if not selected:
+        if args.require_tests:
+            print("结果：没有可运行的测试（全部无覆盖）——未验证，按无法界定处理（exit 2）")
+            return 2
         print("结果：没有可运行的测试（全部无覆盖）——未验证，不要当成通过")
         return 0
 

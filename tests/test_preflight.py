@@ -209,3 +209,19 @@ def test_changed_files_covers_commit_worktree_and_untracked(tmp_path):
     _git(root, "commit", "-q", "-m", "batch")
     assert preflight.changed_files(root, "HEAD~1") == [
         "scripts/new_untracked.py", "tests/test_a.py"]
+
+
+def test_require_tests_flag_makes_uncovered_batch_exit_2(tmp_path, capsys):
+    """RFC-20261224-02：`--require-tests` 把「没有可运行的测试」变成 rc 2（发版闸用）；
+    不带旗标保持 rc 0（CI push/PR 既有入口）；`--list` 早返回仍 0。"""
+    root = _mk_root(tmp_path)
+    rc = preflight.main(["--root", str(root), "--files", "scripts/brand_new.py",
+                         "--require-tests"])
+    assert rc == 2
+    out = capsys.readouterr().out
+    assert "未验证" in out and "无法界定" in out
+    rc_plain = preflight.main(["--root", str(root), "--files", "scripts/brand_new.py"])
+    assert rc_plain == 0
+    rc_list = preflight.main(["--root", str(root), "--files", "scripts/brand_new.py",
+                              "--list", "--require-tests"])
+    assert rc_list == 0

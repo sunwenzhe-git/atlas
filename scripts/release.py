@@ -502,7 +502,8 @@ def run_test_suite(full: bool = False) -> None:
 
     print(f"⏳ 正在运行批次预检（base={base}，按改动挑测试；--full-tests 可强制全量）...")
     res = run_cmd(
-        [sys.executable, str(ROOT_DIR / "scripts" / "preflight.py"), "--base", base],
+        [sys.executable, str(ROOT_DIR / "scripts" / "preflight.py"), "--base", base,
+         "--require-tests"],
         check=False,
     )
     for line in (res.stdout or "").strip().splitlines()[-6:]:
