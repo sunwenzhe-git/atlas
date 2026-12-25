@@ -6,6 +6,26 @@
 
 ---
 
+## [v0.7.0-beta.6] - 2026-12-25
+
+### 越界信号机算、三问内联与极简 `focus_questions` 门（issue #121 / RFC-20261225-01，2026-12-25 落刀）
+
+- feat(review): `scripts/atlas_review.py` 复用 `_support/workflow_progress.py::_classify_staged` 在 `review-request.md` 与 `background.md` 置顶输出超出 `task.paths` 的文件清单（无 `paths` 时显式提示无法机判）；从 `active_task["requirement_root"]`（及显式 `--requirement` 回退）解析真实需求落点并排展示确认稿 `requirement.md` 与原始口径 `items.md`/`work/`；运行期从 `shared/independent-review.md` §10.4 单源抽取内联三问正文；`session` 骨架增加 `executor: "session-subagent"` 与极简 3 键 `focus_questions` 并传 `--require-focus-questions`。
+- feat(review): `_support/review_policy.py` 新增 `validate_focus_questions`（3 键严格闭集 `impact_radius`/`responsibility`/`special_cases_legacy` ∈ `{"none","finding"}`，标 `finding` 须有 `checks[]` 条目）；`scripts/cli_review_convert.py` 对 `session` 及带字段输入在写盘前校验（exit 2 零半截产物）并落盘 `focus_questions`/`focus_questions_required` 与 README 摘要；`scripts/validate_review_report.py` 独立于 `schema_version` 校验（历史 v4 与外部 CLI 零追溯红）。
+- docs(wiring,skill,contracts): `patches/project-wiring/agent-pointer.md` 补 1 行改动边界红线；`_support/workflow_dispatch.py` `dispatch.md` §5 补 1 句执行边界；`skills/atlas-onegate/SKILL.md` §3 补外部/自动代码评审建议五分拣；`shared/independent-review.md`、`shared/closeout.md`、`shared/gates.md`（M401–M404 与 `research/decisions/2026-12-25-scope-boundary-and-three-questions-closure.md` 出院证）同步。
+- 测试：`tests/test_atlas_review.py` +2、`tests/test_cli_review_convert.py` +2、`tests/test_review_report.py` +1、`tests/test_project_wiring.py`、`tests/test_skill_onegate.py` +4 定向变异；四段变异证明 M401–M404 全过；夹具/计数/锚经 `sync_artifacts.py` 对齐（3218→3227）。
+
+### 流程减负：复核收窄 + 发版不重复本地全量（RFC-20261224-02，2026-12-25 落刀）
+
+- docs(skill): `atlas-issue-fix` §2.3 定义 r2+ 复核范围五项（r1 findings / §6 处置表 / 自批基线 diff〔批基线 = r1 留痕 HEAD sha，不用 tag〕/ 新增改动测试 / 落刀记录）+「跑相关测试 + 最小探针」「无处置 hunk 单列」「以五项为界、不扩为全仓复读」；§2.2 派工句。
+- feat(release): `scripts/preflight.py` 新增 opt-in `--require-tests`（带旗标且没有可运行的测试 ⇒ exit 2「按无法界定处理」；不带旗标 = CI push/PR 既有入口保持 0；`--list` 仍 0）；`scripts/release.py` 的 `run_test_suite` preflight 调用加该旗标 ⇒ 发版本地 `--check` 遇无可运行测试自动退全量；模块 docstring 退出码句同步。
+- docs(skill): 用户级 `project-release` atlas 节第 3 步改为「默认不加 `--full-tests`；全量归发版闸 CI 三轨 + 批末本地 macOS 全量」。
+- 测试：`tests/test_preflight.py` +1（旗标三态）/ `tests/test_release_gate.py` +1（release 传旗标断言）；夹具/计数由 `sync_artifacts.py` 对齐。
+
+### CI 去掉 macOS 轨（维护者 2026-12-24「我们本地就是mac，我不需要啊」）
+
+- ci(tests): `.github/workflows/tests.yml` 删 `macos` job（`macos_pytest` 输入与 env 一并去；`full_suite` 描述改 3 jobs）——macOS 轨由本地 `ATLAS_TEST_ENV=macos` 全量覆盖（维护者本机即 macOS）；`scripts/release.py` REQUIRED_CI_JOBS / EXPECTED_FULL_ARTIFACTS 四→三（POSIX + Windows ×2）、`_build_dispatch_inputs` 去 `macos_pytest`；`shared/gates.md :144`、`DESIGN.md` D238、`AGENTS.md` 同步；`tests/test_release_gate.py` 三轨化。平台夹具四轨（`platform_collected/*.json`）不变——本地 macOS 轨仍用 `macos.json`。
+
 ## [v0.7.0-beta.5] - 2026-12-24
 
 ### 零产品事实 delta 的变更收口（issue #120，2026-12-24）
