@@ -447,7 +447,7 @@ def test_d45_unreadable_crosswalk_is_unresolvable(tmp_path: Path) -> None:
               "| auth | `AC-AUTH-012` | C1 |\n", "prd_path"),
     (HEADER + "| `AC-SOLUTION-001` |  | `product/facts/auth-facts.md` "
               "| auth | `AC-AUTH-012` | C1 |\n", "member_field_empty"),
-])
+], ids=["header_missing", "column_count", "ac_format", "prd_path", "member_field_empty"])
 def test_d47_parse_error_suppresses_c_family(tmp_path: Path, body: str,
                                              kind: str) -> None:
     write(tmp_path, PRD, PRD_OK)

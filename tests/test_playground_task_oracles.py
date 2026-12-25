@@ -134,6 +134,8 @@ def test_html_oracle_accepts_valid_patch_and_rejects_known_defect(tmp_path, task
         ("RECALL-T4", '<button id="theme-toggle" data-testid="home-theme-btn">切换主题</button>'),
         ("RECALL-T19", '<section id="feature-19"></section><a href="#feature-19">19</a>'),
     ],
+    ids=["separate_form", "fields_outside_form", "unbound_theme_handler",
+         "theme_button_without_handler", "feature_without_body"],
 )
 def test_html_oracle_rejects_unbound_or_incomplete_structures(tmp_path, task_id, source):
     assert run_oracle(tmp_path, task_id, {"site/index.html": source}).returncode != 0

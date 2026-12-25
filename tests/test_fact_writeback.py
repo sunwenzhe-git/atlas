@@ -1462,7 +1462,7 @@ def test_zero_fact_delta_without_explicit_declaration_is_skipped(
     ("无（本次变更不改产品事实）\n\n```\n"
      "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
      "| modify | FN | FN-DEMO-001 | a | b |\n```", "change_package_incomplete"),
-])
+], ids=["bare_table", "domain_header_only", "domain_with_rows", "fenced_table"])
 def test_zero_fact_delta_residual_delta_or_domain_section_not_attested(
         tmp_path: Path, monkeypatch, delta_body: str, expected_reason: str) -> None:
     """M399：声明行 + 残留 delta（表 / 域小节 / 围栏表）⇒ 判未声明，不推进。"""
