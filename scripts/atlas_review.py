@@ -53,7 +53,13 @@ from _support.bug_backflow import (  # noqa: E402
     BackflowError, resolve_defect_root, review_anchor, validate_backflow,
 )
 from _support.bug_record import atomic_write_bytes, read_record  # noqa: E402
+from _support.guarded_continuation import (  # noqa: E402
+    PlanError as TaskPathError, WriteLock, WriteLockError, resolve_task_dir,
+)
 from _support.workflow_causes import exit_code_for  # noqa: E402
+from _support.workflow_verify import (  # noqa: E402
+    ExplicitCheck, range_resume_blocked, run_toolchain_check, worktree_drift,
+)
 from _support.workflow_plan import (  # noqa: E402
     load_tasks, requirement_card_gate, resolve_requirement_root,
 )
@@ -942,17 +948,6 @@ def main() -> int:
                     help="可重复：声明树根（相对清单根；缺省按 solution 声明或最近报告）")
     args = ap.parse_args()
 
-    def typed_failure(cause: str, code: int) -> int:
-        if args.workflow_result is not None:
-            scope_core.atomic_write_json(args.workflow_result, {"cause": cause})
-        return code
-
-    def receipt_paths(key: str) -> list[str]:
-        try:
-            return _coverage_paths(cli_json, key)
-        except SystemExit as exc:
-            raise SystemExit(typed_failure("review_artifact_incomplete", exc.code)) from None
-
     root = Path(args.root).resolve()
     if not UNIT_RE.fullmatch(args.unit):
         return die(f"unit「{args.unit}」含文件名不安全字符")
@@ -964,7 +959,33 @@ def main() -> int:
             return die("--from 与 --to 必填（或传 --staged）")
     if args.round < 1:
         return die("round 必须 ≥ 1")
-    task_file = root / ".atlas" / "tasks" / args.unit / "task.json"
+    if not args.dry_run and (args.check_cmd or not args.staged):
+        try:
+            task_dir, archived = resolve_task_dir(root, args.unit)
+            if not archived and (task_dir / "task.json").is_file():
+                with WriteLock(root, holder="review-check", unit=args.unit):
+                    task_dir, archived = resolve_task_dir(root, args.unit)
+                    if archived or not (task_dir / "task.json").is_file():
+                        return die(f"任务卡已离开活跃区：{args.unit}")
+                    return _run_review(args, root, check_task_dir=task_dir)
+        except (OSError, TaskPathError, WriteLockError) as exc:
+            return die(f"无法开始任务审查检查：{exc}")
+    return _run_review(args, root)
+
+
+def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | None = None) -> int:
+    def typed_failure(cause: str, code: int) -> int:
+        if args.workflow_result is not None:
+            scope_core.atomic_write_json(args.workflow_result, {"cause": cause})
+        return code
+
+    def receipt_paths(key: str) -> list[str]:
+        try:
+            return _coverage_paths(cli_json, key)
+        except SystemExit as exc:
+            raise SystemExit(typed_failure("review_artifact_incomplete", exc.code)) from None
+
+    task_file = (check_task_dir or (root / ".atlas" / "tasks" / args.unit)) / "task.json"
     active_task: dict | None = None
     if task_file.is_file():
         try:
@@ -973,6 +994,8 @@ def main() -> int:
             return die(f"任务卡损坏或不可读：{task_file}（{exc}）", code=2)
         if not (isinstance(active_task, dict) and isinstance(active_task.get("id"), str)):
             return die(f"任务卡缺少合法字符串 id：{task_file}", code=2)
+        if check_task_dir is not None and active_task["id"] != args.unit:
+            return die(f"任务卡 id 与审查单元不一致：{task_file}")
         gate = requirement_card_gate(root, active_task, phase="verify")
         if not gate["ok"]:
             return die(gate["message"], code=2)
@@ -1036,36 +1059,55 @@ def main() -> int:
     cli_json = outdir / "cli.json"
     scope_manifest = outdir / "scope-manifest.json"
     steps: list[dict] = []
+    task_check = None
+    check_rc = 0
+
+    if check_task_dir is not None and not args.staged and not args.check_cmd:
+        try:
+            _pin_tree_set()
+            if range_resume_blocked(root, check_task_dir, pinned_trees):
+                return typed_failure(
+                    "verify_command_failed",
+                    die("当前范围有未通过或未完成的检查，请按原 --from/--to 带 --check-cmd 重跑",
+                        code=1))
+        except (OSError, ValueError, scope_core.ScopeError) as exc:
+            return typed_failure("environment", die(f"无法核对范围检查：{exc}"))
+
+    def confirm_task_check(*, final: bool = False) -> int | None:
+        if task_check is None:
+            return None
+        try:
+            if task_check.changed():
+                return typed_failure("verify_command_failed",
+                                     die("核验期间候选发生变化，请重跑显式检查", code=1))
+            if final and not check_rc:
+                task_check.record("passed")
+        except (OSError, ValueError, scope_core.ScopeError) as exc:
+            return typed_failure("environment", die(f"无法保存显式检查结果：{exc}"))
+        return None
 
     # 0) toolchain（确定性检查并轨，若指定 --check-cmd）
     if args.check_cmd:
         if args.dry_run:
             print(f"$ {args.check_cmd}（确定性工具链检查；dry-run 不跑）")
         else:
-            info(f"toolchain: 运行检查 {args.check_cmd}")
-            # 超时 + 进程组清理（RFC-20261220-02 评审 P2-5）：裸 subprocess.run 只杀
-            # 直接子进程，npx / pytest-xdist 的孤儿会在门返回后继续写工作树。
-            timed_out = False
-            try:
-                pr_chk = proc_group.run_with_group_kill(
-                    args.check_cmd, shell=True, cwd=str(root),
-                    timeout=args.check_timeout)
-            except subprocess.TimeoutExpired as exc:
-                timed_out = True
-                pr_chk = subprocess.CompletedProcess(
-                    args=args.check_cmd, returncode=124,
-                    stdout=exc.output or "", stderr=exc.stderr or "")
-                print(f"WARN: 确定性检查超时（{args.check_timeout}s），进程组已清理",
-                      file=sys.stderr)
-            _show(pr_chk, capture=True)
-            chk_ok = pr_chk.returncode == 0
-            steps.append({
-                "name": "toolchain",
-                "status": "ok" if chk_ok else "FAIL",
-                "detail": (f"timeout={args.check_timeout}s（进程组已清理）"
-                           if timed_out else f"exit={pr_chk.returncode}")
-            })
-            if not chk_ok:
+            if check_task_dir is not None:
+                try:
+                    _pin_tree_set()
+                    if args.staged:
+                        paths = change_set.scope_paths(root, args.unit, trees=pinned_trees)
+                        if worktree_drift(root, paths, pinned_trees):
+                            return die("工作树存在未暂存改动：请暂存后重跑显式检查")
+                    task_check = ExplicitCheck(root, check_task_dir, args.unit,
+                                               [tree["root"] for tree in pinned_trees],
+                                               range_trees=None if args.staged else pinned_trees)
+                except (OSError, ValueError, scope_core.ScopeError) as exc:
+                    return typed_failure("environment", die(f"无法开始显式检查：{exc}"))
+            step, check_rc = run_toolchain_check(root, args.check_cmd, args.check_timeout)
+            steps.append(step)
+            if check_rc:
+                if task_check is not None:
+                    task_check.record("failed")
                 if args.auto_fix and args.fix_cmd:
                     info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
                     try:
@@ -1076,8 +1118,11 @@ def main() -> int:
                         print(f"WARN: 自动修复超时（{args.check_timeout}s），进程组已清理",
                               file=sys.stderr)
                 else:
-                    print(f"WARN: 确定性检查失败（exit={pr_chk.returncode}），继续执行审查以便汇总全部问题",
+                    print(f"WARN: 确定性检查失败（exit={check_rc}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)
+            refusal = confirm_task_check()
+            if refusal is not None:
+                return refusal
 
     inputs_dir: Path | None = None
     if executor == "cli":
@@ -1098,7 +1143,8 @@ def main() -> int:
                                  die("preview 输出缺 `Will review N`（缺权威输入，不猜）"))
         expected = args.expected_files if args.expected_files is not None else n
         try:
-            _pin_tree_set(allow_placeholder=args.dry_run)
+            if not pinned_trees:
+                _pin_tree_set(allow_placeholder=args.dry_run)
         except scope_core.ScopeError as exc:
             return die(str(exc))
         steps.append({"name": "preview", "status": "ok", "detail": f"Will review {n}"})
@@ -1166,7 +1212,8 @@ def main() -> int:
                   f"等待会话子代理产出 {cli_json} 后复跑")
             return 0
         try:
-            _pin_tree_set()
+            if not pinned_trees:
+                _pin_tree_set()
             candidate = candidate_fingerprint(root, args, pinned_trees)
         except scope_core.ScopeError as exc:
             return die(f"候选指纹不可得，不派工：{exc}")
@@ -1234,7 +1281,8 @@ def main() -> int:
                 info(f"PENDING: 会话执行器待审（不是通过）—— 派工包 {packet}")
                 info(f"  1) 派 fresh-context 子代理按派工包审查，写 {cli_json}")
                 info(f"  2) 复跑 {rerun}（读取 cli.json 后继续转换/校验/收口）")
-            return typed_failure("no_review_report", 2)
+            refusal = confirm_task_check(final=True)
+            return refusal if refusal is not None else typed_failure("no_review_report", 2)
 
     # 4) scope manifest（本轮实审集 + round ≥ 2 继承前轮已审未变化条目；不覆盖全工作区）
     reviewed = receipt_paths("completed") if cli_json.is_file() else []
@@ -1267,10 +1315,16 @@ def main() -> int:
                 trees=pinned_trees, pin_refs=False, hash_source=hash_source,
                 review_rounds=inherited, round_no=args.round)
             scope_core.atomic_write_json(scope_manifest, manifest)
+            # 转换器落报告前把范围检查与本轮实际实审集绑定；中断时也拒用关联报告。
+            if task_check is not None and not args.staged:
+                task_check.record("failed" if check_rc else "pending",
+                                  report=(outdir, manifest["scope_sha256"]))
         except scope_core.ScopePathError as exc:
             return typed_failure("review_artifact_incomplete", die(str(exc)))
         except scope_core.ScopeError as exc:
             return typed_failure("environment", die(str(exc)))
+        except OSError as exc:
+            return typed_failure("environment", die(f"范围产物写入失败：{exc}"))
         detail = f"{len(reviewed)} files / {len(pinned_trees)} trees / {manifest['scope_sha256'][:16]}…"
         if inherited:
             detail += f" +{len(inherited)} 继承（round<{args.round} 未变化）"
@@ -1366,6 +1420,9 @@ def main() -> int:
             return pr.returncode
         steps.append({"name": "closure", "status": "ok", "detail": f"exit={pr.returncode}"})
 
+    refusal = confirm_task_check(final=True)
+    if refusal is not None:
+        return refusal
     failed = any(s["status"] == "FAIL" for s in steps)
     if args.json:
         print(json.dumps({"unit": args.unit, "out": str(outdir), "steps": steps,
@@ -1375,8 +1432,6 @@ def main() -> int:
         print(f"atlas review @ {outdir}   {'FAIL' if failed else 'ok'}   steps {len(steps)}")
     if converted_status == "FAIL":
         return typed_failure("blocking_critical", 1)
-    if any(step["name"] == "toolchain" and step["status"] == "FAIL" for step in steps):
-        return typed_failure("verify_command_failed", 1)
     return 1 if failed else 0
 
 

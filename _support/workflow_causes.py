@@ -36,7 +36,7 @@ EXIT_INTERRUPTED = 130      # SIGINT 信号死亡天然产生；无 die() 路径
 CAUSES: dict[str, bool] = {
     # charged：门红 / 检查未过
     "blocking_critical": True,       # verify：有效审查报告存在阻断 Critical
-    "verify_command_failed": True,   # --check-cmd 确定性检查非 0（D203 ③ 同轨；并轨后并入报告）
+    "verify_command_failed": True,   # verify/finish：显式检查未通过或中断
     "review_not_passed": True,       # finish：报告存在但 status ≠ PASS（WARN/FAIL 均阻断）
     "scope_stale": True,             # finish：v4 内容封口红（实审内容已变 / 产物误入暂存面）
     "review_worktree_stale": True,   # finish：审查后工作树又变化（陈旧锚不一致）

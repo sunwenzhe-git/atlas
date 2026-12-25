@@ -14,8 +14,8 @@
 - 下一步建议与正式检查同判：报告完整性走 `review_report_state`（逐轮 findings 只是
   历史，不构成报告），PASS 之后按封口门 `_scope_matches` 的判据比索引内容。
 
-只读 git 白名单：本模块只发 `staged_files` 的暂存清单与 `git show <SPEC>`（读索引 /
-HEAD blob），闭包实测见 `tests/test_guarded_continuation.py`。
+只读 git 白名单：暂存清单、`git show <SPEC>`（读索引 / HEAD blob）及
+`git rev-parse --verify HEAD`，闭包实测见 `tests/test_guarded_continuation.py`。
 
 纯标准库。
 """
@@ -35,7 +35,7 @@ from _support.workflow_finish import (
     scan_review_rounds, staged_files,
 )
 from _support.workflow_plan import load_tasks
-from _support.workflow_verify import MATRIX_COLUMNS, first_table
+from _support.workflow_verify import MATRIX_COLUMNS, check_state_blocker, first_table
 
 MATRIX_FILE = "coverage-matrix.md"
 DISPATCH_FILE = "dispatch.md"
@@ -109,7 +109,8 @@ class _GitChannelDenied(Exception):
 _WRAPPER_DENIAL_RC = 126  # 只读 git 包装器对白名单外模板的退出码（tests/test_guarded_continuation.py）
 
 
-def _blob_digest(root: Path, spec: str, *, cwd: Path | None = None) -> str | None:
+def _blob_digest(root: Path, spec: str, *, cwd: Path | None = None,
+                 git_oid: bool = False) -> str | None:
     """`git show <SPEC>` 的内容摘要；对象不存在或 git 不可用 ⇒ None。
 
     spec 取自报告数据：以 `-` 开头的一律不读（不得被当成 git 选项）。"""
@@ -121,7 +122,65 @@ def _blob_digest(root: Path, spec: str, *, cwd: Path | None = None) -> str | Non
         return None
     if pr.returncode == _WRAPPER_DENIAL_RC:
         raise _GitChannelDenied
-    return hashlib.sha256(pr.stdout).hexdigest() if pr.returncode == 0 else None
+    if pr.returncode != 0:
+        return None
+    if git_oid:
+        header = f"blob {len(pr.stdout)}\0".encode("ascii")
+        digest = hashlib.sha1(header, usedforsecurity=False)
+        digest.update(pr.stdout)
+        return digest.hexdigest()
+    return hashlib.sha256(pr.stdout).hexdigest()
+
+
+def _check_might_apply(root: Path, candidate: dict, staged: list[str] | None,
+                       report_trees: list[dict] | None) -> bool:
+    """探针只用白名单内读面排除已知不同的候选；索引模式不可见时保持未确认。"""
+    files = candidate.get("files")
+    specs = [{"root": scope_core.normalize_tree_root(root, tree)} for tree in candidate["trees"]]
+    if "heads" in candidate:
+        if not isinstance(files, list):
+            return True
+        for file in files:
+            if (not isinstance(file, dict) or not isinstance(file.get("path"), str)
+                    or file.get("mode") not in ("sha256", "size_mtime", "absent")):
+                continue
+            path = scope_core.normalize_rel(root, file["path"])
+            tree, path = scope_core.split_tree_path(path, specs)
+            value = _worktree_digest_at(scope_core.tree_abs(root, tree), path)
+            if value is not None and value != file.get("blob"):
+                return False
+        return True
+    if (not isinstance(files, list)
+            or not all(isinstance(f, dict) and all(isinstance(f.get(k), str)
+                                                   for k in ("path", "blob", "status", "mode"))
+                       for f in files)):
+        return True
+    known_roots = [t["root"] for t in (report_trees or [{"root": "."}])]
+    if staged is not None and known_roots == candidate["trees"] and all(
+            f["status"] in ("A", "C", "D", "M", "R", "T") for f in files):
+        excluded = review_artifact_prefixes(root)
+        current_paths = {p.replace("\\", "/") for p in staged if not p.startswith(excluded)}
+        if current_paths != {f["path"] for f in files}:
+            return False
+    try:
+        for spec, base in zip(specs, candidate["bases"]):
+            cwd = scope_core.tree_abs(root, spec["root"])
+            if not cwd.is_dir():
+                return False
+            head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=cwd,
+                                  capture_output=True, timeout=15)
+            if head.returncode == 0 and head.stdout.decode("ascii").strip() != base:
+                return False
+        for file in files:
+            if file["mode"] not in ("000000", "100644", "100755", "120000") or len(file["blob"]) != 40:
+                continue
+            tree, path = scope_core.split_tree_path(file["path"], specs)
+            current = _blob_digest(root, f":{path}", cwd=scope_core.tree_abs(root, tree), git_oid=True)
+            if current is not None and current != file["blob"]:
+                return False
+    except (OSError, subprocess.SubprocessError, _GitChannelDenied):
+        return True
+    return True
 
 
 def _worktree_digest(root: Path, rel: str) -> str | None:
@@ -368,9 +427,20 @@ def task_next_action(
     if report is not None:
         passed, reason = review_report_passed(report)
         if passed:
-            drift, why = _scope_drift(root, report.get("review_scope"), _get_staged(),
+            current_staged = _get_staged()
+            drift, why = _scope_drift(root, report.get("review_scope"), current_staged,
                                       declared_review_extras(root, task))
             if not drift:
+                # status 的共享加载器只枚举根树，不能用它排除多树检查候选。
+                advisory_staged = current_staged
+                if staged_loader is not None and len(report_trees or []) > 1:
+                    advisory_staged = None
+                blocker = check_state_blocker(
+                    root, task_dir,
+                    might_apply=lambda candidate: _check_might_apply(
+                        root, candidate, advisory_staged, report_trees))
+                if blocker:
+                    return {"stage": "verify", "command": "", "summary": blocker[1]}
                 return {
                     "stage": "finish",
                     "command": f"atlas workflow finish --unit {uid}",

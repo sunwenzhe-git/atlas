@@ -41,7 +41,7 @@ from _support.workflow_plan import (
     read_requirement_fields, _parse_domain_list, requirement_card_gate,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
-from _support.workflow_verify import SOURCE_REF_RE, first_table
+from _support.workflow_verify import SOURCE_REF_RE, check_state_blocker, first_table
 from _support.win_compat import join_command
 
 
@@ -1069,6 +1069,11 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
                               cause="state_transition")
         if archive_month(t_dir, tasks_root, t_id) is not None:
             raise FinishError(f"任务 {t_id} 已归档，不能重复收口", cause="state_transition")
+
+    check_blocker = check_state_blocker(root, t_dir)
+    if check_blocker:
+        cause, reason = check_blocker
+        raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
 
     bug_check = validate_backflow(root, task)
     for warning in bug_check.get("warnings") or []:

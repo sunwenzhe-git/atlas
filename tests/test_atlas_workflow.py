@@ -3980,6 +3980,323 @@ def _verification_project(tmp_path: Path, unit: str) -> Path:
     return root
 
 
+def _counted_check(root: Path) -> str:
+    check = root / "explicit-check.py"
+    check.write_text(
+        "from pathlib import Path\n"
+        "count = Path('check-invocations')\n"
+        "with count.open('a') as stream:\n"
+        "    stream.write('ran\\n')\n"
+        "print('explicit check log')\n"
+        "raise SystemExit(0 if Path('check-fixed').exists() else 27)\n",
+        encoding="utf-8")
+    return f'"{sys.executable}" "{check}"'
+
+
+def test_verify_runs_new_check_after_review_and_preserves_findings(tmp_path: Path, monkeypatch) -> None:
+    unit = "T-CHECK-REUSE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    assert run(root, *verify).returncode == 0
+    files = [review_dir / "review.json", *sorted((review_dir / "findings").glob("*.json"))]
+    original = {p: p.read_bytes() for p in files}
+
+    command = _counted_check(root)
+    dry_run = run(root, *verify, "--check-cmd", command, "--dry-run", "--json")
+    assert dry_run.returncode == 0, dry_run.stdout + dry_run.stderr
+    assert json.loads(dry_run.stdout)["status"] == "ok"
+    assert not (root / "check-invocations").exists()
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    ns = _verify_args(unit)
+    ns.check_cmd = command
+    mod = _wf_mod()
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "run_toolchain_check", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            mod.cmd_verify(ns, root)
+    interrupted = run(root, "finish", "--unit", unit, "--json")
+    assert interrupted.returncode == EXIT_GATE_FAIL, interrupted.stdout + interrupted.stderr
+    assert json.loads(interrupted.stdout)["paused_reason"] == "verify_command_failed"
+    assert "未完成" in interrupted.stderr
+
+    for times in (1, 2):
+        failure = run(root, *verify, "--check-cmd", command, "--json")
+        assert failure.returncode == EXIT_GATE_FAIL, failure.stdout + failure.stderr
+        failure_result = json.loads(failure.stdout)
+        assert failure_result["paused_reason"] == "verify_command_failed"
+        assert failure_result["check"] == {"name": "toolchain", "status": "FAIL", "detail": "exit=27"}
+        assert "explicit check log" in failure.stderr
+        assert (root / "check-invocations").read_text().splitlines() == ["ran"] * times
+
+    omission = run(root, *verify, "--json")
+    assert omission.returncode == EXIT_GATE_FAIL
+    assert json.loads(omission.stdout)["paused_reason"] == "verify_command_failed"
+    progress = ("progress", "--unit", unit, "--json")
+    blocked = json.loads(run(root, *progress).stdout)["next_step"]
+    assert blocked["stage"] == "verify" and blocked["command"] == ""
+    assert "--check-cmd" in blocked["summary"]
+    (root / "check-fixed").touch()
+    success = run(root, *verify, "--check-cmd", command, "--json")
+    assert success.returncode == 0, success.stdout + success.stderr
+    success_result = json.loads(success.stdout)
+    assert success_result["status"] == "ok"
+    assert success_result["check"] == {"name": "toolchain", "status": "ok", "detail": "exit=0"}
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"] * 3
+    assert {p: p.read_bytes() for p in files} == original
+    assert sorted((review_dir / "findings").glob("*.json")) == files[1:]
+    assert json.loads(run(root, *progress).stdout)["next_step"]["stage"] == "finish"
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    archive = root / ".atlas/tasks/archive" / _month() / unit
+    checks = json.loads((archive / "verify-check.json").read_text(encoding="utf-8"))["checks"]
+    assert len(checks) == 1
+    assert checks[0]["status"] == "passed"
+    assert checks[0]["candidate"]["trees"] == ["."]
+
+
+def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: Path) -> None:
+    unit = "T-CHECK-FINISH"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    command = _counted_check(root)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    failure = run(root, *verify, "--check-cmd", command, "--json")
+    assert failure.returncode == EXIT_GATE_FAIL, failure.stdout + failure.stderr
+    assert json.loads(failure.stdout)["paused_reason"] == "verify_command_failed"
+    assert "cli_review_convert" in failure.stderr and "explicit check log" in failure.stderr
+    assert json.loads((review_dir / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    assert (root / ".atlas/tasks" / unit / "task.json").is_file()
+
+    (root / "check-fixed").touch()
+    assert run(root, *verify, "--check-cmd", command).returncode == 0
+    assert run(root, *finish).returncode == 0
+    assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
+
+
+def test_standalone_staged_check_blocks_task_finish_and_can_recover(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+    from _support.guarded_continuation import WriteLock
+
+    unit = "T-DIRECT-CHECK"
+    root = _verification_project(tmp_path, unit)
+    command = _counted_check(root)
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+
+    def review(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("atlas_review.py")), "--root", str(root),
+             "--unit", unit, "--staged", "--check-cmd", command, *args],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "FAKE_REVIEW_FILE": "src/a.ts"})
+
+    failed = review()
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    report_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    assert json.loads((report_dir / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+    first = report_dir / "findings" / f"{unit}.r1.json"
+    original = first.read_bytes()
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    omitted = run(root, "verify", "--unit", unit, "--json")
+    assert json.loads(omitted.stdout)["paused_reason"] == "verify_command_failed"
+
+    (root / "check-fixed").touch()
+    with WriteLock(root, holder="test-finish", unit=unit):
+        concurrent = review("--round", "2")
+    assert concurrent.returncode == EXIT_USAGE, concurrent.stdout + concurrent.stderr
+    assert "test-finish" in concurrent.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"]
+    assert not (report_dir / "findings" / f"{unit}.r2.json").exists()
+
+    repaired = review("--round", "2")
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert first.read_bytes() == original
+    final = run(root, *finish)
+    assert final.returncode == 0, final.stdout + final.stderr
+    assert json.loads(final.stdout)["status"] == "completed"
+
+
+def _active_range_project(tmp_path: Path, unit: str) -> Path:
+    from _platform import write_py_cli_shim
+
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    _staged_impl(root)
+    (root / "src/range-context.ts").write_text("export const context = 1\n", encoding="utf-8")
+    _commit_all(root, "real review range")
+    _plan_and_dispatch(root, unit)
+    (root / "src/a.ts").write_text("export const a = 2\n", encoding="utf-8")
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+    return root
+
+
+def _range_review(root: Path, unit: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("atlas_review.py")), "--root", str(root),
+         "--unit", unit, "--from", "HEAD~1", "--to", "HEAD", *args],
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, "FAKE_REVIEW_FILE": "src/a.ts"})
+
+
+@pytest.mark.parametrize("staged_first", [True, False])
+def test_range_check_blocks_unchanged_content_after_staging_then_recovers(
+        tmp_path: Path, staged_first: bool) -> None:
+    unit = "T-RANGE-CHECK"
+    root = _active_range_project(tmp_path, unit)
+    if staged_first:
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=root)
+    assert bool(staged) is staged_first
+    command = _counted_check(root)
+    failed = _range_review(root, unit, "--check-cmd", command)
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    report = json.loads((review / "review.json").read_text(encoding="utf-8"))
+    assert report["status"] == "PASS" and report["review_scope"]["hash_source"] == "worktree"
+    first_findings = review / "findings" / f"{unit}.r1.json"
+    original_findings = first_findings.read_bytes()
+
+    if not staged_first:
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    advice = json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]
+    assert advice["stage"] == "verify" and advice["command"] == "" and "--from/--to" in advice["summary"]
+
+    omitted = _range_review(root, unit, "--round", "2")
+    assert omitted.returncode == EXIT_GATE_FAIL, omitted.stdout + omitted.stderr
+    assert not (review / "findings" / f"{unit}.r2.json").exists()
+    assert json.loads(run(root, *finish).stdout)["paused_reason"] == "verify_command_failed"
+    (root / "check-fixed").touch()
+    recovered = _range_review(root, unit, "--round", "2", "--check-cmd", command)
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert first_findings.read_bytes() == original_findings
+    done = run(root, *finish)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout)["status"] == "completed"
+
+
+def test_range_session_receipt_cannot_resume_without_the_failed_check(tmp_path: Path) -> None:
+    unit = "T-RANGE-SESSION"
+    root = _active_range_project(tmp_path, unit)
+    (root / "product/stack-profile.yaml").write_text(
+        "impl_review:\n  executor: session\n", encoding="utf-8")
+    command = _counted_check(root)
+    pending = _range_review(root, unit, "--check-cmd", command)
+    assert pending.returncode == EXIT_USAGE and "PENDING" in pending.stdout
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review)
+    receipt = (review / "cli.json").read_bytes()
+    subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+
+    omitted = _range_review(root, unit)
+    assert omitted.returncode == EXIT_GATE_FAIL, omitted.stdout + omitted.stderr
+    assert "--from/--to" in omitted.stderr and "--check-cmd" in omitted.stderr
+    assert (review / "cli.json").read_bytes() == receipt
+    assert not (review / "review.json").exists()
+
+    (root / "check-fixed").touch()
+    recovered = _range_review(root, unit, "--check-cmd", command)
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert json.loads((review / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+@pytest.mark.parametrize("fresh_range", [False, True])
+def test_old_failed_range_report_cannot_be_reused_after_unreviewed_content_changes(
+        tmp_path: Path, fresh_range: bool) -> None:
+    from _support.workflow_finish import check_task_review_passed
+
+    unit = "T-RANGE-LINK"
+    root = _active_range_project(tmp_path, unit)
+    subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    failed = _range_review(root, unit, "--check-cmd", _counted_check(root))
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    report = json.loads((review / "review.json").read_text(encoding="utf-8"))
+    assert {entry["path"] for entry in report["review_scope"]["files"]} == {"src/a.ts"}
+    (root / "src/range-context.ts").write_text("export const context = 2\n", encoding="utf-8")
+    assert check_task_review_passed(root, unit)[0], "old report still matches its selected scope"
+
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    if fresh_range:
+        next_dir = review.parent / f"2099-01-01-impl-review-{unit}"
+        fresh = _range_review(root, unit, "--out", str(next_dir))
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        next_report = json.loads((next_dir / "review.json").read_text(encoding="utf-8"))
+        assert next_report["review_scope"]["sha256"] == report["review_scope"]["sha256"]
+    else:
+        fresh = run(root, "verify", "--unit", unit, "--json", env={"FAKE_REVIEW_FILE": "src/a.ts"})
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        assert not json.loads(fresh.stdout).get("idempotent")
+        assert (review / "findings" / f"{unit}.r2.json").is_file()
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert json.loads(progress.stdout)["next_step"]["stage"] == "finish"
+    assert run(root, *finish).returncode == 0
+
+
+def test_verify_check_result_cannot_move_to_a_changed_staged_candidate(tmp_path: Path) -> None:
+    unit = "T-CHECK-SCOPE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    command = root / "mutates-index.py"
+    command.write_text(
+        "from pathlib import Path\n"
+        "import subprocess\n"
+        "Path('src/a.ts').write_text('different candidate\\n')\n"
+        "subprocess.run(['git', 'add', 'src/a.ts'], check=True)\n",
+        encoding="utf-8")
+    invalidated = run(root, *verify, "--check-cmd", f'"{sys.executable}" "{command}"')
+    assert invalidated.returncode == EXIT_GATE_FAIL, invalidated.stdout + invalidated.stderr
+    assert json.loads(invalidated.stdout)["paused_reason"] == "verify_command_failed"
+    assert "检查期间候选发生变化" in invalidated.stderr
+    assert (root / "src/a.ts").read_text() == "different candidate\n"
+
+    for contents in ("different candidate\n", "export const a = 1\n", "new candidate\n"):
+        (root / "src/a.ts").write_text(contents)
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+        result = run(root, *verify)
+        expected = "no_review_report" if contents == "new candidate\n" else "verify_command_failed"
+        assert json.loads(result.stdout)["paused_reason"] == expected, result.stderr
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    fresh = run(root, *verify)
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert json.loads(progress.stdout)["next_step"]["stage"] == "finish"
+    assert run(root, "finish", "--unit", unit).returncode == 0
+
+
 def test_verify_json_reports_pending_invalid_critical_and_fresh_pass(tmp_path: Path) -> None:
     unit = "T-REVIEW-CAUSE"
     root = _verification_project(tmp_path, unit)

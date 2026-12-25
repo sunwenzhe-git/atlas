@@ -71,7 +71,8 @@ from _support.workflow_plan import (  # noqa: E402
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
-    project_tests_hint,
+    project_tests_hint, check_report_blocked, check_state_blocker, ExplicitCheck,
+    run_toolchain_check, VERIFY_CHECK_FILE, worktree_drift as _worktree_drift,
 )
 from _support.workflow_dispatch import (  # noqa: E402
     get_next_runnable_task, dispatch_task, DispatchError
@@ -123,7 +124,7 @@ def _read_tasks_root(root: Path) -> Path:
     return _tasks_root(root)
 
 
-_ORPHAN_GUARD_NAMES = ("dispatch.md", "deferred.md", "attempts.jsonl")
+_ORPHAN_GUARD_NAMES = ("dispatch.md", "deferred.md", "attempts.jsonl", VERIFY_CHECK_FILE)
 
 
 def _table_data_rows(text: str) -> list[list[str]]:
@@ -1273,7 +1274,7 @@ def build_verify_review_cmd(args: argparse.Namespace, root: Path, round_no: int,
     ]
     for tree in trees or []:
         cmd.extend(["--tree", tree])
-    if args.check_cmd:
+    if args.check_cmd and args.dry_run:
         cmd.extend(["--check-cmd", args.check_cmd])
     if getattr(args, "resolves", None):
         cmd.extend(["--resolves", args.resolves])
@@ -1375,11 +1376,14 @@ def _run_verify_review(args: argparse.Namespace, cmd: list[str]) -> str:
         return "environment"
 
 
-def _verify_ok(args: argparse.Namespace, root: Path, *, reused: bool = False) -> int:
+def _verify_ok(args: argparse.Namespace, root: Path, *, reused: bool = False,
+               check: dict | None = None) -> int:
     if args.json:
         payload: dict = {"unit": args.unit, "status": "ok"}
-        if reused:
+        if reused and not args.check_cmd:
             payload["idempotent"] = True
+        if check is not None:
+            payload["check"] = check
         json_req_root = _verify_target_requirement_root(root, args.unit)
         if json_req_root is not None:
             payload["requirement"] = requirement_change_package_summary(root, json_req_root)
@@ -1391,6 +1395,11 @@ def _verify_ok(args: argparse.Namespace, root: Path, *, reused: bool = False) ->
     return 0
 
 
+def _verify_drift(root: Path, unit: str, trees: list[str]) -> list[str]:
+    specs = [{"root": tree} for tree in trees]
+    return _worktree_drift(root, change_set.scope_paths(root, unit, trees=specs), trees=specs)
+
+
 def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not args.unit:
         return _verify_paused(args, args.unit, "no_task_card", "verify 步骤必须指定 --unit <ID>")
@@ -1400,11 +1409,12 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     review_script = HERE / "atlas_review.py"
     tasks_root = _read_tasks_root(root)
     task_dir = tasks_root / args.unit
+    check_step = None
 
     def pause(cause: str, message: str) -> int:
         if not args.dry_run:
             record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
-        return _verify_paused(args, args.unit, cause, message)
+        return _verify_paused(args, args.unit, cause, message, check=check_step)
 
     gate_rc = _verify_requirement_gate(args, root, tasks_root)
     if gate_rc is not None:
@@ -1425,7 +1435,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not _has_staged_changes(root, trees):
         return pause("staged_empty", "暂存区为空：请先实现并 `git add`，再运行 verify")
     # A1 工作树漂移前置门：作用域 = 暂存区 ∪ 任务 paths。
-    drift = _worktree_drift(root, change_set.scope_paths(root, args.unit, trees=trees), trees=trees)
+    drift = _verify_drift(root, args.unit, trees)
     if drift:
         return pause(
             "worktree_dirty",
@@ -1434,6 +1444,27 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     change_rc = _verify_change_backflow(args, root, change_task)
     if change_rc is not None:
         return change_rc
+
+    explicit_check = None
+    check_rc = 0
+    if args.check_cmd:
+        try:
+            # 命令运行前落盘；中断或结果落盘失败也不能经由旧审查放行。
+            explicit_check = ExplicitCheck(root, task_dir, args.unit, trees)
+            check_step, check_rc = run_toolchain_check(
+                root, args.check_cmd, 1800, output=sys.stderr if args.json else None)
+            if check_rc:
+                explicit_check.record("failed")
+                print(f"WARN: 确定性检查失败（{check_step['detail']}）", file=sys.stderr)
+            if explicit_check.changed():
+                check_step.update(status="FAIL", detail="candidate_changed")
+                return pause("verify_command_failed", "检查期间候选发生变化，请核对改动后重跑 verify --check-cmd")
+        except (OSError, ValueError, review_scope_core.ScopeError) as exc:
+            return pause("environment", f"无法完成显式检查：{exc}")
+    else:
+        blocker = check_state_blocker(root, task_dir, include_report=False)
+        if blocker:
+            return pause(*blocker)
 
     # F5 幂等（2026-12-24，并行 worktree 试点）：当前候选已有合规 PASS 审查 ⇒ 直接
     # 返回 0，不再开新 round——旧行为 `_next_review_round` 恒取 max+1，PASS 后复跑
@@ -1446,7 +1477,9 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         # 仅当真有落盘的 review.json 才认幂等（`check_task_review_passed` 在测试里可能被
         # 替身恒 True——没有报告的「通过」不是已经审过的候选）。
         if passed and review_dir and (Path(review_dir) / "review.json").is_file():
-            reused = True
+            report, _, _ = review_report_state(root, args.unit)
+            report_trees = review_scope_core._infer_prior_roots(report) or ["."]
+            reused = report_trees == trees and not check_report_blocked(root, task_dir)
     cause = ""
     if not reused:
         cmd = build_verify_review_cmd(args, root, round_no, review_script, trees=trees)
@@ -1454,6 +1487,15 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             print(f"atlas workflow verify @ {args.unit} 启动独立质检管线（round {round_no}）...")
         cause = _run_verify_review(args, cmd)
 
+    if explicit_check is not None:
+        try:
+            if explicit_check.changed():
+                check_step.update(status="FAIL", detail="candidate_changed")
+                return pause("verify_command_failed", "核验期间候选发生变化，请重跑 verify --check-cmd")
+            if not check_rc:
+                explicit_check.record("passed")
+        except (OSError, ValueError, review_scope_core.ScopeError) as exc:
+            return pause("environment", f"无法保存显式检查结果：{exc}")
     # 项目测试提示（RFC-20261220-02 收窄版）：只读告知「项目声明了哪些测试命令、
     # 怎么跑」，不替用户执行——执行面的连带（e2e/快照写盘、进程孤儿、采纳仓
     # .gitignore 不可控）经两轮对抗评审判爆炸半径超收益。传了 --check-cmd 即用户
@@ -1465,11 +1507,14 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         print(f"  {hint}", file=sys.stderr)
     if cause:
         return pause(cause, "独立审查暂未通过，请查看审查流水线输出")
+    blocker = check_state_blocker(root, task_dir)
+    if blocker:
+        return pause(*blocker)
     if reused:
         if not args.json:
             print(f"atlas workflow verify @ {args.unit} 当前候选已有 PASS 审查"
                   f"（{review_dir}）：verify 幂等复用审查，不开新轮次（显式 --round 可强制新轮）")
-        return _verify_ok(args, root, reused=True)
+        return _verify_ok(args, root, reused=True, check=check_step)
     # 需求条目覆盖对账（#71/#72/#73，纪律面 WARN 起步）：独立审查通过后对账，
     # 缺口打到 stderr、不改退出码（升格 FAIL 另案）。
     # 落点模式（RFC-20261122-03）：逐卡对账之外再跑跨卡落点覆盖性与状态机对账。
@@ -1485,13 +1530,16 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if verify_req_root is not None:
         for finding in requirement_change_package_findings(root, verify_req_root, "verify"):
             print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-    return _verify_ok(args, root)
+    return _verify_ok(args, root, check=check_step)
 
 
-def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str) -> int:
+def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str, *,
+                   check: dict | None = None) -> int:
     """verify 前置/暂停出口：人读文案不变；--json 追加机器可读 paused_reason。"""
     if args.json:
         payload = {"unit": unit, "status": "paused", "paused_reason": cause}
+        if check is not None:
+            payload["check"] = check
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     return die(msg, code=exit_code_for(cause))
 
@@ -1934,25 +1982,6 @@ def _has_staged_changes(root: Path, trees: list[str] | None = None) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return pr.returncode == 0 and bool(pr.stdout.strip())
-
-
-def _worktree_drift(root: Path, scope_paths: list[str],
-                    trees: list[dict] | None = None) -> list[str]:
-    """verify 侧 A1：作用域内「工作树列非空」或未跟踪（`??`）的路径。
-
-    与 finish 的 `_worktree_dirty_paths`（结构新鲜度）刻意分开：两者作用域与
-    阶段不同，本函数只跑在 verify 前置，且作用域 = 暂存区 ∪ 任务 paths（含排除面），
-    不复用 `git_status_map` 的归一化（会把 `T ` / ` T` 抹平，评审 N-1/N-5）。
-    """
-    status = {path: xy for xy, path in change_set.status_entries(root, trees=trees)}
-    dirty: list[str] = []
-    for path in scope_paths:
-        xy = status.get(path)
-        if xy is None:
-            continue
-        if xy == "??" or (len(xy) > 1 and xy[1] != " "):
-            dirty.append(path)
-    return sorted(set(dirty))
 
 
 def _staged_files(root: Path) -> list[str]:
