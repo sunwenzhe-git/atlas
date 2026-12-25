@@ -71,7 +71,7 @@ from _support.workflow_plan import (  # noqa: E402
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
-    project_tests_hint
+    project_tests_hint,
 )
 from _support.workflow_dispatch import (  # noqa: E402
     get_next_runnable_task, dispatch_task, DispatchError
@@ -83,7 +83,7 @@ from _support.workflow_finish import (  # noqa: E402
 )
 from _support import review_scope_core  # noqa: E402
 from _support.workflow_causes import (  # noqa: E402
-    EXIT_USAGE, FALLBACK_CAUSE, exit_code_for, load_attempts, record_attempt
+    CAUSES, EXIT_USAGE, FALLBACK_CAUSE, exit_code_for, load_attempts, record_attempt
 )
 from _support.workflow_context import select_specs, render_specs  # noqa: E402
 from _support.workflow_progress import progress_snapshot, render_progress, task_next_action  # noqa: E402
@@ -1315,8 +1315,9 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
     """
     path = tasks_root / args.unit / "task.json"
     if not path.is_file():
-        return die(f"任务卡不存在：{args.unit}。{_group_hint_direct(tasks_root, args.unit)}",
-                   exit_code_for("no_task_card"))
+        return _verify_paused(
+            args, args.unit, "no_task_card",
+            f"任务卡不存在：{args.unit}。{_group_hint_direct(tasks_root, args.unit)}")
     try:
         task = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -1355,141 +1356,143 @@ def _resolve_verify_trees(root: Path, args: argparse.Namespace,
         root, getattr(args, "tree", None), prior_scope=prior, paths=paths)
 
 
+def _run_verify_review(args: argparse.Namespace, cmd: list[str]) -> str:
+    """审查子进程写结构化原因；退出码仅表示子进程是否成功。"""
+    try:
+        with tempfile.TemporaryDirectory(prefix="atlas-verify-") as scratch:
+            result = Path(scratch) / "result.json"
+            pr = subprocess.run([*cmd, "--_workflow-result", str(result)], text=True,
+                                stdout=sys.stderr if args.json else None,
+                                env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            if pr.returncode == 0:
+                return ""
+            if not result.is_file():
+                return "environment"
+            cause = json.loads(result.read_text(encoding="utf-8")).get("cause")
+            return cause if cause in CAUSES else "environment"
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        print(f"ERROR: 无法取得审查流水线结果：{exc}", file=sys.stderr)
+        return "environment"
+
+
+def _verify_ok(args: argparse.Namespace, root: Path, *, reused: bool = False) -> int:
+    if args.json:
+        payload: dict = {"unit": args.unit, "status": "ok"}
+        if reused:
+            payload["idempotent"] = True
+        json_req_root = _verify_target_requirement_root(root, args.unit)
+        if json_req_root is not None:
+            payload["requirement"] = requirement_change_package_summary(root, json_req_root)
+            try:
+                payload["lineage"] = lineage_status(requirement_lineage_base(json_req_root))
+            except (LayoutError, OSError):
+                pass
+        print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if not args.unit:
-        return die("verify 步骤必须指定 --unit <ID>")
+        return _verify_paused(args, args.unit, "no_task_card", "verify 步骤必须指定 --unit <ID>")
+    if not UNIT_RE.fullmatch(args.unit):
+        return _verify_paused(args, args.unit, "no_task_card", f"非法任务标识：{args.unit!r}")
 
     review_script = HERE / "atlas_review.py"
     tasks_root = _read_tasks_root(root)
+    task_dir = tasks_root / args.unit
+
+    def pause(cause: str, message: str) -> int:
+        if not args.dry_run:
+            record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
+        return _verify_paused(args, args.unit, cause, message)
+
     gate_rc = _verify_requirement_gate(args, root, tasks_root)
     if gate_rc is not None:
         return gate_rc
-    task = _change_task(root, args.unit)
-    try:
-        trees = _resolve_verify_trees(root, args, task)
-    except review_scope_core.ScopeError as exc:
-        return die(str(exc))
-    if not args.dry_run and not _has_staged_changes(root, trees):
-        # 前置态不计 charged（RFC-20261122-07 双轨），但入记账留观测痕
-        record_attempt(tasks_root, args.unit, cmd="verify", cause="staged_empty")
-        return _verify_paused(args, args.unit, "staged_empty",
-                              "暂存区为空：请先实现并 `git add`，再运行 verify")
-    # A1 工作树漂移前置门（不计 charged）：作用域 = 暂存区 ∪ 任务 paths，与陈旧锚同一函数。
-    # 谓词只看工作树列（Y≠空格）与 `??`；`M `（已暂存且工作树干净）不暂停。
-    if not args.dry_run:
-        drift = _worktree_drift(root, change_set.scope_paths(root, args.unit, trees=trees), trees=trees)
-        if drift:
-            record_attempt(tasks_root, args.unit, cmd="verify", cause="worktree_dirty")
-            return _verify_paused(
-                args, args.unit, "worktree_dirty",
-                "工作树存在未暂存改动（审了什么就核什么）：请先 `git add` 以下路径后重跑 "
-                "verify：\n  - " + "\n  - ".join(drift))
     change_task = _change_task(root, args.unit)
+    try:
+        trees = _resolve_verify_trees(root, args, change_task)
+    except review_scope_core.ScopeError as exc:
+        return pause("environment", str(exc))
+    explicit_round = getattr(args, "round", None)
+    if explicit_round is not None and explicit_round < 1:
+        return _verify_paused(args, args.unit, "environment", "round 必须 ≥ 1")
+    round_no = explicit_round or _next_review_round(root, args.unit)
+    if args.dry_run:
+        cmd = build_verify_review_cmd(args, root, round_no, review_script, trees=trees)
+        cause = _run_verify_review(args, cmd)
+        return pause(cause, "审查流水线预演失败") if cause else _verify_ok(args, root)
+    if not _has_staged_changes(root, trees):
+        return pause("staged_empty", "暂存区为空：请先实现并 `git add`，再运行 verify")
+    # A1 工作树漂移前置门：作用域 = 暂存区 ∪ 任务 paths。
+    drift = _worktree_drift(root, change_set.scope_paths(root, args.unit, trees=trees), trees=trees)
+    if drift:
+        return pause(
+            "worktree_dirty",
+            "工作树存在未暂存改动（审了什么就核什么）：请先 `git add` 以下路径后重跑 "
+            "verify：\n  - " + "\n  - ".join(drift))
     change_rc = _verify_change_backflow(args, root, change_task)
     if change_rc is not None:
         return change_rc
+
     # F5 幂等（2026-12-24，并行 worktree 试点）：当前候选已有合规 PASS 审查 ⇒ 直接
     # 返回 0，不再开新 round——旧行为 `_next_review_round` 恒取 max+1，PASS 后复跑
     # 会归档旧 cli.json 并要求重审。显式 `--round` 仍按用户指定走新轮。
-    if not args.dry_run and getattr(args, "round", None) is None:
-        _extras0 = review_allowed_extras(root, change_task) if change_task else set()
-        _passed0, _dir0, _ = check_task_review_passed(
-            root, args.unit, bug_artifacts=_extras0 or None)
+    extras = review_allowed_extras(root, change_task) if change_task else set()
+    reused = False
+    if explicit_round is None:
+        passed, review_dir, _ = check_task_review_passed(
+            root, args.unit, bug_artifacts=extras or None)
         # 仅当真有落盘的 review.json 才认幂等（`check_task_review_passed` 在测试里可能被
         # 替身恒 True——没有报告的「通过」不是已经审过的候选）。
-        if _passed0 and _dir0 and (Path(_dir0) / "review.json").is_file():
-            hint = project_tests_hint(root, args.check_cmd)
-            if hint:
-                print(f"  {hint}", file=sys.stderr)
-            if args.json:
-                payload: dict = {"unit": args.unit, "status": "ok", "idempotent": True}
-                json_req_root = _verify_target_requirement_root(root, args.unit)
-                if json_req_root is not None:
-                    payload["requirement"] = requirement_change_package_summary(
-                        root, json_req_root)
-                    try:
-                        payload["lineage"] = lineage_status(
-                            requirement_lineage_base(json_req_root))
-                    except (LayoutError, OSError):
-                        pass
-                print(json.dumps(payload, ensure_ascii=False))
-            else:
-                print(f"atlas workflow verify @ {args.unit} 当前候选已有 PASS 审查"
-                      f"（{_dir0}）：verify 幂等复用，不开新轮次（显式 --round 可强制新轮）")
-            return 0
-    round_no = getattr(args, "round", None) or _next_review_round(root, args.unit)
-    cmd = build_verify_review_cmd(args, root, round_no, review_script, trees=trees)
+        if passed and review_dir and (Path(review_dir) / "review.json").is_file():
+            reused = True
+    cause = ""
+    if not reused:
+        cmd = build_verify_review_cmd(args, root, round_no, review_script, trees=trees)
+        if not args.json:
+            print(f"atlas workflow verify @ {args.unit} 启动独立质检管线（round {round_no}）...")
+        cause = _run_verify_review(args, cmd)
 
-    if not args.json:
-        print(f"atlas workflow verify @ {args.unit} 启动独立质检管线（round {round_no}）...")
-    pr = subprocess.run(cmd, text=True)
     # 项目测试提示（RFC-20261220-02 收窄版）：只读告知「项目声明了哪些测试命令、
     # 怎么跑」，不替用户执行——执行面的连带（e2e/快照写盘、进程孤儿、采纳仓
     # .gitignore 不可控）经两轮对抗评审判爆炸半径超收益。传了 --check-cmd 即用户
     # 已显式接管，不再提示。
-    # **一律走 stderr**：`--json` 的 stdout 必须是单行合法 JSON（契约面，既有钉子
+    # **一律走 stderr**：`--json` 的 stdout 必须只含 JSON（契约面，既有钉子
     # 用 json.loads 直接解析），人读提示不能混进去。
-    if not args.dry_run:
-        hint = project_tests_hint(root, args.check_cmd)
-        if hint:
-            print(f"  {hint}", file=sys.stderr)
+    hint = project_tests_hint(root, args.check_cmd)
+    if hint:
+        print(f"  {hint}", file=sys.stderr)
+    if cause:
+        return pause(cause, "独立审查暂未通过，请查看审查流水线输出")
+    if reused:
+        if not args.json:
+            print(f"atlas workflow verify @ {args.unit} 当前候选已有 PASS 审查"
+                  f"（{review_dir}）：verify 幂等复用审查，不开新轮次（显式 --round 可强制新轮）")
+        return _verify_ok(args, root, reused=True)
     # 需求条目覆盖对账（#71/#72/#73，纪律面 WARN 起步）：独立审查通过后对账，
     # 缺口打到 stderr、不改退出码（升格 FAIL 另案）。
     # 落点模式（RFC-20261122-03）：逐卡对账之外再跑跨卡落点覆盖性与状态机对账。
-    if pr.returncode == 0 and not args.dry_run:
-        extras = review_allowed_extras(root, change_task) if change_task else set()
-        passed, review_dir, review_cause = check_task_review_passed(
-            root, args.unit, bug_artifacts=extras or None)
-        if not passed:
-            # 复核失败与子进程失败同轨记账（cause 归词表判扣不扣），不留下无痕的退出码
-            record_attempt(tasks_root, args.unit, cmd="verify", cause=review_cause)
-            return _verify_paused(args, args.unit, review_cause, review_dir)
-        for finding in coverage_matrix_findings(_read_tasks_root(root) / args.unit):
-            print(f"WARN（需求条目覆盖）: {finding}", file=sys.stderr)
-        for finding in requirement_root_findings(root):
+    passed, review_dir, review_cause = check_task_review_passed(
+        root, args.unit, bug_artifacts=extras or None)
+    if not passed:
+        return pause(review_cause, review_dir)
+    for finding in coverage_matrix_findings(task_dir):
+        print(f"WARN（需求条目覆盖）: {finding}", file=sys.stderr)
+    for finding in requirement_root_findings(root):
+        print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+    verify_req_root = _verify_target_requirement_root(root, args.unit)
+    if verify_req_root is not None:
+        for finding in requirement_change_package_findings(root, verify_req_root, "verify"):
             print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-        # 变更包字段 WARN 作用域 = 本卡落点（RFC-20261128-01-B2 门控：verify 对
-        # 已拆；非全仓扫描——全仓面留给上方覆盖性对账）。归档回落 ⇒ 零 WARN。
-        verify_req_root = _verify_target_requirement_root(root, args.unit)
-        if verify_req_root is not None:
-            for finding in requirement_change_package_findings(root, verify_req_root,
-                                                               "verify"):
-                print(f"WARN（需求落点）: {finding}", file=sys.stderr)
-    # 失败入记账（RFC-20261122-07 双轨）：rc==1 = 报告（含 --check-cmd 并轨段）未过
-    # ⇒ 计 charged；rc==2 = 会话待审 PENDING（审查未执行）⇒ 不计；其余原生码归一为 1。
-    if pr.returncode != 0 and not args.dry_run:
-        cause = "no_review_report" if pr.returncode == 2 else "blocking_critical"
-        record_attempt(tasks_root, args.unit, cmd="verify", cause=cause)
-        rc = pr.returncode if pr.returncode in (0, 1, 2) else 1
-        if args.json:
-            print(json.dumps({"unit": args.unit, "status": "paused",
-                              "paused_reason": cause}, ensure_ascii=False, indent=2))
-        return rc
-    # 本命令的退出码契约 = 0/1/2/3；子步的原生码（如 7）归一到 1。
-    rc = pr.returncode if pr.returncode in (0, 1, 2, 3) else 1
-    if args.json and pr.returncode == 0:
-        # 成功路径 JSON 行（RFC-20261128-01-B2 新增面）：--json 显式启用才输出；
-        # requirement 模式卡必有 requirement_root 且已过解析门 ⇒ requirement 摘要键恒在。
-        payload: dict = {"unit": args.unit, "status": "ok"}
-        json_req_root = _verify_target_requirement_root(root, args.unit)
-        if json_req_root is not None:
-            payload["requirement"] = requirement_change_package_summary(
-                root, json_req_root)
-            # RFC-20261202-01 §6.2：verify JSON 带谱系收口派生量。
-            try:
-                payload["lineage"] = lineage_status(
-                    requirement_lineage_base(json_req_root))
-            except (LayoutError, OSError):
-                pass
-        print(json.dumps(payload, ensure_ascii=False))
-    return rc
+    return _verify_ok(args, root)
 
 
 def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str) -> int:
     """verify 前置/暂停出口：人读文案不变；--json 追加机器可读 paused_reason。"""
     if args.json:
-        print(json.dumps({"unit": unit, "status": "paused", "paused_reason": cause},
-                         ensure_ascii=False, indent=2))
+        payload = {"unit": unit, "status": "paused", "paused_reason": cause}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     return die(msg, code=exit_code_for(cause))
 
 
@@ -2337,6 +2340,8 @@ def main() -> int:
                 return handler(args, root)
         return handler(args, root)
     except WriteLockError as exc:
+        if args.subcommand == "verify":
+            return _verify_paused(args, args.unit, "environment", f"写链互斥锁冲突：{exc}")
         return die(f"写链互斥锁冲突：{exc}", code=2)
     except PlanError as exc:
         return die(str(exc))

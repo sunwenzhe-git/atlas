@@ -35,6 +35,10 @@ class ScopeError(Exception):
     """输入/路径/状态错误（调用方按 exit 2 处理）。"""
 
 
+class ScopePathError(ScopeError):
+    """输入路径非法，或在声明的内容来源中确实不存在。"""
+
+
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -43,17 +47,17 @@ def normalize_rel(root: Path, raw: object) -> str:
     """项目根内相对路径；拒绝绝对路径、`..` 与逃逸到根外的解析结果。"""
     s = str(raw or "").strip().replace("\\", "/")
     if not s:
-        raise ScopeError("路径为空")
+        raise ScopePathError("路径为空")
     p = Path(s)
     if is_any_absolute(s) or p.is_absolute():
-        raise ScopeError(f"不接受绝对路径：{s}")
+        raise ScopePathError(f"不接受绝对路径：{s}")
     if ".." in p.parts:
-        raise ScopeError(f"不接受 `..`：{s}")
+        raise ScopePathError(f"不接受 `..`：{s}")
     if s.startswith("./"):
         s = s[2:]
     target = (root / s).resolve()
     if not target.is_relative_to(root.resolve()):
-        raise ScopeError(f"路径逃逸项目根：{s}")
+        raise ScopePathError(f"路径逃逸项目根：{s}")
     return s
 
 
@@ -364,9 +368,9 @@ def _base_blob(root: Path, base: str, rel: str) -> bytes | None:
     pr = _show_blob(root, f"{base}:{rel}")
     if pr.returncode == 0:
         return pr.stdout
-    # 区分「路径不在基线树」与「基线对象/对象库不可读」：后者要响亮点名 OID。
-    verify = _git(root, "rev-parse", "--verify", f"{base}^{{commit}}")
-    if verify.returncode != 0:
+    # 列树成功且无条目才证明路径不存在；有条目但读不出 blob 属于 Git 错误。
+    listing = _git(root, "ls-tree", "-z", base, "--", f":(literal){rel}")
+    if listing.returncode != 0 or listing.stdout:
         raise ScopeError(f"基线对象不可读或不存在：{base}（{rel}）")
     return None
 
@@ -402,7 +406,7 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
         if schema_version == 2:
             base_sha256 = base_blob_sha256(root, base or "", rel)
             if base_sha256 is None:
-                raise ScopeError(f"基线中不存在删除路径：{rel}（base={base or '<empty>'}）")
+                raise ScopePathError(f"基线中不存在删除路径：{rel}（base={base or '<empty>'}）")
             item["base_sha256"] = base_sha256
         return item
 
@@ -414,11 +418,11 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
                 blob = _base_blob(root, base, rel)
                 if blob is not None:
                     return _deleted()
-            raise ScopeError(f"文件不存在：{rel}")
+            raise ScopePathError(f"文件不存在：{rel}")
         if p.is_symlink():
-            raise ScopeError(f"不接受符号链接：{rel}")
+            raise ScopePathError(f"不接受符号链接：{rel}")
         if p.is_dir():
-            raise ScopeError(f"不接受目录：{rel}")
+            raise ScopePathError(f"不接受目录：{rel}")
         st = p.stat()
         if st.st_size > MAX_HASH_BYTES:
             return {"path": rel, "status": status,
@@ -442,13 +446,16 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
                 return _deleted()
             raise ScopeError(f"{hash_source} 中文件不存在：{rel}")
         if hash_source == "index":
+            listing = _git(root, "ls-files", "--stage", "-z", "--", f":(literal){rel}")
+            if listing.returncode != 0 or listing.stdout:
+                raise ScopeError(f"索引对象不可读：{rel}")
             if status.startswith("D") or (len(status) > 1 and status[1] == "D"):
                 return _deleted()
             # 状态干净但索引无该路径：可能是审后已提交的删除（index 报告复算）
-            blob = _base_blob(root, base or "", rel)
+            blob = _base_blob(root, base, rel) if base else None
             if blob is not None:
                 return _deleted()
-            raise ScopeError(f"文件在索引与基线均不存在：{rel}")
+            raise ScopePathError(f"文件在索引与基线均不存在：{rel}")
         if hash_source == "commit":
             blob = _base_blob(root, base or "", rel)
             if blob is not None:

@@ -27,6 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     if "--output" not in args:
         sys.stderr.write("missing --output\n")
         return 2
+    if os.environ.get("FAKE_SKIP_REVIEW_OUTPUT") == "1":
+        print("fake reviewer omitted output")
+        return 0
     out_path = Path(args[args.index("--output") + 1])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     target_file = os.environ.get("FAKE_REVIEW_FILE", "src/app.py")

@@ -218,6 +218,8 @@ def main() -> int:
     ap.add_argument("--user-confirmed", action="store_true", help="确认内容漂移由用户显式作出")
     ap.add_argument("--require-focus-questions", action="store_true",
                     help="强制要求输入含极简 3 键 focus_questions（session 执行器启用）")
+    ap.add_argument("--_workflow-result", dest="workflow_result", type=Path,
+                    help=argparse.SUPPRESS)
     args = ap.parse_args()
     root = Path(args.root).resolve()
     schema_version = args.schema_version if args.schema_version is not None else (
@@ -252,9 +254,12 @@ def main() -> int:
     src = Path(args.input)
     try:
         payload = json.loads(src.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeError, json.JSONDecodeError) as e:
         return die(f"读输入 {src} 失败：{e}")
-    checks, other, reviewed, budget, warnings, cov = convert(payload)
+    try:
+        checks, other, reviewed, budget, warnings, cov = convert(payload)
+    except (AttributeError, TypeError) as exc:
+        return die(f"CLI 输出结构无效：{exc}")
     # 先判「同 (unit, round) 不得覆盖」再读 --resolves：坏声明不该盖住重复轮次这条报错
     dup_unit_file = root / args.out / "findings" / f"{args.unit}.r{args.round}.json"
     if dup_unit_file.is_file():
@@ -509,6 +514,8 @@ def main() -> int:
 
     print(f"cli_review_convert @ {outdir}   {status}   应审 {expected} / 实审 {reviewed}"
           f"   CLI {cli_status} failed {len(failed_files)}   checks {len(checks)} + other {len(other)}")
+    if args.workflow_result is not None:
+        scope_core.atomic_write_json(args.workflow_result, {"status": status})
     return 1 if status == "FAIL" else 0
 
 

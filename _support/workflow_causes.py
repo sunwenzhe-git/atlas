@@ -35,7 +35,7 @@ EXIT_INTERRUPTED = 130      # SIGINT 信号死亡天然产生；无 die() 路径
 # cause -> charged。True = 计 charged（实现侧需改代码才能过）；False = 不计（前置/顺序/环境/留痕）。
 CAUSES: dict[str, bool] = {
     # charged：门红 / 检查未过
-    "blocking_critical": True,       # verify：审查报告（含 --check-cmd 并轨段）未过（rc==1）
+    "blocking_critical": True,       # verify：有效审查报告存在阻断 Critical
     "verify_command_failed": True,   # --check-cmd 确定性检查非 0（D203 ③ 同轨；并轨后并入报告）
     "review_not_passed": True,       # finish：报告存在但 status ≠ PASS（WARN/FAIL 均阻断）
     "scope_stale": True,             # finish：v4 内容封口红（实审内容已变 / 产物误入暂存面）
@@ -77,6 +77,7 @@ CAUSES: dict[str, bool] = {
     "state_transition": False,       # 流程顺序错（未 completed 先归档、归档目标已存在等）
     "no_review_report": False,       # 审查报告缺失 / 会话待审 PENDING（流程顺序）
     "review_artifact_incomplete": False,  # 报告半截 / 缺合法 status ⇒ 需重跑审查（不扣）
+    "review_executor_error": False,  # 外部审查执行器启动失败、异常退出或未生成产物
     "environment": False,            # 底层异常（git 不可用 / OSError / 报告不可读）
 }
 FALLBACK_CAUSE = "unclassified"      # 词表外一律保守扣（fallback）

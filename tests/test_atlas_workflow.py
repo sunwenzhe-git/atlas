@@ -3938,6 +3938,130 @@ def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
     }), encoding="utf-8")
 
 
+def _verification_project(tmp_path: Path, unit: str) -> Path:
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    _plan_and_dispatch(root, unit)
+    _staged_impl(root)
+    return root
+
+
+def test_verify_json_reports_pending_invalid_critical_and_fresh_pass(tmp_path: Path) -> None:
+    unit = "T-REVIEW-CAUSE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    pending = run(root, *verify)
+    assert pending.returncode == EXIT_USAGE, pending.stdout + pending.stderr
+    assert json.loads(pending.stdout)["paused_reason"] == "no_review_report"
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    cli = review_dir / "cli.json"
+    _write_cli_json(review_dir)
+    valid = json.loads(cli.read_text(encoding="utf-8"))
+    invalid_reports = [
+        "{",
+        json.dumps({**valid, "focus_questions": {}}),
+        json.dumps({**valid, "comments": [12]}),
+        json.dumps({**valid, "manifest": {"coverage": {
+            **valid["manifest"]["coverage"], "completed": [{"path": "src/missing.ts"}],
+        }}}),
+    ]
+    for invalid in invalid_reports:
+        cli.write_text(invalid, encoding="utf-8")
+        result = run(root, *verify)
+        assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert not (review_dir / "review.json").exists()
+    critical = {**valid, "comments": [{
+        "path": "src/a.ts", "start_line": 1, "severity": "critical",
+        "category": "security", "content": "Synthetic blocking critical",
+    }]}
+    cli.write_text(json.dumps(critical), encoding="utf-8")
+    result = run(root, *verify)
+    assert result.returncode == EXIT_GATE_FAIL, result.stdout + result.stderr
+    assert json.loads(result.stdout)["paused_reason"] == "blocking_critical"
+    assert json.loads((review_dir / "review.json").read_text(encoding="utf-8"))["status"] == "FAIL"
+
+    next_round = run(root, *verify)
+    assert next_round.returncode == EXIT_USAGE, next_round.stdout + next_round.stderr
+    assert json.loads(next_round.stdout)["paused_reason"] == "no_review_report", next_round.stderr
+    cli.write_text(json.dumps(valid), encoding="utf-8")
+    passed = run(root, *verify)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert json.loads(passed.stdout)["status"] == "ok"
+    assert "idempotent" not in json.loads(passed.stdout)
+    assert "cli_review_convert" in passed.stderr
+
+
+def test_verify_json_reports_executor_error_without_critical(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+
+    unit = "T-REVIEW-EXECUTOR"
+    root = _verification_project(tmp_path, unit)
+    cli = write_py_cli_shim(root, "review_cli", (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "if '--preview' in sys.argv:\n"
+        "    print('Will review 1')\n"
+        "    sys.exit(0)\n"
+        "print('fake executor logs')\n"
+        "if not os.environ.get('TEST_VERIFY_EXECUTOR_FIXED'):\n"
+        "    sys.exit(7)\n"
+        "output = Path(sys.argv[sys.argv.index('--output') + 1])\n"
+        "output.write_bytes(Path('reviewer-fixture/cli.json').read_bytes())\n"))
+    fixture = root / "reviewer-fixture"
+    fixture.mkdir()
+    _write_cli_json(fixture)
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+
+    failure = run(root, "verify", "--unit", unit, "--json")
+    assert failure.returncode == EXIT_USAGE, failure.stdout + failure.stderr
+    assert json.loads(failure.stdout)["paused_reason"] == "review_executor_error"
+    assert "fake executor logs" in failure.stderr
+    assert not list((root / "product/reviews").glob("*/review.json"))
+    recovered = run(root, "verify", "--unit", unit, "--json",
+                    env={"TEST_VERIFY_EXECUTOR_FIXED": "1"})
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert json.loads(recovered.stdout)["status"] == "ok"
+
+
+def test_verify_executor_must_write_fresh_receipt_for_each_round(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+
+    unit = "T-FRESH-REVIEW"
+    root = _verification_project(tmp_path, unit)
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+    verify = ("verify", "--unit", unit, "--json")
+    env = {"FAKE_REVIEW_FILE": "src/a.ts"}
+    first = run(root, *verify, env=env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert json.loads(first.stdout)["status"] == "ok"
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    round_one = review / "findings" / f"{unit}.r1.json"
+    round_two = review / "findings" / f"{unit}.r2.json"
+    unchanged = {p: p.read_bytes() for p in (review / "cli.json", review / "review.json", round_one)}
+
+    omitted = run(root, *verify, "--round", "2", env={**env, "FAKE_SKIP_REVIEW_OUTPUT": "1"})
+    assert omitted.returncode == EXIT_USAGE, omitted.stdout + omitted.stderr
+    assert json.loads(omitted.stdout)["paused_reason"] == "review_executor_error"
+    assert "fake reviewer omitted output" in omitted.stderr
+    assert not round_two.exists()
+    assert {p: p.read_bytes() for p in unchanged} == unchanged
+
+    # A freshly written receipt can be byte-identical when the reviewed candidate is unchanged.
+    repaired = run(root, *verify, "--round", "2", env=env)
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert json.loads(repaired.stdout)["status"] == "ok"
+    assert json.loads(round_two.read_text(encoding="utf-8"))["status"] == "PASS"
+    assert round_one.read_bytes() == unchanged[round_one]
+    assert (review / "cli.json").read_bytes() == unchanged[review / "cli.json"]
+
+
 def test_verify_worktree_drift_pauses_before_review(tmp_path: Path) -> None:
     """A1：暂存后继续改同一文件 ⇒ verify 停在 worktree_dirty（不计 charged），不烧审查。"""
     root = make_clean_project(_git_repo(tmp_path))
