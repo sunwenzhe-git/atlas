@@ -593,7 +593,7 @@ def _write_pass_review(root: Path, unit: str) -> None:
     r_dir = root / "product" / "reviews" / f"2026-11-19-impl-review-{unit}"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
 
 
 def _write_e2e_index(root: Path, row: str) -> None:
@@ -642,7 +642,7 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     run(root, "dispatch", "--unit", "T-20")
     _write_pass_review(root, "T-20")
     _write_e2e_index(
-        root, "| E2E-HOME-001 | home | 首页 | 功能 | AC-HOME-001 | T-20 | red | 断言失败 | cases/home.md |")
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | T-20 | red | | cases/home.md |")
 
     p = run(root, "finish", "--unit", "T-20")
     assert p.returncode == 1, p.stdout + p.stderr
@@ -653,14 +653,19 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
 
 def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-HOME-001"))
+    (root / "product/facts/cross-network-sync-facts.md").write_text(
+        "# 跨网同步\n\n## 五、验收标准\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
+        "| `AC-SYNC-001` | 同步首页 | SYNC-R-001 |\n", encoding="utf-8")
+    run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-SYNC-001"))
     run(root, "dispatch", "--unit", "T-21")
     _write_pass_review(root, "T-21")
     _write_e2e_index(
-        root, "| E2E-HOME-001 | home | 首页 | 功能 | AC-HOME-001 | T-21 | green | | cases/home.md |")
-    acc = root / "product" / "e2e" / "reviews" / "2026-11-20-acceptance-home"
-    acc.mkdir(parents=True)
-    (acc / "README.md").write_text("# 验收走查\n", encoding="utf-8")
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-SYNC-001 | T-21 | green | | cases/home.md |")
+    reviews = root / "product/e2e/reviews"
+    related = reviews / "2026-11-20-acceptance-cross-network-sync"
+    for acc in (related, reviews / "2026-11-21-acceptance-sync"):
+        acc.mkdir(parents=True)
+        (acc / "README.md").write_text("# 验收走查\n", encoding="utf-8")
 
     p = run(root, "finish", "--unit", "T-21")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -668,6 +673,90 @@ def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
                       .read_text(encoding="utf-8"))
     assert meta["e2e_precondition"]["status"] == "PASS"
     assert meta["e2e_precondition"]["acceptance"]["status"] == "PASS"
+    assert Path(meta["e2e_precondition"]["acceptance"]["path"]) == related.relative_to(root)
+
+
+@pytest.mark.parametrize(("state", "reason"), [
+    ("unknown", ""),
+    ("", ""),
+    ("blocked", ""),
+    ("skipped", ""),
+    ("blocked", "UNKNOWN：有说明"),
+    ("skipped", "OTHER："),
+    ("green", "OTHER：多余原因"),
+])
+def test_finish_rejects_invalid_e2e_state_or_reason(tmp_path: Path, state: str, reason: str) -> None:
+    root = make_clean_project(tmp_path)
+    assert run(root, "plan", "--unit", "T-20", "--requirement", text_req(root, "落实 AC-HOME-001")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-20").returncode == 0
+    _write_pass_review(root, "T-20")
+    baseline = "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | | skipped | OTHER：当前不适用 | cases/home.md |"
+    invalid = f"| E2E-HOME-002 | home | 详情 | acceptance | AC-HOME-001 | T-20 | {state} | {reason} | cases/home.md |"
+    _write_e2e_index(root, baseline + "\n" + invalid)
+
+    p = run(root, "finish", "--unit", "T-20")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "E2E 关联用例状态或原因无效" in p.stderr and "E2E-HOME-002" in p.stderr
+    card = root / ".atlas/tasks/T-20/task.json"
+    assert json.loads(card.read_text(encoding="utf-8"))["status"] == "in_progress"
+
+    _write_e2e_index(root, baseline)
+    resumed = run(root, "finish", "--unit", "T-20")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-20/task.json")
+                      .read_text(encoding="utf-8"))
+    assert meta["e2e_precondition"]["status"] == "SKIP"
+
+
+def test_finish_skips_unrelated_e2e_acceptance(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    (root / "product/facts/other-facts.md").write_text(
+        "# 其他域\n\n提及 AC-HOME-001。\n\n## 五、验收标准\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
+        "| AC-OTHER-001 | 其他域首页 | OTHER-R-001 |\n", encoding="utf-8")
+    assert run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-HOME-001")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-21").returncode == 0
+    _write_pass_review(root, "T-21")
+    _write_e2e_index(
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | | green | | cases/home.md |")
+    unrelated = root / "product/e2e/reviews/2026-11-20-acceptance-other"
+    unrelated.mkdir(parents=True)
+    (unrelated / "README.md").write_text("# 验收走查\n", encoding="utf-8")
+
+    p = run(root, "finish", "--unit", "T-21")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-21/task.json")
+                      .read_text(encoding="utf-8"))
+    e2e = meta["e2e_precondition"]
+    assert e2e["status"] == "PASS"
+    assert e2e["acceptance"]["status"] == "SKIP"
+    assert "path" not in e2e["acceptance"]
+
+
+def test_finish_reports_partial_e2e_coverage(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    facts = root / "product/facts/home-facts.md"
+    with facts.open("a", encoding="utf-8") as f:
+        f.write("| AC-HOME-002 | 首页说明 |\n| AC-HOME-003 | 首页导航 |\n")
+    assert run(root, "plan", "--unit", "T-21", "--requirement",
+               text_req(root, "落实 AC-HOME-001、AC-HOME-002、AC-HOME-003")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-21").returncode == 0
+    _write_pass_review(root, "T-21")
+    _write_e2e_index(root,
+                     "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001，AC-HOME-002 | | blocked | BLOCKED_DEP：转交外部依赖 | cases/home.md |\n"
+                     "| E2E-HOME-002 | home | 存量 | acceptance | AC-HOME-001 | | prototype-pass | | cases/home.md |\n"
+                     "| E2E-HOME-003 | home | 邻号 | acceptance | AC-HOME-030 | | unknown | | cases/home.md |")
+
+    p = run(root, "finish", "--unit", "T-21")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-21/task.json")
+                      .read_text(encoding="utf-8"))
+    e2e = meta["e2e_precondition"]
+    assert e2e["status"] == "PASS"
+    assert e2e["counts"] == {"blocked": 1, "prototype-pass": 1}
+    assert e2e["linked_acs"] == ["AC-HOME-001", "AC-HOME-002"]
+    assert e2e["unlinked_acs"] == ["AC-HOME-003"]
+    assert "已关联 AC：['AC-HOME-001', 'AC-HOME-002']" in p.stdout
+    assert "未关联 AC：['AC-HOME-003']" in p.stdout
 
 
 def test_finish_skips_e2e_when_task_acs_unmapped(tmp_path: Path) -> None:
