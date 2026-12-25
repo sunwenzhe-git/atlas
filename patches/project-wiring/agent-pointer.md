@@ -11,6 +11,7 @@
 平台暴露 atlas 命令时优先用命令，不要手工模拟步骤：
 
 - **装配 ≠ 开户**：`atlas init` 只装线束；`product/facts/` 与 `.atlas/spec/structure/` 为空即未开户，走 `atlas-apply adopt` 断点续跑，不得回「已接入」。
+- **改动边界（§18）**：需求未明确要求时，不改共享模型、公共查询语义、持久化结构或对外接口契约，也不把外部/自动评审建议直接当需求落码（分拣协议见 `atlas-onegate` §3）。
 
 - 需求落点（requirement 模式唯一入口）：先 `atlas workflow requirement --slug <slug> --text <需求正文>`（或 `--from-file`）建落点，补全确认稿并把 `**状态**` 置 `已确认`；再 `atlas workflow plan --unit <ID> --requirement <需求落点> [--paths <glob...>]` → `atlas workflow dispatch [--paths <file...>]`
   - `--requirement` 必填且只收需求落点（普通文本/普通文件 exit 2）；旧活跃无根卡用 `atlas workflow migrate-legacy --unit <ID> --apply` 一次性迁移。

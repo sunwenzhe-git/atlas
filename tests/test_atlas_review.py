@@ -154,7 +154,13 @@ def test_review_failure_passthrough(tmp_path: Path) -> None:
 
 SESSION_REVIEW = {
     "status": "completed",
+    "executor": "session-subagent",
     "summary": {"files_reviewed": 1, "comments": 0},
+    "focus_questions": {
+        "impact_radius": "none",
+        "responsibility": "none",
+        "special_cases_legacy": "none",
+    },
     "comments": [], "warnings": [],
     "manifest": {"coverage": {
         "selected": [{"path": "src/a.ts"}],
@@ -367,7 +373,13 @@ def _two_file_session_review() -> dict:
     """round 1 全量实审夹具：两个文件都进 coverage.selected/completed。"""
     return {
         "status": "completed",
+        "executor": "session-subagent",
         "summary": {"files_reviewed": 2, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none",
+            "responsibility": "none",
+            "special_cases_legacy": "none",
+        },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
             "selected": [{"path": "src/a.ts"}, {"path": "src/b.ts"}],
@@ -773,3 +785,66 @@ def test_round2_incremental_review_inherits_staged_deletion(tmp_path: Path) -> N
     assert marks == {"src/a.ts": 2, "src/b.ts": 1}
     passed, why, cause = check_task_review_passed(root.resolve(), "U")
     assert (passed, cause) == (True, ""), why
+
+
+def test_session_review_inlines_three_questions_outside_paths_and_sources(tmp_path: Path) -> None:
+    """M404（issue #121 / RFC-20261225-01）：派工单与背景须内联三问、列出超出 task.paths
+    的文件，并从 task.json.requirement_root 解析真实落点并排展示原始来源与确认稿。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    req_dir = root / "product" / "requirements" / "demo-req"
+    (req_dir / "work").mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        "# 演示需求\n\n**类型**：初始需求\n**状态**：已确认\n", encoding="utf-8")
+    (req_dir / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | — | — | 只改 src/a.ts |\n",
+        encoding="utf-8")
+    task_dir = root / ".atlas" / "tasks" / "U"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "U",
+        "status": "in_progress",
+        "requirement_root": "product/requirements/demo-req",
+        "paths": ["src/a.ts"],
+    }), encoding="utf-8")
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/shared.ts", "export const s = 9\n")
+
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
+    d = report_dir(root)
+    req_text = (d / "review-request.md").read_text(encoding="utf-8")
+    bg_text = (d / "background.md").read_text(encoding="utf-8")
+
+    # M404：超出 task.paths 的 src/shared.ts 必须出现在首屏「范围边界（机器核对）」
+    for doc in (req_text, bg_text):
+        assert "## 范围边界（机器核对）" in doc
+        assert "src/shared.ts" in doc
+        assert "影响辐射面" in doc and "职责归属" in doc and "特例与退役模式" in doc
+    assert "product/requirements/demo-req/requirement.md" in bg_text
+    assert "product/requirements/demo-req/items.md" in bg_text
+    assert "product/requirements/demo-req/work/" in bg_text
+    assert '"focus_questions"' in req_text
+    assert '"executor": "session-subagent"' in req_text
+
+
+def test_session_review_notes_when_task_has_no_paths(tmp_path: Path) -> None:
+    """无 paths 声明时显式提示无法机判范围边界，不静默假装已核对。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    task_dir = root / ".atlas" / "tasks" / "U"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "U",
+        "status": "in_progress",
+        "requirement_root": "product/requirements/demo-req",
+    }), encoding="utf-8")
+    req_dir = root / "product" / "requirements" / "demo-req"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        "# 演示\n\n**类型**：初始需求\n**状态**：已确认\n", encoding="utf-8")
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2
+    req_text = (report_dir(root) / "review-request.md").read_text(encoding="utf-8")
+    assert "未声明 `paths`" in req_text

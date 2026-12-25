@@ -458,7 +458,13 @@ def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-T-12"
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
+        "executor": "session-subagent",
         "summary": {"files_reviewed": 1, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none",
+            "responsibility": "none",
+            "special_cases_legacy": "none",
+        },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
             "selected": [{"path": "src/a.ts"}],
@@ -3797,7 +3803,13 @@ def test_regression_relation_findings_with_new_keys(tmp_path: Path) -> None:
 def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
+        "executor": "session-subagent",
         "summary": {"files_reviewed": 1, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none",
+            "responsibility": "none",
+            "special_cases_legacy": "none",
+        },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
             "selected": [{"path": path}],

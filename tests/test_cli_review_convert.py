@@ -858,3 +858,57 @@ def test_v4_inherited_marker_beyond_current_round_refused(tmp_path: Path) -> Non
         "--round", "2", "--scope-manifest", str(mp)])
     assert r.returncode == 2 and "review_round 非法" in r.stderr
     assert not (tmp_path / "report" / "review.json").exists()
+
+
+# ---- 极简三问锚（RFC-20261225-01 / issue #121）-----------------------------------
+
+def test_focus_questions_required_rejects_missing_before_writing(tmp_path: Path) -> None:
+    """M401：--require-focus-questions 或 session-subagent 缺 focus_questions ⇒ exit 2，零半截产物。"""
+    r1 = run(tmp_path, ok_payload(), extra=["--expected-files", "1", "--require-focus-questions"])
+    assert r1.returncode == 2 and "focus_questions" in r1.stderr
+    assert not (tmp_path / "report").exists()
+
+    p2 = ok_payload()
+    p2["executor"] = "session-subagent"
+    r2 = run(tmp_path, p2, extra=["--expected-files", "1"])
+    assert r2.returncode == 2 and "focus_questions" in r2.stderr
+    assert not (tmp_path / "report").exists()
+
+
+def test_focus_questions_finding_requires_checks_and_accepts_valid(tmp_path: Path) -> None:
+    """M402：标 finding 却无 checks[] ⇒ exit 2；带 finding 且键集合法 ⇒ 落盘并写 README 摘要。"""
+    bad = ok_payload()
+    bad["focus_questions"] = {
+        "impact_radius": "finding",
+        "responsibility": "none",
+        "special_cases_legacy": "none",
+    }
+    r1 = run(tmp_path, bad, extra=["--expected-files", "1"])
+    assert r1.returncode == 2 and "checks[]" in r1.stderr
+    assert not (tmp_path / "report").exists()
+
+    bad_keys = ok_payload()
+    bad_keys["focus_questions"] = {"impact_radius": "none"}
+    assert run(tmp_path, bad_keys, extra=["--expected-files", "1"]).returncode == 2
+
+    bad_null = ok_payload()
+    bad_null["focus_questions"] = None
+    assert run(tmp_path, bad_null, extra=["--expected-files", "1"]).returncode == 2
+
+    good = ok_payload(comments=[{
+        "severity": "medium", "category": "maintainability", "path": "a.ts",
+        "start_line": 1, "end_line": 2, "content": "需求外改动共享查询",
+    }])
+    good["focus_questions"] = {
+        "impact_radius": "finding",
+        "responsibility": "none",
+        "special_cases_legacy": "none",
+    }
+    r2 = run(tmp_path, good, extra=["--expected-files", "1", "--require-focus-questions"])
+    assert r2.returncode == 0, r2.stderr
+    review = json.loads((tmp_path / "report" / "review.json").read_text(encoding="utf-8"))
+    assert review["status"] == "WARN"  # Major 阻断 finish
+    assert review["focus_questions_required"] is True
+    assert review["focus_questions"]["impact_radius"] == "finding"
+    readme = (tmp_path / "report" / "README.md").read_text(encoding="utf-8")
+    assert "impact_radius=finding" in readme

@@ -53,7 +53,10 @@ from _support.bug_backflow import (  # noqa: E402
 )
 from _support.bug_record import atomic_write_bytes, read_record  # noqa: E402
 from _support.workflow_causes import exit_code_for  # noqa: E402
-from _support.workflow_plan import load_tasks, requirement_card_gate  # noqa: E402
+from _support.workflow_plan import (  # noqa: E402
+    load_tasks, requirement_card_gate, resolve_requirement_root,
+)
+from _support.workflow_progress import _classify_staged  # noqa: E402
 
 stack_profile = load_module("stack_profile")
 
@@ -166,9 +169,128 @@ def _asset_root(root: Path) -> tuple[str, str, str]:
         return "product/facts", "product/e2e/cases", "product/e2e/e2e-index.md"
 
 
+_FALLBACK_FOCUS_QUESTIONS = [
+    "1. **影响辐射面**：本次 diff 是否改变了本需求范围之外的模块所依赖的行为（接口契约、共享数据、公共语义）？",
+    "2. **职责归属**：复杂逻辑是否堆积在不该承载它的层？是否存在单调用者的抽象层、无人设置的配置项或复制散落？",
+    "3. **特例与退役模式**：是否存在只为通过验收用例而写的特例路径？是否把已标记退役的旧实现模式复制进了新代码？",
+]
+
+
+def _load_focus_questions_text(root: Path) -> list[str]:
+    """运行时从 single-source `shared/independent-review.md` §10.4 抽取三问正文。"""
+    candidates = (
+        root / ".atlas" / "shared" / "independent-review.md",
+        root / "shared" / "independent-review.md",
+        HERE.parent / "shared" / "independent-review.md",
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^###\s+10\.4\b.*$", text, re.MULTILINE)
+        if not m:
+            continue
+        items: list[str] = []
+        for line in text[m.end():].splitlines():
+            s = line.strip()
+            if s.startswith("### "):
+                break
+            if re.match(r"^[123]\.\s+\*\*", s):
+                items.append(s)
+                if len(items) == 3:
+                    return items
+    return list(_FALLBACK_FOCUS_QUESTIONS)
+
+
+def _resolve_req_root_for_background(root: Path, active_task: dict | None,
+                                     req_arg: str | None) -> Path | None:
+    """解析真实需求落点目录（优先 task.json.requirement_root，兼容显式 --requirement）。"""
+    raw = None
+    if isinstance(active_task, dict):
+        rr = active_task.get("requirement_root")
+        if isinstance(rr, str) and rr.strip():
+            raw = rr.strip()
+    if raw is None and isinstance(req_arg, str) and req_arg.strip():
+        cand = req_arg.strip()
+        p = Path(cand)
+        if p.name == "requirement.md":
+            raw = str(p.parent)
+        elif p.name != "prd.md":
+            raw = cand
+    if not raw:
+        return None
+    try:
+        return resolve_requirement_root(root, raw)
+    except (LayoutError, OSError):
+        return None
+
+
+def _req_source_pointers(root: Path, req_root: Path) -> list[str]:
+    """返回需求落点内并排对照指针（确认稿 + 原始来源材料）。"""
+    def rel(p: Path) -> str:
+        try:
+            return p.resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return str(p)
+
+    lines: list[str] = []
+    req_doc = req_root / "requirement.md"
+    if req_doc.is_file():
+        lines.append(f"- 确认稿：`{rel(req_doc)}`")
+    items_md = req_root / "items.md"
+    if items_md.is_file():
+        lines.append(f"- 原始需求条目：`{rel(items_md)}`")
+    work_dir = req_root / "work"
+    if work_dir.is_dir():
+        lines.append(f"- 原始来源材料：`{rel(work_dir)}/`")
+    for flat in ("变更请求.md", "缺陷报告.md"):
+        fp = req_root / flat
+        if fp.is_file():
+            lines.append(f"- 原始报告：`{rel(fp)}`")
+    return lines
+
+
+def _range_changed_files(root: Path, ref_from: str, ref_to: str) -> list[str] | None:
+    """范围模式下的变更文件清单（供 _classify_staged 算范围外提示）。"""
+    try:
+        out = _git_bytes(root, "diff", "--name-only", ref_from, ref_to)
+    except CandidateError:
+        return None
+    return sorted({ln.strip().replace("\\", "/")
+                   for ln in out.decode("utf-8", "replace").splitlines() if ln.strip()})
+
+
+def _scope_check_lines(candidates: list[str] | None, task_paths: list[str] | None) -> list[str]:
+    """复用 workflow_progress._classify_staged 生成客观范围边界提示（只提示，不盲目 FAIL）。"""
+    globs = [str(p).strip() for p in (task_paths or []) if str(p).strip()]
+    if not globs:
+        return [
+            "- 本卡未声明 `paths`，无法机判范围边界，须重点核对三问与原始需求来源。",
+        ]
+    cls = _classify_staged(candidates, globs)
+    if cls["kind"] == "unavailable":
+        return ["- 无法读取变更文件集，未能机判 `paths` 边界。"]
+    if cls["kind"] == "empty":
+        return ["- 待审变更文件集为空。"]
+    outside = cls["outside"]
+    if not outside:
+        return [f"- 待审 {len(cls['inside'])} 个文件全部落在任务卡 `paths`（{', '.join(f'`{g}`' for g in globs)}）内。"]
+    return [
+        f"- **疑似超出任务卡 `paths`（{', '.join(f'`{g}`' for g in globs)}）的文件共 {len(outside)} 个**"
+        "（多卡统一暂存时可能含其他在途卡改动，请逐一核实归属与是否需求外变更）：",
+        *[f"  - `{p}`" for p in outside],
+    ]
+
+
 def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespace,
-                     inputs_dir: Path | None) -> Path:
-    """背景文件：显式 --background 原样收编；否则生成**指针化** Markdown（不复制正文）。"""
+                     inputs_dir: Path | None, *,
+                     active_task: dict | None = None,
+                     scope_candidates: list[str] | None = None,
+                     task_paths: list[str] | None = None) -> Path:
+    """背景文件：显式 --background 原样收编；否则生成**指针化** Markdown（单源内联三问 + 范围与原始口径对照）。"""
     outdir.mkdir(parents=True, exist_ok=True)
     target = outdir / "background.md"
     if args.background:
@@ -187,15 +309,29 @@ def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespa
     cases = args.cases or default_cases
     requirement = args.requirement or f".atlas/tasks/{unit}/prd.md"
     lines = [f"# 实现代码独立审查 — {unit}", "",
-             "> 由 `atlas review` 组装（指针化，不复制正文）。", "",
+             "> 由 `atlas review` 组装（指针化，不复制正文；三问自 `.atlas/shared/independent-review.md` §10.4 动态抽取内联）。", "",
+             "## 范围边界（机器核对）",
+             *_scope_check_lines(scope_candidates, task_paths), "",
              "## 需求卡", f"- `{requirement}`"
              + ("" if (root / requirement).is_file() else "（未找到，按当前代码事实调查）"),
-             "", "## 受影响域 AC", f"- `{prd if prd.endswith('/') else prd + '/'}`", "",
-             "## 相关用例断言", f"- `{cases if cases.endswith('/') else cases + '/'}`", ""]
+             ""]
+    req_root = _resolve_req_root_for_background(root, active_task, args.requirement)
+    if req_root is not None:
+        src_lines = _req_source_pointers(root, req_root)
+        if src_lines:
+            lines += [
+                "## 需求落点与原始口径对照",
+                *src_lines,
+                "- 核对要求：若确认稿相对原始口径多出接口参数、返回包装或共享层改动且无需求方依据，按需求外改动写入 `checks[]`（至少 `Major`）。",
+                "",
+            ]
+    lines += ["## 受影响域 AC", f"- `{prd if prd.endswith('/') else prd + '/'}`", "",
+              "## 相关用例断言", f"- `{cases if cases.endswith('/') else cases + '/'}`", ""]
     if inputs_dir is not None:
         lines += ["## 审查输入清单", f"- `{inputs_dir}/MANIFEST.json`", ""]
     lines += ["## 审查焦点三问",
-              "见 `.atlas/shared/independent-review.md` §10.4（只引路径，不复制正文）。", ""]
+              *_load_focus_questions_text(root),
+              "（全文判据见 `.atlas/shared/independent-review.md` §10.4）", ""]
     target.write_text("\n".join(lines), encoding="utf-8")
     return target
 
@@ -231,8 +367,10 @@ def _coverage_paths(cli_json: Path, key: str = "completed") -> list[str]:
 
 def write_review_request(unit: str, args: argparse.Namespace, background: Path,
                          inputs_dir: Path | None, cli_json: Path, agent_dir: Path,
-                         root: Path, trees: list[dict] | None = None) -> Path:
-    """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（不复制正文）。"""
+                         root: Path, trees: list[dict] | None = None, *,
+                         scope_candidates: list[str] | None = None,
+                         task_paths: list[str] | None = None) -> Path:
+    """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（单源内联三问与越界清单）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
     manifest_ptr = (f"- 输入清单：`{inputs_dir / 'MANIFEST.json'}`（按清单读当前文件，不拷贝）"
                     if inputs_dir is not None else "- 输入清单：未生成（缺资产，按当前代码事实调查）")
@@ -240,6 +378,11 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "status": "completed",
         "executor": "session-subagent",
         "summary": {"files_reviewed": 0, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none|finding",
+            "responsibility": "none|finding",
+            "special_cases_legacy": "none|finding",
+        },
         "comments": [{
             "severity": "critical|high|medium|low",
             "category": "bug|security|performance|maintainability|test|style|documentation",
@@ -277,8 +420,12 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "## 独立性要求（硬）",
         "- 派一个 **fresh-context 子代理** 执行审查：**不得**继承实现/生成时的上下文。",
         "- 子代理只读下面的指针，不读整仓；**只写产物**，不得改业务代码、不得改暂存区。", "",
+        "## 范围边界（机器核对）",
+        *_scope_check_lines(scope_candidates, task_paths), "",
         "## 权威输入", f"- 背景：`{background}`", manifest_ptr,
-        "- 审查焦点三问：`.atlas/shared/independent-review.md` §10.4", "",
+        "- 审查焦点三问（全文见 `.atlas/shared/independent-review.md` §10.4）：",
+        *[f"  {ln}" for ln in _load_focus_questions_text(root)],
+        "- 越界与原始口径核对：若确认稿相对 `items.md`/原始报告多出接口参数、返回包装或共享层改动，且无需求方依据，须在 `focus_questions` 标 `finding` 并写入 `comments[]`（至少 `high`/`medium`）。", "",
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
         "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
@@ -948,7 +1095,14 @@ def main() -> int:
                       f"--out {outdir / 'inputs'}")
         else:
             inputs_dir = run_inputs(root, outdir, args.inputs)
-            bg = build_background(root, outdir, args.unit, args, inputs_dir)
+            scope_candidates = (
+                _staged_candidates(root, pinned_trees) if args.staged
+                else _range_changed_files(root, args.ref_from, args.ref_to)
+            )
+            bg = build_background(root, outdir, args.unit, args, inputs_dir,
+                                  active_task=active_task,
+                                  scope_candidates=scope_candidates,
+                                  task_paths=task_paths)
             steps.append({"name": "background", "status": "ok", "detail": str(bg)})
             if inputs_dir:
                 steps.append({"name": "inputs", "status": "ok",
@@ -991,7 +1145,14 @@ def main() -> int:
         except CandidateError as exc:
             return die(f"候选指纹不可得，不派工：{exc}")  # 落盘前判，不留半截派工产物
         inputs_dir = run_inputs(root, outdir, args.inputs)
-        bg = build_background(root, outdir, args.unit, args, inputs_dir)
+        scope_candidates = (
+            _staged_candidates(root, pinned_trees) if args.staged
+            else _range_changed_files(root, args.ref_from, args.ref_to)
+        )
+        bg = build_background(root, outdir, args.unit, args, inputs_dir,
+                              active_task=active_task,
+                              scope_candidates=scope_candidates,
+                              task_paths=task_paths)
         steps.append({"name": "background", "status": "ok", "detail": str(bg)})
         if inputs_dir:
             steps.append({"name": "inputs", "status": "ok",
@@ -1025,7 +1186,9 @@ def main() -> int:
                 info(f"INFO: 不消费旧 {cli_json.name}——{stale}；已归档 {archived}，"
                      f"须按当前候选重新审查")
         if not cli_json.is_file():
-            packet = write_review_request(args.unit, args, bg, inputs_dir, cli_json, outdir, root, pinned_trees)
+            packet = write_review_request(
+                args.unit, args, bg, inputs_dir, cli_json, outdir, root, pinned_trees,
+                scope_candidates=scope_candidates, task_paths=task_paths)
             write_dispatch(outdir, args.unit, args.round, candidate)
             steps.append({"name": "session_review", "status": "PENDING", "detail": str(packet)})
             rerun = f"atlas review --unit {args.unit}"
@@ -1086,6 +1249,8 @@ def main() -> int:
             "--round", str(args.round), "--expected-files", str(expected),
             "--reviewed-files", ",".join(reviewed), "--scope-manifest", scope_manifest,
             "--scope", scope]
+    if executor == "session":
+        conv += ["--require-focus-questions"]
     if args.delta_only:
         conv += ["--delta-only"]
         if args.base_sha:

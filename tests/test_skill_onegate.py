@@ -51,9 +51,12 @@ E_GOAL_BANDS = "E_GOAL_BANDS"
 E_GOAL_ACCEPT = "E_GOAL_ACCEPT"
 E_GOAL_POSITION = "E_GOAL_POSITION"
 E_SKIP_EXAMPLE = "E_SKIP_EXAMPLE"
+E_EXT_REVIEW_TRIAGE = "E_EXT_REVIEW_TRIAGE"
+E_EXT_REVIEW_POSITION = "E_EXT_REVIEW_POSITION"
 
 _TERM_MARKERS = ("术语定稿唯一落点", "8–12", "不另立词表节")
 _GOAL_MARKERS = ("野心目标", "兜底线", "验收边界")
+_EXT_MARKERS = ("外部 / 自动代码评审建议五分拣", "后三类默认不自动落码", "先读仓核实")
 
 
 def _read_skill() -> str:
@@ -113,6 +116,13 @@ def _violations(text: str) -> list[str]:
     if not (sec0 != -1 and sec1 != -1 and skip != -1 and sec0 < skip < sec1):
         bad.append(E_SKIP_EXAMPLE)
 
+    # 问题五（issue #121 / RFC-20261225-01）：外部/自动评审建议五分拣须落在 §3 内。
+    if not all(k in text for k in _EXT_MARKERS):
+        bad.append(E_EXT_REVIEW_TRIAGE)
+    sec4 = text.find("## 4.")
+    if sec3 == -1 or sec4 == -1 or not all(k in text[sec3:sec4] for k in _EXT_MARKERS):
+        bad.append(E_EXT_REVIEW_POSITION)
+
     return bad
 
 
@@ -149,6 +159,10 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (lambda t: _relocate(t, "验收边界", "## 3. 意见处置"), E_GOAL_POSITION),
     (_drop("单文件单符号改名"), E_SKIP_EXAMPLE),
     (lambda t: _relocate(t, "单文件单符号改名", "## 3. 意见处置"), E_SKIP_EXAMPLE),
+    (_drop("外部 / 自动代码评审建议五分拣"), E_EXT_REVIEW_TRIAGE),
+    (_drop("后三类默认不自动落码"), E_EXT_REVIEW_TRIAGE),
+    (_drop("先读仓核实"), E_EXT_REVIEW_TRIAGE),
+    (lambda t: _relocate(t, "外部 / 自动代码评审建议五分拣", "## 5. 与既有面的关系"), E_EXT_REVIEW_POSITION),
 ]
 
 

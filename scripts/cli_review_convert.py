@@ -216,6 +216,8 @@ def main() -> int:
     ap.add_argument("--accept-by", help="确认人（--accept-scope-drift 时必填）")
     ap.add_argument("--accept-reason", help="确认理由（--accept-scope-drift 时必填）")
     ap.add_argument("--user-confirmed", action="store_true", help="确认内容漂移由用户显式作出")
+    ap.add_argument("--require-focus-questions", action="store_true",
+                    help="强制要求输入含极简 3 键 focus_questions（session 执行器启用）")
     args = ap.parse_args()
     root = Path(args.root).resolve()
     schema_version = args.schema_version if args.schema_version is not None else (
@@ -259,6 +261,16 @@ def main() -> int:
         return die(f"{dup_unit_file} 已存在 —— 同 (unit, round) 不得覆盖，round 必须递增（骨架 §4）")
     # 声明在落盘前读完：形状错就不留半截产物
     resolves_entries = load_resolves(args.resolves) if args.resolves else []
+    fq_required = bool(args.require_focus_questions) or (
+        isinstance(payload, dict) and payload.get("executor") in ("session-subagent", "session"))
+    fq_present = isinstance(payload, dict) and "focus_questions" in payload
+    fq_value: dict[str, str] | None = None
+    if fq_required or fq_present:
+        fq_raw = payload.get("focus_questions") if fq_present else None
+        fq_errs = review_policy.validate_focus_questions(fq_raw, checks, required=True)
+        if fq_errs:
+            return die("；".join(fq_errs))
+        fq_value = {k: fq_raw[k] for k in review_policy.FOCUS_QUESTION_KEYS}
     cli_status = cov["cli_status"]
     selected_files = cov["selected"]
     failed_files = cov["failed"]
@@ -423,6 +435,10 @@ def main() -> int:
         review["escalation"] = {"to": args.escalate_to, "reason": args.escalate_reason}
     if resolves_entries:
         review["resolves"] = resolves_entries
+    if fq_value is not None:
+        review["focus_questions"] = fq_value
+    if fq_required:
+        review["focus_questions_required"] = True
     if args.delta_only:
         review["delta_only"] = True
         if args.base_sha:
@@ -460,6 +476,9 @@ def main() -> int:
     if resolves_entries:
         lines += [f"- 跨轮关闭声明：{len(resolves_entries)} 条（`resolves`，由 "
                   f"`review_closure.py` 对账；非门，不改变本报告状态）"]
+    if fq_value is not None:
+        fq_summary = " / ".join(f"{k}={fq_value[k]}" for k in review_policy.FOCUS_QUESTION_KEYS)
+        lines += [f"- 审查焦点三问：{fq_summary}"]
     if args.delta_only:
         all_delta = delta_issues + delta_notes
         lines += [f"- delta：base `{args.base_sha or '—'}` → head `{head_sha or '—'}`；"

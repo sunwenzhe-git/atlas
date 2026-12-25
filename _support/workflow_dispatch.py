@@ -137,7 +137,7 @@ def assemble_curated_context(root: Path, task: dict,
     lines.extend([
         "",
         "## 5. 执行规范与完成定义 (Instructions for Agent)",
-        "1. 请依据上述需求卡与 AC 断言完成代码修改；",
+        "1. 请依据上述需求卡与 AC 断言完成代码修改；严格受限于本卡 `paths` / AC 范围，不改需求未要求的共享模型、公共查询语义与对外接口契约；",
         "2. 若实现中出现同类技术踩坑/反复纠偏（≥2 次）或明确盲区，可在暂存前按 `.atlas/shared/layout.md` §4.1 增量沉淀至 `.atlas/spec/conventions/<topic>.md`（禁改 `testid.md`、禁通用代码风格、禁 `**`）；",
         "3. 修改完成后，请执行 `git add <改动文件>` 暂存修改；",
         "4. 运行核验（`verify` = 暂存区独立审查，**不要再单独跑一次 review**；"

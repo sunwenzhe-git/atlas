@@ -146,6 +146,21 @@ def validate_report(d: Path, scope_manifest: Path | None = None) -> Result:
     res.add("分级闭集 + 回退环", "FAIL" if bad_lv else "PASS",
             ("；".join(bad_lv))[:200] if bad_lv else f"{len(checks)} 条 finding 闭集与回退环齐")
 
+    # 极简三问锚（RFC-20261225-01）：独立于 schema_version（防 --schema-version 1 绕过），
+    # 只对携带 focus_questions 或 focus_questions_required=true 的报告生效（历史 v4 / 外部 CLI 零追溯）。
+    fq_req_present = "focus_questions_required" in data
+    fq_req = data.get("focus_questions_required")
+    fq_bad: list[str] = []
+    if fq_req_present and not isinstance(fq_req, bool):
+        fq_bad.append("`focus_questions_required` 若存在必须为 bool")
+    if "focus_questions" in data or fq_req is True:
+        fq_bad.extend(review_policy.validate_focus_questions(
+            data.get("focus_questions"), checks, required=True))
+        res.add("审查焦点三问（focus_questions）", "FAIL" if fq_bad else "PASS",
+                "；".join(fq_bad) if fq_bad else "3 键闭集与 checks 自洽齐")
+    elif fq_bad:
+        res.add("审查焦点三问（focus_questions）", "FAIL", "；".join(fq_bad))
+
     # 应审/实审先解析（映射复算要把 §6 第 8 条的 WARN 下限算进去 —— cli_review_convert 同规则：
     # Critical ⇒ FAIL；否则 Major 或 M≠N 或预算击穿 ⇒ WARN；否则 PASS）
     exp, rev = data.get("expected"), data.get("reviewed")

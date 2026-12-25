@@ -588,7 +588,13 @@ def test_verify_session_binding_survives_backflow_restage(tmp_path: Path) -> Non
     assert (r_dir / "review-dispatch.json").is_file()
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
+        "executor": "session-subagent",
         "summary": {"files_reviewed": 1, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none",
+            "responsibility": "none",
+            "special_cases_legacy": "none",
+        },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
             "selected": [{"path": IMPL}], "completed": [{"path": IMPL}],

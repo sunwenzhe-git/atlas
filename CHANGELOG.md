@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### 越界信号机算、三问内联与极简 `focus_questions` 门（issue #121 / RFC-20261225-01，2026-12-25 落刀）
+
+- feat(review): `scripts/atlas_review.py` 复用 `_support/workflow_progress.py::_classify_staged` 在 `review-request.md` 与 `background.md` 置顶输出超出 `task.paths` 的文件清单（无 `paths` 时显式提示无法机判）；从 `active_task["requirement_root"]`（及显式 `--requirement` 回退）解析真实需求落点并排展示确认稿 `requirement.md` 与原始口径 `items.md`/`work/`；运行期从 `shared/independent-review.md` §10.4 单源抽取内联三问正文；`session` 骨架增加 `executor: "session-subagent"` 与极简 3 键 `focus_questions` 并传 `--require-focus-questions`。
+- feat(review): `_support/review_policy.py` 新增 `validate_focus_questions`（3 键严格闭集 `impact_radius`/`responsibility`/`special_cases_legacy` ∈ `{"none","finding"}`，标 `finding` 须有 `checks[]` 条目）；`scripts/cli_review_convert.py` 对 `session` 及带字段输入在写盘前校验（exit 2 零半截产物）并落盘 `focus_questions`/`focus_questions_required` 与 README 摘要；`scripts/validate_review_report.py` 独立于 `schema_version` 校验（历史 v4 与外部 CLI 零追溯红）。
+- docs(wiring,skill,contracts): `patches/project-wiring/agent-pointer.md` 补 1 行改动边界红线；`_support/workflow_dispatch.py` `dispatch.md` §5 补 1 句执行边界；`skills/atlas-onegate/SKILL.md` §3 补外部/自动代码评审建议五分拣；`shared/independent-review.md`、`shared/closeout.md`、`shared/gates.md`（M401–M404 与 `research/decisions/2026-12-25-scope-boundary-and-three-questions-closure.md` 出院证）同步。
+- 测试：`tests/test_atlas_review.py` +2、`tests/test_cli_review_convert.py` +2、`tests/test_review_report.py` +1、`tests/test_project_wiring.py`、`tests/test_skill_onegate.py` +4 定向变异；四段变异证明 M401–M404 全过；夹具/计数/锚经 `sync_artifacts.py` 对齐（3218→3227）。
+
 ### 流程减负：复核收窄 + 发版不重复本地全量（RFC-20261224-02，2026-12-25 落刀）
 
 - docs(skill): `atlas-issue-fix` §2.3 定义 r2+ 复核范围五项（r1 findings / §6 处置表 / 自批基线 diff〔批基线 = r1 留痕 HEAD sha，不用 tag〕/ 新增改动测试 / 落刀记录）+「跑相关测试 + 最小探针」「无处置 hunk 单列」「以五项为界、不扩为全仓复读」；§2.2 派工句。

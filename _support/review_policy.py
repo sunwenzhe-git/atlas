@@ -14,6 +14,46 @@ import re
 
 LEVELS = ("Critical", "Major", "Minor")
 ROUND_CAP = 4  # D129 过程收敛上限（转换器 / 形态门 / 台账共用同一个数）
+FOCUS_QUESTION_KEYS = ("impact_radius", "responsibility", "special_cases_legacy")
+FOCUS_QUESTION_VALUES = ("none", "finding")
+
+
+def validate_focus_questions(raw: object, checks: object = None,
+                             *, required: bool = False) -> list[str]:
+    """极简三问锚校验（RFC-20261225-01）：3 键闭集，值 ∈ {none, finding}。
+
+    - 缺失且 required=False ⇒ 返回空（历史 v4 / 外部 CLI 零追溯）；
+    - required=True 或字段存在（含 null / 非 dict）⇒ 强制校验键集严格相等与值闭集；
+    - 任一题标 `finding` 时，`checks` 必须含至少 1 条 finding（不得静默放行）。
+    """
+    if raw is None and not required:
+        return []
+    if not isinstance(raw, dict):
+        return ["`focus_questions` 必须为对象（含 impact_radius / responsibility / special_cases_legacy）"]
+    expected = set(FOCUS_QUESTION_KEYS)
+    actual = set(raw.keys())
+    if actual != expected:
+        missing = sorted(expected - actual)
+        extra = sorted(actual - expected)
+        parts: list[str] = []
+        if missing:
+            parts.append(f"缺键 {missing}")
+        if extra:
+            parts.append(f"含未知键 {extra}")
+        return [f"`focus_questions` 键集必须严格等于 {list(FOCUS_QUESTION_KEYS)}（{'；'.join(parts)}）"]
+    errs: list[str] = []
+    has_finding = False
+    for key in FOCUS_QUESTION_KEYS:
+        val = raw.get(key)
+        if val not in FOCUS_QUESTION_VALUES:
+            errs.append(f"`focus_questions.{key}`={val!r} 不在闭集 {list(FOCUS_QUESTION_VALUES)}")
+        elif val == "finding":
+            has_finding = True
+    if has_finding:
+        if not isinstance(checks, list) or not any(isinstance(c, dict) for c in checks):
+            errs.append("`focus_questions` 存在 `finding` 但 `checks[]` 为空"
+                        "（命中三问问题必须写入 checks[]，不得静默放行）")
+    return errs
 DISPOSITIONS = ("open", "fixed", "false_positive", "intentional", "ignored")
 # `resolves` 声明只接受「关闭」四类（open 不是关闭）；取证面 = fixed / false_positive
 RESOLVES_STATUSES = ("fixed", "false_positive", "intentional", "ignored")

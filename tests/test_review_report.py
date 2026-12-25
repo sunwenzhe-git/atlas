@@ -695,3 +695,43 @@ def test_premise_optional_fields_shape() -> None:
                        "checks": [{**GOOD["checks"][0], **extra}]}
             p = run(mk_report(Path(td), payload))
             assert p.returncode == 1 and needle in p.stdout, (extra, p.stdout)
+
+
+def test_focus_questions_checked_independently_of_schema_version() -> None:
+    """M403（RFC-20261225-01）：schema_version=1 同样检验 focus_questions；历史报告零追溯。"""
+    # 1) schema_version=1 + 非法 focus_questions ⇒ FAIL
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {**GOOD, "schema_version": 1, "focus_questions": None}))
+        assert p.returncode == 1 and "focus_questions" in p.stdout, p.stdout
+    # 2) schema_version=1 + 标 finding 但 checks 为空 ⇒ FAIL
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {
+            **GOOD, "schema_version": 1, "status": "PASS", "ok": True, "checks": [],
+            "focus_questions": {
+                "impact_radius": "finding",
+                "responsibility": "none",
+                "special_cases_legacy": "none",
+            },
+        }))
+        assert p.returncode == 1 and "checks[]" in p.stdout, p.stdout
+    # 3) focus_questions_required=true 缺字段 ⇒ FAIL；非 bool ⇒ FAIL
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {**GOOD, "schema_version": 2, "focus_questions_required": True}))
+        assert p.returncode == 1 and "focus_questions" in p.stdout, p.stdout
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {**GOOD, "schema_version": 2, "focus_questions_required": "yes"}))
+        assert p.returncode == 1 and "bool" in p.stdout, p.stdout
+    # 4) 合法 focus_questions（none 或 finding+checks）⇒ PASS；不带字段的旧报告 ⇒ PASS
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {
+            **GOOD, "schema_version": 2, "focus_questions_required": True,
+            "focus_questions": {
+                "impact_radius": "none",
+                "responsibility": "none",
+                "special_cases_legacy": "none",
+            },
+        }))
+        assert p.returncode == 0, p.stdout
+    with tempfile.TemporaryDirectory() as td:
+        p = run(mk_report(Path(td), {**GOOD, "schema_version": 2}))
+        assert p.returncode == 0, p.stdout

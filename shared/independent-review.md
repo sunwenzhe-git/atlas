@@ -221,7 +221,9 @@ atlas-grill（提炼刺痛代价与致命冲突） → 用户拍板关键抉择
 
 ### 10.4 审查焦点三问（2026-10-09 补，`3507 BP`，ATLAS-UPSTREAM #190）
 
-细节归机器门（lint / 类型 / 测试在目标项目侧），实例 ⑤ 的审查者只聚焦**架构判断**——判断类维度机器判不了（与 apply 三问门「门是语义判断」同源口径）。三问随 §10.1 的 background 注入（`closeout.md` 步骤 10 引用本节，**不复制正文**）：
+细节归机器门（lint / 类型 / 测试在目标项目侧），实例 ⑤ 的审查者只聚焦**架构判断**——判断类维度机器判不了（与 apply 三问门「门是语义判断」同源口径）。三问正文以本节为唯一真相源，运行期由 `atlas review` 动态抽取内联进 `background.md` 与 `review-request.md`（不另造静态副本；`closeout.md` 步骤 10 引用本节）：
+
+- **机器越界信号与极简三问锚（2026-12-25，`RFC-20261225-01` / issue #121）**：`atlas review` 复用 `_support/workflow_progress.py::_classify_staged` 在派工单与背景置顶列出超出任务卡 `paths` 的文件清单（多卡暂存时只作高信号提示，不做盲目自动 FAIL），并解析真实 `requirement_root` 并排注入原始口径（`items.md`/`work/` 或节点报告）与确认稿（`requirement.md`）。`session` 执行器审查须在 `cli.json` 输出极简 3 键 `focus_questions`（`impact_radius` / `responsibility` / `special_cases_legacy` ∈ `{"none", "finding"}`）：缺字段或形态非法 exit 2 拒产，任一题标 `finding` 时 `checks[]` 须有条目（不得静默放行）；发现越界或确认稿夹带私货直接写入 `checks[]`（至少 `Major`），不设可自填豁免字段（确需受控保留走既有带签字 `disposition`/`resolves`）。`validate_review_report.py` 独立于 `schema_version` 校验该字段（历史 v4 与外部 CLI 未带该字段时零追溯红）。
 
 > **`atlas workflow verify` 不跑项目测试（2026-12-20，`RFC-20261220-02`）**：`verify` 的职责是「审暂存区 diff」，**不是**「跑测试」。项目测试命令由 `.adapter-out/tests/<app>.json`（`adapters/tests.py` 产物）声明，verify 只在结论面**提示**这些命令、不替用户执行——执行面的连带（e2e 需浏览器与起服务、快照/覆盖率写盘会打红 finish 的新鲜度门、子进程孤儿、采纳仓 `.gitignore` 不受 Atlas 控制）经两轮对抗评审均判爆炸半径超收益。要跑测试：按提示行传 `--check-cmd "<命令>"`，或交给项目自己的 CI。本边界与 §10.4 首句「测试在目标项目侧」同源，不是新裁决。
 

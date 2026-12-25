@@ -58,6 +58,10 @@ def test_snippet_exists() -> None:
     # issue #113：并行前馈必须携带可执行收口形态（前馈与门禁同口径）——
     # 收口次序与审查面两句被改写时必须显式动这里，不许悄悄丢（措辞钉不构成行为证明）。
     assert "逐卡交错" in body and "整个暂存区" in body, "指针段缺多卡收口次序/审查面口径"
+    # issue #121 / RFC-20261225-01：常驻置顶指针保留 1 行改动边界红线（指向 atlas-onegate §3）。
+    assert "改动边界" in body and "共享模型" in body and "atlas-onegate" in body, (
+        "指针段缺改动边界红线"
+    )
 
 
 def test_agents_injects_at_head_and_idempotent() -> None:

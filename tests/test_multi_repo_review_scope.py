@@ -94,7 +94,13 @@ def test_multi_tree_staged_review_seals_member(tmp_path: Path) -> None:
     assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
     report = sorted((root / "product" / "reviews").glob("*-impl-review-U"))[-1]
     (report / "cli.json").write_text(json.dumps({
-        "status": "completed", "summary": {"files_reviewed": 2, "comments": 0},
+        "status": "completed", "executor": "session-subagent",
+        "summary": {"files_reviewed": 2, "comments": 0},
+        "focus_questions": {
+            "impact_radius": "none",
+            "responsibility": "none",
+            "special_cases_legacy": "none",
+        },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
             "selected": [{"path": "src/a.ts"}, {"path": "web/x.ts"}],
