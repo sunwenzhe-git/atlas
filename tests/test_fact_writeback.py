@@ -186,6 +186,40 @@ def test_register_requires_committed_tree(tmp_path: Path) -> None:
     _make_domain(root)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-qm", "init"], cwd=root, check=True, capture_output=True)
+    doc = req / REQUIREMENT_DOC_FILE
+    before = doc.read_bytes()
+    lock = root / ".git" / "index.lock"
+    lock.touch()
+    try:
+        failed = register_fact_snapshot(root, req)
+        assert failed["status"] == "error" and "index.lock" in str(failed["findings"])
+        assert doc.read_bytes() == before
+    finally:
+        lock.unlink()
+    rel = doc.relative_to(root).as_posix()
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+
+    staged_only = before + b"<!-- staged-only snapshot draft -->\n"
+    doc.write_bytes(staged_only)
+    git("add", "--", rel)
+    doc.write_bytes(before)
+    index_before = git("ls-files", "--stage", "--", rel)
+    rejected = register_fact_snapshot(root, req)
+    assert rejected["status"] == "error" and "暂存" in str(rejected["findings"]), rejected
+    assert doc.read_bytes() == before
+    assert git("ls-files", "--stage", "--", rel) == index_before
+    assert git("show", f":{rel}") == staged_only
+    assert current_attempt(req) is None
+    with doc.open("ab") as handle:
+        handle.write(b"<!-- later snapshot draft -->\n")
+    rejected = register_fact_snapshot(root, req)
+    assert rejected["status"] == "error" and "未暂存" in str(rejected["findings"]), rejected
+    assert b"later snapshot draft" in doc.read_bytes()
+    assert current_attempt(req) is None
+    assert git("show", f":{rel}") == staged_only
+    git("add", "--", rel)
     result = register_fact_snapshot(root, req)
     assert result["status"] == "registered"
     fields = read_requirement_fields(req)
@@ -205,6 +239,56 @@ def test_register_state_gates(tmp_path: Path) -> None:
     req = _make_req(root, status="候选", metadata={"affected_domains": "demo"})
     result = register_fact_snapshot(root, req)
     assert result["status"] == "rejected" and "候选" in result["findings"][0]
+
+
+def test_register_refuses_unmerged_index_before_first_stage(tmp_path: Path, monkeypatch) -> None:
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    req = _make_req(root, metadata={"affected_domains": "demo"})
+    _make_domain(root)
+    _commit_all(root)
+    doc = req / REQUIREMENT_DOC_FILE
+    rel = doc.relative_to(root).as_posix()
+    before = doc.read_bytes()
+
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, check=True,
+                              input=data, capture_output=True).stdout
+
+    base_oid = git("rev-parse", f":{rel}").decode().strip()
+    ours = git("hash-object", "-w", "--stdin", data=before + b"ours\n").decode().strip()
+    theirs = git("hash-object", "-w", "--stdin", data=before + b"theirs\n").decode().strip()
+    conflict = [f"0 {'0' * len(base_oid)}\t{rel}"]
+    conflict.extend(f"100644 {oid} {stage}\t{rel}"
+                    for stage, oid in enumerate((base_oid, ours, theirs), 1))
+    conflict_data = ("\n".join(conflict) + "\n").encode()
+    git("update-index", "--index-info", data=conflict_data)
+    index_before = git("ls-files", "--unmerged", "--", rel)
+    assert len(index_before.splitlines()) == 3
+
+    blocked = register_fact_snapshot(root, req)
+    assert blocked["status"] == "error" and "索引冲突" in str(blocked["findings"]), blocked
+    assert git("ls-files", "--unmerged", "--", rel) == index_before
+    assert doc.read_bytes() == before and current_attempt(req) is None
+    git("add", "--", rel)
+
+    real_add = fw._git_add
+
+    def add_with_new_conflict(*args, **kwargs):
+        git("update-index", "--index-info", data=conflict_data)
+        return real_add(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fw, "_git_add", add_with_new_conflict)
+        raced = register_fact_snapshot(root, req)
+    assert raced["status"] == "error" and "索引冲突" in str(raced["findings"]), raced
+    assert git("ls-files", "--unmerged", "--", rel) == index_before
+    assert doc.read_bytes() == before and current_attempt(req) is None
+
+    git("add", "--", rel)
+    recovered = register_fact_snapshot(root, req)
+    assert recovered["status"] == "registered", recovered
+    assert git("show", f":{rel}") == doc.read_bytes()
 
 
 # ── D3 行编辑三操作 + retire 闭包（候选文档基面，NF2）────────────────────────
@@ -394,7 +478,38 @@ def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatc
     (node / "items.md").write_text(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
         "| R-02 | p2 | 变更 | 变更后的条目原文 |\n\n条目总数：1\n", encoding="utf-8")
-    gate = run_closeout_gate(root, "product/requirements/demo-req/changes/CHG-20261202-01")
+    rel = node.relative_to(root).as_posix()
+    before = {p: p.read_bytes() for p in (
+        node / REQUIREMENT_DOC_FILE, base / REQUIREMENT_DOC_FILE, base / "items.md",
+        root / "product" / "facts" / "demo-facts.md",
+    )}
+    lock = root / ".git" / "index.lock"
+    lock.touch()
+    try:
+        failure = run_closeout_gate(root, rel)
+        assert failure["status"] == "error" and "index.lock" in str(failure["findings"]), failure
+        assert not failure["status_advanced"] and current_attempt(node) is None
+        assert all(p.read_bytes() == data for p, data in before.items())
+    finally:
+        lock.unlink()
+    doc = base / REQUIREMENT_DOC_FILE
+    with doc.open("ab") as handle:
+        handle.write(b"<!-- reviewer's unstaged base edit -->\n")
+    blocked = run_closeout_gate(root, rel)
+    assert blocked["status"] == "error" and "未暂存" in str(blocked["findings"]), blocked
+    assert current_attempt(node) is None and b"reviewer's unstaged base edit" in doc.read_bytes()
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
+    draft = node / REQUIREMENT_DOC_FILE
+    with draft.open("ab") as handle:
+        handle.write(b"<!-- later child draft -->\n")
+    blocked = run_closeout_gate(root, rel)
+    assert blocked["status"] == "error" and "未暂存" in str(blocked["findings"]), blocked
+    assert b"later child draft" in draft.read_bytes()
+    assert current_attempt(node) is None
+    subprocess.run(["git", "add", "--", draft.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
+    gate = run_closeout_gate(root, rel)
     assert gate["status_advanced"] is True, gate
     base_text = (base / "requirement.md").read_text(encoding="utf-8")
     assert "## 变更 CHG-20261202-01" in base_text
@@ -492,12 +607,42 @@ def test_already_closed_gate_sync_backfills_and_records_attempt(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
         "| R-03 | p3 | 存量 | 已收口存量条目 |\n\n条目总数：1\n", encoding="utf-8")
     rel = "product/requirements/demo-req/changes/CHG-20261202-02"
+    doc = base / REQUIREMENT_DOC_FILE
+    edited = b"<!-- editor wrote after merge -->"
+    git_add = fw._git_add
+
+    def stage_with_competing_edit(stage_root: Path, files: list[str], *, validate) -> None:
+        try:
+            git_add(stage_root, files, validate=validate)
+        except RuntimeError:
+            with doc.open("ab") as handle:
+                handle.write(edited + b"\n")
+            raise
+
+    lock = root / ".git" / "index.lock"
+    lock.touch()
+    try:
+        with monkeypatch.context() as stage_patch:
+            stage_patch.setattr(fw, "_git_add", stage_with_competing_edit)
+            failure = run_closeout_gate(root, rel)
+        assert "index.lock" in str(failure["findings"]), failure
+        assert "写盘后内容变化" in str(failure["findings"]), failure
+        assert edited in doc.read_bytes()
+        assert not failure["written_files"] and not attempts_load(node)
+    finally:
+        lock.unlink()
+    blocked = run_closeout_gate(root, rel)
+    assert "未暂存" in str(blocked["findings"]) and not blocked["written_files"], blocked
+    assert edited in doc.read_bytes() and not attempts_load(node)
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
     gate = run_closeout_gate(root, rel)
     assert gate["skipped_reason"] == "already_closed"
     rel_base_doc = "product/requirements/demo-req/requirement.md"
     rel_base_items = "product/requirements/demo-req/items.md"
     assert {rel_base_doc, rel_base_items} <= set(gate["written_files"])
     assert "已收口存量正文。" in (base / "requirement.md").read_text(encoding="utf-8")
+    assert edited in doc.read_bytes()
     assert "R-03" in (base / "items.md").read_text(encoding="utf-8")
     rows = attempts_load(node)
     assert any(rel_base_doc in (row.get("merged_files") or []) for row in rows)
@@ -532,6 +677,15 @@ def test_already_closed_gate_recovers_marker_without_attempt(
         + "\n## 变更 CHG-20261202-03\n\n已并入但缺 attempt。\n\n"
         + "<!-- atlas:merged-change:CHG-20261202-03 -->\n", encoding="utf-8")
     rel = "product/requirements/demo-req/changes/CHG-20261202-03"
+    staged_before = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=root,
+                                   check=True, capture_output=True).stdout
+    blocked = run_closeout_gate(root, rel)
+    assert "未暂存" in str(blocked["findings"]) and not blocked["written_files"], blocked
+    assert not attempts_load(node) and "<!-- atlas:merged-change:" in doc.read_text(encoding="utf-8")
+    assert subprocess.run(["git", "diff", "--cached", "--binary"], cwd=root,
+                          check=True, capture_output=True).stdout == staged_before
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
     gate = run_closeout_gate(root, rel)
     assert gate["skipped_reason"] == "already_closed"
     assert "product/requirements/demo-req/requirement.md" in gate["written_files"]
@@ -1505,11 +1659,12 @@ def test_closed_changes_merge_status_three_states(tmp_path: Path) -> None:
     base = _make_req(root, status="已收口", metadata={
         "affected_domains": "demo", "affects_global_fact": "否", "fact_snapshot": "如下"})
     _make_zero_fact_change(base, chg_id="CHG-20261224-01", status="已收口")
-    _make_zero_fact_change(base, chg_id="CHG-20261224-02", status="已收口")
+    _make_zero_fact_change(base, chg_id="CHG-20261224-02", status="已收口", with_items=False)
     base_doc = base / "requirement.md"
     base_doc.write_text(base_doc.read_text(encoding="utf-8") + "\n"
                         "<!-- atlas:merged-change:CHG-20261224-02 -->\n", encoding="utf-8")
     _make_zero_fact_change(base, chg_id="CHG-20261224-03", status="已拆")
+    _commit_all(root)
     base_before = base_doc.read_text(encoding="utf-8")
     items_before = (base / "items.md").read_text(encoding="utf-8")
     rows = closed_changes_merge_status(root, base)
@@ -1628,3 +1783,328 @@ def test_sync_changes_apply_holds_write_lock(tmp_path: Path) -> None:
     p_ok = run("--apply")
     assert p_ok.returncode == 0, p_ok.stderr
     assert "## 变更 CHG-20261224-01" in (base / "requirement.md").read_text(encoding="utf-8")
+
+
+def test_sync_changes_reports_index_failure_and_recovers(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    base = _make_req(root, status="已收口")
+    _make_zero_fact_change(base, "CHG-20261224-00", status="已收口", with_items=False)
+    _commit_all(root)
+    script = Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py"
+    env = dict(os.environ, PYTHONUTF8="1")
+
+    def sync(path: Path):
+        return subprocess.run(
+            [sys.executable, str(script), "--root", str(root), "sync-changes",
+             "--requirement", path.relative_to(root).as_posix(), "--apply", "--json"],
+            capture_output=True, encoding="utf-8", timeout=60, env=env)
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+
+    initial = sync(base)
+    assert initial.returncode == 0, initial.stdout
+    rows = attempts_load(base)
+    assert rows[-1]["merged_files"] == ["product/requirements/demo-req/requirement.md"]
+
+    node = _make_zero_fact_change(base, status="已收口")
+    other = _make_zero_fact_change(base, "CHG-20261224-02", status="已收口")
+    other_items = other / "items.md"
+    other_items.write_text(other_items.read_text(encoding="utf-8").replace("R-02", "R-03"),
+                           encoding="utf-8", newline="\n")
+    base_doc, base_items = base / "requirement.md", base / "items.md"
+    base_doc.write_bytes(base_doc.read_bytes().replace(b"\n", b"\r\n"))
+    _commit_all(root)
+    user_file = root / "user.md"
+    user_file.write_bytes(b"staged user content\n")
+    git("add", "user.md")
+    user_file.write_bytes(b"later worktree content\n")
+    staged_before = git("diff", "--cached", "--binary")
+    before = {path: path.read_bytes() for path in (base_doc, base_items)}
+
+    lock = root / ".git" / "index.lock"
+    lock.touch()
+    try:
+        failed = sync(node)
+        assert failed.returncode == 1, (failed.stdout, failed.stderr)
+        result = json.loads(failed.stdout)
+        error = "\n".join(result["errors"])
+        assert "git add" in error and "index.lock" in error and "128" in error, error
+        assert not result["merged"] and not result["files"]
+        assert attempts_load(base) == rows
+        assert git("diff", "--cached", "--binary") == staged_before
+        assert {path: path.read_bytes() for path in before} == before
+    finally:
+        lock.unlink()
+
+    later_edit = b"<!-- later base edit -->"
+    changed = [path.relative_to(root).as_posix() for path in before]
+    with base_doc.open("ab") as doc:
+        doc.write(b"\r\n<!-- user's staged base edit -->\r\n")
+    unstaged = sync(base)
+    assert unstaged.returncode == 1, unstaged.stdout
+    assert "未暂存" in str(json.loads(unstaged.stdout)["errors"])
+    assert git("diff", "--cached", "--binary") == staged_before
+    assert attempts_load(base) == rows
+    git("add", changed[0])
+    staged_doc = git("show", f":{changed[0]}")
+    with base_doc.open("ab") as doc:
+        doc.write(b"\r\n" + later_edit + b"\r\n")
+    conflicted = sync(base)
+    assert conflicted.returncode == 1, conflicted.stdout
+    assert "未暂存" in str(json.loads(conflicted.stdout)["errors"])
+    assert git("show", f":{changed[0]}") == staged_doc
+    assert later_edit in base_doc.read_bytes()
+    assert attempts_load(base) == rows
+    git("add", changed[0])
+    recovered = sync(base)
+    assert recovered.returncode == 0, (recovered.stdout, recovered.stderr)
+    result = json.loads(recovered.stdout)
+    assert result["merged"] == [node.name, other.name]
+    assert current_attempt(base)["merged_files"] == changed
+    assert len(attempts_load(base)) == len(rows) + 1
+    assert git("show", ":user.md") == b"staged user content\n"
+    assert user_file.read_bytes() == b"later worktree content\n"
+    assert later_edit in base_doc.read_bytes()
+    assert git("show", f":{changed[0]}") == base_doc.read_bytes()
+    assert git("show", f":{changed[1]}") == base_items.read_bytes()
+    assert all(base_doc.read_text(encoding="utf-8").count(f"## 变更 {chg.name}") == 1
+               for chg in (node, other))
+    again = sync(base)
+    assert again.returncode == 0, again.stdout
+    assert json.loads(again.stdout) == {"merged": [], "files": [], "added_items": [], "errors": []}
+    assert len(attempts_load(base)) == len(rows) + 1
+
+
+def test_sync_changes_keeps_index_on_ignored_new_items(tmp_path: Path, monkeypatch) -> None:
+    from _support.fact_writeback import apply_closed_changes_merge
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    _make_zero_fact_change(base, status="已收口")
+    items = base / "items.md"
+    before_items = items.read_bytes()
+    ignore = root / ".gitignore"
+    ignore.write_text(items.relative_to(root).as_posix() + "\n", encoding="utf-8")
+    _commit_all(root)
+    doc = base / REQUIREMENT_DOC_FILE
+    before = doc.read_bytes()
+
+    result = apply_closed_changes_merge(root, base)
+    assert not result["merged"] and not result["files"]
+    assert "git add" in str(result["errors"]) and "items.md" in str(result["errors"])
+    assert not attempts_load(base)
+    assert doc.read_bytes() == before and items.read_bytes() == before_items
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root,
+                            check=True, capture_output=True).stdout
+    assert not staged
+
+    ignore.write_text("", encoding="utf-8")
+    subprocess.run(["git", "add", "--", items.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
+    staged_before = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=root,
+                                   check=True, capture_output=True).stdout
+    real_run = subprocess.run
+    edit = b"<!-- edit between preflight and add -->\n"
+
+    def run_with_competing_edit(command, **kwargs):
+        proc = real_run(command, **kwargs)
+        if "add" in command and "--dry-run" in command and proc.returncode == 0:
+            with doc.open("ab") as handle:
+                handle.write(edit)
+        return proc
+
+    with monkeypatch.context() as stage_patch:
+        stage_patch.setattr(subprocess, "run", run_with_competing_edit)
+        raced = apply_closed_changes_merge(root, base)
+    assert "写盘后内容变化" in str(raced["errors"]), raced
+    assert edit in doc.read_bytes() and items.read_bytes() == before_items and not attempts_load(base)
+    staged = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=root,
+                            check=True, capture_output=True).stdout
+    assert staged == staged_before
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
+    recovered = apply_closed_changes_merge(root, base)
+    assert recovered["merged"] == ["CHG-20261224-01"] and not recovered["errors"]
+    assert "| R-02 |" in items.read_text(encoding="utf-8")
+
+
+def test_sync_changes_preserves_edit_between_child_merges(tmp_path: Path, monkeypatch) -> None:
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    first = _make_zero_fact_change(base, status="已收口")
+    second = _make_zero_fact_change(base, "CHG-20261224-02", status="已收口", with_items=False)
+    _commit_all(root)
+    doc = base / REQUIREMENT_DOC_FILE
+    items = base / "items.md"
+    before_items = items.read_bytes()
+    edit = b"<!-- edit between child merges -->\n"
+    merge = fw.merge_change_into_base
+
+    def merge_with_competing_edit(merge_root: Path, child: Path, *, writeback=None) -> dict:
+        result = merge(merge_root, child, writeback=writeback)
+        if child == first and result["merged"]:
+            with doc.open("ab") as handle:
+                handle.write(edit)
+        return result
+
+    with monkeypatch.context() as merge_patch:
+        merge_patch.setattr(fw, "merge_change_into_base", merge_with_competing_edit)
+        failed = fw.apply_closed_changes_merge(root, base)
+    assert not failed["files"] and "写盘后内容变化" in str(failed["errors"]), failed
+    assert edit in doc.read_bytes() and items.read_bytes() == before_items
+    assert not attempts_load(base)
+    staged = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root,
+                            check=True, capture_output=True).stdout
+    assert not staged
+
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
+    recovered = fw.apply_closed_changes_merge(root, base)
+    assert recovered["merged"] == [first.name, second.name] and not recovered["errors"]
+    assert edit in doc.read_bytes()
+    assert "| R-02 |" in items.read_text(encoding="utf-8")
+
+
+def test_sync_changes_recovers_interrupted_merge_on_previously_recorded_path(
+        tmp_path: Path, monkeypatch) -> None:
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    first = _make_zero_fact_change(base, status="已收口", with_items=False)
+    _commit_all(root)
+    assert fw.apply_closed_changes_merge(root, base)["merged"] == [first.name]
+    ledger = base / ATTEMPTS_FILE
+    legacy = dict(current_attempt(base))
+    legacy.pop("merged_change_ids", None)
+    ledger.write_text(json.dumps(legacy, ensure_ascii=False) + "\n", encoding="utf-8")
+    _commit_all(root)
+
+    second = _make_zero_fact_change(base, "CHG-20261224-02", status="已收口", with_items=False)
+    doc = base / REQUIREMENT_DOC_FILE
+    before = doc.read_bytes()
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fw, "_git_add", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            fw.apply_closed_changes_merge(root, base)
+    assert doc.read_bytes() == before
+    assert attempts_load(base) == [legacy]
+
+    # 模拟进程在写盘后终止，跳过正常调用栈上的回滚。
+    assert fw.sync_closed_changes_into_base(root, base)["merged"] == [second.name]
+    states = {row["change_id"]: row["state"] for row in fw.closed_changes_merge_status(root, base)}
+    assert states == {first.name: "merged", second.name: "pending"}, states
+    dirty = doc.read_bytes()
+    blocked = fw.apply_closed_changes_merge(root, base)
+    assert blocked["errors"] and not blocked["files"], blocked
+    assert doc.read_bytes() == dirty and attempts_load(base) == [legacy]
+    rel = doc.relative_to(root).as_posix()
+    subprocess.run(["git", "add", "--", rel], cwd=root, check=True, capture_output=True)
+    recovered = fw.apply_closed_changes_merge(root, base)
+    assert recovered["files"] == [rel] and not recovered["errors"], recovered
+    assert second.name in current_attempt(base)["merged_change_ids"]
+
+    third = _make_zero_fact_change(base, "CHG-20261224-03", status="已收口", with_items=False)
+    count = len(attempts_load(base))
+    with monkeypatch.context() as patch:
+        patch.setattr(fw, "attempts_append", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            fw.apply_closed_changes_merge(root, base)
+    staged = subprocess.run(["git", "show", f":{rel}"], cwd=root,
+                            check=True, capture_output=True).stdout
+    assert fw.merged_change_marker(third.name).encode() in staged
+    assert len(attempts_load(base)) == count
+    with doc.open("ab") as handle:
+        handle.write(b"<!-- later human edit -->\n")
+    recovered = fw.apply_closed_changes_merge(root, base)
+    assert recovered["files"] == [rel] and not recovered["errors"], recovered
+    assert third.name in current_attempt(base)["merged_change_ids"]
+    assert doc.read_bytes().endswith(b"<!-- later human edit -->\n")
+    assert subprocess.run(["git", "show", f":{rel}"], cwd=root,
+                          check=True, capture_output=True).stdout == staged
+    assert fw.apply_closed_changes_merge(root, base)["files"] == []
+    assert len(attempts_load(base)) == count + 1
+
+
+def test_sync_changes_verifies_index_when_git_add_returns_zero(tmp_path: Path) -> None:
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    node = _make_zero_fact_change(base, status="已收口")
+    _commit_all(root)
+    items = base / "items.md"
+    rel = items.relative_to(root).as_posix()
+    before = items.read_bytes()
+    subprocess.run(["git", "update-index", "--assume-unchanged", "--", rel], cwd=root,
+                   check=True, capture_output=True)
+    failed = fw.apply_closed_changes_merge(root, base)
+    assert "git add 未写入预期索引内容" in str(failed["errors"]), failed
+    assert not failed["files"] and not attempts_load(base)
+    assert items.read_bytes() == before
+    assert subprocess.run(["git", "show", f":{rel}"], cwd=root,
+                          check=True, capture_output=True).stdout == before
+    assert fw.closed_changes_merge_status(root, base)[0]["state"] == "pending"
+
+    subprocess.run(["git", "update-index", "--no-assume-unchanged", "--", rel], cwd=root,
+                   check=True, capture_output=True)
+    recovered = fw.apply_closed_changes_merge(root, base)
+    assert recovered["merged"] == [node.name] and not recovered["errors"], recovered
+    assert current_attempt(base)["merged_change_ids"] == [node.name]
+    assert subprocess.run(["git", "show", f":{rel}"], cwd=root,
+                          check=True, capture_output=True).stdout == items.read_bytes()
+    assert fw.closed_changes_merge_status(root, base)[0]["state"] == "merged"
+
+
+def test_closeout_flags_and_partial_stage_keep_recovery_pending(tmp_path: Path, monkeypatch) -> None:
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
+    req_rel = req.relative_to(root).as_posix()
+    doc = req / REQUIREMENT_DOC_FILE
+    before = doc.read_bytes()
+    fact_rel = "product/facts/demo-facts.md"
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True).stdout
+
+    git("update-index", "--assume-unchanged", "--", fact_rel)
+    guarded = run_closeout_gate(root, req_rel)
+    assert guarded["status"] == "error" and "assume-unchanged" in str(guarded["findings"]), guarded
+    assert doc.read_bytes() == before and not git("diff", "--cached", "--name-only")
+    git("update-index", "--no-assume-unchanged", "--", fact_rel)
+    git("update-index", "--skip-worktree", "--", fact_rel)
+    sparse = run_closeout_gate(root, req_rel)
+    assert sparse["status"] == "error" and fact_rel in str(sparse["findings"]), sparse
+    assert doc.read_bytes() == before and not git("diff", "--cached", "--name-only")
+    git("update-index", "--no-skip-worktree", "--", fact_rel)
+    git("update-index", "--assume-unchanged", "--", fact_rel)
+
+    read_entries = fw._index_entries
+
+    def hide_flags(*args):
+        return {rel: [entry._replace(flag="H") for entry in entries]
+                for rel, entries in read_entries(*args).items()}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fw, "_index_entries", hide_flags)
+        partial = run_closeout_gate(root, req_rel)
+    assert partial["status"] == "error" and "git add 未写入" in str(partial["findings"]), partial
+    assert read_requirement_fields(req)["状态"] == "已收口"
+    assert current_attempt(req) is None
+    blocked = run_closeout_gate(root, req_rel)
+    assert blocked["status"] == "error" and blocked["skipped_reason"] == "writeback_stage_pending"
+    assert not blocked["written_files"]
+
+    git("update-index", "--no-assume-unchanged", "--", fact_rel)
+    doc.write_bytes(before)
+    git("add", "--", doc.relative_to(root).as_posix())
+    recovered = run_closeout_gate(root, req_rel)
+    assert recovered["status_advanced"], recovered
+    assert run_closeout_gate(root, req_rel)["skipped_reason"] == "already_closed"
