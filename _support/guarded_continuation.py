@@ -685,9 +685,9 @@ def read_wal(run: Path) -> tuple[list[dict], bool]:
     if not p.is_file():
         return [], False
     entries: list[dict] = []
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-    has_truncated_tail = False
-    for idx, raw in enumerate(lines):
+    raw_wal = p.read_bytes()
+    has_truncated_tail = bool(raw_wal and not raw_wal.endswith(b"\n"))
+    for raw in raw_wal.decode("utf-8", errors="replace").split("\n"):
         s = raw.strip()
         if not s:
             continue
@@ -697,11 +697,8 @@ def read_wal(run: Path) -> tuple[list[dict], bool]:
                 raise ValueError("not dict")
             entries.append(obj)
         except ValueError:
-            if idx == len(lines) - 1:
-                has_truncated_tail = True
-            else:
-                has_truncated_tail = True
-                break
+            has_truncated_tail = True
+            break
     return entries, has_truncated_tail
 
 
@@ -790,6 +787,7 @@ def diagnose_unknown(root: Path, run: Path, unit: str) -> dict[str, Any]:
         "run_id": run.name,
         "wal_entries": len(entries),
         "has_truncated_tail": truncated,
+        "is_unknown": summary["is_unknown"],
         "committed_tools": summary["committed_tools"],
         "dangling_intents": [
             {"action_index": d.get("action_index"), "action_id": d.get("action_id"),

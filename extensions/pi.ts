@@ -967,9 +967,13 @@ export default function (pi: ExtensionAPI) {
           const continueScript = join(ctx.cwd, ".atlas", "scripts", "atlas_continue.py");
           const runDirForWal = marker.run_id ? join(ctx.cwd, ".atlas", "runs", "continuations", marker.run_id) : "";
           const hasWal = Boolean(runDirForWal && existsSync(join(runDirForWal, "wal.jsonl")));
-          const missingReceipt = Boolean(runDirForWal && !existsSync(join(runDirForWal, "execution-receipt.json")));
-          if (marker.state === "UNKNOWN" || marker.state === "WRITING" || hasWal || (marker.run_id && missingReceipt && marker.state !== "ARMED")) {
-            let diagText = `marker.state=${marker.state}, run_id=${marker.run_id ?? "-"}`;
+          const receiptPath = join(runDirForWal, "execution-receipt.json");
+          const missingReceipt = Boolean(runDirForWal && !existsSync(receiptPath));
+          const crash = marker.state === "UNKNOWN" || marker.state === "WRITING"
+            || (missingReceipt && marker.state !== "ARMED");
+          let walUnknown = hasWal && !["RECORDED", "AUDIT_FAILED"].includes(marker.state);
+          let diagText = `marker.state=${marker.state}, run_id=${marker.run_id ?? "-"}`;
+          if (crash || hasWal) {
             if (marker.run_id && existsSync(continueScript) && gcHasLauncher("ATLAS_GC_LAUNCHER")) {
               const tmpDir = mkdtempSync(join(tmpdir(), "atlas-gc-diag-"));
               try {
@@ -982,11 +986,15 @@ export default function (pi: ExtensionAPI) {
                 );
                 if (diagRes.code === 0 && diagRes.stdout.trim()) {
                   diagText = diagRes.stdout.trim();
+                  // 与 audit 共用 Python 的 WAL 判定，完整 COMMITTED 日志本身不是崩溃。
+                  if (hasWal) walUnknown = JSON.parse(diagText).is_unknown === true;
                 }
               } finally {
                 try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
               }
             }
+          }
+          if (crash || walUnknown) {
             const okResolve = await ctx.ui.confirm(
               `崩溃/UNKNOWN 恢复确认（零自动重放）：${unit}`,
               `只读诊断结果：\n${diagText.slice(0, 700)}\n\n严禁自动重放任何写动作。确认人工已核对现态并将其关闭为 CLOSED_FAILED？`,
@@ -1010,6 +1018,14 @@ export default function (pi: ExtensionAPI) {
             );
             ctx.ui.notify(`✅ ${unit} 已人工关闭为 CLOSED_FAILED（零自动重放）`, "info");
             return;
+          }
+          // 旧版 AUDIT_FAILED 标记漏存了父结果摘要。只从同一次运行的已登记回执补回。
+          if (marker.state === "AUDIT_FAILED" && marker.run_id && !marker.expected_parent_result_sha256) {
+            const receipt = JSON.parse(readFileSync(receiptPath, "utf-8"));
+            if (receipt.run_id === marker.run_id && receipt.unit === unit && receipt.status === "RECORDED"
+                && receipt.parent_tool_call_id === marker.parent_tool_call_id) {
+              marker.expected_parent_result_sha256 = receipt.expected_parent_result_sha256;
+            }
           }
           if (!marker.run_id || !marker.parent_tool_call_id || !marker.expected_parent_result_sha256) {
             ctx.ui.notify(`标记缺 run 上下文（${marker.state}）：需人工核对后处置`, "warning");
@@ -1937,6 +1953,7 @@ export default function (pi: ExtensionAPI) {
           gcWriteMarker(cwd, job.unit, {
             state: "AUDIT_FAILED", run_id: job.runId,
             parent_tool_call_id: job.parentToolCallId,
+            expected_parent_result_sha256: job.expectedHash,
             detail: (res.stdout || res.stderr).slice(0, 200),
             audited_at: new Date().toISOString(),
           });

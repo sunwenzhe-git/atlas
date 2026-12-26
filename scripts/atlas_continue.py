@@ -778,13 +778,16 @@ def cmd_wal_commit(args: argparse.Namespace) -> int:
 def cmd_wal_mark_unknown(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     run = run_dir(root, args.run_dir)
-    rec = append_wal(run, {
-        "phase": "UNKNOWN",
-        "action_index": args.action_index,
-        "action_id": args.action_id,
-        "tool": args.tool,
-        "reason": args.reason,
-    })
+    try:
+        rec = append_wal(run, {
+            "phase": "UNKNOWN",
+            "action_index": args.action_index,
+            "action_id": args.action_id,
+            "tool": args.tool,
+            "reason": args.reason,
+        })
+    except PlanError as exc:
+        return _fail_json("wal_unknown", str(exc))
     print(json.dumps({"status": "ok", "verdict": "UNKNOWN", "seq": rec["seq"]}, ensure_ascii=False))
     return EXIT_OK
 

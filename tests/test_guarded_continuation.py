@@ -517,7 +517,8 @@ branch.push({ type: "message", id: "e1", parentId: "e-seal",
   message: { role: "toolResult", toolCallId: "callP", toolName: "atlas_continue",
              content: ret.content, details: ret.details, isError: ret.isError,
              nestedCalls } });
-writeFileSync(sessionFile, branch.map((b) => JSON.stringify(b)).join("\n") + "\n");
+const sessionText = branch.map((b) => JSON.stringify(b)).join("\n") + "\n";
+writeFileSync(sessionFile, SCENARIO === "retry-audit" ? "" : sessionText);
 // M2 验收：shutdown-only 场景完全绕过 agent_settled，仅 session_shutdown 兜底审计
 const settleHandlers = SCENARIO === "shutdown-only" ? [] : (handlers["agent_settled"] ?? []);
 for (const h of settleHandlers) await h({}, ctx);
@@ -525,6 +526,12 @@ if (SCENARIO === "shutdown-only") {
   for (const h of handlers["session_shutdown"] ?? []) await h({}, ctx);
 }
 
+if (SCENARIO === "retry-audit") {
+  const marker = JSON.parse(readFileSync(join(root, ".atlas", "runs", "continuations", "isolated", "TEST-1.json"), "utf-8"));
+  out.retry_context = marker.state === "AUDIT_FAILED" && marker.expected_parent_result_sha256 === appended[0].data.expectedParentResultHash;
+  writeFileSync(sessionFile, sessionText);
+  await commands.atlas("recover-continuation TEST-1", ctx);
+}
 const marker2 = JSON.parse(readFileSync(join(root, ".atlas", "runs", "continuations", "isolated", "TEST-1.json"), "utf-8"));
 out.final_state = marker2.state;
 const runId = appended[0]?.data?.runId;
@@ -559,6 +566,7 @@ def test_gc_bun_fake_host_full_loop() -> None:
     env["ATLAS_GC_LAUNCHER"] = str(launcher_dir / "launcher.sh")
     scenarios = [
         ("settled", "false"),
+        ("retry-audit", "false"),
         ("shutdown-only", "false"),   # M2：settled 缺席 ⇒ shutdown 兜底审计
         ("settled", "true"),          # 评审 F5：status-first 计划形态（首动作零 git 调用）
     ]
@@ -585,6 +593,8 @@ def test_gc_bun_fake_host_full_loop() -> None:
                             else ["atlas_workflow_progress", "atlas_workflow_status"])
         assert data["actions"] == expected_actions, (tag, data)
         assert data["evidence_count"] == 2, (tag, "supplemental evidence 每动作一份（F5-A）")
+        if scenario == "retry-audit":
+            assert data["retry_context"] is True, (tag, data)
         assert data["final_state"] == "SUCCEEDED", (tag, data)
         assert data["certificate"] is True, (tag, data)
         assert data["unlocked_after_audit"] is True, (tag, "审计终态后必须解锁")
