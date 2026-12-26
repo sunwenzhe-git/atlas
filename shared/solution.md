@@ -167,7 +167,7 @@ for (const m of lock.members) {
 atlas solution check --strict
 ```
 
-- 该 checkout 是 detached HEAD，仅用于 CI / 回滚；日常开发在成员仓自己的分支上进行。
+- 该 checkout 是 detached HEAD，仅用于 CI / 回滚。`check --strict` 只在成员工作区干净且 HEAD 等于锁定提交时允许这种检出方式，其他命名分支仍按分支漂移处理。日常开发和刷新锁时使用成员仓自己的分支。
 - 锁必须随父仓提交；`check --strict` 会校验锁与父仓 `HEAD` 一致。
 - 锁中 commit 不在本地时，先对相应成员 `fetch`。
 

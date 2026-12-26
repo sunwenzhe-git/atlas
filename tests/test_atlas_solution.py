@@ -527,6 +527,23 @@ def test_check_strict_fails_without_member_url(tmp_path: Path) -> None:
     assert any("都没有 url" in c["detail"] for c in result["checks"])
 
 
+def test_strict_allows_only_clean_detached_checkout_of_locked_head(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, env=_git_env())
+    member = make_repo(tmp_path / "web")
+    git(member, "remote", "add", "origin", "https://example.com/web.git")
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    commit_root(tmp_path, core.MANIFEST_NAME, core.LOCK_NAME)
+    git(member, "checkout", "--detach", "HEAD")
+    assert core.check_solution(tmp_path, strict=True)["overall"] != "FAIL"
+    git(member, "checkout", "-b", "another-branch")
+    wrong = core.check_solution(tmp_path, strict=True)
+    assert any("分支漂移" in c["detail"] and c["status"] == "FAIL" for c in wrong["checks"])
+    git(member, "checkout", "--detach", "HEAD")
+    git(member, "commit", "-qm", "advance", "--allow-empty")
+    moved = core.check_solution(tmp_path, strict=True)
+    assert any("HEAD 漂移" in c["detail"] and c["status"] == "FAIL" for c in moved["checks"])
+
+
 def test_lock_rejects_detached_head(tmp_path: Path) -> None:
     member = make_repo(tmp_path / "web")
     git(member, "checkout", "--detach", "HEAD")

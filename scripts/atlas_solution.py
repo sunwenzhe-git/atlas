@@ -829,9 +829,15 @@ def main(argv: list[str] | None = None) -> int:
             # verify：只判父仓 E2E 专项检查，不把无关的锁/契约 WARN 混进来。
             report = core.check_solution(root)
             checks = [c for c in report["checks"] if c["check"].startswith("父仓 E2E")]
+            if not checks:
+                # 锁解析等前置检查可能已短路，保留原始错误，不能把零项算作通过。
+                checks = [c for c in report["checks"] if c["status"] == "FAIL"] or [
+                    {"check": "父仓 E2E", "status": "FAIL", "detail": "专项检查未执行"}]
             verdict = "FAIL" if any(c["status"] == "FAIL" for c in checks) else "PASS"
             payload = {"verdict": verdict, "checks": checks,
                        "audit": report.get("e2e")}
+            if report.get("not_run"):
+                payload.update(errors=report["errors"], not_run=report["not_run"])
             if args.json:
                 print(json.dumps(payload, ensure_ascii=False, indent=2))
             else:

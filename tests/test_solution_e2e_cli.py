@@ -113,3 +113,15 @@ def test_cli_rejects_non_solution_root(tmp_path: Path) -> None:
     res = run(tmp_path, "status", "--json")
     assert res.returncode == 2
     assert "不是父仓" in res.stderr
+
+
+def test_cli_verify_reports_unreadable_lock_instead_of_empty_pass(tmp_path: Path) -> None:
+    make_solution(tmp_path, [req("REQ-001", "web", cross_repo_e2e="none")])
+    assert run(tmp_path, "verify", "--json").returncode == 0
+    (tmp_path / core.LOCK_NAME).write_text("{", encoding="utf-8")
+    res = run(tmp_path, "verify", "--json")
+    payload = json.loads(res.stdout)
+    assert res.returncode == 1 and payload["verdict"] == "FAIL"
+    assert any(c["status"] == "FAIL" and c["check"] == "锁解析" for c in payload["checks"])
+    assert payload["errors"][0]["code"] == "lock_unparsable"
+    assert payload["not_run"] and payload["audit"] is None

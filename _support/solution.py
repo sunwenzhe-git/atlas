@@ -4452,7 +4452,10 @@ def check_solution(root: Path, strict: bool = False,
             if prev.get("head") != cur.get("head"):
                 add(f"锁/{s['name']}", level,
                     f"HEAD 漂移：锁定 {str(prev.get('head'))[:12]} → 当前 {str(cur.get('head'))[:12]}")
-            if prev.get("branch") != cur.get("branch"):
+            # CI 可按父仓锁直接检出 commit。写锁时仍要求命名分支。
+            pinned = (cur["branch"] == "HEAD" and cur["dirty"] == []
+                      and cur["head"] and cur["head"] == prev.get("head"))
+            if prev.get("branch") != cur.get("branch") and not pinned:
                 add(f"锁/{s['name']}", level,
                     f"分支漂移：锁定 {prev.get('branch')!r} → 当前 {cur.get('branch')!r}")
             if prev.get("atlas_baseline") != cur.get("atlas_baseline"):
