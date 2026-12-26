@@ -165,14 +165,27 @@ function installPrefixFrom(pkgRoot) {
   const marker = `${path.sep}node_modules${path.sep}`;
   const idx = pkgRoot.lastIndexOf(marker);
   if (idx < 0) return null;
-  const parts = pkgRoot.slice(0, idx).split(path.sep);
-  if (parts[parts.length - 1] === 'lib') parts.pop();
-  const prefix = parts.join(path.sep);
-  return prefix || path.sep;
+  const prefix = path.dirname(pkgRoot.slice(0, idx + marker.length - 1));
+  return !IS_WIN && path.basename(prefix) === 'lib' ? path.dirname(prefix) : prefix;
+}
+
+// Windows 的 npm.cmd 必须由命令解释器启动。参数仍按独立项传递，路径不拼进命令文本。
+function runNpm(npmCmd, argv, opts) {
+  if (!IS_WIN) return spawnSync(npmCmd, argv, opts);
+  const env = { ...opts.env, NoDefaultCurrentDirectoryInExePath: '1' };
+  const args = argv.map((value, i) => {
+    if (/^[\w@./+-]+$/.test(value)) return value;
+    const key = `ATLAS_NPM_ARG_${i}`;
+    env[key] = value;
+    return `"%${key}%"`;
+  });
+  return spawnSync(process.env.ComSpec || 'cmd.exe',
+    ['/d', '/v:off', '/s', '/c', `npm.cmd ${args.join(' ')}`],
+    { ...opts, env, windowsVerbatimArguments: true });
 }
 
 function npmGlobalPrefix(npmCmd) {
-  const res = spawnSync(npmCmd, ['config', 'get', 'prefix'], {
+  const res = runNpm(npmCmd, ['config', 'get', 'prefix'], {
     encoding: 'utf8',
     env: process.env,
   });
@@ -375,6 +388,10 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
       }
     }
 
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(tag)) {
+      console.error('[Atlas Upgrade] --tag 需要合法的 npm 标签或版本号');
+      process.exit(2);
+    }
     const pkg = require(path.join(PKG_ROOT, 'package.json'));
     const targetPkg = `${pkg.name}@${tag}`;
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -422,7 +439,7 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
     }
 
     console.log(`  正在执行: ${npmCmd} ${installArgs.join(' ')} ...\n`);
-    const res = spawnSync(npmCmd, installArgs, {
+    const res = runNpm(npmCmd, installArgs, {
       stdio: 'inherit',
       env: process.env,
     });
@@ -444,8 +461,18 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
   }
 
   case 'check': {
-    const passthroughArgs = args.slice(1);
-    const targetDir = process.cwd();
+    const passthroughArgs = [];
+    let targetDir = process.cwd();
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === '--root' && i + 1 < args.length && !args[i + 1].startsWith('-')) {
+        targetDir = path.resolve(args[++i]);
+      } else if (arg.startsWith('--root=')) {
+        targetDir = path.resolve(arg.slice('--root='.length));
+      } else {
+        passthroughArgs.push(arg);
+      }
+    }
     const scriptPath = path.join(targetDir, '.atlas', 'scripts', 'atlas_check.py');
     const fallbackScript = path.join(PKG_ROOT, 'scripts', 'atlas_check.py');
     const runScript = fs.existsSync(scriptPath) ? scriptPath : fallbackScript;
@@ -460,7 +487,8 @@ Atlas upgrade — 自动拉取 npm 最新全局包升级全局 Atlas CLI
         const assembledVersion = JSON.parse(fs.readFileSync(assembledPkgPath, 'utf8')).version;
         const cliVersion = JSON.parse(fs.readFileSync(cliPkgPath, 'utf8')).version;
         if (assembledVersion && cliVersion && assembledVersion !== cliVersion) {
-          console.log(`[提示] 源包已前进于装配态（CLI v${cliVersion} vs 装配 v${assembledVersion}），判分面可能过时——跑 atlas update 刷新；npx 缓存形态每次升级都会重新提示。`);
+          const warn = passthroughArgs.includes('--json') ? console.error : console.log;
+          warn(`[提示] 源包已前进于装配态（CLI v${cliVersion} vs 装配 v${assembledVersion}），判分面可能过时——跑 atlas update 刷新；npx 缓存形态每次升级都会重新提示。`);
         }
       }
     } catch {
