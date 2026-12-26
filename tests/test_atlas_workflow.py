@@ -1068,6 +1068,40 @@ def test_scope_still_flags_missing_when_content_differs(tmp_path: Path) -> None:
     assert "实审文件未暂存" in why or "内容已变" in why
 
 
+@pytest.mark.parametrize("verb,blocker", [("archive", "lock"), ("finish", "lock"), ("archive", "ignore")])
+def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: str, blocker: str) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    unit = "T-INDEX"
+    _plan_and_dispatch(root, unit)
+    card = root / ".atlas/tasks" / unit
+    if verb == "archive":
+        meta = json.loads((card / "task.json").read_text(encoding="utf-8"))
+        meta["status"] = "completed"
+        (card / "task.json").write_text(json.dumps(meta), encoding="utf-8")
+    _commit_all(root, "track active task")
+    old = f".atlas/tasks/{unit}/task.json"
+    new = f".atlas/tasks/archive/{_month()}/{unit}/task.json"
+    args = [verb, "--unit", unit, "--json"] + (["--force"] if verb == "finish" else [])
+    stop = root / (".git/index.lock" if blocker == "lock" else ".git/info/exclude")
+    before = stop.read_bytes() if stop.exists() else None
+    stop.write_bytes((before or b"") + b"\n.atlas/tasks/archive/\n")
+    try:
+        first = run(root, *args)
+        assert first.returncode == 0 and "索引" in first.stderr, first.stdout + first.stderr
+        payload = json.loads(first.stdout)["archived"]
+        assert (payload[0] if verb == "archive" else payload)["index_warning"]
+        assert (root / new).is_file()
+        assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [old]
+    finally:
+        if before is None:
+            stop.unlink()
+        else:
+            stop.write_bytes(before)
+    retried = run(root, *args)
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [new]
+
+
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:
     """T7 dogfood 缺陷钉：归档后索引跟随迁移，避免 active + archive 双份同 ID 卡同树。"""
     import shutil as _shutil

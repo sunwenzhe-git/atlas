@@ -947,33 +947,42 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
 
 
 def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
-    """归档后让暂存索引跟随迁移：旧活跃卡路径移出索引、归档路径补登。
-
-    缺陷（T7 dogfood 实测）：归档只动工作树；若活跃卡曾被暂存，随后 commit 会把
-    活跃 + 归档两份同 ID 卡同时写进树（eval host 报「任务 ID 重复」）。仅当旧路径
-    本来就在索引里才迁移（从未 tracked 的账本保持原样）；best-effort，不阻断收口。
-    """
-    if archived.get("status") != "moved":
+    """一次 Git 索引事务迁移已跟踪的卡；失败不撤销落盘的归档，可按卡号重试。"""
+    if not (root / ".git").exists() or not archived.get("path"):
         return
+    dest = root / archived["path"]
+    tasks = root / ".atlas" / "tasks"
+    sources = [t_dir] if archived.get("status") == "moved" else [
+        tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
     try:
-        old_rel = t_dir.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return
-    new_rel = str(archived.get("path") or "").strip().rstrip("/")
-    if not new_rel:
-        return
-    try:
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", old_rel],
-                                 cwd=str(root), capture_output=True, text=True, timeout=15)
-        if tracked.returncode != 0:
+        for source in sources:
+            if source.exists() or source.is_symlink():
+                continue
+            old = source.relative_to(root).as_posix()
+            new = dest.relative_to(root).as_posix()
+            tracked = subprocess.run(["git", "ls-files", "-z", "--", old], cwd=root,
+                                     capture_output=True, timeout=15, check=True).stdout
+            if not tracked:
+                continue
+            # Git 遇到显式忽略目标仍可能暂存旧路径的删除，故先逐文件核对忽略规则。
+            targets = [new + os.fsdecode(p)[len(old):] for p in tracked.split(b"\0") if p]
+            ignored = subprocess.run(["git", "check-ignore", "-z", "--stdin"], cwd=root,
+                                     input=os.fsencode("\0".join(targets) + "\0"),
+                                     capture_output=True, timeout=15)
+            if ignored.returncode == 0:
+                raise ValueError("目标被 Git 忽略：" + os.fsdecode(ignored.stdout.split(b"\0")[0]))
+            if ignored.returncode != 1:
+                ignored.check_returncode()
+            subprocess.run(["git", "add", "-A", "--", old, new], cwd=root,
+                           capture_output=True, check=True, timeout=30)
+            archived["index_updated"] = True
             return
-        subprocess.run(["git", "rm", "-r", "--cached", "-f", "--quiet",
-                        "--ignore-unmatch", "--", old_rel],
-                       cwd=str(root), capture_output=True, text=True, timeout=30)
-        subprocess.run(["git", "add", "-A", "--", new_rel],
-                       cwd=str(root), capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = os.fsdecode(exc.stderr).strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        warning = (f"任务已归档但 Git 索引迁移未完成：{detail}。"
+                   f"处理后重跑 atlas workflow archive --unit {dest.name} 补登")
+        archived["index_warning"] = warning
+        print(f"WARN: {warning}", file=sys.stderr)
 
 
 def requirement_closeout(root: Path, req_root_rel: str) -> dict:

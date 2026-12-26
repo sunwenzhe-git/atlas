@@ -551,7 +551,7 @@ def detect_requirement_root(ref: Path, root: Path | None = None) -> Path | None:
     return None
 
 
-def strip_fences(text: str) -> str:
+def strip_fences(text: str, *, require_closed: bool = False) -> str:
     """剥离 Markdown 围栏；关闭必须同字符且长度不短于开启。"""
     out: list[str] = []
     fence_char: str | None = None
@@ -571,6 +571,8 @@ def strip_fences(text: str) -> str:
             fence_char = None
             fence_len = 0
         out.append("")
+    if require_closed and fence_char is not None:
+        raise ValueError("Markdown 代码围栏未闭合，无法安全判断章节边界")
     return "\n".join(out)
 
 
@@ -1949,8 +1951,8 @@ def update_prd_markdown(existing: str, task: dict) -> str:
     details = task.get("details") or "根据需求完成相应模块改动及验收测试。"
     eol = "\r\n" if "\r\n" in existing else "\n"
     lines = existing.splitlines(keepends=True)
-    sec1 = next((i for i, ln in enumerate(lines)
-                 if re.match(r"^##\s+1\.", ln.rstrip("\r\n"))), None)
+    prose = strip_fences(existing).split("\n")
+    sec1 = next((i for i, ln in enumerate(prose) if re.match(r"^ {0,3}##\s+1\.", ln)), None)
     header_end = sec1 if sec1 is not None else len(lines)
     new_header: list[str] = []
     for ln in lines[:header_end]:
@@ -2000,7 +2002,7 @@ def update_prd_markdown(existing: str, task: dict) -> str:
             heading += eol
         end = len(lines)
         for idx in range(sec1 + 1, len(lines)):
-            if re.match(r"^##\s", lines[idx].rstrip("\r\n")):
+            if re.match(r"^ {0,3}##\s", prose[idx]):
                 end = idx
                 break
         return "".join(updated_header + [heading] + body_lines + lines[end:])
