@@ -1579,4 +1579,44 @@ def test_render_apis_shared_preserves_semantics_and_is_idempotent(tmp_path) -> N
     assert shared_api.read_text(encoding="utf-8") == txt1
 
 
+def test_refresh_preserves_both_sides_and_rejects_ambiguous_markers(tmp_path) -> None:
+    build(tmp_path)
+    assert run(tmp_path, "--apply").returncode == 0
+    base = tmp_path / ".atlas/spec/structure"
+    files = [base / rel for rel in ("tour.md", "domains/home.md", "current/home/apis.md",
+                                      "current/home/data-models.md")]
+    marker = b"<!-- atlas:facts:begin -->"
+    for path in files:
+        path.write_bytes(path.read_bytes().replace(marker, b"Keep this\r\n\r\n" + marker)
+                         + b"\r\nAfter the table\r\n")
+    before = {path: path.read_bytes() for path in files}
+    assert run(tmp_path, "--apply").returncode == 0
+    assert all(p.read_bytes() == data for p, data in before.items())
+    broken = files[-1]
+    broken.write_bytes(before[broken] + marker)
+    result = run(tmp_path, "--apply")
+    assert result.returncode and "标记" in result.stderr
+    assert broken.read_bytes() == before[broken] + marker
 
+
+def test_complete_empty_artifacts_record_last_row_removal(tmp_path) -> None:
+    build(tmp_path)
+    assert run(tmp_path, "--apply").returncode == 0
+    write_profile(tmp_path, "adapters:\n  api: api\n  models: models\n  routes: routes\n")
+    out = tmp_path / ".adapter-out"
+    for rel, coverage in (("api/app.json", "api_coverage"), ("models/app.json", "models_coverage"),
+                          ("routes.json", "route_coverage")):
+        path = out / rel
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.update(items=[], adapter_version="0.5.1")
+        data[coverage] = {"skipped": [], "skipped_items": 0}
+        path.write_text(json.dumps(data), encoding="utf-8")
+    result = run(tmp_path, "--apply")
+    assert result.returncode == 0, result.stderr
+    drifts = json.loads((out / "_drift.json").read_text(encoding="utf-8"))["drifts"]
+    assert {d["kind"] for d in drifts if d["removed"]} == {"routes", "apis", "models"}
+    base = tmp_path / ".atlas/spec/structure"
+    for rel, key in (("current/home/apis.md", "/home"), ("global/routes.md", "/home"),
+                     ("current/home/data-models.md", "users"),
+                     ("global/data-models-shared.md", "shared_t")):
+        assert key not in (base / rel).read_text(encoding="utf-8")

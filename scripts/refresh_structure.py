@@ -190,14 +190,30 @@ def body_block(body: str) -> str:
     return f"{BEGIN}\n{body.rstrip()}\n{END}"
 
 
-def merge_preserve(path: Path, fm: str, body: str) -> str:
-    """frontmatter 由脚本重生成；标记内是脚本区；标记后的内容（语义区）原样保留。"""
-    tail = ""
-    if path.is_file():
-        old = path.read_text(encoding="utf-8")
-        if END in old:
-            tail = old.split(END, 1)[1]
-    return fm + body_block(body) + "\n" + tail.lstrip("\n")
+def _fact_borders(path: Path, old: str) -> tuple[str, str]:
+    """只允许一对有序标记。首次接入的无标记文档整段保留在事实区后。"""
+    if BEGIN not in old and END not in old:
+        return "", old
+    if old.count(BEGIN) != 1 or old.count(END) != 1 or old.index(BEGIN) > old.index(END):
+        die(f"{path}: 事实区标记必须成对、唯一且顺序正确，拒绝覆盖")
+    return old.split(BEGIN, 1)[0], old.split(END, 1)[1]
+
+
+def merge_preserve(path: Path, fm: str, body: str, *, old: str | None = None) -> str:
+    """仅更新生成的 paths 前言和事实块。两侧人工内容逐字节保留。"""
+    if old is None:
+        old = path.read_bytes().decode("utf-8") if path.is_file() else ""
+    prefix, tail = _fact_borders(path, old)
+    if fm:
+        generated = re.match(r"\A---\r?\npaths:\r?\n(?:  - '[^\r\n]*'\r?\n)*---\r?\n", prefix)
+        if generated:
+            if generated.group().replace("\r\n", "\n") != fm.rstrip("\n") + "\n":
+                prefix = fm.rstrip("\n") + "\n" + prefix[generated.end():]
+        elif not prefix.startswith("---"):
+            prefix = fm + prefix
+    if BEGIN not in old:
+        tail = ("\n" if fm else "\n\n") + tail
+    return prefix + body_block(body) + tail
 
 
 def render_tour(root: Path, meta: dict) -> tuple[str, str]:
@@ -436,8 +452,9 @@ def load_adapter(p: Path) -> dict | None:
     if not p.is_file():
         return None
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
         return None
 
 
@@ -514,11 +531,8 @@ def _selfcheck_round_trip(header: list[str], want: list[list[str]], lines: list[
 
 
 def write_facts(path: Path, body_lines: list[str], apply: bool, results: list[dict]) -> None:
-    old = path.read_text(encoding="utf-8") if path.is_file() else ""
-    tail = old.split(END, 1)[1].lstrip("\n") if END in old else ""
-    content = f"{BEGIN}\n" + "\n".join(body_lines).rstrip("\n") + f"\n{END}\n\n{tail}"
-    if not content.endswith("\n"):
-        content += "\n"
+    old = path.read_bytes().decode("utf-8") if path.is_file() else ""
+    content = merge_preserve(path, "", "\n".join(body_lines), old=old)
     changed = content != old
     results.append({"file": str(path), "changed": changed})
     if apply and changed:
@@ -592,6 +606,21 @@ def _category_facts_exist(base: Path, domains: list[dict], filename: str) -> boo
     return False
 
 
+def _confirmed(data: dict | None, coverage_key: str) -> bool:
+    """空数组必须有完整扫描声明。缺文件或临时手写的空产物不能授权清空旧表。"""
+    return bool(data and data.get("adapter_version")
+                and (data.get(coverage_key) or {}).get("skipped") == []
+                and (isinstance(data.get("items"), list) or data.get("spec_entry")))
+
+
+def _include_empty_groups(base: Path, groups: dict, domains: list[dict], filename: str) -> None:
+    for domain in domains:
+        for role in ("current", "legacy"):
+            dom = domain.get("id")
+            if dom and (base / role / dom / filename).is_file():
+                groups.setdefault((dom, role), [])
+
+
 def artifact_blocked(data: dict, *, coverage_key: str, profile_key: str, existed: bool,
                      accept_incomplete: bool, declared: bool) -> str | None:
     """半成品保护（issue #92③）：产物不完整 / 类别未声明接线 ⇒ 返回拦截原因，调用方保留既有事实。
@@ -614,6 +643,8 @@ def artifact_blocked(data: dict, *, coverage_key: str, profile_key: str, existed
                   f"{cov.get('skipped_items', 0)} 条未产出）")
     elif data.get("adapter_version") and not declared:
         reason = f"stack-profile.adapters 未声明 {profile_key} 接线，但产物由适配器产出"
+    elif not (data.get("items") or data.get("spec_entry") or _confirmed(data, coverage_key)):
+        reason = "适配器产物为空，保留既有手工事实"
     if reason is None:
         return None
     if accept_incomplete:
@@ -640,11 +671,6 @@ def render_routes(base: Path, data: dict, apps: list[dict], domains: list[dict],
         for s in skipped[:5]:
             print(f"  ↳ {s.get('file')}：{s.get('reason')}（{s.get('items', 0)} 条）",
                   file=sys.stderr)
-    if not items and existed and not accept_incomplete:
-        raw_rows = parse_rows(path.read_text(encoding="utf-8", errors="replace"))
-        if bool(old) or len(raw_rows) >= 2:
-            print("WARN: 适配器产物为空，保留既有手工事实")
-            return
     cell_rows: list[dict] = []
     for it in items:
         sf = it.get("source_file") or ""
@@ -682,7 +708,7 @@ def group_by_domain_role(items: list[dict], apps: list[dict], domains: list[dict
 
 
 def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[dict], domains: list[dict],
-                apply: bool, results: list[dict]) -> None:
+                apply: bool, results: list[dict], *, complete: bool = False) -> None:
     enum = {"方法", "路径", "来源模块"}
 
     def cells(it: dict) -> dict:
@@ -691,6 +717,8 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
                 "请求要点": "", "响应要点": ""}
 
     groups, shared = group_by_domain_role(items, apps, domains, use_api_paths=True)
+    if complete:
+        _include_empty_groups(base, groups, domains, "apis.md")
     spath = base / "global" / "apis-shared.md"
     sold = old_rows_by_key(spath, API_HEADER, ["方法", "路径"])
 
@@ -730,12 +758,12 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
         write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
                             "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。", ""]
                     + render_table(API_HEADER, srows, where="global/apis-shared.md"), apply, results)
-    elif (items or pointers) and spath.is_file():
-        old_text = spath.read_text(encoding="utf-8")
-        if BEGIN in old_text and END in old_text:
+    elif (complete or items or pointers) and spath.is_file():
+        old_text = spath.read_bytes().decode("utf-8")
+        prefix, tail = _fact_borders(spath, old_text)
+        if BEGIN in old_text:
             record_drift(spath, sold, [], "apis", results, True)
-            tail = old_text.split(END, 1)[1].strip()
-            if tail:
+            if prefix.strip() or tail.strip() or not (items or pointers):
                 write_facts(spath, ["# 跨域共享接口 / 真相源入口", "",
                                     "> 无 domain globs / api_paths 命中、或 api 为「机器可读描述」指针形态时落此；请在域内引用或补 globs / api_paths。", ""]
                             + render_table(API_HEADER, [], where="global/apis-shared.md"), apply, results)
@@ -745,7 +773,8 @@ def render_apis(base: Path, items: list[dict], pointers: list[dict], apps: list[
                     spath.unlink()
 
 
-def render_models(base: Path, items: list[dict], apps: list[dict], domains: list[dict], apply: bool, results: list[dict]) -> None:
+def render_models(base: Path, items: list[dict], apps: list[dict], domains: list[dict],
+                  apply: bool, results: list[dict], *, complete: bool = False) -> None:
     enum = set(MODEL_HEADER)
 
     def cells(it: dict) -> dict:
@@ -754,6 +783,8 @@ def render_models(base: Path, items: list[dict], apps: list[dict], domains: list
                 "关系": it.get("relation") or "", "枚举": it.get("enum") or ""}
 
     groups, shared = group_by_domain_role(items, apps, domains)
+    if complete:
+        _include_empty_groups(base, groups, domains, "data-models.md")
     for (dom, role), its in sorted(groups.items()):
         path = base / role / dom / "data-models.md"
         existed = path.is_file()
@@ -763,8 +794,8 @@ def render_models(base: Path, items: list[dict], apps: list[dict], domains: list
         write_facts(path, [f"# {dom} · 数据模型（{role}）", "", "> 事实区自动渲染。", ""]
                     + render_table(MODEL_HEADER, rows, where=f"{role}/{dom}/data-models.md"), apply, results)
         record_drift(path, old, new_keys, "models", results, existed)
-    if shared:
-        spath = base / "global" / "data-models-shared.md"
+    spath = base / "global" / "data-models-shared.md"
+    if shared or (complete and spath.is_file()):
         sexisted = spath.is_file()
         sold = old_rows_by_key(spath, MODEL_HEADER, ["表/模型", "字段"])
         scds, skeys = dedup_by_row_key([cells(it) for it in shared], ["表/模型", "字段"])
@@ -1002,6 +1033,14 @@ def main() -> int:
         if rc != 0:
             return rc
 
+    # 标记缺损时整轮停止，不能在发现后一个坏表之前已覆盖前面的事实。
+    base = root / ".atlas/spec/structure"
+    for pattern in ("tour.md", "domains/*.md", "global/routes.md", "global/apis-shared.md",
+                    "global/data-models-shared.md", "*/*/apis.md", "*/*/data-models.md"):
+        for path in base.glob(pattern):
+            if path.is_file():
+                _fact_borders(path, path.read_text(encoding="utf-8"))
+
     # F27 单遍化：事实区先渲染落盘（apply 时），指针层（L2 链接表）后拼装
     # ⇒ 首建一遍即得完整 L2 链接表。已知语义：预算 die 时事实区已落盘（部分写盘态）。
     fact_results, blocked_categories = refresh_facts(root, meta, apply,
@@ -1102,17 +1141,24 @@ def refresh_facts(root: Path, meta: dict, apply: bool, *,
 
     routes = load_adapter(out_dir / "routes.json")
     blocked: list[str] = []
+    if routes is None and declared("routes"):
+        blocked.append("routes")
+        print("WARN: routes 产物缺失或不可读", file=sys.stderr)
     if routes is not None:
         why = artifact_blocked(routes, coverage_key="route_coverage", profile_key="routes",
                                existed=(base / "global" / "routes.md").is_file(),
                                accept_incomplete=accept_incomplete, declared=declared("routes"))
         if why:
             blocked.append("routes")
+            if not routes.get("items"):
+                log(f"WARN: {why}")
             print(f"WARN: routes 产物不可用（{why}）⇒ 保留既有事实不写盘；"
                   "确认要用这份产物加 --accept-incomplete", file=sys.stderr)
         else:
             render_routes(base, routes, apps, domains, apply, results,
                           accept_incomplete=accept_incomplete)
+            if not accept_incomplete and (routes.get("route_coverage") or {}).get("skipped"):
+                blocked.append("routes")
 
     api_items: list[dict] = []
     api_pointers: list[dict] = []
@@ -1122,11 +1168,15 @@ def refresh_facts(root: Path, meta: dict, apply: bool, *,
     coverage_gaps: list[tuple[str, dict]] = []
     api_blocked: list[str] = []
     model_blocked: list[str] = []
+    api_complete = model_complete = bool(apps)
     for a in apps:
         name = a.get("name")
         if not name:
             continue
         d = load_adapter(out_dir / "api" / f"{name}.json")
+        api_complete = api_complete and _confirmed(d, "api_coverage")
+        if d is None and declared("api"):
+            api_blocked.append(f"api/{name}：产物缺失或不可读")
         if d is not None:
             if d.get("items"):
                 api_items.extend(d["items"])
@@ -1140,6 +1190,9 @@ def refresh_facts(root: Path, meta: dict, apply: bool, *,
             if why:
                 api_blocked.append(f"api/{name}：{why}")
         m = load_adapter(out_dir / "models" / f"{name}.json")
+        model_complete = model_complete and _confirmed(m, "models_coverage")
+        if m is None and declared("models"):
+            model_blocked.append(f"models/{name}：产物缺失或不可读")
         if m is not None:
             if m.get("items"):
                 model_items.extend(m["items"])
@@ -1162,13 +1215,20 @@ def refresh_facts(root: Path, meta: dict, apply: bool, *,
         print("WARN: api 产物不可用（" + "；".join(api_blocked) + "）⇒ 保留既有接口事实不写盘；"
               "确认要用这份产物加 --accept-incomplete", file=sys.stderr)
     else:
-        render_apis(base, api_items, api_pointers, apps, domains, apply, results)
+        render_apis(base, api_items, api_pointers, apps, domains, apply, results,
+                    complete=api_complete)
     if model_blocked:
         blocked.append("models")
         print("WARN: models 产物不可用（" + "；".join(model_blocked) + "）⇒ 保留既有数据模型事实"
               "不写盘；确认要用这份产物加 --accept-incomplete", file=sys.stderr)
     else:
-        render_models(base, model_items, apps, domains, apply, results)
+        render_models(base, model_items, apps, domains, apply, results, complete=model_complete)
+    # 首建允许展示部分成果，但有缺口时同样不能自动推进基线。
+    if not accept_incomplete:
+        for label, _ in coverage_gaps:
+            category = label.split("/", 1)[0]
+            if category not in blocked:
+                blocked.append(category)
 
     # 漂移标记（gates.md §2.2「结构漂移」门）：只反映**最近一次 --apply 刷新**——
     # 有键级增删 ⇒ 写标记（并追加 history 供收口对账）；无 ⇒ 清除。dry-run 只打印不写盘。

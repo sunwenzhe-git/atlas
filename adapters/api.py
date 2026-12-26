@@ -51,7 +51,7 @@ DESCRIPTOR_FILES = {"openapi.json", "openapi.yaml", "openapi.yml", "swagger.json
 # 运行时自动生成 schema 的框架信号（框架知识仅允许在适配器出现）。**只认代码里的
 # 构造调用**（AST `Call`）：注释 / 文档字符串 / 正则源码 / 测试夹具里的同名字面量
 # 都不是框架事实（2026-10-29 issue #46：适配器把自己的注释与测试夹具认成了描述源）。
-RUNTIME_SCHEMA_CALLS = ("FastAPI", "APIRouter")
+RUNTIME_SCHEMA_CALLS = ("FastAPI",)
 RUNTIME_SCHEMA_MODULE = "fastapi"
 # 测试文件不是产品接口面：夹具里真起一个 app 也不构成「有描述」
 TEST_PATH_RE = re.compile(
@@ -83,15 +83,12 @@ def join_path(prefix: str, path: str) -> str:
     return p
 
 
-def extract_actions(root: Path, f: Path) -> list[dict]:
+def extract_actions(root: Path, f: Path, text: str) -> list[dict]:
     """`@action` 之后定义的函数 → POST /api/__actions/{page}/{name}。"""
     rel = f.relative_to(root).as_posix()
     if f.parent.name != "pages":
         return []
     page = "/".join(f.relative_to(f.parent).with_suffix("").parts)
-    text = read_source(f, rel, ADAPTER)
-    if text is None:
-        return []
     lines = text.splitlines()
     items: list[dict] = []
     for i, ln in enumerate(lines):
@@ -111,11 +108,8 @@ def extract_actions(root: Path, f: Path) -> list[dict]:
     return items
 
 
-def extract_py_routes(root: Path, f: Path) -> list[dict]:
+def extract_py_routes(root: Path, f: Path, text: str) -> list[dict]:
     rel = f.relative_to(root).as_posix()
-    text = read_source(f, rel, ADAPTER)
-    if text is None:
-        return []
     prefixes = {m.group(1): m.group(2) for m in PREFIX_RE.finditer(text)}
     items: list[dict] = []
     for i, ln in enumerate(text.splitlines(), 1):
@@ -135,11 +129,8 @@ def extract_py_routes(root: Path, f: Path) -> list[dict]:
     return items
 
 
-def extract_js_routes(root: Path, f: Path) -> list[dict]:
+def extract_js_routes(root: Path, f: Path, raw: str) -> list[dict]:
     rel = f.relative_to(root).as_posix()
-    raw = read_source(f, rel, ADAPTER)
-    if raw is None:
-        return []
     text = strip_js_comments(raw)
     items: list[dict] = []
     for i, ln in enumerate(text.splitlines(), 1):
@@ -154,7 +145,7 @@ def extract_js_routes(root: Path, f: Path) -> list[dict]:
     return items
 
 
-def extract_ts_rpc(root: Path, f: Path) -> list[dict]:
+def extract_ts_rpc(root: Path, f: Path, raw: str) -> list[dict]:
     """TS/TSX 里的 RPC / action 调用 → 端点清单（D 类「无描述」形态）。
 
     `path` = 方法名本身（`a.b.c` 形态的端点标识），**不合成 URL**；`method` = **`RPC`**
@@ -163,9 +154,6 @@ def extract_ts_rpc(root: Path, f: Path) -> list[dict]:
     `summary` 留空（JSDoc 到调用点之间隔着函数声明，硬挂会错配 ⇒ 宁缺，用途列由 agent 补）。
     """
     rel = f.relative_to(root).as_posix()
-    raw = read_source(f, rel, ADAPTER)
-    if raw is None:
-        return []
     text = strip_js_comments(raw)
     items: list[dict] = []
     for m in _RPC_CALL_RE.finditer(text):
@@ -297,16 +285,13 @@ def _spring_mappings(anno: str) -> list[tuple[str, str]]:
     return out
 
 
-def extract_java_routes(root: Path, f: Path) -> list[dict]:
+def extract_java_routes(root: Path, f: Path, raw: str) -> list[dict]:
     """Spring `@RestController` + `@*Mapping` → api items（框架知识合法落点）。
 
     类级 `@RequestMapping` 作为 base path；方法级注解组合。`@RequestMapping` 未声明
     动词时记 `ANY`（不猜成 GET/POST）。只有 `@RestController` / `@Controller` 类才收。
     """
     rel = f.relative_to(root).as_posix()
-    raw = read_source(f, rel, ADAPTER)
-    if raw is None:
-        return []
     text = _strip_java_comments(raw)
     lines = text.splitlines()
     pending: list[tuple[str, int]] = []
@@ -1761,16 +1746,13 @@ def join_nest(prefix: str, path: str) -> str:
     return out if out.startswith("/") else "/" + out
 
 
-def extract_nest_routes(root: Path, f: Path) -> list[dict]:
+def extract_nest_routes(root: Path, f: Path, raw: str) -> list[dict]:
     """NestJS / Midway `@Controller` + `@Get/@Post/...` → api items。
 
     类级 `@Controller('prefix')` 作 base path；方法级 `@All` 记 ANY；无路径参数记空串。
     只处理含 `@Controller` 的 TS/JS 文件，避免把任意装饰器当路由。
     """
     rel = f.relative_to(root).as_posix()
-    raw = read_source(f, rel, ADAPTER)
-    if raw is None:
-        return []
     text = strip_js_comments(raw)
     if "@Controller" not in text:
         return []
@@ -1799,13 +1781,9 @@ def extract_nest_routes(root: Path, f: Path) -> list[dict]:
     return items
 
 
-def uses_runtime_schema(text: str) -> bool:
-    """文件里是否有**真实的**运行时 schema 构造调用（AST `Call` 节点）。
-
-    字符串 / 注释 / 正则源码不是证据；`from fastapi import FastAPI as App` 的别名也算。
-    解析失败由调用方 WARN 跳过——注释里的字面量曾把适配器自己认成描述源
-    （2026-10-29 issue #46），退回文本匹配会把该缺陷原样带回。
-    """
+def runtime_schema_urls(text: str) -> list[str | None]:
+    """每个应用的静态 schema 路径。禁用、动态配置或不同应用有歧义时保留端点。"""
+    urls: list[str | None] = []
     tree = ast.parse(text)
     names = set(RUNTIME_SCHEMA_CALLS)
     for node in ast.walk(tree):
@@ -1818,11 +1796,18 @@ def uses_runtime_schema(text: str) -> bool:
         if not isinstance(node, ast.Call):
             continue
         fn = node.func
-        if isinstance(fn, ast.Name) and fn.id in names:
-            return True
-        if isinstance(fn, ast.Attribute) and fn.attr in names:
-            return True
-    return False
+        if not ((isinstance(fn, ast.Name) and fn.id in names)
+                or (isinstance(fn, ast.Attribute) and fn.attr in names)):
+            continue
+        arg = next((k.value for k in node.keywords if k.arg == "openapi_url"), None)
+        if arg is None and all(k.arg for k in node.keywords):
+            urls.append("/openapi.json")
+        elif (isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+              and arg.value.startswith("/")):
+            urls.append(arg.value)
+        else:
+            urls.append(None)
+    return urls
 
 
 def find_descriptors(root: Path, scope=None) -> list[str]:
@@ -1882,29 +1867,14 @@ def main() -> int:
 
     desc_files: list[str] = find_descriptors(root, scope)
     schema_sources: list[str] = []
+    schema_urls: set[str | None] = set()
     items: list[dict] = []
     # 覆盖缺口（RFC-20261214-02 R7；issue #95 分档）：`skipped` = 覆盖缺口（阻断接线），
     # `excluded` = 可证明零调用点的组类型参数方法/函数（未挂载路由，不计缺口）。
     api_coverage: dict = {"skipped_items": 0, "skipped": [], "excluded_items": 0, "excluded": []}
     for f in iter_scope_files(root, suffixes, scope):
         rel = f.relative_to(root).as_posix()
-        if f.suffix == ".py":
-            text = read_source(f, rel, ADAPTER)
-            if text is None:
-                continue
-            if not TEST_PATH_RE.search(rel) and any(n in text for n in RUNTIME_SCHEMA_CALLS):
-                try:
-                    if uses_runtime_schema(text):
-                        schema_sources.append(rel)
-                except (SyntaxError, ValueError) as e:
-                    print(f"WARN[{ADAPTER}]: 跳过无法解析的文件 {rel}（运行时 schema 探测）: {e}",
-                          file=sys.stderr)
-            items.extend(extract_py_routes(root, f))
-        elif f.suffix == ".pyxl":
-            items.extend(extract_actions(root, f))
-        elif f.suffix == ".java":
-            items.extend(extract_java_routes(root, f))
-        elif f.suffix == ".go":
+        if f.suffix == ".go":
             go_items, go_cov = extract_go_routes(root, f)
             items.extend(go_items)
             if go_cov["skipped"]:
@@ -1913,17 +1883,39 @@ def main() -> int:
             if go_cov.get("excluded"):
                 api_coverage["excluded_items"] += go_cov["excluded_items"]
                 api_coverage["excluded"].extend(go_cov["excluded"])
+            continue
+        text = read_source(f, rel, ADAPTER)
+        if text is None:
+            api_coverage["skipped"].append(
+                {"file": rel, "reason": "源文件不可读，无法确认端点数量", "items": 0})
+            continue
+        if f.suffix == ".py":
+            if not TEST_PATH_RE.search(rel) and any(n in text for n in RUNTIME_SCHEMA_CALLS):
+                try:
+                    urls = runtime_schema_urls(text)
+                    if urls:
+                        schema_sources.append(rel)
+                        schema_urls.update(urls)
+                except (SyntaxError, ValueError) as e:
+                    print(f"WARN[{ADAPTER}]: 跳过无法解析的文件 {rel}（运行时 schema 探测）: {e}",
+                          file=sys.stderr)
+            items.extend(extract_py_routes(root, f, text))
+        elif f.suffix == ".pyxl":
+            items.extend(extract_actions(root, f, text))
+        elif f.suffix == ".java":
+            items.extend(extract_java_routes(root, f, text))
         else:
-            items.extend(extract_js_routes(root, f))
-            items.extend(extract_ts_rpc(root, f))
-            items.extend(extract_nest_routes(root, f))
+            items.extend(extract_js_routes(root, f, text))
+            items.extend(extract_ts_rpc(root, f, text))
+            items.extend(extract_nest_routes(root, f, text))
 
-    if desc_files or schema_sources:
+    runtime_entry = next(iter(schema_urls)) if len(schema_urls) == 1 else None
+    if desc_files or runtime_entry:
         # 转指针形态 = 整体丢弃已抽到的 items ⇒ 必须出声，绝不静默清空
         # （2026-10-15 补：探测到运行时 schema 信号也会走到这里；2026-10-29 起信号只认
         # AST 构造调用，注释/字符串/正则源码不再触发——issue #46。不出声的话用户看到的是
         # 「接口清单是空的」而无从查因）。
-        entry = desc_files[0] if desc_files else "/openapi.json"
+        entry = desc_files[0] if desc_files else runtime_entry
         if items:
             print(f"WARN[{ADAPTER}]: 探测到机器可读描述（{entry}）⇒ 按 D 类指针形态只记"
                   f"真相源入口，已丢弃源码抽到的 {len(items)} 条端点（契约 §3.5：两种形态"
@@ -1934,6 +1926,7 @@ def main() -> int:
             "source_files": sorted(set(desc_files + schema_sources)),
             "adapter_version": VERSION,
             "scan_scope": scope.payload(),
+            "api_coverage": api_coverage,
         }
     else:
         # **适配器不去重**（2026-10-15 复核改判）：items 的粒度 = 代码里的事实，同一端点被

@@ -363,6 +363,8 @@ def test_non_utf8_sources_are_skipped_with_warn_and_scan_continues() -> None:
         data, p = run_full(root)
         paths = sorted(i["path"] for i in data["items"])
         assert paths == ["/alive", "svc.mod.ok"], data["items"]
+        assert {s["file"] for s in data["api_coverage"]["skipped"]} == {
+            "frontend/src/bad.py", "frontend/src/bad.ts"}
         assert "WARN[api]" in p.stderr, p.stderr
         assert "bad.py" in p.stderr and "bad.ts" in p.stderr, p.stderr
 
@@ -2222,3 +2224,16 @@ func (h *H) RegisterRoutes(g *gin.RouterGroup) { g.GET("", h.list) }
     assert out_big["items"] == [], out_big["items"]
     assert out_big["api_coverage"]["skipped_items"] == 1, out_big["api_coverage"]
     assert '路由组 g' in out_big["api_coverage"]["skipped"][0]["reason"], out_big["api_coverage"]
+
+
+def test_runtime_schema_honors_custom_disabled_and_dynamic_urls(tmp_path) -> None:
+    source = ("from fastapi import APIRouter, FastAPI as App\n"
+              "app = App(openapi_url={})\nrouter = APIRouter()\n"
+              "@app.get('/orders')\ndef orders(): return []\n")
+    mk_plain(tmp_path, {"main.py": source.format("'/api/schema.json'")})
+    assert run_root(tmp_path)["spec_entry"] == "/api/schema.json"
+    for value in ("None", "settings.schema_url"):
+        (tmp_path / "main.py").write_text(source.format(value), encoding="utf-8")
+        data = run_root(tmp_path)
+        assert not data.get("spec_entry")
+        assert [item["path"] for item in data["items"]] == ["/orders"]
