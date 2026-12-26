@@ -1021,45 +1021,42 @@ def _index_external_pages(lay) -> dict[str, str]:
     return out
 
 
-def _index_active_external_cases(lay) -> dict[str, list[tuple[str, str]]]:
-    """索引主表里**活跃**外部用例 → `{靶场名: [(页面, 用例ID)]}`（`blocked` / `skipped` 不计活跃）。
-
-    manifest 是生成物，可能与索引漂移（新增用例忘重跑生成器、页面改名）。判分若只信
-    manifest，一条没验也能判绿；故以索引为准做对账，manifest 侧缺失即 FAIL。
-    """
-    idx = lay.e2e_index
-    if not idx.is_file():
-        return {}
-    page_target = _index_external_pages(lay)
-    if not page_target:
-        return {}
-    columns = ["用例ID", "页面", "中文标题", "类型", "关联AC", "需求", "状态", "状态原因", "分片"]
-    header: list[str] | None = None
-    out: dict[str, list[tuple[str, str]]] = {}
-    for ln in idx.read_text(encoding="utf-8").splitlines():
-        s = ln.strip()
-        if not s.startswith("|"):
-            header = None
+def _external_binding_drift(lay, manifest: dict, targets: list[dict], page: str | None) -> list[str]:
+    """用索引确定活跃用例，再从当前分片读取绑定，禁止沿用同 ID 的旧执行目标。"""
+    if not lay.e2e_index.is_file():
+        return []
+    validator = load_module("validate_e2e_index")
+    blocks, _ = validator.gather_shards(lay.e2e_cases_dir)
+    routes = _index_external_pages(lay)
+    expected = {}
+    drift = set()
+    for header, rows in validator.tables(lay.e2e_index.read_text(encoding="utf-8")):
+        if header != validator.MAIN_COLUMNS:
             continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if header is None:
-            header = cells
-            continue
-        if all(set(c) <= set("-: ") for c in cells if c):
-            continue
-        if header != columns:
-            continue
-        cells += [""] * (len(columns) - len(cells))
-        row = dict(zip(header, cells))
-        page = row.get("页面", "")
-        state = row.get("状态", "")
-        cid = row.get("用例ID", "")
-        target = page_target.get(page)
-        if not target or not cid or state in ("blocked", "skipped"):
-            continue
-        out.setdefault(target, []).append((page, cid))
-    return out
-
+        for row in rows:
+            if len(row) < 7:
+                continue
+            cid, pg = row[:2]
+            if pg not in routes or (page is not None and pg != page) or row[6] in ("blocked", "skipped"):
+                continue
+            case = blocks.get(cid, {})
+            ref = case.get("exec_ref")
+            if (case.get("_file") != f"{pg}.md" or case.get("id") != cid
+                    or not _cb.is_valid_exec_ref(ref)
+                    or (manifest.get("pages") or {}).get(pg) != routes[pg]):
+                drift.add(cid)
+            expected[cid] = (routes[pg], pg, ref)
+    seen = set()
+    for target in targets:
+        name = target["name"]
+        for item in (manifest.get("targets") or {}).get(name, []):
+            if page is not None and item.get("page") != page:
+                continue
+            cid = str(item.get("case_id"))
+            if cid in seen or expected.get(cid) != (name, item.get("page"), item.get("exec_ref")):
+                drift.add(cid)
+            seen.add(cid)
+    return sorted(drift | (expected.keys() - seen))
 
 
 def e2e_probe_reachable(text: str, root: Path, scripts_dir: Path, page: str | None) -> bool | None:
@@ -1200,6 +1197,12 @@ def _run_external_e2e(
     else:
         selected_targets = targets_cfg
 
+    drift = _external_binding_drift(lay, manifest, selected_targets, page)
+    if drift:
+        msg = (f"索引/分片与 manifest 的页面、靶场或 exec_ref 不一致：{drift[:5]}"
+               "（manifest 过期，请重跑 gen_e2e_scripts --apply）")
+        return ("E2E 真跑" + (f"[{page}]" if page else "（external）"), "FAIL", msg, msg, 1, {})
+
     # 探针先行：只有至少一个需要执行本地 command 的 target 通过探针后，才执行 e2e.reset
     probed: dict[str, tuple[bool, str]] = {
         t["name"]: e2e_external.probe_target(t, root) for t in selected_targets
@@ -1218,9 +1221,6 @@ def _run_external_e2e(
     results_by_target: dict[str, dict] = {}
     target_results: list[dict] = []
     manifest_targets = manifest.get("targets") or {}
-    # 索引 ⇄ manifest 对账：manifest 是生成物，可能与索引漂移（新增用例忘重跑生成器、
-    # 页面改名）。只信 manifest 会让「一条没验」也判绿并写回填快照。
-    index_cases = _index_active_external_cases(lay)
     for t in selected_targets:
         tname = t["name"]
         ok_probe, why_probe = probed[tname]
@@ -1238,19 +1238,7 @@ def _run_external_e2e(
             t_cases = list(manifest_targets.get(tname, []))
             if page is not None:
                 t_cases = [c for c in t_cases if c.get("page") == page]
-            want = [(pg, cid) for pg, cid in index_cases.get(tname, [])
-                    if page is None or pg == page]
-            have_ids = {str(c.get("case_id")) for c in t_cases}
-            drift = [cid for _pg, cid in want if cid not in have_ids]
-            if drift:
-                msg = (f"{tname}: 索引活跃用例未进入 .atlas-external-manifest.json：{drift[:5]}"
-                       "（manifest 过期，请重跑 gen_e2e_scripts --apply）")
-                res_t = {
-                    "target": tname, "status": "FAIL", "skip_reason": None,
-                    "summary": msg, "detail": msg, "draft": {}, "failed_details": [],
-                }
-            else:
-                res_t = e2e_external.evaluate_target(t, t_cases, root)
+            res_t = e2e_external.evaluate_target(t, t_cases, root)
         results_by_target[tname] = res_t
         target_results.append(res_t)
 
@@ -1271,7 +1259,8 @@ def _run_external_e2e(
         return ("E2E 真跑", "SKIP", f"ENV_ISSUE：{summary_text}", full_output, 0,
                 {"skip_reason": "env_not_ready"})
     e2e_external.write_external_results(root, results_by_target)
-    return (row_name, "ok", summary_text or "外部靶场全部通过", full_output, 0, {})
+    return (row_name, "ok", summary_text or "外部靶场全部通过", full_output, 0,
+            {"e2e_runner": "external"})
 
 
 def _run_playwright_e2e(
@@ -1337,13 +1326,14 @@ def _run_playwright_e2e(
                 "", f"browser probe at {scripts}\n{br_detail}", 1, {})
     spec_arg = f"{page}.spec.ts" if page else ""
     cmd, run_env = _playwright_invocation(pw_bin, node_path, spec_arg)
+    before = {p: pw_runner.result_stamp(p) for p in pw_runner.result_paths(root, scripts)}
     code, out = run(cmd, scripts, timeout=1800, shell=isinstance(cmd, str), env=run_env)
     m2 = re.findall(r"(\d+) (passed|failed|error)", out)
     summary = " ".join(f"{n} {k}" for n, k in m2) or "无结果"
 
-    results_json = scripts / ".atlas-run" / "results.json"
+    results_json = pw_runner.fresh_result(before)
     parsed_stats = {}
-    if results_json.is_file():
+    if results_json is not None:
         try:
             rdata = json.loads(results_json.read_text(encoding="utf-8"))
             stats = rdata.get("stats", {})
@@ -1358,7 +1348,7 @@ def _run_playwright_e2e(
             pass
 
     full_err_output = out
-    if code != 0 and results_json.is_file():
+    if code != 0 and results_json is not None:
         try:
             rdata = json.loads(results_json.read_text(encoding="utf-8"))
             err_details = []
@@ -1401,7 +1391,8 @@ def _run_playwright_e2e(
             "status": "ok",
             "summary": summary,
             "stats": parsed_stats,
-            "results_path": str(results_json.relative_to(root)) if results_json.is_file() and results_json.is_relative_to(root) else None,
+            "results_path": (str(results_json.relative_to(root)) if results_json.is_relative_to(root)
+                             else str(results_json)) if results_json else None,
         }
         try:
             summary_path.write_text(json.dumps(summary_payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1413,7 +1404,7 @@ def _run_playwright_e2e(
         level = "WARN"
         summary = f"{summary} ｜ {runner_note}" + (f"（{runner_detail}）" if runner_detail else "")
     return ("E2E 真跑" + (f"[{page}]" if page else "（六页）"),
-            level, summary, cmd, full_err_output, code, {})
+            level, summary, cmd, full_err_output, code, {"e2e_runner": "node-playwright"})
 
 
 def check_e2e(root: Path, rows: Row, page: str | None) -> None:
@@ -1519,7 +1510,7 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
         final_level = "WARN" if plevel == "WARN" else "ok"
         rows.add("E2E 真跑（hybrid）", final_level, combined_summary,
                  command="", full_output=combined_output, code=0,
-                 duration_ms=_elapsed_ms(started_gate))
+                 duration_ms=_elapsed_ms(started_gate), extra={"e2e_runner": "hybrid"})
         return
 
     # 缺省 / node-playwright 单轨路径（与既有输出逐字节同构）

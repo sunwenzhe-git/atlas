@@ -25,8 +25,7 @@ backfill 步 = 附录 B v2 / `DESIGN.md` D151(2026-10-26 评审修后通过)。
   原「run 按 results.json 产物跳过」有假绿通道——Playwright 在**失败批**结束同样写出
   results.json ⇒ 失败后重跑会跳过 run、把空行集落档成 ok。修正:run 步**恒重跑**
   (atlas_check 本就是验收本体),**留档是唯一短路门户**——只有全链绿落过档的批才不再重跑;
-  - 留档在 ⇒ 整批短路(已成功的批不重跑,**backfill 也不再跑**——索引状态由上批已回填
-    或人批维护;附录 B v2 步序相互作用);
+  - 当日留档完整、全链成功且验收对象未变 ⇒ 整批短路(含 backfill);
   - pre / run 均**恒重跑**(pre 幂等廉价;run = 验收本体,重跑它就是验收)——
     副作用 = 重跑会清空上一失败批的 `.atlas-run` 留证(已知观察,bugs.md 留存窗口行,
     跨轮取证先手动归档);
@@ -49,7 +48,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support import evidence_archive as evidence  # noqa: E402
-from _support import e2e_external  # noqa: E402
+from _support import e2e_external, pw_runner  # noqa: E402
 
 PRE_TIMEOUT_S = 180
 BATCH_CASE_ID = "verify-batch"  # RFC-20261025-02 批级语义:显式批标识,非用例 ID(D121)
@@ -147,6 +146,7 @@ def step_run(root: Path, py: str) -> dict:
                         "name": str(r.get("name") or ""),
                         "summary": str(r.get("detail") or ""),
                         "skip_reason": r.get("skip_reason"),
+                        "e2e_runner": r.get("e2e_runner"),
                     })
     except (json.JSONDecodeError, TypeError, ValueError):
         parsed_json = False
@@ -154,7 +154,7 @@ def step_run(root: Path, py: str) -> dict:
         rows = _parse_rows(out)
 
     e2e_rows = [r for r in rows if _is_e2e_row(r)]
-    blocked_e2e = [r for r in e2e_rows if r.get("status") in ("SKIP", "FAIL")]
+    blocked_e2e = [r for r in e2e_rows if r.get("status") not in ("ok", "WARN")]
     if pr.returncode != 0:
         return {"name": "run", "status": "FAIL",
                 "detail": f"atlas_check exit={pr.returncode}:{out.strip()[-400:]}",
@@ -203,7 +203,7 @@ def _import_console():
     return e2e_console, write_claim
 
 
-def _draft_from_results(run_dir: Path, root: Path | None = None) -> dict | None:
+def _draft_from_results(run_dir: Path | None, root: Path | None = None) -> dict | None:
     """Playwright JSON 报告(`results.json`) 与外部结果(`e2e-external-results.json`)→ 逐用例 draft `{用例ID: {"ok": bool}}`。
 
     `suites[].specs[].title` 首词 = 用例 ID(如「E2E-HOME-001 点击后标题就绪」);
@@ -212,8 +212,8 @@ def _draft_from_results(run_dir: Path, root: Path | None = None) -> dict | None:
     """
     has_any_source = False
     draft: dict[str, dict] = {}
-    rf = run_dir / "results.json"
-    if rf.is_file():
+    rf = run_dir / "results.json" if run_dir else None
+    if rf is not None and rf.is_file():
         try:
             data = json.loads(rf.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -309,7 +309,8 @@ def _submit_changed(before: dict, after: dict) -> bool:
     return (a is None) != (b is None) or a != b
 
 
-def step_backfill(root: Path) -> dict:
+def step_backfill(root: Path, *, before: dict[Path, tuple | None] | None = None,
+                  runner: str | None = None) -> dict:
     """backfill(附录 B v2):断言(B4)→ claim(B3)→ 基线 → 复用 console writeback 同函数
     回填(B1)→ 复检 → release。红批不进本步(停环);索引/results 缺 ⇒ SKIP(合法态)。"""
     started = time.perf_counter()
@@ -325,11 +326,19 @@ def step_backfill(root: Path) -> dict:
         return {"name": "backfill", "status": "FAIL",
                 "detail": f"e2e_console/write_claim 不可导入(装配残缺?):{type(e).__name__}: {e}",
                 "duration_ms": int((time.perf_counter() - started) * 1000)}
-    eff_run_dir = Path(os.environ["ATLAS_RUN_DIR"]) if os.environ.get("ATLAS_RUN_DIR") else lay.e2e_run_dir
-    draft = _draft_from_results(eff_run_dir, root=root)
+    ui_paths = pw_runner.result_paths(root, lay.e2e_scripts_dir)
+    external = e2e_external.external_results_path(root)
+    if before is None:  # 单步显式调用：直接处理已有批次。
+        ui = next((p for p in ui_paths if p.is_file()), None)
+        include_external = True
+    else:
+        ui = pw_runner.fresh_result({p: before[p] for p in ui_paths}) if runner != "external" else None
+        include_external = (runner in ("external", "hybrid")
+                            and pw_runner.fresh_result({external: before[external]}) is not None)
+    draft = _draft_from_results(ui.parent if ui else None, root=root if include_external else None)
     if draft is None:
         return {"name": "backfill", "status": "SKIP",
-                "detail": "无 results.json 或 e2e-external-results.json(合法态:无可解析执行结果,不回填)",
+                "detail": "无本轮可解析的 results.json 或 e2e-external-results.json，不回填",
                 "duration_ms": int((time.perf_counter() - started) * 1000)}
 
     def _fail_step(detail: str) -> dict:
@@ -404,11 +413,24 @@ def step_backfill(root: Path) -> dict:
             "duration_ms": int((time.perf_counter() - started) * 1000)}
 
 
-def write_archive(root: Path, report: dict) -> str:
-    d = archive_dir(root)
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = [f"# 验收执行器留档({datetime.now().isoformat(timespec='seconds')};RFC-20261025-02/D150)",
+def _verification_target(root: Path) -> dict:
+    """复用控制台的验收对象指纹；索引取回填后的最终内容。"""
+    console, _ = _import_console()
+    lay = load_layout(root)
+    return {
+        "app": console.app_fingerprint(root),
+        "scripts": console.scripts_hash(root),
+        "cases": console.case_content_hashes(root),
+        "targets": console._external_fingerprint_maps(root)[0],
+        "index": console._content_digest(lay.e2e_index),
+        "profile": console._content_digest(lay.stack_profile),
+        "manifest": console._content_digest(lay.e2e_scripts_dir / e2e_external.EXTERNAL_MANIFEST_NAME),
+        "check": console._content_digest(root / ".atlas/scripts/atlas_check.py"),
+    }
+
+
+def _archive_readme(report: dict) -> str:
+    lines = [f"# 验收执行器留档({report['completed_at']};RFC-20261025-02/D150)",
              "", "| 步 | 态 | 用时(ms) | 说明 |", "|---|---|---|---|"]
     for st in report["steps"]:
         lines.append(f"| {st['name']} | {st['status']} | {st['duration_ms']} | {st['detail'][:120]} |")
@@ -418,7 +440,41 @@ def write_archive(root: Path, report: dict) -> str:
     if any(s.get("name") == "backfill" and s.get("status") == "ok" for s in report["steps"]):
         lines += ["", "> 本批索引状态列由**执行器回填**(机器批 `verify-backfill`;标记面 = 本留档,"
                     "索引行不带机器标记,评审账本零写入——附录 B v2/D151)。"]
-    (d / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
+
+
+def _reusable_archive(root: Path) -> bool:
+    d = archive_dir(root)
+    if not d.is_dir() or d.is_symlink():
+        return False
+    try:
+        report = json.loads((d / "report.json").read_text(encoding="utf-8"))
+        if (not isinstance(report, dict) or report.get("ok") is not True
+                or report.get("short_circuit") is not False or report.get("real_run_count") != 1):
+            return False
+        steps = report["steps"]
+        if ([s["name"] for s in steps] != ["pre", "run", "backfill"]
+                or steps[1]["status"] != "ok"
+                or any(s["status"] not in ("ok", "SKIP") for s in steps)):
+            return False
+        gates = [row for row in report["rows"] if _is_e2e_row(row)]
+        return bool(gates and all(r["status"] in ("ok", "WARN") for r in gates)
+                    and (d / "README.md").read_text(encoding="utf-8") == _archive_readme(report)
+                    and report["target"] == _verification_target(root))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def write_archive(root: Path, report: dict) -> str:
+    d = archive_dir(root)
+    report["completed_at"] = datetime.now().isoformat(timespec="seconds")
+    report["target"] = _verification_target(root)
+    if d.exists() or d.is_symlink():
+        # 旧档不完整或已换候选；保留旧证据，不在原目录上拼接两批结果。
+        d.rename(d.with_name(f"{d.name}-previous-{time.time_ns()}"))
+    d.mkdir(parents=True)
+    (d / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    (d / "README.md").write_text(_archive_readme(report), encoding="utf-8")
     return str(d.relative_to(root))
 
 
@@ -432,13 +488,12 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: --root 不是目录", file=sys.stderr)
         return 2
     try:
-        load_layout(root)
+        lay = load_layout(root)
     except LayoutError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    # 留档在 ⇒ 整批短路(已成功的批不重跑)
-    if archive_dir(root).is_dir():
+    if _reusable_archive(root):
         report = {"ok": True, "short_circuit": True,
                   "detail": f"留档 {archive_dir(root).relative_to(root)} 已存在——已成功的批不重跑",
                   "steps": [], "rows": [], "real_run_count": 0, "archive": str(archive_dir(root).relative_to(root))}
@@ -458,6 +513,8 @@ def main(argv: list[str] | None = None) -> int:
     if pre["status"] == "FAIL":
         return _fail(root, steps, [], 0, args.json, pre_evidence=pre_evidence)
 
+    paths = (*pw_runner.result_paths(root, lay.e2e_scripts_dir), e2e_external.external_results_path(root))
+    before = {p: pw_runner.result_stamp(p) for p in paths}
     run = step_run(root, py=sys.executable)
     steps.append(run)
     real_run += run.get("real_run_count", 0)
@@ -466,7 +523,12 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence)
 
     # backfill = 附录 B v2(D151):全链绿批 run 后、留档前;FAIL ⇒ 停环(不落档)。
-    bf = step_backfill(root)
+    gate = next(row for row in rows if _is_e2e_row(row))
+    runner = gate.get("e2e_runner")
+    if not runner:  # 旧装配的结构化行和文本行未带执行器字段。
+        name = gate["name"] if gate["name"] != "E2E" else gate["summary"]
+        runner = "hybrid" if "（hybrid）" in name else "external" if "（external）" in name else "node-playwright"
+    bf = step_backfill(root, before=before, runner=runner)
     steps.append(bf)
     if bf["status"] == "FAIL":
         return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence)

@@ -159,27 +159,44 @@ def test_run_failure_report_keeps_gate_rows_and_evidence() -> None:
         assert data["archive"] is None
 
 
-def test_existing_archive_short_circuits_whole_batch() -> None:
-    """钉④:留档在 ⇒ 整批短路——pre 与 atlas_check 都不执行。
-    变异 **MB19**:摘掉留档短路 ⇒ 本钉红。"""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        make(root)
-        d = root / "product/e2e/reviews"
-        (d / "2026-01-01-verify").mkdir(parents=True)  # 任意既有 -verify 留档形态(当日由脚本判定,此处经 --json 验证语义)
-        (d / "2026-01-01-verify/README.md").write_text("# old", encoding="utf-8")
-        mod = load_verify()
-        # 直接验证短路判据:archive_dir 存在 ⇒ main 短路(用 monkeypatch 日期不可行 ⇒ 以目录形态构造当日)
-        import datetime as _dt
-        today_dir = d / f"{_dt.date.today().isoformat()}-verify"
-        today_dir.mkdir(parents=True, exist_ok=True)
-        (today_dir / "README.md").write_text("# old", encoding="utf-8")
-        r = run(root, "--json")
-        assert r.returncode == 0, (r.stdout, r.stderr)
-        data = json.loads(r.stdout)
-        assert data["short_circuit"] is True and data["real_run_count"] == 0, data
-        assert not (root / ".verify-prep-count").exists()   # pre 未执行
-        assert _invocations(root) == 0
+def test_existing_archive_short_circuits_whole_batch(tmp_path: Path) -> None:
+    """只复用同一验收对象的完整成功批。"""
+    root = tmp_path
+    make(root)
+    make_index(root)
+    archive = load_verify().archive_dir(root)
+    archive.mkdir(parents=True)
+    (archive / "report.json").write_text('{"ok":', encoding="utf-8")
+    first = json.loads(run(root, "--json").stdout)
+    assert first["ok"] and not first["short_circuit"] and _invocations(root) == 1
+    prep = (root / ".verify-prep-count").read_bytes()
+    second = json.loads(run(root, "--json").stdout)
+    assert second["short_circuit"] and second["real_run_count"] == 0
+    assert _invocations(root) == 1 and (root / ".verify-prep-count").read_bytes() == prep
+    (archive / "README.md").unlink()
+    assert not json.loads(run(root, "--json").stdout)["short_circuit"]
+    assert _invocations(root) == 2
+    (root / "product/e2e/scripts/changed.spec.ts").write_text("test('changed')", encoding="utf-8")
+    (root / ".verify-check-mode").write_text("fail", encoding="utf-8")
+    failed = json.loads(run(root, "--json").stdout)
+    assert not failed["ok"] and _invocations(root) == 3
+
+
+def test_generated_results_are_read_only_when_fresh(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "app"
+    make(root)
+    make_index(root)
+    output = tmp_path / "outside"
+    output.mkdir()
+    monkeypatch.setenv("ATLAS_RUN_DIR", str(output))
+    check = root / ".atlas/scripts/atlas_check.py"
+    report = output / "results.json"
+    report.write_text(json.dumps({"suites": [{"specs": [
+        {"title": "E2E-A-001 stale", "tests": [{"status": "expected"}]}]}]}), encoding="utf-8")
+    check.write_text("print('  ok   e2e_real_run  success')", encoding="utf-8")
+    result = json.loads(run(root, "--json").stdout)
+    assert result["steps"][-1]["status"] == "SKIP"
+    assert "| red |" in (root / "product/e2e/e2e-index.md").read_text(encoding="utf-8")
 
 
 def test_resume_semantics_run_always_reruns() -> None:
@@ -607,6 +624,10 @@ print(json.dumps({
         make(root, prep=False, check=False)
         (root / ".atlas/scripts/atlas_check.py").write_text(ok_ext_check, encoding="utf-8")
         (root / "product/e2e/e2e-index.md").write_text(ext_index, encoding="utf-8")
+        legacy = root / "product/e2e/scripts/.atlas-run"
+        legacy.mkdir()
+        (legacy / "results.json").write_text(json.dumps({"suites": [{"specs": [
+            {"title": "E2E-EXT-002 遗留通过", "tests": [{"status": "expected"}]}]}]}), encoding="utf-8")
         proc = run(root, "--json")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         data = json.loads(proc.stdout)
