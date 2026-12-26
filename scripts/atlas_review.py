@@ -35,13 +35,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
-from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.layout import LayoutError, load_layout, review_artifact_prefixes  # noqa: E402
 from _support.win_compat import subprocess_target  # noqa: E402
 from _support import proc_group  # noqa: E402
 from _support import change_set  # noqa: E402
@@ -52,7 +53,13 @@ from _support.bug_backflow import (  # noqa: E402
     BackflowError, resolve_defect_root, review_anchor, validate_backflow,
 )
 from _support.bug_record import atomic_write_bytes, read_record  # noqa: E402
+from _support.guarded_continuation import (  # noqa: E402
+    PlanError as TaskPathError, WriteLock, WriteLockError, resolve_task_dir,
+)
 from _support.workflow_causes import exit_code_for  # noqa: E402
+from _support.workflow_verify import (  # noqa: E402
+    ExplicitCheck, range_resume_blocked, run_toolchain_check, worktree_drift,
+)
 from _support.workflow_plan import (  # noqa: E402
     load_tasks, requirement_card_gate, resolve_requirement_root,
 )
@@ -353,10 +360,19 @@ def run_inputs(root: Path, outdir: Path, enabled: bool) -> Path | None:
 def _coverage_paths(cli_json: Path, key: str = "completed") -> list[str]:
     try:
         data = json.loads(cli_json.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SystemExit(die(f"读 {cli_json} 失败：{exc}"))
-    coverage = ((data.get("manifest") or {}).get("coverage") or {}) if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        raise SystemExit(die(f"审查产物必须是 JSON 对象：{cli_json}"))
+    manifest = data.get("manifest")
+    if manifest is not None and not isinstance(manifest, dict):
+        raise SystemExit(die(f"manifest 必须是对象：{cli_json}"))
+    coverage = (manifest or {}).get("coverage")
+    if coverage is not None and not isinstance(coverage, dict):
+        raise SystemExit(die(f"manifest.coverage 必须是对象：{cli_json}"))
     completed = coverage.get(key) if isinstance(coverage, dict) else None
+    if completed is not None and not isinstance(completed, list):
+        raise SystemExit(die(f"manifest.coverage.{key} 必须是列表：{cli_json}"))
     paths: list[str] = []
     for item in completed or []:
         p = item.get("path") if isinstance(item, dict) else item
@@ -372,6 +388,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
                          task_paths: list[str] | None = None) -> Path:
     """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（单源内联三问与越界清单）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
+    reviews_prefix, _ = review_artifact_prefixes(root)
     manifest_ptr = (f"- 输入清单：`{inputs_dir / 'MANIFEST.json'}`（按清单读当前文件，不拷贝）"
                     if inputs_dir is not None else "- 输入清单：未生成（缺资产，按当前代码事实调查）")
     skeleton = {
@@ -429,7 +446,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
         "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
-        "- 禁入 `product/reviews/`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
+        f"- 禁入 `{reviews_prefix}`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
         "round ≥ 2 的复审只审「增量复审覆盖」点名的上轮问题文件、其直接引用、"
         "以及「本轮必审」清单；上轮已审且未变化的暂存文件自动继承封口，不占本轮实审。",
         "- 逃生门：发现流程异常（脏工作区 / 轮次产物矛盾）允许扩面，"
@@ -472,16 +489,6 @@ def _git_bytes(root: Path, *argv: str) -> bytes:
     return pr.stdout
 
 
-def _review_artifact_prefixes(root: Path) -> tuple[str, ...]:
-    """审查产物目录（报告目录 / E2E 验收留档）的项目根相对前缀；布局不可解析回退默认。"""
-    try:
-        lay = load_layout(root)
-        dirs = (lay.reviews_dir, lay.e2e_reviews_dir)
-        return tuple(d.relative_to(root).as_posix().rstrip("/") + "/" for d in dirs)
-    except (LayoutError, ValueError):
-        return ("product/reviews/", "product/e2e/reviews/")
-
-
 def _candidate_digest(base: str, head: str, files: list[dict],
                       trees: list[dict] | None = None) -> str:
     """候选摘要 = (base, head, 树钉) 与路径序逐条规范化 JSON 的 sha256。"""
@@ -496,7 +503,7 @@ def _candidate_digest(base: str, head: str, files: list[dict],
 
 
 def _tree_artifact_prefixes(root: Path, tr: str) -> tuple[str, ...]:
-    exempt = _review_artifact_prefixes(root)
+    exempt = review_artifact_prefixes(root)
     if tr == ".":
         return exempt
     prefix = tr + "/"
@@ -508,7 +515,7 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
     if not trees or len(trees) <= 1:
         raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
         records = [item for item in raw.split(b"\0") if item]
-        exempt = _review_artifact_prefixes(root)
+        exempt = review_artifact_prefixes(root)
         files: list[dict] = []
         for i in range(0, len(records) - 1, 2):
             meta, path = records[i], records[i + 1]
@@ -565,7 +572,7 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
                 raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
         base, head = _commit(ref_from), _commit(ref_to)
         names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
-        exempt = _review_artifact_prefixes(root)
+        exempt = review_artifact_prefixes(root)
         paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
                         for p in names.split(b"\0") if p})
         entries, _skipped = change_set.digest(
@@ -760,7 +767,7 @@ def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
 
 def _staged_candidates(root: Path, trees: list[dict] | None = None) -> list[str]:
     """增量继承 / 派工候选口径：暂存面剔除审查产物目录（同 finish 封口门的豁免面）。"""
-    exempt = _review_artifact_prefixes(root)
+    exempt = review_artifact_prefixes(root)
     return [p for p in _staged_paths(root, trees) if not p.startswith(exempt)]
 
 
@@ -929,12 +936,14 @@ def main() -> int:
     ap.add_argument("--requirement", help="需求卡路径（background 指针）")
     ap.add_argument("--prd", help="域级产品事实目录/文件（background 指针）")
     ap.add_argument("--cases", help="用例分片目录（background 指针）")
-    ap.add_argument("--out", help="报告目录（默认 product/reviews/<日期>-impl-review-<unit>）")
+    ap.add_argument("--out", help="报告目录（默认 <assets_root>/reviews/<日期>-impl-review-<unit>）")
     ap.add_argument("--inputs", dest="inputs", action="store_true", default=True,
                     help="运行 make_review_inputs 生成指针清单（默认开）")
     ap.add_argument("--no-inputs", dest="inputs", action="store_false")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--_workflow-result", dest="workflow_result", type=Path,
+                    help=argparse.SUPPRESS)
     ap.add_argument("--tree", action="append", default=None,
                     help="可重复：声明树根（相对清单根；缺省按 solution 声明或最近报告）")
     args = ap.parse_args()
@@ -950,7 +959,33 @@ def main() -> int:
             return die("--from 与 --to 必填（或传 --staged）")
     if args.round < 1:
         return die("round 必须 ≥ 1")
-    task_file = root / ".atlas" / "tasks" / args.unit / "task.json"
+    if not args.dry_run and (args.check_cmd or not args.staged):
+        try:
+            task_dir, archived = resolve_task_dir(root, args.unit)
+            if not archived and (task_dir / "task.json").is_file():
+                with WriteLock(root, holder="review-check", unit=args.unit):
+                    task_dir, archived = resolve_task_dir(root, args.unit)
+                    if archived or not (task_dir / "task.json").is_file():
+                        return die(f"任务卡已离开活跃区：{args.unit}")
+                    return _run_review(args, root, check_task_dir=task_dir)
+        except (OSError, TaskPathError, WriteLockError) as exc:
+            return die(f"无法开始任务审查检查：{exc}")
+    return _run_review(args, root)
+
+
+def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | None = None) -> int:
+    def typed_failure(cause: str, code: int) -> int:
+        if args.workflow_result is not None:
+            scope_core.atomic_write_json(args.workflow_result, {"cause": cause})
+        return code
+
+    def receipt_paths(key: str) -> list[str]:
+        try:
+            return _coverage_paths(cli_json, key)
+        except SystemExit as exc:
+            raise SystemExit(typed_failure("review_artifact_incomplete", exc.code)) from None
+
+    task_file = (check_task_dir or (root / ".atlas" / "tasks" / args.unit)) / "task.json"
     active_task: dict | None = None
     if task_file.is_file():
         try:
@@ -959,24 +994,33 @@ def main() -> int:
             return die(f"任务卡损坏或不可读：{task_file}（{exc}）", code=2)
         if not (isinstance(active_task, dict) and isinstance(active_task.get("id"), str)):
             return die(f"任务卡缺少合法字符串 id：{task_file}", code=2)
+        if check_task_dir is not None and active_task["id"] != args.unit:
+            return die(f"任务卡 id 与审查单元不一致：{task_file}")
         gate = requirement_card_gate(root, active_task, phase="verify")
         if not gate["ok"]:
             return die(gate["message"], code=2)
     impl = load_impl_review(root)
-    executor, cli, why = resolve_executor(impl, args.cli)
+    try:
+        executor, cli, why = resolve_executor(impl, args.cli)
+    except SystemExit as exc:
+        return typed_failure("review_executor_error", exc.code)
     if executor == "cli" and impl.get("llm") is None:
         print("WARN: impl_review.llm 未配置，CLI 模型由执行器默认", file=sys.stderr)
     if executor == "cli" and not (shutil.which(cli) or Path(cli).expanduser().is_file()):
-        return die(f"impl_review.cli 不存在/不可执行：{cli}")
+        return typed_failure("review_executor_error",
+                             die(f"impl_review.cli 不存在/不可执行：{cli}"))
 
+    try:
+        reviews_root = load_layout(root).reviews_dir
+    except LayoutError as exc:
+        return die(str(exc), code=2)
     outdir = Path(args.out) if args.out else (
-        root / "product" / "reviews" / f"{datetime.now().date().isoformat()}-impl-review-{args.unit}")
+        reviews_root / f"{datetime.now().date().isoformat()}-impl-review-{args.unit}")
     if not outdir.is_absolute():
         outdir = root / outdir
     # 树集合只来自显式 --tree / solution 声明 / 最近同 unit 报告的延续回退；不扫 .gitmodules。
     prior_scope = None
     candidate_reports = [outdir / "review.json"]
-    reviews_root = root / "product" / "reviews"
     if reviews_root.is_dir():
         candidate_reports.extend(sorted(
             (p / "review.json" for p in reviews_root.iterdir()
@@ -1015,36 +1059,55 @@ def main() -> int:
     cli_json = outdir / "cli.json"
     scope_manifest = outdir / "scope-manifest.json"
     steps: list[dict] = []
+    task_check = None
+    check_rc = 0
+
+    if check_task_dir is not None and not args.staged and not args.check_cmd:
+        try:
+            _pin_tree_set()
+            if range_resume_blocked(root, check_task_dir, pinned_trees):
+                return typed_failure(
+                    "verify_command_failed",
+                    die("当前范围有未通过或未完成的检查，请按原 --from/--to 带 --check-cmd 重跑",
+                        code=1))
+        except (OSError, ValueError, scope_core.ScopeError) as exc:
+            return typed_failure("environment", die(f"无法核对范围检查：{exc}"))
+
+    def confirm_task_check(*, final: bool = False) -> int | None:
+        if task_check is None:
+            return None
+        try:
+            if task_check.changed():
+                return typed_failure("verify_command_failed",
+                                     die("核验期间候选发生变化，请重跑显式检查", code=1))
+            if final and not check_rc:
+                task_check.record("passed")
+        except (OSError, ValueError, scope_core.ScopeError) as exc:
+            return typed_failure("environment", die(f"无法保存显式检查结果：{exc}"))
+        return None
 
     # 0) toolchain（确定性检查并轨，若指定 --check-cmd）
     if args.check_cmd:
         if args.dry_run:
             print(f"$ {args.check_cmd}（确定性工具链检查；dry-run 不跑）")
         else:
-            info(f"toolchain: 运行检查 {args.check_cmd}")
-            # 超时 + 进程组清理（RFC-20261220-02 评审 P2-5）：裸 subprocess.run 只杀
-            # 直接子进程，npx / pytest-xdist 的孤儿会在门返回后继续写工作树。
-            timed_out = False
-            try:
-                pr_chk = proc_group.run_with_group_kill(
-                    args.check_cmd, shell=True, cwd=str(root),
-                    timeout=args.check_timeout)
-            except subprocess.TimeoutExpired as exc:
-                timed_out = True
-                pr_chk = subprocess.CompletedProcess(
-                    args=args.check_cmd, returncode=124,
-                    stdout=exc.output or "", stderr=exc.stderr or "")
-                print(f"WARN: 确定性检查超时（{args.check_timeout}s），进程组已清理",
-                      file=sys.stderr)
-            _show(pr_chk, capture=True)
-            chk_ok = pr_chk.returncode == 0
-            steps.append({
-                "name": "toolchain",
-                "status": "ok" if chk_ok else "FAIL",
-                "detail": (f"timeout={args.check_timeout}s（进程组已清理）"
-                           if timed_out else f"exit={pr_chk.returncode}")
-            })
-            if not chk_ok:
+            if check_task_dir is not None:
+                try:
+                    _pin_tree_set()
+                    if args.staged:
+                        paths = change_set.scope_paths(root, args.unit, trees=pinned_trees)
+                        if worktree_drift(root, paths, pinned_trees):
+                            return die("工作树存在未暂存改动：请暂存后重跑显式检查")
+                    task_check = ExplicitCheck(root, check_task_dir, args.unit,
+                                               [tree["root"] for tree in pinned_trees],
+                                               range_trees=None if args.staged else pinned_trees)
+                except (OSError, ValueError, scope_core.ScopeError) as exc:
+                    return typed_failure("environment", die(f"无法开始显式检查：{exc}"))
+            step, check_rc = run_toolchain_check(root, args.check_cmd, args.check_timeout)
+            steps.append(step)
+            if check_rc:
+                if task_check is not None:
+                    task_check.record("failed")
                 if args.auto_fix and args.fix_cmd:
                     info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
                     try:
@@ -1055,8 +1118,11 @@ def main() -> int:
                         print(f"WARN: 自动修复超时（{args.check_timeout}s），进程组已清理",
                               file=sys.stderr)
                 else:
-                    print(f"WARN: 确定性检查失败（exit={pr_chk.returncode}），继续执行审查以便汇总全部问题",
+                    print(f"WARN: 确定性检查失败（exit={check_rc}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)
+            refusal = confirm_task_check()
+            if refusal is not None:
+                return refusal
 
     inputs_dir: Path | None = None
     if executor == "cli":
@@ -1064,24 +1130,21 @@ def main() -> int:
         preview = preview_argv(cli, args.ref_from, args.ref_to, staged=args.staged)
         if args.dry_run:
             print("$ " + " ".join(preview))
+        try:
             pr = _run(preview, root, capture=True)
-            _show(pr, capture=True)
-            if pr.returncode != 0:
-                return pr.returncode
-            n = parse_preview_n(pr.stdout or "")
-            if n is None:
-                return die("preview 输出缺 `Will review N`（缺权威输入，不猜）")
-        else:
-            pr = _run(preview, root, capture=True)
-            _show(pr, capture=True)
-            if pr.returncode != 0:
-                return pr.returncode
-            n = parse_preview_n(pr.stdout or "")
-            if n is None:
-                return die("preview 输出缺 `Will review N`（缺权威输入，不猜）")
+        except (OSError, subprocess.SubprocessError) as exc:
+            return typed_failure("review_executor_error", die(f"审查预览无法执行：{exc}"))
+        _show(pr, capture=True)
+        if pr.returncode != 0:
+            return typed_failure("review_executor_error", pr.returncode)
+        n = parse_preview_n(pr.stdout or "")
+        if n is None:
+            return typed_failure("review_executor_error",
+                                 die("preview 输出缺 `Will review N`（缺权威输入，不猜）"))
         expected = args.expected_files if args.expected_files is not None else n
         try:
-            _pin_tree_set(allow_placeholder=args.dry_run)
+            if not pinned_trees:
+                _pin_tree_set(allow_placeholder=args.dry_run)
         except scope_core.ScopeError as exc:
             return die(str(exc))
         steps.append({"name": "preview", "status": "ok", "detail": f"Will review {n}"})
@@ -1111,22 +1174,33 @@ def main() -> int:
                 steps.append({"name": "inputs", "status": "WARN", "detail": "未生成（或缺资产）"})
 
         # 3) CLI review
-        review = review_argv(cli, args.ref_from, args.ref_to, cli_json,
-                             outdir / "background.md", staged=args.staged)
         if args.dry_run:
+            review = review_argv(cli, args.ref_from, args.ref_to, cli_json,
+                                 outdir / "background.md", staged=args.staged)
             print("$ " + " ".join(review))
         else:
-            pr = _run(review, root, capture=True)
-            _show(pr, capture=True)
+            try:
+                with tempfile.TemporaryDirectory(prefix=".cli-", dir=outdir) as scratch:
+                    fresh_receipt = Path(scratch) / cli_json.name
+                    review = review_argv(cli, args.ref_from, args.ref_to, fresh_receipt,
+                                         outdir / "background.md", staged=args.staged)
+                    pr = _run(review, root, capture=True)
+                    _show(pr, capture=True)
+                    if pr.returncode == 0:
+                        if not fresh_receipt.is_file() or fresh_receipt.is_symlink():
+                            return typed_failure(
+                                "review_executor_error",
+                                die(f"CLI 未产出本轮 {cli_json}（缺权威输入）"))
+                        fresh_receipt.replace(cli_json)
+            except (OSError, subprocess.SubprocessError) as exc:
+                return typed_failure("review_executor_error", die(f"审查无法执行：{exc}"))
             if pr.returncode != 0:
                 steps.append({"name": "cli_review", "status": "FAIL",
                               "detail": f"exit={pr.returncode}"})
                 if args.json:
                     print(json.dumps({"unit": args.unit, "out": str(outdir), "steps": steps},
                                      ensure_ascii=False, indent=1))
-                return pr.returncode
-            if not cli_json.is_file():
-                return die(f"CLI 未产出 {cli_json}（缺权威输入）")
+                return typed_failure("review_executor_error", pr.returncode)
             steps.append({"name": "cli_review", "status": "ok", "detail": str(cli_json)})
     else:
         # 会话执行器：本进程拉不起宿主子代理 ⇒ 产出派工包，等当前会话派 fresh-context
@@ -1138,7 +1212,8 @@ def main() -> int:
                   f"等待会话子代理产出 {cli_json} 后复跑")
             return 0
         try:
-            _pin_tree_set()
+            if not pinned_trees:
+                _pin_tree_set()
             candidate = candidate_fingerprint(root, args, pinned_trees)
         except scope_core.ScopeError as exc:
             return die(f"候选指纹不可得，不派工：{exc}")
@@ -1166,11 +1241,13 @@ def main() -> int:
             binding = load_dispatch(outdir)
             stale = binding_mismatch(binding, args.unit, args.round, candidate)
             if stale is None:
-                selected = _coverage_paths(cli_json, "selected")
+                selected = receipt_paths("selected")
                 expected = args.expected_files if args.expected_files is not None else len(selected)
                 if not expected:
-                    return die("会话审查缺 manifest.coverage.selected[]（应审 N 不可得）；"
-                               "请按派工包补全或显式传 --expected-files")
+                    return typed_failure(
+                        "review_artifact_incomplete",
+                        die("会话审查缺 manifest.coverage.selected[]（应审 N 不可得）；"
+                            "请按派工包补全或显式传 --expected-files"))
                 steps.append({"name": "session_review", "status": "ok", "detail": str(cli_json)})
                 info(f"session: 读取会话子代理产物 {cli_json}（应审 N = {expected}）")
             else:
@@ -1204,17 +1281,20 @@ def main() -> int:
                 info(f"PENDING: 会话执行器待审（不是通过）—— 派工包 {packet}")
                 info(f"  1) 派 fresh-context 子代理按派工包审查，写 {cli_json}")
                 info(f"  2) 复跑 {rerun}（读取 cli.json 后继续转换/校验/收口）")
-            return 2
+            refusal = confirm_task_check(final=True)
+            return refusal if refusal is not None else typed_failure("no_review_report", 2)
 
     # 4) scope manifest（本轮实审集 + round ≥ 2 继承前轮已审未变化条目；不覆盖全工作区）
-    reviewed = _coverage_paths(cli_json) if cli_json.is_file() else []
+    reviewed = receipt_paths("completed") if cli_json.is_file() else []
     if not reviewed:
         reviewed = _split_paths(args.reviewed_files)
     if not reviewed and args.staged:
         reviewed = _staged_paths(root, pinned_trees)
     if not reviewed:
         if not args.dry_run:
-            return die("v4 需要实审文件列表：CLI coverage.completed 为空且未给 --reviewed-files")
+            return typed_failure(
+                "review_artifact_incomplete",
+                die("v4 需要实审文件列表：CLI coverage.completed 为空且未给 --reviewed-files"))
         reviewed = ["<coverage.completed>"]
     if args.dry_run:
         hash_source = "index" if args.staged else "worktree"
@@ -1235,8 +1315,16 @@ def main() -> int:
                 trees=pinned_trees, pin_refs=False, hash_source=hash_source,
                 review_rounds=inherited, round_no=args.round)
             scope_core.atomic_write_json(scope_manifest, manifest)
+            # 转换器落报告前把范围检查与本轮实际实审集绑定；中断时也拒用关联报告。
+            if task_check is not None and not args.staged:
+                task_check.record("failed" if check_rc else "pending",
+                                  report=(outdir, manifest["scope_sha256"]))
+        except scope_core.ScopePathError as exc:
+            return typed_failure("review_artifact_incomplete", die(str(exc)))
         except scope_core.ScopeError as exc:
-            return die(str(exc))
+            return typed_failure("environment", die(str(exc)))
+        except OSError as exc:
+            return typed_failure("environment", die(f"范围产物写入失败：{exc}"))
         detail = f"{len(reviewed)} files / {len(pinned_trees)} trees / {manifest['scope_sha256'][:16]}…"
         if inherited:
             detail += f" +{len(inherited)} 继承（round<{args.round} 未变化）"
@@ -1271,13 +1359,24 @@ def main() -> int:
         conv += ["--accept-reason", args.accept_reason]
     if args.user_confirmed:
         conv += ["--user-confirmed"]
+    conversion_result = None
+    if args.workflow_result is not None:
+        conversion_result = args.workflow_result.with_name("conversion.json")
+        conv += ["--_workflow-result", conversion_result]
+    converted_status = None
     if args.dry_run:
         print("$ " + " ".join(str(x) for x in conv))
     else:
         pr = _run(conv, root, capture=True)
         _show(pr, capture=True)
+        if pr.returncode == 2:
+            return typed_failure("review_artifact_incomplete", pr.returncode)
         if pr.returncode not in (0, 1):
             return pr.returncode
+        if conversion_result is not None:
+            if not conversion_result.is_file():
+                return typed_failure("environment", pr.returncode or 2)
+            converted_status = json.loads(conversion_result.read_text(encoding="utf-8"))["status"]
         steps.append({"name": "convert", "status": "ok" if pr.returncode == 0 else "FAIL",
                       "detail": f"exit={pr.returncode}"})
 
@@ -1293,7 +1392,7 @@ def main() -> int:
             seal_bug_anchor(root, args.unit, outdir, pinned_trees)
             steps.append({"name": "change_backflow_anchor", "status": "ok", "detail": "独立锚已封口"})
         except BackflowError as exc:
-            return die(str(exc), exit_code_for(exc.cause))
+            return typed_failure(exc.cause, die(str(exc), exit_code_for(exc.cause)))
 
     # 6) validator（只对本轮新产出报告带 --scope-manifest）
     val = [sys.executable, HERE / "validate_review_report.py", "--dir", outdir,
@@ -1307,6 +1406,8 @@ def main() -> int:
             return pr.returncode
         steps.append({"name": "validate", "status": "ok" if pr.returncode == 0 else "FAIL",
                       "detail": f"exit={pr.returncode}"})
+        if pr.returncode == 1 and args.workflow_result is not None:
+            return typed_failure("review_artifact_incomplete", pr.returncode)
 
     # 7) closure（观察面；WARN 不置红）
     clo = [sys.executable, HERE / "review_closure.py", "--dir", outdir]
@@ -1319,6 +1420,9 @@ def main() -> int:
             return pr.returncode
         steps.append({"name": "closure", "status": "ok", "detail": f"exit={pr.returncode}"})
 
+    refusal = confirm_task_check(final=True)
+    if refusal is not None:
+        return refusal
     failed = any(s["status"] == "FAIL" for s in steps)
     if args.json:
         print(json.dumps({"unit": args.unit, "out": str(outdir), "steps": steps,
@@ -1326,6 +1430,8 @@ def main() -> int:
                          ensure_ascii=False, indent=1))
     else:
         print(f"atlas review @ {outdir}   {'FAIL' if failed else 'ok'}   steps {len(steps)}")
+    if converted_status == "FAIL":
+        return typed_failure("blocking_critical", 1)
     return 1 if failed else 0
 
 

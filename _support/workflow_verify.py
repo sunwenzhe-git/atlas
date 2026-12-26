@@ -26,9 +26,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
+from typing import Callable, TextIO
 
+from _support import change_set, proc_group
+from _support import review_scope_core as scope_core
 from _support.layout import LayoutError
+from _support.siblings import load_module
 from _support.workflow_plan import (
     REQUIREMENT_TYPES, is_archived_task_dir, logical_requirement_root_ref,
     normalize_requirement_ref, read_requirement_fields, requirement_lineage_base,
@@ -45,6 +50,229 @@ CLAIM_NONE_MARKER = "不承接需求条目"
 REQUIREMENT_DOC_FILE = "requirement.md"
 REQUIREMENT_ROOT_ITEMS_FILE = "items.md"
 SOURCE_REF_RE = re.compile(r"^(?P<path>\S+)#(?P<id>\S+)$")
+
+
+VERIFY_CHECK_FILE = "verify-check.json"
+
+
+def check_candidate(root: Path, trees: list[str], *, range_trees: list[dict] | None = None) -> dict:
+    """复用独立审查的候选身份；范围候选保留各树的已解析提交对。"""
+    review = load_module("atlas_review")
+    pinned = range_trees or scope_core.pin_trees(root, trees, hash_source="index")
+    try:
+        if range_trees is not None:
+            top = pinned[0]
+            ranged = review.range_candidate(root, top["base"], top["head"], pinned)
+            return {"trees": [t["root"] for t in pinned], "bases": [t["base"] for t in pinned],
+                    "heads": [t["head"] for t in pinned], "sha256": ranged["sha256"],
+                    "files": ranged["files"]}
+        staged = review.staged_candidate(root, pinned)
+    except review.CandidateError as exc:
+        raise scope_core.ScopeError(str(exc)) from exc
+    return {"trees": [t["root"] for t in pinned], "bases": [t["base"] for t in pinned],
+            "sha256": staged["sha256"],
+            "files": [{k: entry[k] for k in ("path", "blob", "status", "mode")}
+                      for entry in staged["files"]]}
+
+
+def _same_candidate(left: dict, right: dict) -> bool:
+    return all(left.get(key) == right.get(key) for key in ("trees", "bases", "heads", "sha256"))
+
+
+def _refresh_candidate(root: Path, candidate: dict) -> dict:
+    trees = candidate["trees"]
+    heads = candidate.get("heads")
+    if heads is None:
+        return check_candidate(root, trees)
+    specs = [{"root": tree, "base": base, "head": head, "hash_source": "worktree"}
+             for tree, base, head in zip(trees, candidate["bases"], heads)]
+    scope_core.validate_scope_trees(root, specs)
+    return check_candidate(root, trees, range_trees=specs)
+
+
+def read_check_state(task_dir: Path) -> list[dict]:
+    path = task_dir / VERIFY_CHECK_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    checks = data.get("checks") if isinstance(data, dict) else None
+    if not isinstance(checks, list):
+        raise ValueError(f"检查状态无效：{path}")
+    for check in checks:
+        candidate = check.get("candidate") if isinstance(check, dict) else None
+        if (not isinstance(candidate, dict)
+                or not isinstance(candidate.get("trees"), list)
+                or not candidate["trees"]
+                or not all(isinstance(tree, str) for tree in candidate["trees"])
+                or not isinstance(candidate.get("bases"), list)
+                or not isinstance(candidate.get("sha256"), str)
+                or check.get("status") not in ("pending", "failed", "passed")):
+            raise ValueError(f"检查状态无效：{path}")
+        if "heads" in candidate:
+            for refs in (candidate["bases"], candidate["heads"]):
+                if (not isinstance(refs, list) or len(refs) != len(candidate["trees"])
+                        or not all(isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{40}", ref)
+                                   for ref in refs)):
+                    raise ValueError(f"范围检查状态缺少有效提交对：{path}")
+        scopes = check.get("report_scopes", [])
+        if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
+            raise ValueError(f"检查状态的审查范围无效：{path}")
+    return checks
+
+
+def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
+                      status: str, *, report_scope: str | None = None) -> list[dict]:
+    remaining = []
+    report_scopes = {report_scope} if report_scope else set()
+    for check in checks:
+        if _same_candidate(check["candidate"], candidate):
+            report_scopes.update(check.get("report_scopes", []))
+        else:
+            remaining.append(check)
+    entry = {"candidate": candidate, "status": status}
+    if report_scopes:
+        entry["report_scopes"] = sorted(report_scopes)
+    remaining.append(entry)
+    scope_core.atomic_write_json(task_dir / VERIFY_CHECK_FILE, {"checks": remaining})
+    return remaining
+
+
+def worktree_drift(root: Path, scope_paths: list[str],
+                   trees: list[dict] | None = None) -> list[str]:
+    """A1：作用域内工作树列非空，或属于未跟踪路径。"""
+    status = {path: xy for xy, path in change_set.status_entries(root, trees=trees)}
+    dirty = []
+    for path in scope_paths:
+        xy = status.get(path, "")
+        if xy == "??" or (len(xy) > 1 and xy[1] != " "):
+            dirty.append(path)
+    return sorted(set(dirty))
+
+
+class ExplicitCheck:
+    """同一审查候选的检查事务。调用方负责持有工作流写锁。"""
+
+    def __init__(self, root: Path, task_dir: Path, unit: str, trees: list[str], *,
+                 range_trees: list[dict] | None = None):
+        self.root = root
+        self.task_dir = task_dir
+        self.unit = unit
+        self.checks = read_check_state(task_dir)
+        self.candidate = check_candidate(root, trees, range_trees=range_trees)
+        self.record("pending")
+
+    def record(self, status: str, *, report: tuple[Path, str] | None = None) -> None:
+        report_scope = _report_scope_key(self.root, *report) if report else None
+        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, status,
+                                        report_scope=report_scope)
+
+    def changed(self) -> bool:
+        trees = self.candidate["trees"]
+        after = _refresh_candidate(self.root, self.candidate)
+        if not _same_candidate(after, self.candidate):
+            self.checks = write_check_state(self.task_dir, self.checks, after, "pending")
+            return True
+        if "heads" in self.candidate:
+            return False
+        specs = [{"root": tree} for tree in trees]
+        paths = change_set.scope_paths(self.root, self.unit, trees=specs)
+        return bool(worktree_drift(self.root, paths, specs))
+
+
+_RANGE_CHECK_RETRY = "请按原 --from/--to 范围带 --check-cmd 重跑 atlas review"
+
+
+def _report_scope_key(root: Path, review_dir: Path, digest: str) -> str:
+    path = review_dir.resolve()
+    if path.is_relative_to(root.resolve()):
+        path = path.relative_to(root.resolve())
+    return f"{path.as_posix()}#{digest}"
+
+
+def _failed_report_link(root: Path, task_dir: Path, checks: list[dict]) -> bool:
+    links = {scope for check in checks if check["status"] != "passed"
+             for scope in check.get("report_scopes", ())}
+    if not links:
+        return False
+    from _support.workflow_finish import latest_review_dir, read_review_report
+    review_dir = latest_review_dir(root, task_dir.name)
+    if review_dir is None:
+        return False
+    report, _, _ = read_review_report(review_dir / "review.json")
+    scope = report.get("review_scope") if isinstance(report, dict) else None
+    sha = scope.get("sha256") if isinstance(scope, dict) else None
+    return isinstance(sha, str) and _report_scope_key(root, review_dir, sha) in links
+
+
+def check_report_blocked(root: Path, task_dir: Path) -> bool:
+    return _failed_report_link(root, task_dir, read_check_state(task_dir))
+
+
+def range_resume_blocked(root: Path, task_dir: Path, trees: list[dict]) -> bool:
+    pending = [row["candidate"] for row in read_check_state(task_dir)
+               if row["status"] != "passed" and "heads" in row["candidate"]]
+    if not pending:
+        return False
+    candidate = check_candidate(root, [t["root"] for t in trees], range_trees=trees)
+    return any(_same_candidate(old, candidate) for old in pending)
+
+
+def check_state_blocker(root: Path, task_dir: Path, *, include_report: bool = True,
+                        might_apply: Callable[[dict], bool] | None = None) -> tuple[str, str] | None:
+    try:
+        checks = read_check_state(task_dir)
+        if include_report and _failed_report_link(root, task_dir, checks):
+            return "verify_command_failed", f"当前审查报告关联未通过的范围检查，{_RANGE_CHECK_RETRY}"
+        current: dict[tuple, dict] = {}
+        for check in checks:
+            if check["status"] == "passed":
+                continue
+            candidate = check["candidate"]
+            heads = candidate.get("heads")
+            if might_apply is not None:
+                if might_apply(candidate):
+                    if heads is not None:
+                        return ("verify_command_failed",
+                                f"有未通过或未完成的范围检查记录，{_RANGE_CHECK_RETRY}")
+                    return ("verify_command_failed",
+                            "有未通过或未完成的显式检查记录，请核对当前候选并重跑 verify --check-cmd")
+                continue
+            trees = tuple(candidate["trees"])
+            if any(not scope_core.tree_abs(root, scope_core.normalize_tree_root(root, tree)).is_dir()
+                   for tree in trees):
+                continue  # 旧候选引用的树已不存在
+            key = (trees, tuple(candidate["bases"]), tuple(heads)) if heads is not None else (trees,)
+            if key not in current:
+                current[key] = _refresh_candidate(root, candidate)
+            if _same_candidate(candidate, current[key]):
+                status = "失败" if check["status"] == "failed" else "未完成"
+                if heads is not None:
+                    return "verify_command_failed", f"当前范围候选的显式检查{status}，{_RANGE_CHECK_RETRY}"
+                return ("verify_command_failed",
+                        f"当前暂存候选的显式检查{status}，请重跑 verify --check-cmd")
+    except (OSError, ValueError, scope_core.ScopeError) as exc:
+        return "environment", f"无法确认显式检查状态：{exc}"
+    return None
+
+
+def run_toolchain_check(root: Path, command: str, timeout: int, *,
+                        output: TextIO | None = None) -> tuple[dict, int]:
+    print(f"toolchain: 运行检查 {command}", file=output)
+    try:
+        result = proc_group.run_with_group_kill(
+            command, shell=True, cwd=str(root), timeout=timeout)
+        detail = f"exit={result.returncode}"
+    except subprocess.TimeoutExpired as exc:
+        result = subprocess.CompletedProcess(command, 124, exc.output, exc.stderr)
+        detail = f"timeout={timeout}s（进程组已清理）"
+        print(f"WARN: 确定性检查超时（{timeout}s），进程组已清理", file=sys.stderr)
+    if result.stdout:
+        print(result.stdout.rstrip(), file=output)
+    if result.stderr:
+        print(result.stderr.rstrip(), file=sys.stderr)
+    return {"name": "toolchain", "status": "FAIL" if result.returncode else "ok",
+            "detail": detail}, result.returncode
 
 
 def first_table(text: str, header_needles: tuple[str, ...]) -> list[list[str]] | None:

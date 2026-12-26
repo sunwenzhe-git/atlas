@@ -42,6 +42,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.win_compat import join_command  # noqa: E402
 
@@ -223,12 +224,9 @@ parse_dims_cell = ac_coverage.parse_dims_cell
 # `_code()` 是该口径在本文件的唯一出口，本文件内**不得**再出现 `split("#", 1)[0]`（MB8 钉守着）。
 strip_inline_comment = stack_profile.strip_inline_comment
 
-MAIN_COLUMNS = ["用例ID", "页面", "中文标题", "类型", "关联AC", "需求", "状态", "状态原因", "分片"]
 REV_COLUMNS = ["页面", "断言落点用例", "链路经过用例"]
 
 TYPES = {"smoke", "acceptance", "exception", "permission"}
-STATES = {"red", "prototype-pass", "green", "blocked", "skipped"}
-REASON_PREFIX = {"ENV_ISSUE", "NOT_IMPLEMENTED", "SPEC_AMBIGUOUS", "BLOCKED_DEP", "DEFERRED", "OUT_OF_SCOPE", "OTHER"}
 
 ID_RE = re.compile(rf"^{case_id.GRAMMAR}$")
 # `关联AC` 单值文法本体归 `_support/ac_coverage.py`（RFC-20261111-03 §1.6 多值口径同源），
@@ -407,18 +405,8 @@ class Result:
 
 
 def tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
-    """切分索引 / 页面表；行切分走 `_support/ac_coverage.split_md_row` 单源。"""
-    out = []
-    block: list[list[str]] = []
-    for line in text.splitlines():
-        if line.strip().startswith("|"):
-            block.append(ac_coverage.split_md_row(line))
-        elif block:
-            out.append((block[0], [r for r in block[1:] if not all(set(c) <= set("-: ") for c in r)]))
-            block = []
-    if block:
-        out.append((block[0], [r for r in block[1:] if not all(set(c) <= set("-: ") for c in r)]))
-    return out
+    """切分索引 / 页面表。"""
+    return list(ac_coverage.iter_md_tables(text))
 
 
 def seed_models_check(root: Path, blocks: dict[str, dict]) -> tuple[str, str]:
@@ -817,9 +805,9 @@ def validate(root: Path) -> Result:
                 continue
             if not g[col]:
                 field_bad.append(f"{g['用例ID']}:{col}空")
-        reason_ok = (g["状态"] in ("blocked", "skipped")) == bool(g["状态原因"])
-        if not reason_ok:
-            field_bad.append(f"{g['用例ID']}:状态原因/状态不匹配")
+        reason_issue = status_reason_presence_issue(g["状态"], g["状态原因"])
+        if reason_issue:
+            field_bad.append(f"{g['用例ID']}:{reason_issue}")
     res.add("行字段完整", "PASS" if not field_bad else "FAIL",
             (f"{_format_list(field_bad)}"
              + _fix(root, f"在索引行补齐缺失列（{', '.join(field_bad[:3])}）；"
@@ -1147,12 +1135,8 @@ def validate(root: Path) -> Result:
     for g in grid:
         if g["类型"] not in TYPES:
             vocab_bad.append(f"{g['用例ID']}:类型={g['类型']}")
-        if g["状态"] not in STATES:
-            vocab_bad.append(f"{g['用例ID']}:状态={g['状态']}")
-        if g["状态原因"]:
-            pre, _, rest = g["状态原因"].partition("：")
-            if pre not in REASON_PREFIX or not rest.strip():
-                vocab_bad.append(f"{g['用例ID']}:状态原因={g['状态原因']}")
+        vocab_bad.extend(f"{g['用例ID']}:{issue}"
+                         for issue in status_vocab_issues(g["状态"], g["状态原因"]))
     res.add("词表", "PASS" if not vocab_bad else "FAIL", f"{vocab_bad[:8]}")
 
     # 关联AC（RFC-20261111-03 §1.6：一格可持多值，逐 token 整串匹配，不整格 match）

@@ -114,7 +114,7 @@
 | skills | 〔数:skills=10〕 | `skills/` |
 | 环 | 〔数:环=3〕(structure / facts / e2e;原型环 E1 已退役) | `rings/` |
 | 共享契约 | 〔数:共享契约=9〕 份 | `shared/` |
-| 共享内核 | 〔数:共享内核=44〕 件 | `_support/` |
+| 共享内核 | 〔数:共享内核=45〕 件 | `_support/` |
 | install.py 自检声明 | 〔数:自检声明=91〕 条 | `install.py` |
 | 最大单件 | `〔数:最大单件文件=scripts/gen_e2e_scripts.py〕` 〔数:最大单件行数=3626〕 行 | — |
 

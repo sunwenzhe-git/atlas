@@ -100,7 +100,7 @@ def write_review(root: Path, unit: str) -> None:
     r_dir = root / "product" / "reviews" / f"2026-11-19-impl-review-{unit}"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [],
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [],
     }), encoding="utf-8")
 
 

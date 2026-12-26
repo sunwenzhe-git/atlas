@@ -15,10 +15,13 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from _support.layout import LayoutError, load_layout
 from _support.prd_tables import (
@@ -69,10 +72,226 @@ def _head_blob_sha256(root: Path, rel: str) -> str | None:
     return _sha256(out.stdout) if out.returncode == 0 else None
 
 
-def _git_add(root: Path, rels: list[str]) -> None:
-    if rels:
-        subprocess.run(["git", "add", *rels], cwd=str(root), check=False,
-                       capture_output=True, timeout=30)
+def _git_add(root: Path, rels: list[str], *, validate: Callable[[], None]) -> None:
+    if not rels:
+        return
+    # git add 对混有 ignored 文件的多路径调用可能返回失败但更新部分索引。
+    for options in ((["--dry-run"], []) if len(rels) > 1 else ([],)):
+        if not options:
+            validate()
+        try:
+            proc = subprocess.run(["git", "--literal-pathspecs", "add", *options, "--", *rels],
+                                  cwd=root, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"git add 失败：{exc}") from exc
+        if proc.returncode:
+            detail = (proc.stderr or proc.stdout).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"git add 失败（exit {proc.returncode}）：{detail}")
+
+
+class _IndexEntry(NamedTuple):
+    oid: str
+    stage: str
+    flag: str
+    mode: str
+
+
+def _index_entries(root: Path, rels: list[str]) -> dict[str, list[_IndexEntry]]:
+    if not rels:
+        return {}
+    index = subprocess.run(
+        ["git", "--literal-pathspecs", "ls-files", "--stage", "-v", "-z", "--", *rels],
+        cwd=root, capture_output=True, timeout=15, check=True,
+    )
+    entries: dict[str, list[_IndexEntry]] = {}
+    for line in index.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if line:
+            info, rel = line.split("\t", 1)
+            flag, mode, oid, stage = info.split()
+            entries.setdefault(rel, []).append(_IndexEntry(oid, stage, flag, mode))
+    return entries
+
+
+def _index_content_matches(root: Path, rel: str, indexed: list[_IndexEntry],
+                           data: bytes | None) -> bool:
+    if len(indexed) != 1 or indexed[0].stage != "0" or data is None:
+        return not indexed and data is None
+    mode = indexed[0].mode
+    if mode not in ("100644", "100755"):
+        return False
+    executable = bool((root / rel).stat().st_mode & stat.S_IXUSR)
+    if executable != (mode == "100755"):
+        filemode = subprocess.run(["git", "config", "--bool", "core.filemode"], cwd=root,
+                                  capture_output=True, timeout=15)
+        if filemode.returncode != 0 or filemode.stdout.strip() != b"false":
+            return False
+    # 用 Git 的 clean 过滤口径对账，包括换行规范化。
+    oid = subprocess.run(
+        ["git", "hash-object", f"--path={rel}", "--stdin"], input=data,
+        cwd=root, capture_output=True, timeout=15, check=True,
+    ).stdout.decode("ascii").strip()
+    return indexed[0].oid == oid
+
+
+def _atomic_replace(path: Path, data: bytes) -> None:
+    fd, name = tempfile.mkstemp(prefix=path.name + ".fw-", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.exists():
+            tmp.chmod(path.stat().st_mode)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class _WritebackFiles:
+    """暂存失败时只还原当前批次写入且仍匹配的字节。"""
+
+    def __init__(self) -> None:
+        self.changes: dict[Path, tuple[bytes | None, bytes]] = {}
+        self.index_before: dict[str, list[_IndexEntry]] | None = None
+
+    def write(self, path: Path, text: str) -> None:
+        if path.is_symlink():
+            raise OSError(f"写回目标不得为 symlink：{path}")
+        previous_change = self.changes.get(path)
+        if previous_change is not None:
+            before, previous = previous_change
+            if path.read_bytes() != previous:
+                raise OSError(f"写盘后内容变化，写回中止：{path}")
+        else:
+            before = path.read_bytes() if path.exists() else None
+        after = text.encode("utf-8")
+        self.changes[path] = (before, after)
+        try:
+            _atomic_replace(path, after)
+        except OSError:
+            if previous_change is not None:
+                self.changes[path] = previous_change
+            else:
+                self.changes.pop(path)
+            raise
+
+    def include(self, other: _WritebackFiles) -> None:
+        for path, (before, _) in other.changes.items():
+            if path in self.changes and self.changes[path][1] != before:
+                raise OSError(f"写盘后内容变化，写回中止：{path}")
+        for path, (before, after) in other.changes.items():
+            if path in self.changes:
+                before, _ = self.changes[path]
+            self.changes[path] = (before, after)
+
+    def rollback(self, *, keep: set[Path] | None = None) -> list[str]:
+        errors = []
+        for path, (before, after) in reversed(self.changes.items()):
+            if keep is not None and path in keep:
+                continue
+            try:
+                current = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                if not path.is_symlink() and current == before:
+                    continue
+                if current != after:
+                    errors.append(f"写盘后内容变化，未还原 {path}；请核对工作区与暂存区")
+                elif before is None:
+                    path.unlink()
+                else:
+                    _atomic_replace(path, before)
+            except OSError as exc:
+                errors.append(f"还原 {path} 失败：{exc}；请核对工作区与暂存区")
+        return errors
+
+    def _check_stage_inputs(self, root: Path, rels: list[str], entries: dict[str, list[_IndexEntry]],
+                            merge_files: list[str], retry: dict | None) -> None:
+        retry = retry or {}
+        preimages = retry.get("preimages", {})
+        previous_index = retry.get("index_preimages", {})
+        index_before = self.index_before or {}
+        dirty = []
+        for rel in rels:
+            current_index = entries.get(rel, [])
+            index_moved = current_index != index_before.get(rel, [])
+            if rel not in merge_files and rel not in preimages and not index_moved:
+                continue
+            path = root / rel
+            before = self.changes[path][0] if path in self.changes else path.read_bytes()
+            retry_drift = rel in preimages and (
+                preimages[rel] != (_sha256(before) if before is not None else None)
+                or previous_index.get(rel) != [list(entry) for entry in current_index]
+            )
+            reconcile = retry_drift or index_moved
+            if (rel in merge_files or reconcile) and (
+                (reconcile and not current_index)
+                or not _index_content_matches(root, rel, current_index, before)
+            ):
+                dirty.append(rel)
+        if dirty:
+            raise RuntimeError("暂存目标的工作区与索引不一致（未暂存或独立暂存修改），请先核对并处理后重试："
+                               + "、".join(dirty))
+
+    def _indexed_writes(self, root: Path) -> set[Path]:
+        written = {p.relative_to(root).as_posix(): p for p in self.changes}
+        index = _index_entries(root, list(written))
+        return {path for rel, path in written.items() if _index_content_matches(
+            root, rel, index.get(rel, []), self.changes[path][1])}
+
+    def stage(self, root: Path, rels: list[str], *, merge_files: list[str] | None = None,
+              verify_flags: bool = False, retry: dict | None = None) -> None:
+        rels = list(dict.fromkeys(rels))
+        add_started = False
+
+        def reject_unmerged(entries: dict[str, list[_IndexEntry]]) -> None:
+            unmerged = [rel for rel, rows in entries.items() if any(row.stage != "0" for row in rows)]
+            if unmerged:
+                raise RuntimeError("暂存目标存在索引冲突，请先解决冲突后重试：" + "、".join(unmerged))
+
+        def validate() -> None:
+            nonlocal add_started
+            # 实际暂存前重新读索引，保留检查期间发生的暂存或冲突。
+            entries = _index_entries(root, rels)
+            reject_unmerged(entries)
+            if verify_flags:
+                blocked = [rel for rel, rows in entries.items() if root / rel in self.changes
+                           and any(row.flag.islower() or row.flag == "S" for row in rows)]
+                if blocked:
+                    raise RuntimeError("暂存目标带有 assume-unchanged 或 skip-worktree 标记："
+                                       + "、".join(blocked))
+            self._check_stage_inputs(root, rels, entries, merge_files or [], retry)
+            for path, (_, after) in self.changes.items():
+                if path.is_symlink() or not path.is_file() or path.read_bytes() != after:
+                    raise RuntimeError(f"写盘后内容变化，暂存中止：{path}")
+            add_started = True
+
+        def staged_or_unknown() -> set[Path]:
+            if not add_started:
+                return set()
+            try:
+                return self._indexed_writes(root)
+            except (OSError, subprocess.SubprocessError):
+                # 索引不可读取，保留写盘供下次对账。
+                return set(self.changes)
+
+        try:
+            self.index_before = _index_entries(root, rels)
+            reject_unmerged(self.index_before)
+            _git_add(root, rels, validate=validate)
+        except KeyboardInterrupt:
+            self.rollback(keep=staged_or_unknown())
+            raise
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("；".join([str(exc), *self.rollback(keep=staged_or_unknown())])) from exc
+        try:
+            staged = self._indexed_writes(root)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"无法核对暂存结果，请核对工作区与暂存区：{exc}") from exc
+        missing = self.changes.keys() - staged
+        if missing:
+            rels = sorted(path.relative_to(root).as_posix() for path in missing)
+            raise RuntimeError("；".join(["git add 未写入预期索引内容：" + "、".join(rels),
+                                          *self.rollback(keep=staged)]))
 
 
 def _parse_domain_list(raw: str | None) -> list[str]:
@@ -425,10 +644,16 @@ def register_fact_snapshot(root: Path, req_root: Path, *,
                 "findings": ["已拆态刷新需 --force（防静默再基线化漂移内容，漂移门失效）"]}
     if check_only:
         return {"status": "check", "findings": [], "diff": diff}
-    tmp = doc.with_name(doc.name + ".tmp")
-    tmp.write_text(updated, encoding="utf-8", newline="\n")
-    os.replace(tmp, doc)
-    _git_add(root, [doc.relative_to(root).as_posix()])
+    writeback = _WritebackFiles()
+    try:
+        writeback.write(doc, updated)
+    except KeyboardInterrupt:
+        writeback.rollback()
+        raise
+    try:
+        _stage_with_retry(root, req_root, "snapshot", writeback, [doc.relative_to(root).as_posix()])
+    except RuntimeError as exc:
+        return {"status": "error", "findings": [str(exc)]}
     return {"status": "registered", "findings": [], "diff": diff}
 
 
@@ -461,8 +686,50 @@ def attempts_append(req_root: Path, row: dict) -> None:
 
 
 def current_attempt(req_root: Path) -> dict | None:
-    rows = [r for r in attempts_load(req_root) if not r.get("superseded_by")]
+    rows = [r for r in attempts_load(req_root)
+            if not r.get("superseded_by") and not r.get("stage_retry")]
     return rows[-1] if rows else None
+
+
+def _pending_stage_retry(req_dir: Path, operation: str) -> dict | None:
+    retry = next((row for row in reversed(attempts_load(req_dir))
+                  if row.get("stage_retry") == operation), {})
+    return retry if retry.get("pending") else None
+
+
+def _stage_with_retry(root: Path, req_dir: Path, operation: str, writeback: _WritebackFiles,
+                      rels: list[str], *, merge_files: list[str] | None = None) -> None:
+    """登记暂存失败时的工作区和索引前像，保护重试之间的人工改动。"""
+    merge_files = merge_files or []
+    previous = _pending_stage_retry(req_dir, operation)
+    preimages = {(path.relative_to(root).as_posix()): before
+                 for path, (before, _) in writeback.changes.items()
+                 if path.relative_to(root).as_posix() not in merge_files}
+    try:
+        writeback.stage(root, rels, merge_files=merge_files, verify_flags=operation == "closeout",
+                        retry=previous)
+    except (RuntimeError, KeyboardInterrupt) as exc:
+        known = (previous or {}).get("preimages", {})
+        new_paths = preimages.keys() - known.keys()
+        if previous is None or new_paths:
+            pending = {**known, **{rel: _sha256(preimages[rel]) if preimages[rel] is not None else None
+                                  for rel in sorted(new_paths)}}
+            index_preimages = dict((previous or {}).get("index_preimages", {}))
+            if writeback.index_before is not None:
+                for rel in sorted(new_paths):
+                    index_preimages[rel] = [list(entry) for entry in writeback.index_before.get(rel, [])]
+            try:
+                attempts_append(req_dir, {"stage_retry": operation, "pending": True,
+                                          "preimages": pending, "index_preimages": index_preimages})
+            except OSError as log_error:
+                if not isinstance(exc, KeyboardInterrupt):
+                    raise RuntimeError(f"{exc}；暂存重试记录写入失败：{log_error}") from exc
+        raise
+    if previous is not None:
+        try:
+            attempts_append(req_dir, {"stage_retry": operation, "pending": False})
+        except OSError as exc:
+            raise RuntimeError(f"暂存成功，重试记录未能更新：{exc}") from exc
 
 
 def attempt_written_files(root: Path, req_root_rel: str) -> set[str]:
@@ -648,20 +915,12 @@ def _merge_items_text(base_text: str, change_text: str) -> tuple[str, list[str]]
     return new_text, added
 
 
-def _merge_atomic_write(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".merge-tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
-
-
 def _change_heading_present(text: str, change_id: str) -> bool:
     return re.search(rf"^#{{2,6}}\s+变更\s+{re.escape(change_id)}\b", text, re.M) is not None
 
 
-def merge_change_into_base(root: Path, change_dir: Path) -> dict:
+def merge_change_into_base(root: Path, change_dir: Path, *,
+                           writeback: _WritebackFiles | None = None) -> dict:
     """把需求变更节点并入所属 base 的唯一需求事实；幂等（marker + 条目去重）。
 
     先内存成文再落盘；写失败回滚已写文件。返回 `files`（本次实际写盘）与
@@ -737,39 +996,38 @@ def merge_change_into_base(root: Path, change_dir: Path) -> dict:
             if base_items_exists and change_items.is_file():
                 result["owned_files"].append(base_items.relative_to(root).as_posix())
         return result
-    written: list[tuple[Path, str]] = []
+    child_writes = _WritebackFiles()
     try:
         if doc_changed:
-            _merge_atomic_write(base_doc, new_doc)
-            written.append((base_doc, base_text))
+            child_writes.write(base_doc, new_doc)
             result["merged"] = True
             result["files"].append(base_doc.relative_to(root).as_posix())
         if items_changed and new_items_text is not None and old_items_text is not None:
-            _merge_atomic_write(base_items, new_items_text)
-            written.append((base_items, old_items_text))
+            child_writes.write(base_items, new_items_text)
             result["added_items"] = added
             result["merged"] = True
             result["files"].append(base_items.relative_to(root).as_posix())
-    except Exception:
-        for path, old_text in reversed(written):
-            try:
-                _merge_atomic_write(path, old_text)
-            except OSError:
-                pass
+        if writeback is not None:
+            writeback.include(child_writes)
+    except (Exception, KeyboardInterrupt) as exc:
+        errors = child_writes.rollback()
+        if errors and not isinstance(exc, KeyboardInterrupt):
+            raise RuntimeError("；".join([str(exc), *errors])) from exc
         raise
     if marker_present or doc_changed:
         result["owned_files"].append(base_doc.relative_to(root).as_posix())
-    if (items_changed or (marker_present and base_items_exists and change_items.is_file())):
+    if items_changed or (base_items_exists and change_items.is_file()):
         result["owned_files"].append(base_items.relative_to(root).as_posix())
     return result
 
 
-def sync_closed_changes_into_base(root: Path, base_dir: Path) -> dict:
+def sync_closed_changes_into_base(root: Path, base_dir: Path, *,
+                                  writeback: _WritebackFiles | None = None) -> dict:
     """把 base 下所有已收口变更节点并入 base（幂等；逐子隔离，失败累计 errors）。"""
     from _support.workflow_plan import read_requirement_fields
     root = Path(root).resolve()
     base = Path(base_dir).resolve()
-    result = {"merged": [], "files": [], "added_items": [], "owned_files": [],
+    result = {"merged": [], "files": [], "added_items": [], "owned_changes": {},
               "errors": []}
     changes_dir = base / "changes"
     if not changes_dir.is_dir() or changes_dir.is_symlink():
@@ -781,7 +1039,11 @@ def sync_closed_changes_into_base(root: Path, base_dir: Path) -> dict:
             fields = read_requirement_fields(child)
             if fields.get("类型") != "需求变更" or fields.get("状态") != "已收口":
                 continue
-            merged = merge_change_into_base(root, child)
+            merged = merge_change_into_base(root, child, writeback=writeback)
+        except KeyboardInterrupt:
+            if writeback is not None:
+                writeback.rollback()
+            raise
         except Exception as exc:  # noqa: BLE001 —— 逐子隔离：一个坏节点不连坐整批
             result["errors"].append(f"{child.name}: {exc}")
             continue
@@ -789,16 +1051,71 @@ def sync_closed_changes_into_base(root: Path, base_dir: Path) -> dict:
             result["merged"].append(child.name)
         result["files"].extend(merged.get("files") or [])
         result["added_items"].extend(merged.get("added_items") or [])
-        result["owned_files"].extend(merged.get("owned_files") or [])
+        if merged["owned_files"]:
+            result["owned_changes"][child.name] = merged["owned_files"]
     return result
+
+
+def _indexed_merge_changes(root: Path, base: Path, change_ids: list[str]) -> set[str]:
+    if not change_ids:
+        return set()
+    doc_rel, items_rel = [(base / name).relative_to(root).as_posix()
+                          for name in ("requirement.md", "items.md")]
+    entries = _index_entries(root, [doc_rel, items_rel])
+
+    def read_index(rel: str) -> str:
+        indexed = entries.get(rel, [])
+        if len(indexed) != 1 or indexed[0].stage != "0":
+            return ""
+        proc = subprocess.run(["git", "cat-file", "blob", indexed[0].oid], cwd=root,
+                              capture_output=True, timeout=15, check=True)
+        return proc.stdout.decode("utf-8")
+
+    doc = read_index(doc_rel)
+    marked = [change_id for change_id in change_ids if merged_change_marker(change_id) in doc]
+    items = None
+    complete = set()
+    for change_id in marked:
+        child_items = base / "changes" / change_id / "items.md"
+        if child_items.is_file():
+            if items is None:
+                items = read_index(items_rel)
+            try:
+                _, missing = _merge_items_text(items, child_items.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if missing:
+                continue
+        complete.add(change_id)
+    return complete
+
+
+def _merge_record_plan(root: Path, base: Path, record_dir: Path, files: list[str],
+                       merged: list[str], owned: dict[str, list[str]]) -> tuple[list[str], list[str], list[str]]:
+    """实际写入须暂存，已存在的合并须有逐变更索引证据。"""
+    recorded = {change_id for row in attempts_load(record_dir)
+                for change_id in row.get("merged_change_ids") or []}
+    indexed = _indexed_merge_changes(root, base, list(owned))
+    stage_files = list(files)
+    record_files = list(files)
+    change_ids = []
+    for change_id, owned_files in owned.items():
+        if change_id in merged or change_id not in indexed:
+            stage_files.extend(owned_files)
+        elif change_id in recorded:
+            continue
+        record_files.extend(owned_files)
+        change_ids.append(change_id)
+    return list(dict.fromkeys(stage_files)), list(dict.fromkeys(record_files)), change_ids
+
 
 def closed_changes_merge_status(root: Path, base_dir: Path) -> list[dict]:
     """只读：base 下 changes/ 需求变更节点三态（待并入 / 已并入 / 在途）。
 
-    `pending` = 已收口 ∧ base 无幂等 marker；`merged` = base 带
-    `<!-- atlas:merged-change:<CHG-id> -->`；`open` = 未收口。零写盘。
+    `pending` = 已收口但工作区与索引尚未都包含合并；`merged` = 索引已有合并；
+    `open` = 未收口。零写盘。
     """
-    root = Path(root).resolve()  # noqa: F841 —— 与 sync_closed_changes_into_base 同签名
+    root = Path(root).resolve()
     base = Path(base_dir).resolve()
     from _support.workflow_plan import read_requirement_fields
     doc = base / "requirement.md"
@@ -814,39 +1131,53 @@ def closed_changes_merge_status(root: Path, base_dir: Path) -> list[dict]:
         if fields.get("类型") != "需求变更":
             continue
         status = fields.get("状态")
-        merged = merged_change_marker(child.name) in base_text
-        state = "merged" if merged else ("pending" if status == "已收口" else "open")
+        state = "pending" if status == "已收口" else "open"
         out.append({"change_id": child.name, "status": status, "state": state})
+    marked = [row["change_id"] for row in out
+              if merged_change_marker(row["change_id"]) in base_text]
+    indexed = _indexed_merge_changes(root, base, marked)
+    for row in out:
+        if row["change_id"] in indexed:
+            row["state"] = "merged"
     return out
 
 
-def apply_closed_changes_merge(root: Path, base_dir: Path) -> dict:
+def apply_closed_changes_merge(root: Path, base_dir: Path, *,
+                               record_dir: Path | None = None) -> dict:
     """把 base 下已收口未并入的变更节点并入 base；返回 {merged, files, added_items, errors}。
 
     `--apply` 语义（RFC-20261224-01 §2.6）：sync + git add 写盘文件 + 把 owned_files
-    中未记账者补进 files（同收口门 already_closed 分支的崩溃补齐语义）+ 向 **base**
-    的 apply-attempts.jsonl 追加记账行（行形状同 already_closed 分支；台账地址 =
-    base，有意选择——门内记账在被重跑节点的台账）。
+    中未记账者补进 files + 暂存成功后追加台账。CLI 记入 base，收口门记入被重跑节点。
     """
     root = Path(root).resolve()
     base = Path(base_dir).resolve()
-    sync = sync_closed_changes_into_base(root, base)
-    files = [str(f) for f in sync.get("files") or []]
-    recorded = {str(f) for row in attempts_load(base)
-                for f in (row.get("merged_files") or [])}
-    for rel in sync.get("owned_files") or []:
-        if rel not in recorded and rel not in files:
-            files.append(str(rel))
+    record_dir = Path(record_dir).resolve() if record_dir is not None else base
+    writeback = _WritebackFiles()
+    try:
+        sync = sync_closed_changes_into_base(root, base, writeback=writeback)
+        stage_files, files, change_ids = _merge_record_plan(
+            root, base, record_dir, sync["files"], sync["merged"], sync["owned_changes"])
+    except KeyboardInterrupt:
+        writeback.rollback()
+        raise
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"merged": [], "files": [], "added_items": [],
+                "errors": [str(exc), *writeback.rollback()]}
     if files:
-        _git_add(root, files)
-        current = current_attempt(base) or {}
+        try:
+            writeback.stage(root, stage_files, merge_files=stage_files)
+        except RuntimeError as exc:
+            return {"merged": [], "files": [], "added_items": [],
+                    "errors": [*sync["errors"], str(exc)]}
+        current = current_attempt(record_dir) or {}
         merged_prev = list(dict.fromkeys(
             [*(current.get("merged_files") or []), *files]))
-        attempts_append(base, {
-            "attempt_id": current.get("attempt_id") or f"merge-{base.name}",
+        attempts_append(record_dir, {
+            "attempt_id": current.get("attempt_id") or f"merge-{record_dir.name}",
             "started_at": _now_iso(),
             "domains": current.get("domains") or {},
             "merged_files": merged_prev,
+            "merged_change_ids": change_ids,
         })
     return {"merged": sync.get("merged") or [], "files": files,
             "added_items": sync.get("added_items") or [],
@@ -1242,32 +1573,23 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     fields = read_requirement_fields(req_dir)
     kind = fields.get("类型") or "初始需求"
     if fields.get("状态") == "已收口":
+        if _pending_stage_retry(req_dir, "closeout") is not None:
+            gate["status"] = "error"
+            gate["skipped_reason"] = "writeback_stage_pending"
+            gate["findings"].append("上次收口暂存未完成，请核对域事实和状态行的工作区与索引，"
+                                    "恢复到待收口状态后重试")
+            return gate
         gate["skipped_reason"] = "already_closed"
         if not dry_report:
             try:
-                sync = sync_closed_changes_into_base(root, requirement_lineage_base(req_dir))
-                if sync.get("errors"):
+                sync = apply_closed_changes_merge(
+                    root, requirement_lineage_base(req_dir), record_dir=req_dir)
+                if sync["errors"]:
                     gate["findings"].extend(
                         f"存量变更并入失败：{item}" for item in sync["errors"])
-                files = list(sync.get("files") or [])
-                recorded = {str(f) for row in attempts_load(req_dir)
-                            for f in (row.get("merged_files") or [])}
-                for rel in sync.get("owned_files") or []:
-                    if rel not in recorded and rel not in files:
-                        files.append(rel)
-                if files:
-                    _git_add(root, files)
-                    gate["merged_files"] = files
-                    gate["written_files"] = files
-                    current = current_attempt(req_dir) or {}
-                    merged_prev = list(dict.fromkeys(
-                        [*(current.get("merged_files") or []), *files]))
-                    attempts_append(req_dir, {
-                        "attempt_id": current.get("attempt_id") or f"merge-{req_dir.name}",
-                        "started_at": _now_iso(),
-                        "domains": current.get("domains") or {},
-                        "merged_files": merged_prev,
-                    })
+                if sync["files"]:
+                    gate["merged_files"] = sync["files"]
+                    gate["written_files"] = sync["files"]
             except Exception as exc:  # noqa: BLE001
                 gate["findings"].append(f"变更并入 base 失败：{exc}")
         return gate
@@ -1374,6 +1696,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     requirements_meta_writes: list[str] = []
     any_applied = False
     attempt = current_attempt(req_dir)
+    superseded_attempts = []
     attempt_id = attempt["attempt_id"] if attempt else \
         f"fw-{_sha256((req_dir.name + str(len(attempts_load(req_dir)))).encode())[:8]}"
     req_text_current = None
@@ -1423,8 +1746,8 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             # NF-A 初稿复用 build_snapshot_lines 全量重验把无关域拽进冲突——测试咬出）
             if attempt:
                 attempt["superseded_by"] = f"{attempt_id}-rebased"
-                attempts_append(req_dir, attempt)
-            attempt_id = f"{attempt_id}-r{len(attempts_load(req_dir))}"
+                superseded_attempts.append(dict(attempt))
+            attempt_id = f"{attempt_id}-r{len(attempts_load(req_dir)) + len(superseded_attempts)}"
             if req_text_current is None:
                 req_text_current = (req_dir / "requirement.md").read_text(encoding="utf-8")
             req_text_current = rebase_snapshot_line(req_text_current, slug, path, root)
@@ -1498,22 +1821,25 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                                 ([readme_rel] if readme_rel else [])}
         any_applied = True
     # 落盘（applied 域）
+    writeback = _WritebackFiles()
     applied_files: list[str] = []
-    if not dry_report:
-        for rel, content in written.items():
-            target = root / rel
-            tmp = target.with_name(target.name + ".fw-tmp")
-            tmp.write_text(content, encoding="utf-8", newline="\n")
-            os.replace(tmp, target)
-            applied_files.append(rel)
-        _git_add(root, applied_files)
-    # 需求元数据写（快照 rebase：顺序合成后的单一文本，一次落盘）
-    if req_text_current is not None:
-        doc = req_dir / "requirement.md"
-        tmp = doc.with_name(doc.name + ".fw-tmp")
-        tmp.write_text(req_text_current, encoding="utf-8", newline="\n")
-        os.replace(tmp, doc)
-        _git_add(root, [doc.relative_to(root).as_posix()])
+    metadata_files: list[str] = []
+    try:
+        if not dry_report:
+            for rel, content in written.items():
+                writeback.write(root / rel, content)
+                applied_files.append(rel)
+        if req_text_current is not None:
+            doc = req_dir / "requirement.md"
+            writeback.write(doc, req_text_current)
+            metadata_files.append(doc.relative_to(root).as_posix())
+    except OSError as exc:
+        gate["status"] = "error"
+        gate["findings"].extend([str(exc), *writeback.rollback()])
+        return gate
+    except KeyboardInterrupt:
+        writeback.rollback()
+        raise
     # attempt 记账
     domains_rec = {}
     for slug, r in domain_results.items():
@@ -1551,12 +1877,19 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     # 外层 requirement.md/items.md 始终是唯一最新事实；变更节点只是本批 delta）。
     is_change_node = (kind == "需求变更"
                       and requirement_lineage_base(req_dir) != req_dir.resolve())
-    owned_merge_files: list[str] = []
+    merged_changes: list[str] = []
+    owned_changes: dict[str, list[str]] = {}
     if all_applied and is_change_node and not dry_report:
         try:
-            current = merge_change_into_base(root, req_dir)
+            current = merge_change_into_base(root, req_dir, writeback=writeback)
             merged_files.extend(current.get("files") or [])
-            owned_merge_files.extend(current.get("owned_files") or [])
+            if current["merged"]:
+                merged_changes.append(req_dir.name)
+            if current["owned_files"]:
+                owned_changes[req_dir.name] = current["owned_files"]
+        except KeyboardInterrupt:
+            writeback.rollback()
+            raise
         except Exception as exc:  # noqa: BLE001
             gate["findings"].append(f"变更并入 base 失败：{exc}")
             merge_failed = True
@@ -1565,41 +1898,61 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         text = doc.read_text(encoding="utf-8")
         advanced = _advance_status_line(text)
         if advanced:
-            tmp = doc.with_name(doc.name + ".fw-tmp")
-            tmp.write_text(advanced, encoding="utf-8", newline="\n")
-            os.replace(tmp, doc)
-            _git_add(root, [doc.relative_to(root).as_posix()])
+            try:
+                writeback.write(doc, advanced)
+            except OSError as exc:
+                gate["status"] = "error"
+                gate["findings"].extend([str(exc), *writeback.rollback()])
+                return gate
+            except KeyboardInterrupt:
+                writeback.rollback()
+                raise
+            metadata_files.append(doc.relative_to(root).as_posix())
             status_advanced = True
         else:
             gate["findings"].append("状态行不在 {已拆,已确认}，跳过推进")
     # 同步存量已收口但未并入 base 的变更节点（幂等修复旧仓）。
     if status_advanced and not dry_report:
         try:
-            sync = sync_closed_changes_into_base(root, requirement_lineage_base(req_dir))
+            sync = sync_closed_changes_into_base(
+                root, requirement_lineage_base(req_dir), writeback=writeback)
             if sync.get("errors"):
                 gate["findings"].extend(
                     f"存量变更并入失败：{item}" for item in sync["errors"])
             for rel in sync.get("files") or []:
                 if rel not in merged_files:
                     merged_files.append(rel)
-            for rel in sync.get("owned_files") or []:
-                if rel not in owned_merge_files:
-                    owned_merge_files.append(rel)
+            merged_changes.extend(sync["merged"])
+            owned_changes.update(sync["owned_changes"])
         except Exception as exc:  # noqa: BLE001
             gate["findings"].append(f"存量变更并入 base 失败：{exc}")
-    # 崩溃/部分成功重试：marker 已在 base 但上次没来得及记 attempt ⇒ 用 owned_files 补齐。
-    if owned_merge_files and not dry_report:
-        recorded = {str(f) for row in attempts_load(req_dir)
-                    for f in (row.get("merged_files") or [])}
-        for rel in owned_merge_files:
-            if rel not in recorded and rel not in merged_files:
-                merged_files.append(rel)
-    if merged_files and not dry_report:
-        _git_add(root, merged_files)
+    # 工作区 marker 遇到重跑时，按变更核对索引再记账。
+    try:
+        merge_stage_files, merged_files, merged_change_ids = _merge_record_plan(
+            root, requirement_lineage_base(req_dir), req_dir,
+            merged_files, merged_changes, owned_changes)
+    except (OSError, subprocess.SubprocessError) as exc:
+        gate["status"] = "error"
+        gate["findings"].extend([str(exc), *writeback.rollback()])
+        return gate
+    except KeyboardInterrupt:
+        writeback.rollback()
+        raise
+    try:
+        _stage_with_retry(root, req_dir, "closeout", writeback,
+                          applied_files + metadata_files + merge_stage_files,
+                          merge_files=merge_stage_files)
+    except RuntimeError as exc:
+        gate["status"] = "error"
+        gate["findings"].append(str(exc))
+        return gate
+    for superseded in superseded_attempts:
+        attempts_append(req_dir, superseded)
     attempts_append(req_dir, {
         "attempt_id": attempt_id, "started_at": _now_iso(),
         "domains": domains_rec,
         **({"merged_files": merged_files} if merged_files else {}),
+        **({"merged_change_ids": merged_change_ids} if merged_change_ids else {}),
     })
     # 索引刷新（≥1 域 applied，或零事实面已声明推进后）
     if (any_applied or status_advanced) and not dry_report:

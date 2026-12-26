@@ -112,7 +112,7 @@ def validate_report(d: Path, scope_manifest: Path | None = None) -> Result:
     other = data.get("other") if isinstance(data.get("other"), list) else []
     bad_lv: list[str] = []
     schema_version = data.get("schema_version", 1)
-    if not isinstance(schema_version, int) or schema_version < 1:
+    if not _is_int(schema_version) or schema_version < 1:
         bad_lv.append("`schema_version` 若存在必须为 ≥ 1 的整数")
         schema_version = 0
     for i, c in enumerate(checks):

@@ -65,12 +65,12 @@ SNAPSHOT_FILE = "prediction-snapshot.json"
 MANIFEST_FILE = "dispatch-manifest.json"
 EXCLUSION_POLICY_VERSION = 1
 RUNTIME_PREFIXES = (".atlas/runs/", ".adapter-out/")
-REVIEW_PREFIX = "product/reviews/"
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 from _support import change_set  # noqa: E402
+from _support.layout import review_artifact_prefixes  # noqa: E402
 
 
 class ReconcileError(RuntimeError):
@@ -139,7 +139,7 @@ def _exclusion_policy(root: Path, task_dir: Path) -> dict:
         "version": EXCLUSION_POLICY_VERSION,
         "task_prefix": task_prefix,
         "runtime_prefixes": list(RUNTIME_PREFIXES),
-        "review_prefix": REVIEW_PREFIX,
+        "review_prefix": review_artifact_prefixes(root)[0],
         "declared": list(_declared_dirty(root)),
     }
 

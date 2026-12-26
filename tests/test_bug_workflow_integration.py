@@ -197,6 +197,7 @@ def _write_review(fixture: BugFixture, *, with_anchor: bool = True,
         "schema_version": 4, "unit": UNIT, "round": 1,
         "ok": True, "status": "PASS", "checks": [], "other": [],
         "review_scope": {
+            "manifest": "scope-manifest.json",
             "sha256": manifest["scope_sha256"], "files": manifest["files"],
             "hash_source": "index", "base": "HEAD", "head": "INDEX",
         },
@@ -460,7 +461,7 @@ def test_bug_finish_requires_v4_scope_sha(tmp_path: Path) -> None:
     del data["review_scope"]["sha256"]
     _write_json(fixture.review_file, data)
     result = _finish(fixture)
-    _assert_blocked(result, "scope_stale", "v4 review_scope")
+    _assert_blocked(result, "review_artifact_incomplete", "review_scope.sha256")
 
 
 def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path) -> None:
@@ -481,6 +482,7 @@ def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path)
     _write_json(root / "product/reviews/2026-11-26-impl-review-T-NORMAL/review.json", {
         "schema_version": 4, "ok": True, "status": "PASS", "checks": [],
         "review_scope": {
+            "manifest": "scope-manifest.json",
             "sha256": manifest["scope_sha256"], "files": manifest["files"],
             "hash_source": "index",
         },

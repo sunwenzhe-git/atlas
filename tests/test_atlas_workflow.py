@@ -344,11 +344,11 @@ def test_finish_succeeds_with_valid_review(tmp_path: Path) -> None:
     run(root, "plan", "--unit", "T-05", "--requirement", text_req(root, "测试收口"))
     run(root, "dispatch", "--unit", "T-05")
 
-    # 构造与 cli_review_convert 实际产出一致的审查报告（status/ok/checks；无 summary 键）
+    # 构造不带内容锚的历史审查报告（status/ok/checks；无 summary 键）
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-05"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
 
     p = run(root, "finish", "--unit", "T-05")
@@ -382,7 +382,7 @@ def test_finish_blocks_warn_report(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-07"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "WARN",
+        "schema_version": 3, "ok": True, "status": "WARN",
         "checks": [{"id": "D1", "level": "Major", "check": "design_consistency",
                     "target": "src/a.ts:1-2", "detail": "x", "disposition": "open"}],
     }), encoding="utf-8")
@@ -390,6 +390,25 @@ def test_finish_blocks_warn_report(tmp_path: Path) -> None:
     p = run(root, "finish", "--unit", "T-07")
     assert p.returncode == 1
     assert "WARN" in p.stderr
+
+
+def test_finish_rejects_incomplete_v4_review_scope(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    _plan_and_dispatch(root, "T-V4")
+    report_dir = root / "product/reviews/2026-12-25-impl-review-T-V4"
+    report_dir.mkdir(parents=True)
+    report = report_dir / "review.json"
+    data = {"schema_version": 4, "ok": True, "status": "PASS"}
+
+    for fields, diagnostic in (({}, "review_scope"),
+                               ({"review_scope": {"manifest": "scope-manifest.json", "files": []}}, "review_scope"),
+                               ({"schema_version": "4"}, "schema_version")):
+        report.write_text(json.dumps({**data, **fields}), encoding="utf-8")
+        result = run(root, "finish", "--unit", "T-V4", "--json")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert diagnostic in result.stderr
+        assert json.loads((root / ".atlas/tasks/T-V4/task.json").read_text(encoding="utf-8"))["status"] == "in_progress"
 
 
 def test_replan_preserves_advanced_status(tmp_path: Path) -> None:
@@ -439,23 +458,36 @@ def test_plan_writes_atlas_store(tmp_path: Path) -> None:
     assert (root / ".atlas" / "tasks" / "T-11" / "task.json").is_file()
 
 
-def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
+@pytest.mark.parametrize("assets_root", ["product", "docs"])
+def test_verify_session_executor_unblocks_finish(tmp_path: Path, assets_root: str) -> None:
     """无审查 CLI 的宿主：verify 先待审（派工包），子代理产物落盘后复跑即可收口（issue #68）。"""
     root = make_clean_project(tmp_path)
+    requirement = text_req(root, "落实 AC-HOME-001")
+    if assets_root != "product":
+        (root / "product").rename(root / assets_root)
+        (root / "atlas.config.yaml").write_text(
+            f"version: 1\nlayout:\n  assets_root: {assets_root}\n", encoding="utf-8")
+        requirement = requirement.replace("product/", f"{assets_root}/", 1)
     subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(root), check=True)
     subprocess.run(["git", "config", "user.name", "T"], cwd=str(root), check=True)
     (root / "src").mkdir(parents=True, exist_ok=True)
     (root / "src" / "a.ts").write_text("export const a = 1\n", encoding="utf-8")
-    run(root, "plan", "--unit", "T-12", "--requirement", text_req(root, "落实 AC-HOME-001"))
-    run(root, "dispatch", "--unit", "T-12")
+    plan = run(root, "plan", "--unit", "T-12", "--requirement", requirement)
+    assert plan.returncode == 0, plan.stdout + plan.stderr
+    dispatch = run(root, "dispatch", "--unit", "T-12")
+    assert dispatch.returncode == 0, dispatch.stdout + dispatch.stderr
     subprocess.run(["git", "add", "src/a.ts"], cwd=str(root), check=True)
 
     p1 = run(root, "verify", "--unit", "T-12")
     assert p1.returncode == 2, p1.stdout + p1.stderr
     assert "PENDING" in p1.stdout and "review-request.md" in p1.stdout
 
-    r_dir = root / "product" / "reviews" / f"{date.today().isoformat()}-impl-review-T-12"
+    r_dir = root / assets_root / "reviews" / f"{date.today().isoformat()}-impl-review-T-12"
+    assert (r_dir / "review-request.md").is_file()
+    assert f"禁入 `{assets_root}/reviews/`" in (r_dir / "review-request.md").read_text(encoding="utf-8")
+    if assets_root != "product":
+        assert not (root / "product/reviews").exists()
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
         "executor": "session-subagent",
@@ -476,10 +508,27 @@ def test_verify_session_executor_unblocks_finish(tmp_path: Path) -> None:
     p2 = run(root, "verify", "--unit", "T-12")
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert (r_dir / "review.json").is_file()
+    progress = run(root, "progress", "--unit", "T-12", "--json")
+    assert progress.returncode == 0, progress.stdout + progress.stderr
+    assert json.loads(progress.stdout)["stages"]["review"]["latest"]["round"] == 1
+    if assets_root != "product":
+        old = root / "product/reviews/2099-01-01-impl-review-T-12"
+        old.mkdir(parents=True)
+        (old / "review.json").write_text('{"status":"FAIL"}', encoding="utf-8")
 
     # F5 幂等（2026-12-24，并行 worktree 试点）：PASS 后复跑 verify 不再开新轮
     p2b = run(root, "verify", "--unit", "T-12")
     assert p2b.returncode == 0 and "幂等" in p2b.stdout, p2b.stdout + p2b.stderr
+
+    if assets_root != "product":
+        report = f"{assets_root}/reviews/{r_dir.name}/review.json"
+        subprocess.run(["git", "add", report], cwd=root, check=True)
+        blocked = run(root, "finish", "--unit", "T-12")
+        assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+        assert f"git restore --staged {report}" in blocked.stderr
+        progress = run(root, "progress", "--unit", "T-12", "--json")
+        assert "git restore --staged" in json.loads(progress.stdout)["next_step"]["summary"]
+        subprocess.run(["git", "rm", "--cached", report], cwd=root, check=True)
 
     p3 = run(root, "finish", "--unit", "T-12")
     assert p3.returncode == 0, p3.stdout + p3.stderr
@@ -543,7 +592,7 @@ def test_finish_does_not_match_longer_unit(tmp_path: Path) -> None:
     reviews = root / "product" / "reviews"
     (reviews / "2026-11-19-impl-review-T-10").mkdir(parents=True)
     (reviews / "2026-11-19-impl-review-T-10" / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-1")
     # 退出码随 cause 分流更新（RFC-20261122-07：no_review_report ⇒ 2；v1 口径 rc==1 已废）
     assert p.returncode == 2, "T-1 不得复用 T-10 的 PASS 报告"
@@ -557,7 +606,7 @@ def test_dispatch_refuses_completed_and_blocked(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-19-impl-review-T-11"
     r_dir.mkdir(parents=True)
     (r_dir / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
     assert run(root, "finish", "--unit", "T-11").returncode == 0
 
     p = run(root, "dispatch", "--unit", "T-11")
@@ -593,7 +642,7 @@ def _write_pass_review(root: Path, unit: str) -> None:
     r_dir = root / "product" / "reviews" / f"2026-11-19-impl-review-{unit}"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(
-        json.dumps({"schema_version": 4, "ok": True, "status": "PASS"}), encoding="utf-8")
+        json.dumps({"schema_version": 3, "ok": True, "status": "PASS"}), encoding="utf-8")
 
 
 def _write_e2e_index(root: Path, row: str) -> None:
@@ -642,7 +691,7 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     run(root, "dispatch", "--unit", "T-20")
     _write_pass_review(root, "T-20")
     _write_e2e_index(
-        root, "| E2E-HOME-001 | home | 首页 | 功能 | AC-HOME-001 | T-20 | red | 断言失败 | cases/home.md |")
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | T-20 | red | | cases/home.md |")
 
     p = run(root, "finish", "--unit", "T-20")
     assert p.returncode == 1, p.stdout + p.stderr
@@ -653,14 +702,19 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
 
 def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-HOME-001"))
+    (root / "product/facts/cross-network-sync-facts.md").write_text(
+        "# 跨网同步\n\n## 五、验收标准\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
+        "| `AC-SYNC-001` | 同步首页 | SYNC-R-001 |\n", encoding="utf-8")
+    run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-SYNC-001"))
     run(root, "dispatch", "--unit", "T-21")
     _write_pass_review(root, "T-21")
     _write_e2e_index(
-        root, "| E2E-HOME-001 | home | 首页 | 功能 | AC-HOME-001 | T-21 | green | | cases/home.md |")
-    acc = root / "product" / "e2e" / "reviews" / "2026-11-20-acceptance-home"
-    acc.mkdir(parents=True)
-    (acc / "README.md").write_text("# 验收走查\n", encoding="utf-8")
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-SYNC-001 | T-21 | green | | cases/home.md |")
+    reviews = root / "product/e2e/reviews"
+    related = reviews / "2026-11-20-acceptance-cross-network-sync"
+    for acc in (related, reviews / "2026-11-21-acceptance-sync"):
+        acc.mkdir(parents=True)
+        (acc / "README.md").write_text("# 验收走查\n", encoding="utf-8")
 
     p = run(root, "finish", "--unit", "T-21")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -668,6 +722,90 @@ def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
                       .read_text(encoding="utf-8"))
     assert meta["e2e_precondition"]["status"] == "PASS"
     assert meta["e2e_precondition"]["acceptance"]["status"] == "PASS"
+    assert Path(meta["e2e_precondition"]["acceptance"]["path"]) == related.relative_to(root)
+
+
+@pytest.mark.parametrize(("state", "reason"), [
+    ("unknown", ""),
+    ("", ""),
+    ("blocked", ""),
+    ("skipped", ""),
+    ("blocked", "UNKNOWN：有说明"),
+    ("skipped", "OTHER："),
+    ("green", "OTHER：多余原因"),
+])
+def test_finish_rejects_invalid_e2e_state_or_reason(tmp_path: Path, state: str, reason: str) -> None:
+    root = make_clean_project(tmp_path)
+    assert run(root, "plan", "--unit", "T-20", "--requirement", text_req(root, "落实 AC-HOME-001")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-20").returncode == 0
+    _write_pass_review(root, "T-20")
+    baseline = "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | | skipped | OTHER：当前不适用 | cases/home.md |"
+    invalid = f"| E2E-HOME-002 | home | 详情 | acceptance | AC-HOME-001 | T-20 | {state} | {reason} | cases/home.md |"
+    _write_e2e_index(root, baseline + "\n" + invalid)
+
+    p = run(root, "finish", "--unit", "T-20")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "E2E 关联用例状态或原因无效" in p.stderr and "E2E-HOME-002" in p.stderr
+    card = root / ".atlas/tasks/T-20/task.json"
+    assert json.loads(card.read_text(encoding="utf-8"))["status"] == "in_progress"
+
+    _write_e2e_index(root, baseline)
+    resumed = run(root, "finish", "--unit", "T-20")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-20/task.json")
+                      .read_text(encoding="utf-8"))
+    assert meta["e2e_precondition"]["status"] == "SKIP"
+
+
+def test_finish_skips_unrelated_e2e_acceptance(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    (root / "product/facts/other-facts.md").write_text(
+        "# 其他域\n\n提及 AC-HOME-001。\n\n## 五、验收标准\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n"
+        "| AC-OTHER-001 | 其他域首页 | OTHER-R-001 |\n", encoding="utf-8")
+    assert run(root, "plan", "--unit", "T-21", "--requirement", text_req(root, "落实 AC-HOME-001")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-21").returncode == 0
+    _write_pass_review(root, "T-21")
+    _write_e2e_index(
+        root, "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | | green | | cases/home.md |")
+    unrelated = root / "product/e2e/reviews/2026-11-20-acceptance-other"
+    unrelated.mkdir(parents=True)
+    (unrelated / "README.md").write_text("# 验收走查\n", encoding="utf-8")
+
+    p = run(root, "finish", "--unit", "T-21")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-21/task.json")
+                      .read_text(encoding="utf-8"))
+    e2e = meta["e2e_precondition"]
+    assert e2e["status"] == "PASS"
+    assert e2e["acceptance"]["status"] == "SKIP"
+    assert "path" not in e2e["acceptance"]
+
+
+def test_finish_reports_partial_e2e_coverage(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    facts = root / "product/facts/home-facts.md"
+    with facts.open("a", encoding="utf-8") as f:
+        f.write("| AC-HOME-002 | 首页说明 |\n| AC-HOME-003 | 首页导航 |\n")
+    assert run(root, "plan", "--unit", "T-21", "--requirement",
+               text_req(root, "落实 AC-HOME-001、AC-HOME-002、AC-HOME-003")).returncode == 0
+    assert run(root, "dispatch", "--unit", "T-21").returncode == 0
+    _write_pass_review(root, "T-21")
+    _write_e2e_index(root,
+                     "| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001，AC-HOME-002 | | blocked | BLOCKED_DEP：转交外部依赖 | cases/home.md |\n"
+                     "| E2E-HOME-002 | home | 存量 | acceptance | AC-HOME-001 | | prototype-pass | | cases/home.md |\n"
+                     "| E2E-HOME-003 | home | 邻号 | acceptance | AC-HOME-030 | | unknown | | cases/home.md |")
+
+    p = run(root, "finish", "--unit", "T-21")
+    assert p.returncode == 0, p.stdout + p.stderr
+    meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-21/task.json")
+                      .read_text(encoding="utf-8"))
+    e2e = meta["e2e_precondition"]
+    assert e2e["status"] == "PASS"
+    assert e2e["counts"] == {"blocked": 1, "prototype-pass": 1}
+    assert e2e["linked_acs"] == ["AC-HOME-001", "AC-HOME-002"]
+    assert e2e["unlinked_acs"] == ["AC-HOME-003"]
+    assert "已关联 AC：['AC-HOME-001', 'AC-HOME-002']" in p.stdout
+    assert "未关联 AC：['AC-HOME-003']" in p.stdout
 
 
 def test_finish_skips_e2e_when_task_acs_unmapped(tmp_path: Path) -> None:
@@ -805,13 +943,17 @@ def test_finish_scope_mismatch_blocks_stale_review(tmp_path: Path) -> None:
     assert not ok and "已变化" in why and "重新审查" in why
 
 
-def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path) -> None:
+@pytest.mark.parametrize("review_path", ["product/reviews", "docs/reviews", "docs/e2e/reviews"])
+def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path, review_path: str) -> None:
     """审查产物误入暂存面 ⇒ 指名路径 + unstage 指引（实审文件未变时重跑 verify 无效）。"""
     sys.path.insert(0, str(PKG_ROOT))
     from _support import review_scope_core as scope_core
     from _support.workflow_finish import _scope_matches
 
     root = make_clean_project(tmp_path)
+    if review_path.startswith("docs/"):
+        (root / "atlas.config.yaml").write_text(
+            "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
     assert subprocess.run(["git", "init", "-q"], cwd=root).returncode == 0
     (root / "app.txt").write_text("v1", encoding="utf-8")
     subprocess.run(["git", "add", "app.txt"], cwd=root, check=True)
@@ -820,13 +962,13 @@ def test_finish_scope_extra_review_products_points_to_unstage(tmp_path: Path) ->
                              "files": manifest["files"]}}
     assert _scope_matches(root, data)[0]
     # 审查产物进入暂存面（实审文件 app.txt 未动）
-    rev = root / "product" / "reviews" / "2026-11-21-impl-review-X"
+    rev = root / review_path / "2026-11-21-impl-review-X"
     rev.mkdir(parents=True)
     (rev / "review.json").write_text("{}", encoding="utf-8")
-    subprocess.run(["git", "add", "product/reviews/"], cwd=root, check=True)
+    subprocess.run(["git", "add", review_path], cwd=root, check=True)
     ok, why = _scope_matches(root, data)
     assert not ok
-    assert "git restore --staged product/reviews/2026-11-21-impl-review-X/review.json" in why
+    assert f"git restore --staged {review_path}/2026-11-21-impl-review-X/review.json" in why
     assert "重跑 verify 无效" in why
 
 
@@ -1820,7 +1962,7 @@ def test_finish_requirement_root_writeback_reminder(tmp_path: Path) -> None:
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-13"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-13")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -2066,7 +2208,7 @@ def test_finish_waits_for_all_requirement_cards(
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-A"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-A", "--json")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -2531,7 +2673,7 @@ def test_finish_task_load_error_does_not_report_all_done(
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-32"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": []
+        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
     }), encoding="utf-8")
 
     def fail(*_args, **_kwargs):
@@ -2958,14 +3100,25 @@ def test_finish_c1_staged_impl_with_scope_seal_passes(tmp_path: Path) -> None:
     (root / "src").mkdir()
     (root / "src" / "impl.py").write_text("impl v2\n", encoding="utf-8")
     subprocess.run(["git", "add", "src/impl.py"], cwd=str(root), check=True, capture_output=True)
-    manifest = scope_core.build_manifest(root, ["src/impl.py"])
+    manifest = scope_core.build_manifest(root, ["src/impl.py"], trees=["."],
+                                         hash_source="index", round_no=1)
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-S10"
     r_dir.mkdir(parents=True)
-    (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "PASS",
-        "review_scope": {"sha256": manifest["scope_sha256"], "files": manifest["files"]},
-    }), encoding="utf-8")
+    scope = {"manifest": "scope-manifest.json", "sha256": manifest["scope_sha256"],
+             "schema_version": 2, "hash_source": "index", "trees": manifest["trees"],
+             "files": manifest["files"]}
+    report = r_dir / "review.json"
+    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1, "reviewed": 1}
+    tampered = {**scope, "files": [{**scope["files"][0], "sha256": "a" * 64}]}
+    report.write_text(json.dumps({**data, "review_scope": tampered}), encoding="utf-8")
     _plan_and_dispatch(root, "T-S10")
+
+    rejected = run(root, "finish", "--unit", "T-S10", "--json")
+    assert rejected.returncode == 2, rejected.stdout + rejected.stderr
+    assert json.loads(rejected.stdout)["paused_reason"] == "review_artifact_incomplete"
+    assert "manifest_digest" in rejected.stderr
+
+    report.write_text(json.dumps({**data, "review_scope": scope}), encoding="utf-8")
     p = run(root, "finish", "--unit", "T-S10")
     assert p.returncode == 0, p.stdout + p.stderr
     meta = json.loads((root / ".atlas/tasks/archive" / _month() / "T-S10/task.json")
@@ -3222,7 +3375,7 @@ def _write_warn_report(root: Path, unit: str, *, checks: list, round_no: int = 1
     r_dir = root / "product" / "reviews" / f"2026-11-22-impl-review-{unit}"
     r_dir.mkdir(parents=True, exist_ok=True)
     (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 4, "ok": True, "status": "WARN", "round": round_no,
+        "schema_version": 3, "ok": True, "status": "WARN", "round": round_no,
         "checks": checks,
     }), encoding="utf-8")
 
@@ -3817,6 +3970,447 @@ def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
             "failed": [], "waived": [], "reused": [],
         }},
     }), encoding="utf-8")
+
+
+def _verification_project(tmp_path: Path, unit: str) -> Path:
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    _plan_and_dispatch(root, unit)
+    _staged_impl(root)
+    return root
+
+
+def _counted_check(root: Path) -> str:
+    check = root / "explicit-check.py"
+    check.write_text(
+        "from pathlib import Path\n"
+        "count = Path('check-invocations')\n"
+        "with count.open('a') as stream:\n"
+        "    stream.write('ran\\n')\n"
+        "print('explicit check log')\n"
+        "raise SystemExit(0 if Path('check-fixed').exists() else 27)\n",
+        encoding="utf-8")
+    return f'"{sys.executable}" "{check}"'
+
+
+def test_verify_runs_new_check_after_review_and_preserves_findings(tmp_path: Path, monkeypatch) -> None:
+    unit = "T-CHECK-REUSE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    assert run(root, *verify).returncode == 0
+    files = [review_dir / "review.json", *sorted((review_dir / "findings").glob("*.json"))]
+    original = {p: p.read_bytes() for p in files}
+
+    command = _counted_check(root)
+    dry_run = run(root, *verify, "--check-cmd", command, "--dry-run", "--json")
+    assert dry_run.returncode == 0, dry_run.stdout + dry_run.stderr
+    assert json.loads(dry_run.stdout)["status"] == "ok"
+    assert not (root / "check-invocations").exists()
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    ns = _verify_args(unit)
+    ns.check_cmd = command
+    mod = _wf_mod()
+    with monkeypatch.context() as patch:
+        patch.setattr(mod, "run_toolchain_check", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            mod.cmd_verify(ns, root)
+    interrupted = run(root, "finish", "--unit", unit, "--json")
+    assert interrupted.returncode == EXIT_GATE_FAIL, interrupted.stdout + interrupted.stderr
+    assert json.loads(interrupted.stdout)["paused_reason"] == "verify_command_failed"
+    assert "未完成" in interrupted.stderr
+
+    for times in (1, 2):
+        failure = run(root, *verify, "--check-cmd", command, "--json")
+        assert failure.returncode == EXIT_GATE_FAIL, failure.stdout + failure.stderr
+        failure_result = json.loads(failure.stdout)
+        assert failure_result["paused_reason"] == "verify_command_failed"
+        assert failure_result["check"] == {"name": "toolchain", "status": "FAIL", "detail": "exit=27"}
+        assert "explicit check log" in failure.stderr
+        assert (root / "check-invocations").read_text().splitlines() == ["ran"] * times
+
+    omission = run(root, *verify, "--json")
+    assert omission.returncode == EXIT_GATE_FAIL
+    assert json.loads(omission.stdout)["paused_reason"] == "verify_command_failed"
+    progress = ("progress", "--unit", unit, "--json")
+    blocked = json.loads(run(root, *progress).stdout)["next_step"]
+    assert blocked["stage"] == "verify" and blocked["command"] == ""
+    assert "--check-cmd" in blocked["summary"]
+    (root / "check-fixed").touch()
+    success = run(root, *verify, "--check-cmd", command, "--json")
+    assert success.returncode == 0, success.stdout + success.stderr
+    success_result = json.loads(success.stdout)
+    assert success_result["status"] == "ok"
+    assert success_result["check"] == {"name": "toolchain", "status": "ok", "detail": "exit=0"}
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"] * 3
+    assert {p: p.read_bytes() for p in files} == original
+    assert sorted((review_dir / "findings").glob("*.json")) == files[1:]
+    assert json.loads(run(root, *progress).stdout)["next_step"]["stage"] == "finish"
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    archive = root / ".atlas/tasks/archive" / _month() / unit
+    checks = json.loads((archive / "verify-check.json").read_text(encoding="utf-8"))["checks"]
+    assert len(checks) == 1
+    assert checks[0]["status"] == "passed"
+    assert checks[0]["candidate"]["trees"] == ["."]
+
+
+def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: Path) -> None:
+    unit = "T-CHECK-FINISH"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    command = _counted_check(root)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    failure = run(root, *verify, "--check-cmd", command, "--json")
+    assert failure.returncode == EXIT_GATE_FAIL, failure.stdout + failure.stderr
+    assert json.loads(failure.stdout)["paused_reason"] == "verify_command_failed"
+    assert "cli_review_convert" in failure.stderr and "explicit check log" in failure.stderr
+    assert json.loads((review_dir / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    assert (root / ".atlas/tasks" / unit / "task.json").is_file()
+
+    (root / "check-fixed").touch()
+    assert run(root, *verify, "--check-cmd", command).returncode == 0
+    assert run(root, *finish).returncode == 0
+    assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
+
+
+def test_standalone_staged_check_blocks_task_finish_and_can_recover(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+    from _support.guarded_continuation import WriteLock
+
+    unit = "T-DIRECT-CHECK"
+    root = _verification_project(tmp_path, unit)
+    command = _counted_check(root)
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+
+    def review(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("atlas_review.py")), "--root", str(root),
+             "--unit", unit, "--staged", "--check-cmd", command, *args],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "FAKE_REVIEW_FILE": "src/a.ts"})
+
+    failed = review()
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    report_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    assert json.loads((report_dir / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+    first = report_dir / "findings" / f"{unit}.r1.json"
+    original = first.read_bytes()
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    omitted = run(root, "verify", "--unit", unit, "--json")
+    assert json.loads(omitted.stdout)["paused_reason"] == "verify_command_failed"
+
+    (root / "check-fixed").touch()
+    with WriteLock(root, holder="test-finish", unit=unit):
+        concurrent = review("--round", "2")
+    assert concurrent.returncode == EXIT_USAGE, concurrent.stdout + concurrent.stderr
+    assert "test-finish" in concurrent.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"]
+    assert not (report_dir / "findings" / f"{unit}.r2.json").exists()
+
+    repaired = review("--round", "2")
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert first.read_bytes() == original
+    final = run(root, *finish)
+    assert final.returncode == 0, final.stdout + final.stderr
+    assert json.loads(final.stdout)["status"] == "completed"
+
+
+def _active_range_project(tmp_path: Path, unit: str) -> Path:
+    from _platform import write_py_cli_shim
+
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    _staged_impl(root)
+    (root / "src/range-context.ts").write_text("export const context = 1\n", encoding="utf-8")
+    _commit_all(root, "real review range")
+    _plan_and_dispatch(root, unit)
+    (root / "src/a.ts").write_text("export const a = 2\n", encoding="utf-8")
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+    return root
+
+
+def _range_review(root: Path, unit: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("atlas_review.py")), "--root", str(root),
+         "--unit", unit, "--from", "HEAD~1", "--to", "HEAD", *args],
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, "FAKE_REVIEW_FILE": "src/a.ts"})
+
+
+@pytest.mark.parametrize("staged_first", [True, False])
+def test_range_check_blocks_unchanged_content_after_staging_then_recovers(
+        tmp_path: Path, staged_first: bool) -> None:
+    unit = "T-RANGE-CHECK"
+    root = _active_range_project(tmp_path, unit)
+    if staged_first:
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    staged = subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=root)
+    assert bool(staged) is staged_first
+    command = _counted_check(root)
+    failed = _range_review(root, unit, "--check-cmd", command)
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    report = json.loads((review / "review.json").read_text(encoding="utf-8"))
+    assert report["status"] == "PASS" and report["review_scope"]["hash_source"] == "worktree"
+    first_findings = review / "findings" / f"{unit}.r1.json"
+    original_findings = first_findings.read_bytes()
+
+    if not staged_first:
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    advice = json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]
+    assert advice["stage"] == "verify" and advice["command"] == "" and "--from/--to" in advice["summary"]
+
+    omitted = _range_review(root, unit, "--round", "2")
+    assert omitted.returncode == EXIT_GATE_FAIL, omitted.stdout + omitted.stderr
+    assert not (review / "findings" / f"{unit}.r2.json").exists()
+    assert json.loads(run(root, *finish).stdout)["paused_reason"] == "verify_command_failed"
+    (root / "check-fixed").touch()
+    recovered = _range_review(root, unit, "--round", "2", "--check-cmd", command)
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert first_findings.read_bytes() == original_findings
+    done = run(root, *finish)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout)["status"] == "completed"
+
+
+def test_range_session_receipt_cannot_resume_without_the_failed_check(tmp_path: Path) -> None:
+    unit = "T-RANGE-SESSION"
+    root = _active_range_project(tmp_path, unit)
+    (root / "product/stack-profile.yaml").write_text(
+        "impl_review:\n  executor: session\n", encoding="utf-8")
+    command = _counted_check(root)
+    pending = _range_review(root, unit, "--check-cmd", command)
+    assert pending.returncode == EXIT_USAGE and "PENDING" in pending.stdout
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review)
+    receipt = (review / "cli.json").read_bytes()
+    subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+
+    omitted = _range_review(root, unit)
+    assert omitted.returncode == EXIT_GATE_FAIL, omitted.stdout + omitted.stderr
+    assert "--from/--to" in omitted.stderr and "--check-cmd" in omitted.stderr
+    assert (review / "cli.json").read_bytes() == receipt
+    assert not (review / "review.json").exists()
+
+    (root / "check-fixed").touch()
+    recovered = _range_review(root, unit, "--check-cmd", command)
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert json.loads((review / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+    assert (root / "check-invocations").read_text().splitlines() == ["ran", "ran"]
+    assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+@pytest.mark.parametrize("fresh_range", [False, True])
+def test_old_failed_range_report_cannot_be_reused_after_unreviewed_content_changes(
+        tmp_path: Path, fresh_range: bool) -> None:
+    from _support.workflow_finish import check_task_review_passed
+
+    unit = "T-RANGE-LINK"
+    root = _active_range_project(tmp_path, unit)
+    subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+    failed = _range_review(root, unit, "--check-cmd", _counted_check(root))
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    report = json.loads((review / "review.json").read_text(encoding="utf-8"))
+    assert {entry["path"] for entry in report["review_scope"]["files"]} == {"src/a.ts"}
+    (root / "src/range-context.ts").write_text("export const context = 2\n", encoding="utf-8")
+    assert check_task_review_passed(root, unit)[0], "old report still matches its selected scope"
+
+    finish = ("finish", "--unit", unit, "--json")
+    blocked = run(root, *finish)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert json.loads(blocked.stdout)["paused_reason"] == "verify_command_failed"
+    if fresh_range:
+        next_dir = review.parent / f"2099-01-01-impl-review-{unit}"
+        fresh = _range_review(root, unit, "--out", str(next_dir))
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        next_report = json.loads((next_dir / "review.json").read_text(encoding="utf-8"))
+        assert next_report["review_scope"]["sha256"] == report["review_scope"]["sha256"]
+    else:
+        fresh = run(root, "verify", "--unit", unit, "--json", env={"FAKE_REVIEW_FILE": "src/a.ts"})
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        assert not json.loads(fresh.stdout).get("idempotent")
+        assert (review / "findings" / f"{unit}.r2.json").is_file()
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert json.loads(progress.stdout)["next_step"]["stage"] == "finish"
+    assert run(root, *finish).returncode == 0
+
+
+def test_verify_check_result_cannot_move_to_a_changed_staged_candidate(tmp_path: Path) -> None:
+    unit = "T-CHECK-SCOPE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    command = root / "mutates-index.py"
+    command.write_text(
+        "from pathlib import Path\n"
+        "import subprocess\n"
+        "Path('src/a.ts').write_text('different candidate\\n')\n"
+        "subprocess.run(['git', 'add', 'src/a.ts'], check=True)\n",
+        encoding="utf-8")
+    invalidated = run(root, *verify, "--check-cmd", f'"{sys.executable}" "{command}"')
+    assert invalidated.returncode == EXIT_GATE_FAIL, invalidated.stdout + invalidated.stderr
+    assert json.loads(invalidated.stdout)["paused_reason"] == "verify_command_failed"
+    assert "检查期间候选发生变化" in invalidated.stderr
+    assert (root / "src/a.ts").read_text() == "different candidate\n"
+
+    for contents in ("different candidate\n", "export const a = 1\n", "new candidate\n"):
+        (root / "src/a.ts").write_text(contents)
+        subprocess.run(["git", "add", "src/a.ts"], cwd=root, check=True)
+        result = run(root, *verify)
+        expected = "no_review_report" if contents == "new candidate\n" else "verify_command_failed"
+        assert json.loads(result.stdout)["paused_reason"] == expected, result.stderr
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    fresh = run(root, *verify)
+    assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert json.loads(progress.stdout)["next_step"]["stage"] == "finish"
+    assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+def test_verify_json_reports_pending_invalid_critical_and_fresh_pass(tmp_path: Path) -> None:
+    unit = "T-REVIEW-CAUSE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    pending = run(root, *verify)
+    assert pending.returncode == EXIT_USAGE, pending.stdout + pending.stderr
+    assert json.loads(pending.stdout)["paused_reason"] == "no_review_report"
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    cli = review_dir / "cli.json"
+    _write_cli_json(review_dir)
+    valid = json.loads(cli.read_text(encoding="utf-8"))
+    invalid_reports = [
+        "{",
+        json.dumps({**valid, "focus_questions": {}}),
+        json.dumps({**valid, "comments": [12]}),
+        json.dumps({**valid, "manifest": {"coverage": {
+            **valid["manifest"]["coverage"], "completed": [{"path": "src/missing.ts"}],
+        }}}),
+    ]
+    for invalid in invalid_reports:
+        cli.write_text(invalid, encoding="utf-8")
+        result = run(root, *verify)
+        assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert not (review_dir / "review.json").exists()
+    critical = {**valid, "comments": [{
+        "path": "src/a.ts", "start_line": 1, "severity": "critical",
+        "category": "security", "content": "Synthetic blocking critical",
+    }]}
+    cli.write_text(json.dumps(critical), encoding="utf-8")
+    result = run(root, *verify)
+    assert result.returncode == EXIT_GATE_FAIL, result.stdout + result.stderr
+    assert json.loads(result.stdout)["paused_reason"] == "blocking_critical"
+    assert json.loads((review_dir / "review.json").read_text(encoding="utf-8"))["status"] == "FAIL"
+
+    next_round = run(root, *verify)
+    assert next_round.returncode == EXIT_USAGE, next_round.stdout + next_round.stderr
+    assert json.loads(next_round.stdout)["paused_reason"] == "no_review_report", next_round.stderr
+    cli.write_text(json.dumps(valid), encoding="utf-8")
+    passed = run(root, *verify)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert json.loads(passed.stdout)["status"] == "ok"
+    assert "idempotent" not in json.loads(passed.stdout)
+    assert "cli_review_convert" in passed.stderr
+
+
+def test_verify_json_reports_executor_error_without_critical(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+
+    unit = "T-REVIEW-EXECUTOR"
+    root = _verification_project(tmp_path, unit)
+    cli = write_py_cli_shim(root, "review_cli", (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "if '--preview' in sys.argv:\n"
+        "    print('Will review 1')\n"
+        "    sys.exit(0)\n"
+        "print('fake executor logs')\n"
+        "if not os.environ.get('TEST_VERIFY_EXECUTOR_FIXED'):\n"
+        "    sys.exit(7)\n"
+        "output = Path(sys.argv[sys.argv.index('--output') + 1])\n"
+        "output.write_bytes(Path('reviewer-fixture/cli.json').read_bytes())\n"))
+    fixture = root / "reviewer-fixture"
+    fixture.mkdir()
+    _write_cli_json(fixture)
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+
+    failure = run(root, "verify", "--unit", unit, "--json")
+    assert failure.returncode == EXIT_USAGE, failure.stdout + failure.stderr
+    assert json.loads(failure.stdout)["paused_reason"] == "review_executor_error"
+    assert "fake executor logs" in failure.stderr
+    assert not list((root / "product/reviews").glob("*/review.json"))
+    recovered = run(root, "verify", "--unit", unit, "--json",
+                    env={"TEST_VERIFY_EXECUTOR_FIXED": "1"})
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert json.loads(recovered.stdout)["status"] == "ok"
+
+
+def test_verify_executor_must_write_fresh_receipt_for_each_round(tmp_path: Path) -> None:
+    from _platform import write_py_cli_shim
+
+    unit = "T-FRESH-REVIEW"
+    root = _verification_project(tmp_path, unit)
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+    verify = ("verify", "--unit", unit, "--json")
+    env = {"FAKE_REVIEW_FILE": "src/a.ts"}
+    first = run(root, *verify, env=env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert json.loads(first.stdout)["status"] == "ok"
+    review = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    round_one = review / "findings" / f"{unit}.r1.json"
+    round_two = review / "findings" / f"{unit}.r2.json"
+    unchanged = {p: p.read_bytes() for p in (review / "cli.json", review / "review.json", round_one)}
+
+    omitted = run(root, *verify, "--round", "2", env={**env, "FAKE_SKIP_REVIEW_OUTPUT": "1"})
+    assert omitted.returncode == EXIT_USAGE, omitted.stdout + omitted.stderr
+    assert json.loads(omitted.stdout)["paused_reason"] == "review_executor_error"
+    assert "fake reviewer omitted output" in omitted.stderr
+    assert not round_two.exists()
+    assert {p: p.read_bytes() for p in unchanged} == unchanged
+
+    # A freshly written receipt can be byte-identical when the reviewed candidate is unchanged.
+    repaired = run(root, *verify, "--round", "2", env=env)
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert json.loads(repaired.stdout)["status"] == "ok"
+    assert json.loads(round_two.read_text(encoding="utf-8"))["status"] == "PASS"
+    assert round_one.read_bytes() == unchanged[round_one]
+    assert (review / "cli.json").read_bytes() == unchanged[review / "cli.json"]
 
 
 def test_verify_worktree_drift_pauses_before_review(tmp_path: Path) -> None:

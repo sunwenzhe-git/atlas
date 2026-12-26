@@ -25,10 +25,13 @@ from pathlib import Path
 
 from _support import change_set
 from _support import review_scope_core as scope_core
-from _support.ac_coverage import split_acs
+from _support.ac_coverage import iter_md_tables, split_acs, strip_md_cell
 from _support.bug_backflow import declared_artifacts, validate_backflow
+from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
-from _support.layout import LayoutError, load_layout
+from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
+from _support.prd_tables import section_text
+from _support.review_policy import validate_v4_report_fields
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
     load_tasks,
@@ -38,7 +41,7 @@ from _support.workflow_plan import (
     read_requirement_fields, _parse_domain_list, requirement_card_gate,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
-from _support.workflow_verify import SOURCE_REF_RE, first_table
+from _support.workflow_verify import SOURCE_REF_RE, check_state_blocker, first_table
 from _support.win_compat import join_command
 
 
@@ -54,8 +57,6 @@ class FinishError(ValueError):
 
 
 REVIEW_DIR_PREFIX_RE = r"^\d{4}-\d{2}-\d{2}-impl-review-"
-# 审查产物目录前缀（封口门分类 extra_review 用；进度探针同口径）
-REVIEW_PREFIXES = ("product/reviews/", "product/e2e/reviews/")
 
 # 审查证据命名契约单源（RFC-20261122-02）：目录 `<date>-impl-review-<unit>/findings/<unit>.r<N>.json`。
 # 取号（当日）与跨日扫描（进度探针）双方 import 同一构造，命名契约改名时全部消费点自动跟随。
@@ -65,7 +66,7 @@ _FINDINGS_FILE_TMPL = "{unit}.r{round}.json"
 
 def review_findings_dir(root: Path, day: str, unit: str) -> Path:
     """某日某任务的审查 findings 目录构造（`_next_review_round` 取号用）。"""
-    return root / "product" / "reviews" / f"{day}-impl-review-{unit}" / "findings"
+    return load_layout(root).reviews_dir / f"{day}-impl-review-{unit}" / "findings"
 
 
 def scan_review_rounds(root: Path, unit: str, *,
@@ -76,7 +77,7 @@ def scan_review_rounds(root: Path, unit: str, *,
     `day` 限定单日（当日取号用）；缺省扫全部日期（进度探针用）。
     返回 `(date_str, round, findings_file_path)` 三元组列表。
     """
-    base = root / "product" / "reviews"
+    base = load_layout(root).reviews_dir
     if not base.is_dir():
         return []
     rounds: list[tuple[str, int, Path]] = []
@@ -205,9 +206,10 @@ def _scope_matches(root: Path, data: dict, *,
         entry = (m.get("files") or [{}])[0]
         if entry.get("sha256") != recorded.get(p):
             changed.append(p)
-    extra_review = [q for q in extra if q.startswith(REVIEW_PREFIXES)]
+    prefixes = review_artifact_prefixes(root)
+    extra_review = [q for q in extra if q.startswith(prefixes)]
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
-    extra_other = [q for q in extra if not q.startswith(REVIEW_PREFIXES) and q not in (allowed_extra or set())]
+    extra_other = [q for q in extra if not q.startswith(prefixes) and q not in (allowed_extra or set())]
     # 未改动的 tracked 文件进不了暂存面（`git add` 不产生条目）：索引/工作树与 HEAD
     # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。v2 的已提交删除同样靠按树重建判定。
     still_missing = []
@@ -271,7 +273,10 @@ def review_allowed_extras(root: Path, task: dict, backflow: dict | None = None) 
 
 def latest_review_dir(root: Path, unit: str) -> Path | None:
     """最新审查目录 `<date>-impl-review-<unit>`（按目录名排序取末位）；无 ⇒ None。"""
-    reviews_dir = Path(root).resolve() / "product" / "reviews"
+    return _latest_review_dir(load_layout(Path(root).resolve()).reviews_dir, unit)
+
+
+def _latest_review_dir(reviews_dir: Path, unit: str) -> Path | None:
     if not reviews_dir.is_dir():
         return None
     candidates = sorted(
@@ -285,7 +290,7 @@ def latest_review_dir(root: Path, unit: str) -> Path | None:
 def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     """读正式报告并判完整性（只读、零 git）：返回 `(报告体, 原因, cause)`。
 
-    报告体非 None ⇔ 可解析且带合法 `status`；是否通过与内容封口由调用方按
+    报告体非 None ⇔ 可解析且带合法 `status` 和 v4 必填范围；是否通过与内容封口由调用方按
     `review_report_passed` / `_scope_matches` 判。报告体为 None 时 cause ∈
     {`environment`（不可读）, `review_artifact_incomplete`（半截 / 缺合法 status）}。"""
     try:
@@ -307,6 +312,15 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     if status not in {"PASS", "WARN", "FAIL"}:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} 缺合法 status"
                       f"（当前: {status_raw!r}）"), "review_artifact_incomplete"
+    version = data.get("schema_version", 1)
+    if type(version) is not int or version < 1:
+        return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                      "schema_version 必须为正整数"), "review_artifact_incomplete"
+    if version >= 4:
+        errors = validate_v4_report_fields(data)
+        if errors:
+            return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                          + "；".join(errors)), "review_artifact_incomplete"
     return data, "", ""
 
 
@@ -316,11 +330,15 @@ def review_report_state(root: Path, unit: str) -> tuple[dict | None, str, str]:
 
     逐轮 `findings/*.rN.json` 只是轮次历史，不构成报告：最新目录缺 review.json ⇒
     `no_review_report`。报告体非 None 时 PASS 与否由 `review_report_passed` 判。"""
-    root = Path(root).resolve()
-    latest = latest_review_dir(root, unit)
+    try:
+        layout = load_layout(Path(root).resolve())
+    except LayoutError as exc:
+        return None, f"审查报告布局不可读：{exc}", "environment"
+    latest = _latest_review_dir(layout.reviews_dir, unit)
     if latest is None:
-        if not (root / "product" / "reviews").is_dir():
-            return None, f"未找到 product/reviews 目录（尚未执行独立审查；须先运行 atlas workflow verify --unit {unit}）", "no_review_report"
+        if not layout.reviews_dir.is_dir():
+            return None, (f"未找到 {layout.print_value('reviews')} 目录（尚未执行独立审查；"
+                          f"须先运行 atlas workflow verify --unit {unit}）"), "no_review_report"
         return None, f"未找到任务 {unit} 的审查报告（须先执行 atlas workflow verify --unit {unit}，其内含独立审查）", "no_review_report"
     review_file = latest / "review.json"
     if not review_file.is_file():
@@ -423,7 +441,6 @@ def deferred_open_count(t_dir: Path) -> int:
 def plan_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
     """只读计算最新轮审查报告中待登记的存量缺陷，不写磁盘。"""
     root = Path(root).resolve()
-    reviews_dir = root / "product" / "reviews"
     unit = str(task.get("id") or "")
     deferred_path = Path(t_dir) / DEFERRED_FILE
     empty = {
@@ -433,17 +450,11 @@ def plan_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
         "content": None,
         "shown": "",
     }
-    if not reviews_dir.is_dir() or not unit:
-        return empty
-    candidates = sorted(
-        p for p in reviews_dir.iterdir()
-        if p.is_dir() and re.fullmatch(
-            REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$", p.name)
-    )
-    if not candidates:
+    latest = latest_review_dir(root, unit) if unit else None
+    if latest is None:
         return empty
     try:
-        data = json.loads((candidates[-1] / "review.json").read_text(encoding="utf-8"))
+        data = json.loads((latest / "review.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return empty
     checks = data.get("checks") or []
@@ -507,19 +518,12 @@ def extract_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
     只登记不分诊（bmad-loop sweep 的 LLM 分诊轮明确不吸收，`RFC-20261119-03` R1 同源）。
     返回 `{registered, blocking}`（registered = 本次**新**登记条数）。"""
     root = Path(root).resolve()
-    reviews_dir = root / "product" / "reviews"
     unit = str(task.get("id") or "")
-    if not reviews_dir.is_dir() or not unit:
-        return {"registered": 0, "blocking": 0}
-    candidates = sorted(
-        p for p in reviews_dir.iterdir()
-        if p.is_dir() and re.fullmatch(
-            REVIEW_DIR_PREFIX_RE + re.escape(unit) + "$", p.name)
-    )
-    if not candidates:
+    latest = latest_review_dir(root, unit) if unit else None
+    if latest is None:
         return {"registered": 0, "blocking": 0}
     try:
-        data = json.loads((candidates[-1] / "review.json").read_text(encoding="utf-8"))
+        data = json.loads((latest / "review.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"registered": 0, "blocking": 0}  # 报告损坏：登记面沉默（损坏由审查门点名）
     checks = data.get("checks") or []
@@ -588,52 +592,44 @@ def extract_deferred_findings(root: Path, task: dict, t_dir: Path) -> dict:
     return {"registered": registered, "blocking": blocking}
 
 
-def _acceptance_evidence(lay) -> dict:
-    """用户验收走查留痕：`<e2e>/reviews/*-acceptance-*/README.md`（缺 ⇒ SKIP，人工责任）。"""
+def _acceptance_evidence(lay: Layout, acs: set[str]) -> dict:
+    """按域事实 §五的 AC 定义定位相关的用户验收走查留痕。"""
     reviews = lay.e2e_reviews_dir
     if not reviews.is_dir():
         return {"status": "SKIP", "reason": "无 E2E 验收走查留痕目录（人工责任）"}
-    docs = sorted(p for p in reviews.glob("*-acceptance-*")
-                  if p.is_dir() and (p / "README.md").is_file())
-    if not docs:
-        return {"status": "SKIP", "reason": "未见 *-acceptance-*/README.md（用户验收走查为人工责任）"}
-    latest = docs[-1]
-    return {"status": "PASS", "path": str(latest.relative_to(lay.root)),
-            "reason": "找到验收走查留痕"}
-
-
-E2E_MAIN_COLUMNS = ["用例ID", "页面", "中文标题", "类型", "关联AC", "需求", "状态", "状态原因", "分片"]
-
-
-def _markdown_tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
-    """轻量读取 Markdown 表（列头 + 行），与 `validators/validate_e2e_index.tables` 同口径。
-
-    不直接 import 校验器：`_support → validators` 反向依赖有棘轮上限
-    （`tests/test_shared_kernel.py`），新增依赖须先拆旧的。
-    """
-    out: list[tuple[list[str], list[list[str]]]] = []
-    block: list[list[str]] = []
-    for line in text.splitlines():
-        if line.strip().startswith("|"):
-            block.append([c.strip() for c in line.strip().strip("|").split("|")])
-        elif block:
-            out.append((block[0], [r for r in block[1:]
-                                   if not all(set(c) <= set("-: ") for c in r)]))
-            block = []
-    if block:
-        out.append((block[0], [r for r in block[1:]
-                               if not all(set(c) <= set("-: ") for c in r)]))
-    return out
+    facts = lay.facts
+    seen_domains: set[str] = set()
+    for readme in sorted(reviews.glob("*-acceptance-*/README.md"), reverse=True):
+        match = re.fullmatch(r"\d{4}-\d{2}-\d{2}-acceptance-(.+)", readme.parent.name)
+        if not match or not readme.is_file():
+            continue
+        domain = match[1]
+        if domain in seen_domains:
+            continue
+        seen_domains.add(domain)
+        try:
+            text = facts.domain(domain).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        section = section_text(strip_fences(text), "五")
+        for header, rows in iter_md_tables(section):
+            if strip_md_cell(header[0]) != "AC ID":
+                continue
+            if any(strip_md_cell(row[0]) in acs for row in rows):
+                return {"status": "PASS", "path": str(readme.parent.relative_to(lay.root)),
+                        "reason": f"找到相关域 {domain} 的验收走查留痕"}
+            break
+    return {"status": "SKIP", "reason": "未见与本任务 AC 所属域相符的验收走查留痕（人工责任）"}
 
 
 def check_e2e_precondition(root: Path, task: dict) -> dict:
     """收口前把 E2E 结论纳入校验输入（issue #69）。
 
-    - 与本任务 AC 关联的用例存在 `red` ⇒ `FAIL`（阻断收口）；
+    - 与本任务 AC 关联的用例存在 `red` 或状态字段不合规 ⇒ `FAIL`（阻断收口）；
     - 索引缺失 / 任务卡无 AC / 本任务 AC 未出现在索引 / 含 `skipped` ⇒ `SKIP`（显式记录原因，
       不静默当作通过）；
-    - 其余（`green` / `blocked` 带原因）⇒ `PASS`。
-    验收走查留痕单独记录，不改变 E2E 结论（缺留痕 = `SKIP`，人工责任）。
+    - 其余合法状态 ⇒ `PASS`。
+    已关联和未关联 AC、相关域验收走查留痕随结论记录。
     """
     try:
         lay = load_layout(root)
@@ -643,36 +639,55 @@ def check_e2e_precondition(root: Path, task: dict) -> dict:
     if not index.is_file():
         return {"status": "SKIP", "reason": f"未找到 E2E 索引（{index.relative_to(root)}）：按人工责任处理"}
     try:
-        tabs = _markdown_tables(index.read_text(encoding="utf-8"))
+        tabs = list(iter_md_tables(index.read_text(encoding="utf-8")))
     except OSError as exc:
         return {"status": "SKIP", "reason": f"E2E 索引不可读：{exc}"}
     if not tabs:
         return {"status": "SKIP", "reason": "E2E 索引无可解析表格"}
-    matched = next(((h, r) for h, r in tabs if h == E2E_MAIN_COLUMNS), None)
+    matched = next(((h, r) for h, r in tabs if h == MAIN_COLUMNS), None)
     if matched is None:
         return {"status": "SKIP",
-                "reason": f"E2E 主表列头不可识别（期望 {E2E_MAIN_COLUMNS}）"}
+                "reason": f"E2E 主表列头不可识别（期望 {MAIN_COLUMNS}）"}
     header, rows = matched
     grid = [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in rows]
     acs = [str(a) for a in (task.get("acs") or []) if str(a).strip()]
     if not acs:
         return {"status": "SKIP", "reason": "任务卡未声明 AC，无法定位 E2E 适用面", "acs": []}
-    scoped = [g for g in grid
-              if any(a in split_acs(g.get("关联AC")) for a in acs)]
+    task_acs = set(acs)
+    scoped = []
+    linked = set()
+    for g in grid:
+        overlap = task_acs.intersection(split_acs(g["关联AC"]))
+        if overlap:
+            scoped.append(g)
+            linked.update(overlap)
+    linked_acs = [a for a in acs if a in linked]
+    unlinked_acs = [a for a in acs if a not in linked]
+    coverage = f"已关联 AC：{linked_acs}；未关联 AC：{unlinked_acs}"
+    out = {"acs": acs, "linked_acs": linked_acs, "unlinked_acs": unlinked_acs,
+           "acceptance": _acceptance_evidence(lay, task_acs)}
     if not scoped:
-        return {"status": "SKIP", "reason": f"本任务 AC 未出现在 E2E 索引：{acs}", "acs": acs}
-    counts = dict(Counter((g.get("状态") or "") for g in scoped))
-    cases = [g.get("用例ID") or "?" for g in scoped]
-    red = [cid for cid, g in zip(cases, scoped) if (g.get("状态") or "") == "red"]
-    skipped = [cid for cid, g in zip(cases, scoped) if (g.get("状态") or "") == "skipped"]
-    out = {"acs": acs, "cases": cases, "counts": counts,
-           "acceptance": _acceptance_evidence(lay)}
-    if red:
+        out.update(status="SKIP", reason=f"本任务 AC 未出现在 E2E 索引；{coverage}")
+        return out
+    counts = dict(Counter(g["状态"] for g in scoped))
+    cases = [g["用例ID"] or "?" for g in scoped]
+    red = [cid for cid, g in zip(cases, scoped) if g["状态"] == "red"]
+    skipped = [cid for cid, g in zip(cases, scoped) if g["状态"] == "skipped"]
+    invalid = []
+    for cid, g in zip(cases, scoped):
+        issue = status_reason_presence_issue(g["状态"], g["状态原因"])
+        vocab = status_vocab_issues(g["状态"], g["状态原因"])
+        invalid.extend(f"{cid}:{detail}" for detail in ([issue] if issue else []) + vocab)
+    out.update(cases=cases, counts=counts)
+    if invalid:
+        out.update(status="FAIL", reason=f"E2E 关联用例状态或原因无效：{invalid}")
+    elif red:
         out.update(status="FAIL", reason=f"E2E 关联用例存在 red：{red}")
     elif skipped:
         out.update(status="SKIP", reason=f"E2E 关联用例含 skipped（不得当通过）：{skipped}")
     else:
         out.update(status="PASS", reason=f"E2E 关联用例无 red（{counts}）")
+    out["reason"] += f"；{coverage}"
     return out
 
 
@@ -1054,6 +1069,11 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
                               cause="state_transition")
         if archive_month(t_dir, tasks_root, t_id) is not None:
             raise FinishError(f"任务 {t_id} 已归档，不能重复收口", cause="state_transition")
+
+    check_blocker = check_state_blocker(root, t_dir)
+    if check_blocker:
+        cause, reason = check_blocker
+        raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
 
     bug_check = validate_backflow(root, task)
     for warning in bug_check.get("warnings") or []:

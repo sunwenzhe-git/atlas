@@ -71,7 +71,7 @@ def load_json(path: Path) -> dict:
 def current_scope_anchor(root: Path, rel: str, *, tree: str = ".",
                          hash_source: str, head: str | None = None,
                          base: str | None = None) -> dict:
-    """树感知的当前锚：`{sha256, base_sha256}`（v2 删除条带基线内容锚）。"""
+    """逐树读取当前内容锚。无法取得内容锚时 `sha256` 为 None。"""
     tree_root = scope_core.tree_abs(root, tree)
     tree_rel = rel
     if tree != ".":
@@ -81,25 +81,58 @@ def current_scope_anchor(root: Path, rel: str, *, tree: str = ".",
         item = scope_core.entry_for(
             tree_root, tree_rel, None, hash_source=hash_source, head=head,
             base=base, schema_version=2 if base else 1)
-    except scope_core.ScopeError:
-        return {"sha256": scope_core.HASH_ABSENT, "base_sha256": None}
-    return {"sha256": item.get("sha256"), "base_sha256": item.get("base_sha256")}
+        if hash_source == "index" and item["sha256"] == scope_core.HASH_ABSENT and base:
+            # 暂存删除对应当前 HEAD 的内容；已经生效的删除沿用报告的基线锚。
+            head_sha = scope_core.base_blob_sha256(tree_root, "HEAD", tree_rel)
+            if head_sha is not None:
+                item["base_sha256"] = head_sha
+    except scope_core.ScopeError as exc:
+        return {"tree": tree, "sha256": None, "error": str(exc)}
+    return {**item, "tree": tree}
 
 
 def current_scope_hash(root: Path, rel: str, *, worktree: bool) -> str:
     """v1 薄包装：worktree 读盘、否则索引；保持旧调用面。"""
     source = "worktree" if worktree else "index"
-    return current_scope_anchor(root, rel, hash_source=source)["sha256"]
+    return current_scope_anchor(root, rel, hash_source=source)["sha256"] or scope_core.HASH_ABSENT
 
 
-def _tree_for(scope: dict | None, rel: str) -> tuple[str, str, str | None, str | None]:
-    """返回 (tree_root, tree_rel, base, head)；v1 根树 / 无 trees 兜底 `.`。"""
-    trees = scope.get("trees") if isinstance(scope, dict) and scope.get("schema_version") == 2 else None
-    if not isinstance(trees, list) or not trees:
-        return ".", rel, None, None
-    tr, tree_rel = scope_core.split_tree_path(rel, trees)
-    node = next((t for t in trees if t.get("root") == tr), {})
-    return tr, tree_rel, node.get("base"), node.get("head")
+def _scope_metadata_error(scope: dict) -> str | None:
+    """校验 v2 取源元数据。旧报告的警告须先于 Git 读取。"""
+    if scope.get("schema_version") != 2:
+        return None
+    trees = scope.get("trees")
+    if isinstance(trees, list):
+        for i, tree in enumerate(trees):
+            if not isinstance(tree, dict):
+                return f"`trees[{i}]` 必须为对象"
+    files = scope.get("files")
+    errors = review_policy.validate_scope_trees_shape(trees, files)
+    if errors:
+        return errors[0]
+    if scope.get("hash_source") != trees[0]["hash_source"]:
+        return "`review_scope.hash_source` 必须等于 trees[].hash_source"
+    for item in files:
+        if item["path"] == item["tree"]:
+            return f"路径是树根目录本身，不是文件：{item['path']}"
+    return None
+
+
+def _scope_source(scope: dict, rel: str, *, unstaged: bool) -> dict:
+    """按本轮报告选树和内容来源；未暂存的实质变化读取工作树。"""
+    if scope.get("schema_version") == 2:
+        trees = scope["trees"]
+        tr, _ = scope_core.split_tree_path(rel, trees)
+        node = next(t for t in trees if t.get("root") == tr)
+        source, base, head = node["hash_source"], node.get("base"), node.get("head")
+    else:
+        tr, base, head = ".", None, scope.get("head")
+        source = scope.get("hash_source", "worktree")
+        # v1 转换后的报告可保留 commit 来源而缺少提交锚，沿用其索引读取语义。
+        if source == "commit" and not head:
+            source = "index"
+    return {"tree": tr, "hash_source": "worktree" if unstaged else source,
+            "head": head, "base": base}
 
 
 def fingerprint(check: dict) -> str:
@@ -412,11 +445,8 @@ def run(report_dir: Path) -> tuple[str, dict]:
     latest_scope = root.get("review_scope") if isinstance(root.get("review_scope"), dict) else None
     prior_scopes = [(rnd, data["review_scope"]) for rnd, _, data in prior_rounds
                     if isinstance(data.get("review_scope"), dict)
-                    and isinstance(data["review_scope"].get("files"), list)]
-    latest_files = {f.get("path"): f.get("sha256")
-                    for f in (latest_scope or {}).get("files", []) if isinstance(f, dict)}
-    latest_entries = {f.get("path"): f for f in (latest_scope or {}).get("files", [])
-                      if isinstance(f, dict) and isinstance(f.get("path"), str)}
+                    and (data["review_scope"].get("schema_version") == 2
+                         or isinstance(data["review_scope"].get("files"), list))]
     drift = root.get("review_scope_drift") if isinstance(root.get("review_scope_drift"), dict) else None
     accepted_drift = bool(
         drift and review_policy.signed_str(drift, "accepted_by")
@@ -431,69 +461,79 @@ def run(report_dir: Path) -> tuple[str, dict]:
         elif root_path is None or not root_path.is_dir():
             warnings.append(f"报告工作树不可用：{root_path}，无法做跨轮内容封口比对")
             scope_unavailable = True
-        elif latest_git_scope or any(scope.get("hash_source") in ("index", "commit")
-                                     for _, scope in prior_scopes):
-            try:
-                trees_all: list[dict] = []
-                seen_roots: set[str] = set()
-                for scope in [latest_scope] + [s for _, s in prior_scopes]:
-                    if not isinstance(scope, dict) or scope.get("schema_version") != 2:
-                        continue
-                    for tree in scope.get("trees") or []:
-                        if isinstance(tree, dict) and isinstance(tree.get("root"), str) \
-                                and tree["root"] not in seen_roots:
-                            seen_roots.add(tree["root"])
-                            trees_all.append(tree)
-                unstaged_paths = change_set.unstaged_content_paths(root_path, trees_all or None)
-            except scope_core.ScopeError as exc:
-                warnings.append(f"无法做跨轮内容封口比对：{exc}")
-                scope_unavailable = True
+        else:
+            scoped_rounds = [(latest_round, latest_scope), *prior_scopes]
+            for rnd, scope in scoped_rounds:
+                reason = _scope_metadata_error(scope)
+                if reason:
+                    warnings.append(f"r{rnd} 无法做跨轮内容封口比对：{reason}")
+                    scope_unavailable = True
+            if not scope_unavailable and any(scope.get("hash_source") in ("index", "commit")
+                                             for _, scope in scoped_rounds):
+                try:
+                    trees_all: dict[str, dict] = {}
+                    for _, scope in scoped_rounds:
+                        if scope.get("schema_version") == 2:
+                            for tree in scope["trees"]:
+                                trees_all.setdefault(tree["root"], tree)
+                    unstaged_paths = change_set.unstaged_content_paths(root_path, list(trees_all.values()) or None)
+                except scope_core.ScopeError as exc:
+                    warnings.append(f"无法做跨轮内容封口比对：{exc}")
+                    scope_unavailable = True
 
-    if prior_scopes and not scope_unavailable and root_path is not None:
+    if prior_scopes and not scope_unavailable and root_path is not None and latest_scope is not None:
+        latest_files = latest_scope.get("files")
+        latest_entries = {f["path"]: f for f in latest_files
+                          if isinstance(f, dict) and isinstance(f.get("path"), str)} \
+            if isinstance(latest_files, list) else {}
         for rnd, pscope in prior_scopes:
-            prior_git_scope = pscope.get("hash_source") in ("index", "commit")
             signed_round = accepted_drift and pscope.get("sha256") == drift.get("previous_sha256")
             for item in pscope["files"]:
                 if not isinstance(item, dict) or not isinstance(item.get("path"), str):
                     continue
                 rel, old = item["path"], item.get("sha256")
                 unstaged = rel in unstaged_paths
-                prior_worktree = unstaged or not prior_git_scope
-                ptree, _, pbase, phead = _tree_for(pscope, rel)
-                prior_source = ("worktree" if prior_worktree else
-                                ("commit" if phead else "index"))
-                anchor = current_scope_anchor(
-                    root_path, rel, tree=ptree, hash_source=prior_source,
-                    head=phead, base=pbase)
+                prior_source = _scope_source(pscope, rel, unstaged=unstaged)
+                anchor = current_scope_anchor(root_path, rel, **prior_source)
                 current = anchor["sha256"]
+                latest_entry = latest_entries.get(rel)
                 # 最新轮只审了 Git blob 时，需要单独对账真正的未暂存内容。
-                unstaged_after_review = unstaged and latest_git_scope and rel in latest_files
-                if current == old and not unstaged_after_review:
+                unstaged_after_review = unstaged and latest_git_scope and latest_entry is not None
+                if (current is not None and not unstaged_after_review
+                        and review_policy.anchor_compatible(anchor, item)):
                     continue
+                legacy_deletion = (current is None and old == scope_core.HASH_ABSENT
+                                   and pscope.get("schema_version") != 2)
                 latest_covers_current = False
-                if rel in latest_files and not unstaged_after_review:
-                    latest_worktree = unstaged or not latest_git_scope
-                    ltree, _, lbase, lhead = _tree_for(latest_scope, rel)
-                    latest_source = ("worktree" if latest_worktree else
-                                     ("commit" if lhead else "index"))
-                    lanchor = anchor if latest_worktree == prior_worktree else current_scope_anchor(
-                        root_path, rel, tree=ltree, hash_source=latest_source,
-                        head=lhead, base=lbase)
-                    latest_covers_current = latest_files[rel] == lanchor["sha256"]
-                    if latest_covers_current and old == scope_core.HASH_ABSENT:
-                        latest_covers_current = ((latest_entries.get(rel) or {}).get("base_sha256")
-                                                 == anchor.get("base_sha256"))
+                if latest_entry is not None and not unstaged_after_review and (current is not None or legacy_deletion):
+                    latest_source = _scope_source(latest_scope, rel, unstaged=unstaged)
+                    lanchor = anchor if latest_source == prior_source else current_scope_anchor(
+                        root_path, rel, **latest_source)
+                    latest_covers_current = review_policy.anchor_compatible(lanchor, latest_entry)
+                    if legacy_deletion:
+                        latest_covers_current = latest_covers_current and lanchor["sha256"] == scope_core.HASH_ABSENT
+                        if latest_covers_current:
+                            anchor = lanchor
+                            current = scope_core.HASH_ABSENT
+                    elif (current == lanchor["sha256"] == scope_core.HASH_ABSENT
+                          or (prior_source["hash_source"] != "worktree" and latest_source["hash_source"] != "worktree")):
+                        latest_covers_current = latest_covers_current and review_policy.anchor_compatible(lanchor, anchor)
                 if latest_covers_current and not accepted_drift:
                     continue  # 最新轮审了当前内容 ⇒ 已复审
 
-                item = {"round": rnd, "path": rel, "prior_sha256": old, "current_sha256": current}
+                drift_item = {"round": rnd, "path": rel, "prior_sha256": old, "current_sha256": current}
+                if old == current == scope_core.HASH_ABSENT and item.get("base_sha256") != anchor.get("base_sha256"):
+                    drift_item["recorded_base_sha256"] = item.get("base_sha256")
+                    drift_item["current_base_sha256"] = anchor.get("base_sha256")
                 if latest_covers_current and signed_round:
-                    scope_drift_accepted.append(item)
+                    scope_drift_accepted.append(drift_item)
                 else:
-                    scope_drift.append(item)
-                    warnings.append(
-                        f"r{item['round']} 的 `{item['path']}` 内容已变化且未纳入最新实审集"
-                        "（未复审变化；重审或走 --accept-scope-drift）")
+                    scope_drift.append(drift_item)
+                    if current is None:
+                        warnings.append(f"r{rnd} 的 `{rel}` 当前内容锚不可用，无法做跨轮内容封口比对：{anchor['error']}")
+                    else:
+                        warnings.append(f"r{rnd} 的 `{rel}` 内容已变化且未纳入最新实审集"
+                                        "（未复审变化；重审或走 --accept-scope-drift）")
 
     latest_checks = root.get("checks") if isinstance(root.get("checks"), list) else []
     latest_by_fp: dict[str, list[dict]] = {}

@@ -53,6 +53,8 @@ from pathlib import Path
 
 import pytest
 
+from _support.review_scope_core import build_manifest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_closure.py"
 
 
@@ -757,6 +759,162 @@ def test_scope_drift_without_latest_scope_warns() -> None:
         p = run(d)
         assert p.returncode == 0 and "WARN" in p.stdout, p.stdout
         assert "无法做跨轮内容封口比对" in p.stdout
+
+
+def git(root: Path, *args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout
+
+
+def init_scope_repo(root: Path, path: str) -> None:
+    git(root, "init", "-q")
+    git(root, "config", "core.autocrlf", "false")
+    git(root, "config", "user.name", "Atlas Test")
+    git(root, "config", "user.email", "atlas@example.invalid")
+    (root / path).write_bytes(b"original\n")
+    git(root, "add", path)
+    git(root, "commit", "-qm", "baseline")
+
+
+def v2_scope(root: Path, paths: list[str], **source) -> dict:
+    manifest = build_manifest(root, paths, **source)
+    return {"manifest": "scope-manifest.json", "sha256": manifest["scope_sha256"],
+            **{key: manifest[key] for key in ("schema_version", "hash_source", "trees", "files")}}
+
+
+def scope_drifts(root: Path, prior: dict, latest: dict) -> list[dict]:
+    d = write_report(root, {1: [], 2: []}, scopes={1: prior, 2: latest})
+    p = run(d)
+    assert p.returncode == 0, p.stdout + p.stderr
+    result = closure(d)
+    assert result["status"] == ("WARN" if result["scope_drift"] else "PASS"), result
+    return result["scope_drift"]
+
+
+def test_v2_index_scope_tracks_member_changes_and_unstaged_drift(tmp_path: Path) -> None:
+    member = tmp_path / "member"
+    member.mkdir()
+    init_scope_repo(tmp_path, "root.txt")
+    init_scope_repo(member, "file.txt")
+    member_file = member / "file.txt"
+    paths = ["root.txt", "member/file.txt"]
+    source = {"trees": [".", "member"], "hash_source": "index"}
+    (tmp_path / "root.txt").write_bytes(b"reviewed root\n")
+    member_file.write_bytes(b"reviewed member\n")
+    git(tmp_path, "add", "root.txt")
+    git(member, "add", "file.txt")
+    prior = v2_scope(tmp_path, paths, **source)
+    assert [tree["head"] for tree in prior["trees"]] == ["INDEX", "INDEX"]
+    assert scope_drifts(tmp_path, prior, v2_scope(tmp_path, paths, **source)) == []
+
+    member_file.write_bytes(b"changed index\n")
+    git(member, "add", "file.txt")
+    staged_drift = {"round": 1, "path": "member/file.txt",
+                    "prior_sha256": sha("reviewed member\n"), "current_sha256": sha("changed index\n")}
+    assert scope_drifts(tmp_path, prior, v2_scope(tmp_path, ["root.txt"], **source)) == [staged_drift]
+
+    latest = v2_scope(tmp_path, paths, **source)
+    assert scope_drifts(tmp_path, prior, latest) == []
+    member_file.write_bytes(b"changed worktree\n")
+    assert git(member, "show", ":file.txt") == b"changed index\n"
+    assert scope_drifts(tmp_path, prior, latest) == [
+        dict(staged_drift, current_sha256=sha("changed worktree\n"))]
+    latest_worktree = v2_scope(tmp_path, paths, trees=source["trees"], hash_source="worktree", head="HEAD")
+    assert scope_drifts(tmp_path, prior, latest_worktree) == []
+    member_file.write_bytes(b"changed index\n")
+    assert scope_drifts(tmp_path, prior, latest) == []
+
+
+def test_malformed_v2_scope_warns_with_round_and_reason(tmp_path: Path) -> None:
+    init_scope_repo(tmp_path, "file.txt")
+    valid = v2_scope(tmp_path, ["file.txt"], trees=["."], hash_source="index")
+    missing_source = {key: value for key, value in valid["trees"][0].items() if key != "hash_source"}
+    cases = [
+        (1, {"trees": [missing_source]}, "`trees[0]` 缺键：['hash_source']"),
+        (2, {"trees": []}, "`trees` 必须为非空数组"),
+        (1, {"trees": [*valid["trees"], None]}, "`trees[1]` 必须为对象"),
+        (2, {"hash_source": "worktree"}, "`review_scope.hash_source` 必须等于 trees[].hash_source"),
+        (1, {"files": 7}, "`files` 必须为非空数组"),
+        (2, {"files": 7}, "`files` 必须为非空数组"),
+        (2, {"trees": [*valid["trees"], dict(valid["trees"][0], root="member")],
+             "files": [dict(valid["files"][0], path="member", tree="member")]},
+         "路径是树根目录本身，不是文件：member"),
+    ]
+    for round_no, replacement, reason in cases:
+        scopes = {1: valid, 2: valid}
+        scopes[round_no] = {**valid, **replacement}
+        d = write_report(tmp_path, {1: [], 2: []}, scopes=scopes)
+        p = run(d)
+        assert p.returncode == 0, p.stdout + p.stderr
+        result = closure(d)
+        assert result["status"] == "WARN" and result["scope_drift"] == []
+        assert any(f"r{round_no}" in warning and reason in warning for warning in result["warnings"])
+
+
+def test_v2_index_scope_distinguishes_deletion_from_missing_path(tmp_path: Path) -> None:
+    init_scope_repo(tmp_path, "tracked.txt")
+    (tmp_path / "new.txt").write_bytes(b"new\n")
+    (tmp_path / "other.txt").write_bytes(b"other\n")
+    git(tmp_path, "add", "new.txt", "other.txt")
+    source = {"trees": ["."], "hash_source": "index"}
+    prior = v2_scope(tmp_path, ["tracked.txt", "new.txt"], **source)
+    git(tmp_path, "rm", "tracked.txt")
+    git(tmp_path, "rm", "-f", "new.txt")
+    latest = v2_scope(tmp_path, ["other.txt"], **source)
+    drifts = scope_drifts(tmp_path, prior, latest)
+    assert [(entry["path"], entry["current_sha256"]) for entry in drifts] == [
+        ("new.txt", None), ("tracked.txt", "absent")]
+
+    deletion = v2_scope(tmp_path, ["tracked.txt", "other.txt"], **source)
+    assert scope_drifts(tmp_path, prior, deletion) == [drifts[0]]
+    legacy_deletion = dict(scope("tracked.txt", "absent", "1" * 64), hash_source="index")
+    assert [entry["path"] for entry in scope_drifts(tmp_path, legacy_deletion, latest)] == ["tracked.txt"]
+    assert scope_drifts(tmp_path, legacy_deletion, deletion) == []
+    git(tmp_path, "commit", "-qm", "delete tracked path")
+    assert scope_drifts(tmp_path, deletion, deletion) == []
+
+
+def test_v2_index_deletion_detects_changed_head_blob(tmp_path: Path) -> None:
+    init_scope_repo(tmp_path, "tracked.txt")
+    git(tmp_path, "rm", "tracked.txt")
+    (tmp_path / "other.txt").write_bytes(b"other\n")
+    git(tmp_path, "add", "other.txt")
+    source = {"trees": ["."], "hash_source": "index"}
+    prior = v2_scope(tmp_path, ["tracked.txt"], **source)
+    assert scope_drifts(tmp_path, prior, v2_scope(tmp_path, ["other.txt"], **source)) == []
+
+    git(tmp_path, "restore", "--source=HEAD", "--staged", "--worktree", "--", "tracked.txt")
+    (tmp_path / "tracked.txt").write_bytes(b"new base\n")
+    git(tmp_path, "add", "tracked.txt")
+    git(tmp_path, "commit", "-qm", "new baseline content", "--", "tracked.txt")
+    git(tmp_path, "rm", "tracked.txt")
+    latest_without_deletion = v2_scope(tmp_path, ["other.txt"], **source)
+    assert scope_drifts(tmp_path, prior, latest_without_deletion) == [
+        {"round": 1, "path": "tracked.txt", "prior_sha256": "absent", "current_sha256": "absent",
+         "recorded_base_sha256": sha("original\n"), "current_base_sha256": sha("new base\n")}]
+    latest_with_deletion = v2_scope(tmp_path, ["tracked.txt", "other.txt"], **source)
+    assert scope_drifts(tmp_path, prior, latest_with_deletion) == []
+
+
+def test_v2_commit_scope_reads_pinned_blob(tmp_path: Path) -> None:
+    init_scope_repo(tmp_path, "file.txt")
+    source = {"trees": ["."], "hash_source": "commit", "head": "HEAD"}
+    prior = v2_scope(tmp_path, ["file.txt"], **source)
+    prior_index = v2_scope(tmp_path, ["file.txt"], trees=["."], hash_source="index")
+    file = tmp_path / "file.txt"
+    file.write_bytes(b"staged after pinned commit\n")
+    git(tmp_path, "add", "file.txt")
+    assert git(tmp_path, "show", ":file.txt") != b"original\n"
+    assert scope_drifts(tmp_path, prior_index, prior) == [
+        {"round": 1, "path": "file.txt", "prior_sha256": sha("original\n"),
+         "current_sha256": sha("staged after pinned commit\n")}]
+    git(tmp_path, "commit", "-qm", "move HEAD away from the pinned commit")
+    assert scope_drifts(tmp_path, prior_index, v2_scope(tmp_path, ["file.txt"], **source)) == []
+    assert scope_drifts(tmp_path, prior, prior) == []
+
+    file.write_bytes(b"changed worktree\n")
+    assert scope_drifts(tmp_path, prior, prior) == [
+        {"round": 1, "path": "file.txt", "prior_sha256": sha("original\n"),
+         "current_sha256": sha("changed worktree\n")}]
 
 
 @pytest.mark.parametrize("hash_source", ["index", "commit"])

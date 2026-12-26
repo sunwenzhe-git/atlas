@@ -17,8 +17,8 @@
     },
     {
       "cmd": "verify",
-      "cause": "blocking_critical",
-      "charged": true
+      "cause": "review_executor_error",
+      "charged": false
     }
   ]
 }

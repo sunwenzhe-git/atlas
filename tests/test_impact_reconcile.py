@@ -134,6 +134,23 @@ def test_reconcile_skips_loudly_without_report() -> None:
         assert "impact.json 不存在" in p.stdout, p.stdout
 
 
+def test_reconcile_v2_excludes_configured_review_artifacts(tmp_path: Path) -> None:
+    (tmp_path / "atlas.config.yaml").write_text(
+        "version: 1\nlayout:\n  assets_root: docs\n", encoding="utf-8")
+    base = mk_repo(tmp_path)
+    task_dir = mk_impact(tmp_path, head=base, touched=["b.py"]).parent
+    review_path = "docs/reviews/2026-11-22-impl-review-T1/review.json"
+    legacy_path = review_path.replace("docs/", "product/", 1)
+    for rel in (review_path, legacy_path):
+        artifact = tmp_path / rel
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text("{}", encoding="utf-8")
+    ir = _load_ir()
+    actual, excluded = ir._actual_v2(tmp_path, base, ir._exclusion_policy(tmp_path, task_dir))
+    assert actual == ["b.py", legacy_path]
+    assert review_path in excluded
+
+
 def _load_ir():
     spec = importlib.util.spec_from_file_location("atlas_ir_under_test", IR)
     mod = importlib.util.module_from_spec(spec)

@@ -431,7 +431,8 @@ def _formal_report(root: Path, unit: str, paths: list[str], *, status: str = "PA
     """造一份正式报告，形态同 `cli_review_convert` v4 产出（`atlas review --staged` ⇒ hash_source=index）。"""
     from _support import review_scope_core
 
-    data: dict = {"schema_version": 4, "ok": status != "FAIL", "status": status, "unit": unit}
+    data: dict = {"schema_version": 4 if with_scope else 3, "ok": status != "FAIL",
+                  "status": status, "unit": unit}
     if with_scope:
         scope = review_scope_core.build_manifest(root, paths, base="HEAD", head="INDEX",
                                                  hash_source="index")
@@ -564,7 +565,7 @@ def test_progress_advice_and_finish_seal_agree_across_report_states(tmp_path: Pa
 
 
 def test_duplicated_scope_entries_keep_progress_and_seal_in_agreement(tmp_path: Path) -> None:
-    """报告 `files[]` 出现重复条目时封口门按整体摘要放行；进度不得因此把未变的暂存面判成漂移。"""
+    """v4 报告 `files[]` 出现重复条目时，进度和收口都报告产物不完整。"""
     root = make_clean_project(tmp_path)
     _git_repo(root)
     make_in_progress(root, unit="T-DUP")
@@ -577,7 +578,7 @@ def test_duplicated_scope_entries_keep_progress_and_seal_in_agreement(tmp_path: 
     data["review_scope"]["files"] = data["review_scope"]["files"] * 2
     report.write_text(json.dumps(data), encoding="utf-8")
 
-    assert _both_entries(root, "T-DUP") == ("finish", True, "")
+    assert _both_entries(root, "T-DUP") == ("verify", False, "review_artifact_incomplete")
 
 
 def test_blob_digest_never_passes_report_data_as_git_option(tmp_path: Path) -> None:

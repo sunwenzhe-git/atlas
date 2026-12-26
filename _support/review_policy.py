@@ -84,6 +84,8 @@ def scope_tree_for_path(path: str, trees: list[dict]) -> str | None:
     """最长路径段前缀归属（`web` 不匹配 `web2/...`）；`. `兜底。"""
     best: tuple[int, str] | None = None
     for tree in trees:
+        if not isinstance(tree, dict):
+            continue
         root = str(tree.get("root") or "")
         if _scope_path_under(path, root):
             rank = 0 if root == "." else len(root)
@@ -628,6 +630,7 @@ def validate_v4_report_fields(data: dict) -> list[str]:
     if not isinstance(sha, str) or not SCOPE_HASH_RE.fullmatch(sha):
         errs.append("`review_scope.sha256` 必须为 64 位小写 hex")
     files = scope.get("files")
+    reviewed_files = data.get("reviewed_files")
     scope_version = scope.get("schema_version", 1)
     if type(scope_version) is not int or scope_version not in (1, 2):
         errs.append(f"`review_scope.schema_version` 非法：{scope_version!r}")
@@ -638,12 +641,13 @@ def validate_v4_report_fields(data: dict) -> list[str]:
         if not isinstance(trees, list) or not trees:
             errs.append("scope v2 报告必须提供非空 `review_scope.trees`")
             return errs
-        errs.extend(validate_scope_trees_shape(trees, files))
-        if isinstance(sha, str) and not validate_scope_trees_shape(trees, files):
+        shape_errors = validate_scope_trees_shape(trees, files)
+        if shape_errors:
+            return errs + shape_errors
+        if isinstance(sha, str):
             if manifest_digest(trees, files) != sha:
                 errs.append("`review_scope.sha256` 与 trees/files 的 manifest_digest 不一致")
-        hs_set = {t.get("hash_source") for t in trees if isinstance(t, dict)}
-        if len(hs_set) == 1 and scope.get("hash_source") not in hs_set:
+        if scope.get("hash_source") != trees[0]["hash_source"]:
             errs.append("`review_scope.hash_source` 必须等于 trees[].hash_source")
         round_no = data.get("round")
         current_paths: set[str] = set()
@@ -663,8 +667,9 @@ def validate_v4_report_fields(data: dict) -> list[str]:
             if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
                 errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
                             "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
-            if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
-                if current_paths != set(data["reviewed_files"]):
+            if data.get("delta_only") is True and isinstance(reviewed_files, list):
+                if (not all(isinstance(path, str) for path in reviewed_files)
+                        or current_paths != set(reviewed_files)):
                     errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
                                 "（继承条目不参与本轮对账）")
     else:
@@ -705,8 +710,9 @@ def validate_v4_report_fields(data: dict) -> list[str]:
             if isinstance(data.get("reviewed"), int) and len(current_paths) != data["reviewed"]:
                 errs.append(f"`review_scope.files` 本轮 {len(current_paths)} 个 ≠ reviewed {data['reviewed']}"
                             "（scope 必须覆盖实审集；继承条目按 review_round 来源轮另计）")
-            if data.get("delta_only") is True and isinstance(data.get("reviewed_files"), list):
-                if current_paths != set(data["reviewed_files"]):
+            if data.get("delta_only") is True and isinstance(reviewed_files, list):
+                if (not all(isinstance(path, str) for path in reviewed_files)
+                        or current_paths != set(reviewed_files)):
                     errs.append("`review_scope.files` 本轮文件集与 `reviewed_files` 集合不一致"
                                 "（继承条目不参与本轮对账）")
 
