@@ -698,3 +698,73 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
         assert rc == 2, out
         assert not (double / "atlas.config.yaml").exists()
         assert not (double / ".atlas").exists()
+
+
+def _install(root: Path, *args: str):
+    import subprocess
+
+    return subprocess.run([sys.executable, str(INSTALL_PY), "--target", str(root), *args],
+                          capture_output=True, text=True, encoding="utf-8", env=_test_env())
+
+
+def test_tracked_host_and_quoted_edits_block_only_planned_updates(tmp_path) -> None:
+    import subprocess
+
+    paths = [f"{host}/skills/atlas-apply/SKILL.md" for host in (".agents", ".claude", ".codex")]
+    paths += [".agents/atlas-reviewer.md", ".claude/agents/atlas-reviewer.md",
+              ".codex/agents/atlas-reviewer.md", ".pi/extensions/atlas/index.ts"]
+    for rel in [*paths, ".atlas/shared/中文.md"]:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tracked\n", encoding="utf-8")
+    for args in (["init", "-q"], ["config", "core.quotePath", "true"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "host"]):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, env=_test_env())
+    for rel in paths:
+        (tmp_path / rel).write_text("local edit\n", encoding="utf-8")
+    for flags in (["--dry-run"], []):
+        r = _install(tmp_path, "--update", *flags)
+        assert r.returncode == 1 and all(p in r.stdout for p in paths), r.stdout + r.stderr
+        assert all((tmp_path / p).read_bytes().strip() == b"local edit" for p in paths)
+    disabled = ["--update", "--no-skill", "--no-wiring"]
+    assert _install(tmp_path, *disabled, "--dry-run").returncode == 0
+    legacy = tmp_path / ".atlas/shared/中文.md"
+    legacy.write_text("local edit\n", encoding="utf-8")
+    refused = _install(tmp_path, *disabled)
+    assert refused.returncode == 1 and ".atlas/shared/中文.md" in refused.stdout
+    assert legacy.read_bytes().strip() == b"local edit"
+
+
+def test_factory_tests_preflight_preserves_old_assembly_on_refusal(tmp_path) -> None:
+    old = tmp_path / ".atlas"
+    for rel in ("scripts/legacy.py", "tests/keep.py", "LICENSE", "VERSION"):
+        path = old / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"old")
+    before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+    flags = ["--update", "--no-skill", "--no-wiring"]
+    refused = _install(tmp_path, *flags)
+    assert refused.returncode == 2 and "出厂基线之外" in refused.stdout
+    assert {p: p.read_bytes() for p in old.rglob("*") if p.is_file()} == before
+    (old / "tests/keep.py").rename(tmp_path / "keep.py")
+    assert _install(tmp_path, *flags).returncode == 0
+
+
+def test_invalid_default_adr_and_reversed_wiring_fail_before_init(tmp_path) -> None:
+    adr = tmp_path / "product/adr"
+    adr.parent.mkdir()
+    adr.write_bytes(b"keep")
+    for flags in (["--dry-run"], []):
+        invalid = _install(tmp_path, "--no-skill", "--no-wiring", *flags)
+        assert invalid.returncode == 2 and "layout.adr" in invalid.stderr
+        assert not (tmp_path / "atlas.config.yaml").exists()
+    agents = tmp_path / "AGENTS.md"
+    original = b"<!-- ATLAS:END -->\nkeep\n<!-- ATLAS:START -->\n"
+    agents.write_bytes(original)
+    for flags in (["--dry-run"], []):
+        blocked = _install(tmp_path, "--no-skill", "--adr-dir", "decisions", *flags)
+        assert blocked.returncode != 0 and "标记" in blocked.stdout + blocked.stderr
+        assert agents.read_bytes() == original and not (tmp_path / ".atlas").exists()
+        assert not (tmp_path / "atlas.config.yaml").exists()
+    assert _install(tmp_path, "--no-skill", "--no-wiring", "--adr-dir", "decisions").returncode == 0
+    assert adr.read_bytes() == b"keep" and agents.read_bytes() == original

@@ -73,6 +73,7 @@ sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parent
 if str(PKG) not in sys.path:
     sys.path.insert(0, str(PKG))
+from _support import change_set  # noqa: E402
 from _support.win_compat import join_command  # noqa: E402
 
 TARGET = ""
@@ -455,25 +456,63 @@ def main() -> None:
         say("      - 只想预览改动：加 --dry-run")
         die(1)
 
+    # 探测目标项目实际使用的平台目录
+    platform_dirs: list[str] = []
+    for probe, rel in ((".agents/skills", ".agents/skills"),
+                       (".claude/skills", ".claude/skills"),
+                       (".codex/skills", ".codex/skills")):
+        if os.path.isdir(os.path.join(TARGET, probe)):
+            platform_dirs.append(rel)
+    if not platform_dirs:
+        say("警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。")
+        platform_dirs = [".agents/skills"]
+
+    # 预览和实跑共用本次实际接线计划。错误必须在写配置或覆盖旧副本前暴露。
+    wiring_files: set[str] = set()
+    wiring_script = PKG / "patches/project-wiring/apply-wiring.py"
+    if INSTALL_WIRING and wiring_script.is_file():
+        preview = run_py([str(wiring_script), "--target", TARGET, "--dry-run", "--json"],
+                         capture=True)
+        if preview.returncode:
+            say(f"错误：项目接线预检失败，未写入。{preview.stdout.strip()}")
+            die(preview.returncode)
+        wiring_files = {row["file"] for row in json.loads(preview.stdout)["results"]
+                        if row["status"] in ("applied", "removed") and row["file"]}
+
+    skill_srcs = sorted(p for p in (PKG / "skills").glob("*") if p.is_dir()) if INSTALL_SKILL else []
+    agent_srcs = sorted(p for p in (PKG / "agents").glob("*.md") if p.is_file()) if INSTALL_SKILL else []
+    agent_bases = [b for b in (".agents", ".claude/agents", ".codex/agents")
+                   if b == ".agents" or (Path(TARGET) / b).parent.is_dir()]
+    stale_skills = [(rel, p) for rel in platform_dirs if INSTALL_SKILL
+                    for p in sorted((Path(TARGET) / rel).glob("atlas-*"))
+                    if p.is_dir() and not (PKG / "skills" / p.name).is_dir()]
+    skill_roots = tuple(f"{rel}/{src.name}/" for rel in platform_dirs for src in skill_srcs)
+    skill_roots += tuple(f"{rel}/{p.name}/" for rel, p in stale_skills)
+    host_files = wiring_files | {f"{base}/{src.name}" for base in agent_bases for src in agent_srcs}
+
     # ── 触点脏树守卫（F34 / F55 两语义；--dry-run 同口径报告）──
     if IS_UPDATE and shutil.which("git"):
         git_dir = subprocess.run(
-            ["git", "-C", TARGET, "rev-parse", "--is-inside-work-tree"],
-            capture_output=True, text=True,
+            ["git", "-C", TARGET, "rev-parse", "--show-prefix"],
+            capture_output=True, text=True, encoding="utf-8",
         )
         if git_dir.returncode == 0:
             dirty_touch = ""
             untracked_touch = ""
-            st = subprocess.run(["git", "-C", TARGET, "status", "--porcelain"],
-                                capture_output=True, text=True, errors="replace")
-            for raw in (st.stdout or "").splitlines():
-                if not raw:
+            prefix = git_dir.stdout.rstrip("\r\n")
+            try:
+                entries = change_set.status_entries(Path(TARGET), strict=True)
+            except change_set.ScopeError as exc:
+                say(f"错误：无法确认装配触点是否有本地改动：{exc}")
+                die(1)
+            for status, repo_path in entries:
+                if not repo_path.startswith(prefix):
                     continue
-                raw_path = raw[3:]
-                # rename/copy 行是 `old -> new`：任一侧落在触点即算命中（保守）。
-                if not any(is_assembly_touchpoint(p) for p in raw_path.split(" -> ")):
+                raw_path = repo_path[len(prefix):]
+                if not (is_assembly_touchpoint(raw_path) or raw_path in host_files
+                        or raw_path.startswith(skill_roots)):
                     continue
-                if raw[:2] == "??":
+                if status == "??":
                     untracked_touch += f" {raw_path}"
                 else:
                     dirty_touch += f" {raw_path}"
@@ -505,17 +544,6 @@ def main() -> None:
                     say("         摘要不可核（副本无 .atlas/VERSION 或源包摘要不可算）——覆盖自负。")
                 say("         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌")
                 say("         （比对副本与源包目录）再刷新更稳。")
-
-    # 探测目标项目实际使用的平台目录
-    platform_dirs: list[str] = []
-    for probe, rel in ((".agents/skills", ".agents/skills"),
-                       (".claude/skills", ".claude/skills"),
-                       (".codex/skills", ".codex/skills")):
-        if os.path.isdir(os.path.join(TARGET, probe)):
-            platform_dirs.append(rel)
-    if not platform_dirs:
-        say("警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。")
-        platform_dirs = [".agents/skills"]
 
     # ---------------------------------------------------------------- 布局配置
 
@@ -561,10 +589,10 @@ def main() -> None:
                     "assets_root", new_assets_root])
         if r.returncode != 0:
             die(2)
-        if new_adr_dir:
-            r = run_py([layout_py, "--root", TARGET, "--validate-value", "adr", new_adr_dir])
-            if r.returncode != 0:
-                die(2)
+        r = run_py([layout_py, "--root", TARGET, "--validate-value", "adr",
+                    new_adr_dir or f"{new_assets_root.strip()}/adr"])
+        if r.returncode != 0:
+            die(2)
         if new_assets_root != "product":
             for p in ("stack-profile.yaml", "facts", "prd", "e2e", "adr",
                       "design.md", "reviews", "atlas-reports"):
@@ -655,6 +683,28 @@ def main() -> None:
                         say("         升级会整包覆盖这些改动；先回灌/提交，或加 --force 覆盖自负。")
                         die(2)
 
+    # RFC-20261114-01：装配集不含出厂测试目录；历史装配残留清理（读**旧** MANIFEST 基线闸，
+    # 必须在新基线落盘之前——新 MANIFEST 已无 tests 条目，事后无从对账）。
+    # 基线闸在 dry-run 下同样执行（零落盘不保证零拒绝口径）。
+    sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
+    try:
+        from pkg_digest import cleanup_factory_tests as _cleanup_factory_tests, \
+            factory_tests_residual as _factory_tests_residual  # noqa: E402
+    except Exception as _exc:  # noqa: BLE001 —— 清理是安全增强，工具不可用 ⇒ WARN 保留现场
+        _cleanup_factory_tests = _factory_tests_residual = None
+        say(f"  [WARN] 出厂残留清理工具不可用（{ _exc }），跳过 .atlas/tests 清理。")
+    if _factory_tests_residual is not None:
+        _foreign = _factory_tests_residual(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"))
+        if _foreign:
+            say("错误：.atlas/tests 存在出厂基线之外的内容，拒绝清理（--force 越过）：")
+            for _rel in _foreign[:10]:
+                say(f"       - {_rel}")
+            if len(_foreign) > 10:
+                say(f"       - …共 {len(_foreign)} 项")
+            if not FORCE:
+                die(2)
+            say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
+
     say("[1/4] 装配 atlas 包到 .atlas/")
     _excluded_scripts: frozenset[str] = frozenset()
     if os.path.isdir(os.path.join(SCRIPT_DIR, "scripts")):
@@ -677,27 +727,7 @@ def main() -> None:
                     Path(SCRIPT_DIR) / d, Path(atlas_dest) / d, exclude_root_names=excl))
             say(f"      -> .atlas/{d}")
 
-    # RFC-20261114-01：装配集不含出厂测试目录；历史装配残留清理（读**旧** MANIFEST 基线闸，
-    # 必须在新基线落盘之前——新 MANIFEST 已无 tests 条目，事后无从对账）。
-    # 基线闸在 dry-run 下同样执行（零落盘不保证零拒绝口径）。
-    sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
-    try:
-        from pkg_digest import cleanup_factory_tests as _cleanup_factory_tests, \
-            factory_tests_residual as _factory_tests_residual  # noqa: E402
-    except Exception as _exc:  # noqa: BLE001 —— 清理是安全增强，工具不可用 ⇒ WARN 保留现场
-        _cleanup_factory_tests = _factory_tests_residual = None
-        say(f"  [WARN] 出厂残留清理工具不可用（{ _exc }），跳过 .atlas/tests 清理。")
-    if _factory_tests_residual is not None:
-        _foreign = _factory_tests_residual(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"))
-        if _foreign:
-            say("错误：.atlas/tests 存在出厂基线之外的内容，拒绝清理（--force 越过）：")
-            for _rel in _foreign[:10]:
-                say(f"       - {_rel}")
-            if len(_foreign) > 10:
-                say(f"       - …共 {len(_foreign)} 项")
-            if not FORCE:
-                die(2)
-            say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
+    if _cleanup_factory_tests is not None:
         run("rm -rf <dest>/.atlas/tests（历史装配残留清理，RFC-20261114-01）",
             action=lambda: _cleanup_factory_tests(Path(atlas_dest)))
 
@@ -722,13 +752,10 @@ def main() -> None:
 
     if INSTALL_SKILL:
         say("[2/4] 装配 skill 副本")
-        skill_srcs = sorted((PKG / "skills").iterdir()) if (PKG / "skills").is_dir() else []
         if not skill_srcs:
             say("      未发现 skills/*，跳过。")
         else:
             for skill_src in skill_srcs:
-                if not skill_src.is_dir():
-                    continue
                 name = skill_src.name
                 for rel in platform_dirs:
                     dest = os.path.join(TARGET, rel, name)
@@ -740,30 +767,20 @@ def main() -> None:
                 say(f"      -> {name}（{len(platform_dirs)} 个平台）")
 
         say("[2/4] 清理历史与退役 skill")
-        for rel in platform_dirs:
-            for stale in sorted((Path(TARGET) / rel).glob("atlas-*")):
-                if not stale.is_dir():
-                    continue
-                stale_name = stale.name
-                if not os.path.isdir(os.path.join(SCRIPT_DIR, "skills", stale_name)):
-                    run(f"rm -rf {stale}", action=lambda s=stale: rm_rf(s))
-                    say(f"      - 移除 {rel}/{stale_name}（源包已无此 skill）")
+        for rel, stale in stale_skills:
+            run(f"rm -rf {stale}", action=lambda s=stale: rm_rf(s))
+            say(f"      - 移除 {rel}/{stale.name}（源包已无此 skill）")
 
         # agent 配置（如 atlas-reviewer）
-        if os.path.isdir(os.path.join(SCRIPT_DIR, "agents")):
-            for agent_src in sorted((PKG / "agents").glob("*.md")):
-                if not agent_src.is_file():
-                    continue
-                agent_name = agent_src.name
-                for agent_base in (".agents", ".claude/agents", ".codex/agents"):
-                    if agent_base == ".agents" or os.path.isdir(
-                            os.path.join(TARGET, os.path.dirname(agent_base))):
-                        run(f"mkdir -p {TARGET}/{agent_base}",
-                            action=lambda b=agent_base: mkdir_p(Path(TARGET) / b))
-                        run(f"cp {agent_src} {TARGET}/{agent_base}/{agent_name}",
-                            action=lambda s=agent_src, b=agent_base, n=agent_name:
-                            cp_f(s, Path(TARGET) / b / n))
-                say(f"      -> agent {agent_name}")
+        for agent_src in agent_srcs:
+            agent_name = agent_src.name
+            for agent_base in agent_bases:
+                run(f"mkdir -p {TARGET}/{agent_base}",
+                    action=lambda b=agent_base: mkdir_p(Path(TARGET) / b))
+                run(f"cp {agent_src} {TARGET}/{agent_base}/{agent_name}",
+                    action=lambda s=agent_src, b=agent_base, n=agent_name:
+                    cp_f(s, Path(TARGET) / b / n))
+            say(f"      -> agent {agent_name}")
     else:
         say("[2/4] 跳过 skill（--no-skill）")
         say("[2/4] 跳过 skill 清理（--no-skill）")
@@ -850,7 +867,8 @@ def main() -> None:
                 if r.returncode == 0:
                     say("      -> AGENTS.md（atlas 指针段）+ 测试配置 / .gitignore / pi 扩展")
                 else:
-                    say("      ⚠ 接线存在 error——不阻断装配（见上）。")
+                    say("错误：项目接线失败，未更新装配版本戳。")
+                    die(r.returncode)
         else:
             say("      未发现 patches/project-wiring/apply-wiring.py，跳过。")
     else:

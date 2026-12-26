@@ -114,8 +114,13 @@ def wire_agents(target: Path) -> dict:
         new_text = head + block + body
         detail = "applied (injected at head)"
     else:
-        i = body.index(ATLAS_START)
-        j = body.index(ATLAS_END) + len(ATLAS_END)
+        i = body.find(ATLAS_START)
+        end = body.find(ATLAS_END)
+        if (not 0 <= i < end or ATLAS_START not in body.splitlines()
+                or ATLAS_END not in body.splitlines()):
+            return {"file": AGENTS_REL, "status": "error",
+                    "detail": "标记顺序或边界错误：正文应先 START 后 END 且各占一行，不修改"}
+        j = end + len(ATLAS_END)
         if body[j:j + 2] == "\r\n":
             j += 2
         elif body[j:j + 1] == "\n":
@@ -315,7 +320,7 @@ def main() -> int:
     results += wire_pi_extension(target)
     errors = sum(1 for r in results if r["status"] == "error")
 
-    if write:
+    if write and not errors:
         for r in results:
             if r["status"] == "applied" and "_write" in r:
                 p, t = r["_write"]
