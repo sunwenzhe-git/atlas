@@ -42,9 +42,11 @@ def get_next_runnable_task(tasks_root: Path) -> dict | None:
               "（`atlas workflow status --all` 可复现）", file=sys.stderr)
         all_tasks = load_tasks(tasks_root)
     completed_ids = {t["id"] for t in all_tasks if t.get("status") == "completed"}
-    active = [t for t in all_tasks if not t.get("_archived")]
+    return first_runnable([t for t in all_tasks if not t.get("_archived")], completed_ids)
 
-    # 重排后的在途卡也可能新增依赖。优先续做可执行的在途卡，再找待办卡。
+
+def first_runnable(active: list[dict], completed_ids: set[str]) -> dict | None:
+    """重排后的在途卡也要满足当前依赖，再按传入顺序选待办卡。"""
     for status in ("in_progress", "todo"):
         for t in active:
             if t.get("status") == status and all(d in completed_ids for d in (t.get("depends_on") or [])):

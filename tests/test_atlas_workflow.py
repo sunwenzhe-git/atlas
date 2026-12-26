@@ -303,6 +303,10 @@ def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
         data = json.loads(run(root, verb, "--unit", "T-02-01", "--json").stdout)
         action = data["tasks"][0]["next_action"] if verb == "status" else data["next_step"]
         assert action["stage"] == "blocked" and "T-02-02" in action["summary"]
+    blocked = run(root, "dispatch", "--unit", "T-02-01")
+    assert blocked.returncode != 0 and "前置依赖未完成" in blocked.stderr
+    group = run(root, "dispatch", "--unit", "T-02", "--json")
+    assert group.returncode == 0 and json.loads(group.stdout)["unit"] == "T-02-02"
     assert json.loads(run(root, "dispatch", "--json").stdout)["unit"] == "T-02-02"
 
 
@@ -4856,3 +4860,18 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     assert (root / "new.txt").is_file()
 
 
+def test_run_only_dispatches_cards_planned_for_this_requirement(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    other = make_split_root(root, slug="alpha")
+    current = make_split_root(root, slug="beta")
+    write_split(current, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    assert run(root, "plan", "--unit", "RUN-03", "--requirement",
+               other.relative_to(root).as_posix()).returncode == 0
+    assert run(root, "dispatch", "--unit", "RUN-03").returncode == 0
+    prior = root / ".atlas/tasks/RUN-03/dispatch.md"
+    prior.write_bytes(b"manual handoff")
+    paused = run(root, "run", "--unit", "RUN", "--requirement", current.relative_to(root).as_posix())
+    assert "派工单：.atlas/tasks/RUN-01/dispatch.md" in paused.stdout
+    assert prior.read_bytes() == b"manual handoff"
+    ambiguous = run(root, "dispatch", "--unit", "RUN")
+    assert ambiguous.returncode == EXIT_USAGE and "requirement_root" in ambiguous.stderr

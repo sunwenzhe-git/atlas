@@ -76,7 +76,7 @@ from _support.workflow_verify import (  # noqa: E402
     run_toolchain_check, VERIFY_CHECK_FILE, worktree_drift as _worktree_drift,
 )
 from _support.workflow_dispatch import (  # noqa: E402
-    get_next_runnable_task, dispatch_task, DispatchError
+    first_runnable, get_next_runnable_task, dispatch_task, DispatchError
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
@@ -367,6 +367,12 @@ def _resolve_plan_requirement(root: Path, raw_req: str) -> tuple[Path | None, st
 
 
 def cmd_plan(args: argparse.Namespace, root: Path) -> int:
+    result = _plan(args, root)
+    return result if isinstance(result, int) else 0
+
+
+def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
+    """仅返回本轮实际生成或更新的卡，不把保留的孤儿卡交给 run。"""
     sol_rc = _solution_root_reject(root, "plan")
     if sol_rc is not None:
         return sol_rc
@@ -595,7 +601,7 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
                   "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
                   "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
-    return 0
+    return {item["id"] for item in created}
 
 
 _REQ_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -1193,7 +1199,8 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
     return 0 if isinstance(result, str) else result
 
 
-def _dispatch(args: argparse.Namespace, root: Path) -> str | int:
+def _dispatch(args: argparse.Namespace, root: Path, *,
+              planned_ids: set[str] | None = None) -> str | int:
     """派工成功时返回实际卡号；没有派工时返回 CLI 退出码。"""
     tasks_dir = _read_tasks_root(root)
     # 显式 --unit 时连归档一起查：已 completed 的任务要给出「已完成」而不是「未找到」。
@@ -1203,32 +1210,27 @@ def _dispatch(args: argparse.Namespace, root: Path) -> str | int:
 
     target_task = None
     if args.unit:
-        base_task = next((t for t in all_tasks if t["id"] == args.unit), None)
+        candidates = [t for t in all_tasks if planned_ids is None or t["id"] in planned_ids]
+        base_task = next((t for t in candidates if t["id"] == args.unit), None)
         group = sorted(
-            (t for t in all_tasks
+            (t for t in candidates
              if not t.get("_archived")
              and re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"])),
             key=lambda t: t["id"])
         if group:
+            group_roots = {normalize_requirement_ref(root, t.get("requirement_root") or "")
+                           for t in group}
+            if len(group_roots) > 1:
+                return die(f"unit {args.unit} 的活跃组卡属于不同 requirement_root，请指定具体卡号")
             if base_task is not None and not base_task.get("_archived"):
                 base_root = normalize_requirement_ref(
                     root, base_task.get("requirement_root") or "")
-                group_roots = {
-                    normalize_requirement_ref(root, t.get("requirement_root") or "")
-                    for t in group
-                }
                 if len(group_roots | {base_root}) > 1:
                     return die(
                         f"unit {args.unit} 同时存在活跃组卡与 base 卡且 requirement_root 不同"
                         f"（base={base_root or '空'}；组={'、'.join(sorted(r or '空' for r in group_roots))}）")
             completed_ids = {t["id"] for t in all_tasks if t.get("status") == "completed"}
-            target_task = next((t for t in group if t.get("status") == "in_progress"), None)
-            if not target_task:
-                target_task = next(
-                    (t for t in group
-                     if t.get("status") == "todo"
-                     and all(d in completed_ids for d in (t.get("depends_on") or []))),
-                    None)
+            target_task = first_runnable(group, completed_ids)
         else:
             target_task = base_task
         if not target_task:
@@ -2248,12 +2250,12 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
         return 0
     sub_args = _with_unit(args, args.unit, lock_held=True)
     print(f"=== [1/4] 执行 Plan 规划阶段 ===")
-    rc = cmd_plan(sub_args, root)
-    if rc != 0:
-        return rc
+    planned = _plan(sub_args, root)
+    if isinstance(planned, int):
+        return planned
 
     print(f"\n=== [2/4] 执行 Dispatch 分发派单 ===")
-    run_unit = _dispatch(sub_args, root)
+    run_unit = _dispatch(sub_args, root, planned_ids=planned)
     if isinstance(run_unit, int):
         return run_unit
 
