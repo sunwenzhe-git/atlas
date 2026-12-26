@@ -545,6 +545,14 @@ def test_p2_cli_full_write_chain_post_commit_and_archive_cert_M262(tmp_path: Pat
     repo = tmp_path / "repo"
     unit = "TASK-P2-CLI"
     t_dir = _init_onboarded_repo(repo, unit, pre_existing=True)
+    task = json.loads((t_dir / "task.json").read_text(encoding="utf-8"))
+    task["meta"] = {"solution": "parent", "requirement": "REQ-1", "member": "api"}
+    (t_dir / "task.json").write_text(json.dumps(task), encoding="utf-8")
+    (t_dir / "solution.md").write_text("parent", encoding="utf-8")
+    manual = b'{"file":"app.py","reason":"user"}\r\n'
+    pointer = {"file": f".atlas/tasks/{unit}/solution.md", "reason": "跨仓任务父级指针"}
+    for name in ("implement.jsonl", "check.jsonl"):
+        (t_dir / name).write_bytes(manual + json.dumps(pointer).encode() + b"\n")
     run_id = "gc-cli-p2-1"
     lock_token = "lease-" + "x" * 24
 
@@ -645,6 +653,10 @@ def test_p2_cli_full_write_chain_post_commit_and_archive_cert_M262(tmp_path: Pat
         assert aud_out["verdict"] == "SUCCEEDED"
         cert = json.loads((run / "certificate.json").read_text(encoding="utf-8"))
         assert cert["archived_task_dir"] == archived_dir
+        for name in ("implement.jsonl", "check.jsonl"):
+            content = (repo / archived_dir / name).read_bytes()
+            assert content.startswith(manual)
+            assert json.loads(content.splitlines()[-1])["file"] == f"{archived_dir}/solution.md"
         assert cert["plan_path_after_archive"] == f"{archived_dir}/continuation.json"
         assert cert["certificate_path"] == str(run / "certificate.json")
         assert cert.get("wal_manifest_sha256")

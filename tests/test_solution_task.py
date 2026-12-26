@@ -384,7 +384,8 @@ def test_resume_repairs_missing_context(tmp_path: Path) -> None:
     task_core.create_tasks(tmp_path, data, "REQ-001", apply=True)
     task = next((tmp_path / "a" / ".atlas" / "tasks").glob("*/task.json")).parent
     path = task / "check.jsonl"
-    manual = b'{"file":"docs/solution.md","reason":"reference"}\r\n{"path":"other.md"}'
+    manual = (json.dumps({"file": "docs/solution.md", "reason": "跨仓任务父级指针"}).encode()
+              + b'\r\n{"path":"other.md"}')
     path.write_bytes(manual)
     assert any("context" in w for w in task_core.task_status(tmp_path, data)["warnings"])
     task_core.create_tasks(tmp_path, data, "REQ-001", resume=True)

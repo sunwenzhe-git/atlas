@@ -28,6 +28,7 @@ from _support import review_scope_core as scope_core
 from _support.ac_coverage import iter_md_tables, split_acs, strip_md_cell
 from _support.bug_backflow import declared_artifacts, validate_backflow
 from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues
+from _support.governance_io import atomic_write_bytes
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
 from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
 from _support.prd_tables import section_text
@@ -885,6 +886,21 @@ def archive_month(t_dir: Path, tasks_root: Path, task_id: str | None = None) -> 
     return t_dir.parent.name
 
 
+def archive_context(root: Path, source: Path, dest: Path) -> dict[str, bytes]:
+    """提前算出成员卡两条托管路径的精确变化，普通同名笔记不参与。"""
+    if not (source / "solution.md").is_file():
+        return {}
+    try:
+        task = json.loads((source / "task.json").read_text(encoding="utf-8"))
+        meta = task.get("meta") if isinstance(task, dict) else None
+        if not isinstance(meta, dict) or not meta.get("solution") or not meta.get("member"):
+            return {}
+        expected = (dest / "solution.md").relative_to(root).as_posix()
+        return load_module("solution_task").context_updates(source, expected)
+    except (OSError, ValueError) as exc:
+        raise FinishError(f"归档前无法核对成员任务上下文：{exc}", cause="environment") from exc
+
+
 def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
                  *, _lock_held: bool = False) -> dict:
     """把已收口任务移到 `.atlas/tasks/archive/<YYYY-MM>/<id>/`（幂等；issue #70）。
@@ -897,14 +913,13 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
     if t_dir.is_symlink():
         raise FinishError(f"源任务目录为 symlink，拒绝归档：{t_dir}", cause="environment")
     root = root.resolve()
-    if archive_month(t_dir, tasks_root, t_id) is not None:
-        return {"status": "already", "path": str(t_dir.resolve().relative_to(root))}
+    already = archive_month(t_dir, tasks_root, t_id) is not None
     from contextlib import nullcontext
     try:
         lock_ctx = nullcontext() if _lock_held else WriteLock(root, holder="cli-archive", unit=t_id)
         with lock_ctx:
             archive_root = tasks_root / ARCHIVE_DIR
-            month_dir = archive_root / date.today().strftime("%Y-%m")
+            month_dir = t_dir.parent if already else archive_root / date.today().strftime("%Y-%m")
             if archive_root.is_symlink() or month_dir.is_symlink():
                 raise FinishError("归档链含 symlink，拒绝移出任务账本", cause="environment")
             try:
@@ -916,23 +931,30 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
                     or tasks_root not in dest_resolved.parents or root not in dest_resolved.parents):
                 raise FinishError("归档目标越界，拒绝移动", cause="environment")
             dest = month_dir / t_id
-            if dest.exists():
+            if not already and (dest.exists() or dest.is_symlink()):
                 raise FinishError(f"归档目标已存在：{dest}（源目录仍在 {t_dir}；请人工核对后处理）",
                                   cause="state_transition")
+            updates = archive_context(root, t_dir, dest)
             src_parent = t_dir.parent
             try:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(t_dir), str(dest))
-                if (dest / "solution.md").is_file():
-                    load_module("solution_task").ensure_context(root, dest)
+                if not already:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(t_dir), str(dest))
+                for name, content in updates.items():
+                    atomic_write_bytes(dest / name, content)
                 fsync_dir(dest)
                 fsync_dir(dest.parent)
                 fsync_dir(archive_root)
                 if src_parent.exists():
                     fsync_dir(src_parent)
             except OSError as exc:
-                raise FinishError(f"归档失败：{t_dir} → {dest}（{exc}）", cause="environment") from exc
-            return {"status": "moved", "path": str(dest.relative_to(root))}
+                raise FinishError(f"归档未完成：{t_dir} → {dest}（{exc}）；"
+                                  f"处理后重跑 atlas workflow archive --unit {t_id}",
+                                  cause="environment") from exc
+            info = {"status": "already" if already else "moved", "path": str(dest.relative_to(root))}
+            if updates:
+                info["context_updated"] = True
+            return info
     except WriteLockError as exc:
         raise FinishError(f"写链互斥锁冲突：{exc}", cause="environment") from exc
 

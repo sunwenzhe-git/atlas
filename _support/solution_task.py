@@ -140,7 +140,9 @@ def _context_update(path: Path, expected: str) -> bytes | None:
             ref = item.get("file") or item.get("path")
             if isinstance(ref, str) and Path(ref) == Path(expected):
                 found = True
-            elif item.get("reason") == reason:
+            elif (item.get("reason") == reason and isinstance(ref, str)
+                  and Path(ref).parts[:2] == (".atlas", "tasks")
+                  and Path(ref).parts[-2:] == Path(expected).parts[-2:]):
                 continue
         rows.append(line)
     content = b"".join(rows)
@@ -160,15 +162,24 @@ def _context_ok(member: Path, task_dir: Path) -> bool:
         for kind in ("implement", "check"))
 
 
+def context_updates(task_dir: Path, expected: str) -> dict[str, bytes]:
+    updates = {}
+    for name in ("implement.jsonl", "check.jsonl"):
+        path = task_dir / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise TaskError(f"上下文不是普通文件，拒绝改写：{path}")
+        update = _context_update(path, expected)
+        if update is not None:
+            updates[name] = update
+    return updates
+
+
 def ensure_context(member: Path, task_dir: Path) -> None:
     from _support.governance_io import atomic_write_bytes
 
     expected = (task_dir / "solution.md").relative_to(member).as_posix()
-    for kind in ("implement", "check"):
-        path = task_dir / f"{kind}.jsonl"
-        update = _context_update(path, expected)
-        if update is not None:
-            atomic_write_bytes(path, update)
+    for name, content in context_updates(task_dir, expected).items():
+        atomic_write_bytes(task_dir / name, content)
 
 
 def _layout_mod():

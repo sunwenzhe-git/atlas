@@ -73,6 +73,7 @@ from _support.guarded_continuation import (  # noqa: E402
 from _support.workflow_finish import (  # noqa: E402
     FinishError,
     _git_out,
+    archive_context,
     archive_task,
     extract_deferred_findings,
     preflight_finish,
@@ -690,6 +691,11 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
 
     from datetime import date as _date
     expected_archive_dir = f".atlas/tasks/{ARCHIVE_DIR}/{_date.today().strftime('%Y-%m')}/{args.unit}"
+    try:
+        updates = archive_context(root, t_dir, root / expected_archive_dir)
+    except FinishError as exc:
+        return _fail_json("archive_precheck_failed", str(exc))
+    context_hashes = {name: sha256_hex(content) for name, content in updates.items()}
     ok_h, h_out = _git_out(root, "rev-parse", "HEAD")
     head_before = h_out.strip().splitlines()[0] if ok_h and h_out else ""
 
@@ -703,6 +709,7 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
         "expected_task_sha256": expected_task_sha256,
         "expected_plan_sha256": expected_plan_sha256,
         "pre_archive_files": pre_files,
+        "expected_archive_context": context_hashes,
         "target_paths": [f".atlas/tasks/{args.unit}", expected_archive_dir],
     })
 
@@ -727,6 +734,7 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
 
     ok_cons, why_cons = verify_archive_conservation(
         root, args.unit, archived_rel, pre_files, expected_task_sha256, expected_plan_sha256,
+        expected_context=context_hashes,
     )
     if not ok_cons:
         return _abort_unknown(f"归档守恒复核失败：{why_cons}")
@@ -922,6 +930,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             ok_cons, why_cons = verify_archive_conservation(
                 root, receipt["unit"], archived_dir, wal["pre_archive_files"],
                 wal.get("expected_task_sha256"), wal.get("expected_plan_sha256"),
+                expected_context=wal.get("expected_archive_context"),
             )
             if not ok_cons:
                 return _audit_fail(run, "archive_conservation_failed", {"detail": why_cons})

@@ -4875,3 +4875,18 @@ def test_run_only_dispatches_cards_planned_for_this_requirement(tmp_path: Path) 
     assert prior.read_bytes() == b"manual handoff"
     ambiguous = run(root, "dispatch", "--unit", "RUN")
     assert ambiguous.returncode == EXIT_USAGE and "requirement_root" in ambiguous.stderr
+
+
+def test_archive_does_not_treat_a_personal_solution_note_as_member_metadata(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    _plan_and_dispatch(root, "LOCAL")
+    card = root / ".atlas/tasks/LOCAL"
+    (card / "solution.md").write_bytes(b"user notes")
+    task = json.loads((card / "task.json").read_text(encoding="utf-8"))
+    task["status"] = "completed"
+    (card / "task.json").write_text(json.dumps(task), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in card.glob("*.jsonl")}
+    result = run(root, "archive", "--unit", "LOCAL")
+    assert result.returncode == 0, result.stderr
+    dest = card.parent / "archive" / _month() / "LOCAL"
+    assert {p.name: p.read_bytes() for p in dest.glob("*.jsonl")} == before

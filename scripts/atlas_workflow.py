@@ -2082,16 +2082,7 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
         # 顺序错归「前置不满足」（RFC-20261122-07 退出码语义修正：非门红）
         return die(f"任务 {args.unit} 尚未 completed，不能归档", code=2)
     moved: list[dict] = []
-    if args.unit and not pending:
-        card = Path(targets[0]["_dir"])
-        info = {"status": "already", "path": str(card.relative_to(root))}
-        _reindex_archived_card(root, card, info)
-        if info.get("index_updated") or info.get("index_warning"):
-            moved.append({"id": args.unit, **info})
-    if not pending and not moved:
-        print("无待归档项（目标任务已归档或无可归档任务）")
-        return 0
-    for t in pending:
+    for t in (targets if args.unit else pending):
         if t.get("status") != "completed":
             print(f"跳过 {t['id']}：status={t.get('status')}（只归档 completed）")
             continue
@@ -2103,7 +2094,11 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
             return die(str(exc),
                        code=exit_code_for(getattr(exc, "cause", None) or FALLBACK_CAUSE))
         _reindex_archived_card(root, Path(t["_dir"]), info)
-        moved.append({"id": t["id"], **info})
+        if info["status"] == "moved" or any(info.get(k) for k in ("context_updated", "index_updated", "index_warning")):
+            moved.append({"id": t["id"], **info})
+    if not moved:
+        print("无待归档项（目标任务已归档或无可归档任务）")
+        return 0
     if args.json:
         print(json.dumps({"archived": moved}, ensure_ascii=False, indent=2))
     else:

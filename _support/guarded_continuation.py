@@ -710,6 +710,7 @@ def wal_state_summary(entries: list[dict], has_truncated_tail: bool) -> dict[str
     unknown_entries: list[dict] = []
     archived_task_dir: str | None = None
     pre_archive_files: dict[str, str] | None = None
+    expected_archive_context: dict[str, str] | None = None
     expected_task_sha256: str | None = None
     expected_plan_sha256: str | None = None
     head_before: str | None = None
@@ -725,6 +726,7 @@ def wal_state_summary(entries: list[dict], has_truncated_tail: bool) -> dict[str
             if e.get("tool") == "atlas_workflow_finish_archive":
                 if isinstance(e.get("pre_archive_files"), dict):
                     pre_archive_files = e["pre_archive_files"]
+                expected_archive_context = e.get("expected_archive_context")
                 if e.get("expected_archive_dir"):
                     archived_task_dir = e["expected_archive_dir"]
                 if e.get("expected_task_sha256"):
@@ -757,6 +759,7 @@ def wal_state_summary(entries: list[dict], has_truncated_tail: bool) -> dict[str
         "archived_task_dir": archived_task_dir if "atlas_workflow_finish_archive" in committed_tools else None,
         "candidate_archive_dir": archived_task_dir,
         "pre_archive_files": pre_archive_files,
+        "expected_archive_context": expected_archive_context,
         "expected_task_sha256": expected_task_sha256,
         "expected_plan_sha256": expected_plan_sha256,
         "head_before": head_before,
@@ -865,7 +868,8 @@ def path_in_authorized_set(rel: str, allowed: set[str]) -> bool:
 def verify_archive_conservation(root: Path, unit: str, archived_task_dir: str,
                                 pre_archive_files: dict[str, str],
                                 expected_task_sha256: str | None,
-                                expected_plan_sha256: str | None) -> tuple[bool, str]:
+                                expected_plan_sha256: str | None, *,
+                                expected_context: dict[str, str] | None = None) -> tuple[bool, str]:
     """核验归档迁出与逐文件 SHA256 守恒：源目录消失、目标存在、非改动文件逐字节一致。"""
     root_abs = root.resolve()
     active_dir = root_abs / ".atlas" / "tasks" / unit
@@ -874,7 +878,10 @@ def verify_archive_conservation(root: Path, unit: str, archived_task_dir: str,
     dest_dir = root_abs / archived_task_dir
     if not dest_dir.is_dir() or dest_dir.is_symlink():
         return False, f"归档目标目录不存在或为 symlink：{archived_task_dir}"
-    for rel_name, old_sha in pre_archive_files.items():
+    if expected_context is not None and (not isinstance(expected_context, dict)
+                                         or set(expected_context) - {"implement.jsonl", "check.jsonl"}):
+        return False, "归档上下文变更超出成员卡指针文件"
+    for rel_name, old_sha in (pre_archive_files | (expected_context or {})).items():
         dest_file = dest_dir / rel_name
         if not dest_file.is_file() or dest_file.is_symlink():
             return False, f"归档后缺失文件：{archived_task_dir}/{rel_name}"
