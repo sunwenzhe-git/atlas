@@ -644,14 +644,24 @@ def register_fact_snapshot(root: Path, req_root: Path, *,
                 "findings": ["已拆态刷新需 --force（防静默再基线化漂移内容，漂移门失效）"]}
     if check_only:
         return {"status": "check", "findings": [], "diff": diff}
+    rel = doc.relative_to(root).as_posix()
     writeback = _WritebackFiles()
     try:
+        # 首次登记也保护索引独有的版本，不能等暂存失败后才开始比对前像。
+        rows = _index_entries(root, [rel]).get(rel, [])
+        if rows and any(entry.stage != "0" for entry in rows):
+            return {"status": "error", "findings": [f"暂存目标存在索引冲突：{rel}"]}
+        if (rows or _head_blob_sha256(root, rel)) and not _index_content_matches(
+                root, rel, rows, doc.read_bytes()):
+            return {"status": "error", "findings": [f"工作区与索引不一致（未暂存或独立暂存修改）：{rel}"]}
         writeback.write(doc, updated)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"status": "error", "findings": [str(exc)]}
     except KeyboardInterrupt:
         writeback.rollback()
         raise
     try:
-        _stage_with_retry(root, req_root, "snapshot", writeback, [doc.relative_to(root).as_posix()])
+        _stage_with_retry(root, req_root, "snapshot", writeback, [rel])
     except RuntimeError as exc:
         return {"status": "error", "findings": [str(exc)]}
     return {"status": "registered", "findings": [], "diff": diff}
@@ -1074,17 +1084,21 @@ def _indexed_merge_changes(root: Path, base: Path, change_ids: list[str]) -> set
     doc = read_index(doc_rel)
     marked = [change_id for change_id in change_ids if merged_change_marker(change_id) in doc]
     items = None
+    work_items = None
     complete = set()
     for change_id in marked:
         child_items = base / "changes" / change_id / "items.md"
         if child_items.is_file():
-            if items is None:
-                items = read_index(items_rel)
             try:
-                _, missing = _merge_items_text(items, child_items.read_text(encoding="utf-8"))
+                if items is None:
+                    items = read_index(items_rel)
+                    work_items = (base / "items.md").read_text(encoding="utf-8")
+                child_text = child_items.read_text(encoding="utf-8")
+                _, missing = _merge_items_text(items, child_text)
+                _, work_missing = _merge_items_text(work_items, child_text)
             except (OSError, ValueError):
                 continue
-            if missing:
+            if missing or work_missing:
                 continue
         complete.add(change_id)
     return complete
@@ -1112,7 +1126,7 @@ def _merge_record_plan(root: Path, base: Path, record_dir: Path, files: list[str
 def closed_changes_merge_status(root: Path, base_dir: Path) -> list[dict]:
     """只读：base 下 changes/ 需求变更节点三态（待并入 / 已并入 / 在途）。
 
-    `pending` = 已收口但工作区与索引尚未都包含合并；`merged` = 索引已有合并；
+    `pending` = 已收口但工作区与索引尚未都包含合并；`merged` = 两侧均含正文与条目；
     `open` = 未收口。零写盘。
     """
     root = Path(root).resolve()
@@ -1133,8 +1147,8 @@ def closed_changes_merge_status(root: Path, base_dir: Path) -> list[dict]:
         status = fields.get("状态")
         state = "pending" if status == "已收口" else "open"
         out.append({"change_id": child.name, "status": status, "state": state})
-    marked = [row["change_id"] for row in out
-              if merged_change_marker(row["change_id"]) in base_text]
+    marked = [row["change_id"] for row in out if row["state"] == "pending"
+              and merged_change_marker(row["change_id"]) in base_text]
     indexed = _indexed_merge_changes(root, base, marked)
     for row in out:
         if row["change_id"] in indexed:
@@ -1538,6 +1552,46 @@ def _advance_status_line(text: str) -> str | None:
     return None
 
 
+def _fact_counts(text: str) -> tuple[int, int, int]:
+    return (len(set(FN_ID_RE.findall(text))), len(set(RULE_ID_RE.findall(text))),
+            len(set(AC_ID_RE.findall(text))))
+
+
+def _applied_domain_matches(root: Path, slug: str, record: dict, deltas: list[dict]) -> bool:
+    """部分成功重试时，核实上次写回的文件、索引和本次期望的目标行。"""
+    path = _fact_path(root, slug)
+    rel = path.relative_to(root).as_posix()
+    if not path.is_file() or path.is_symlink() or rel not in record.get("written_files", []):
+        return False
+    content = path.read_bytes()
+    if _sha256(content) != record.get("written_sha256"):
+        return False
+    readme = load_layout(root).facts_readme
+    readme_rel = readme.relative_to(root).as_posix()
+    entries = _index_entries(root, [rel, readme_rel])
+    if not _index_content_matches(root, rel, entries.get(rel, []), content):
+        return False
+    text = content.decode("utf-8")
+    if readme_rel in record["written_files"]:
+        # 总表可被其他成功域继续修改，只对账本域的计数行，并保护索引中独有的修改。
+        if readme.is_symlink() or not readme.is_file():
+            return False
+        data = readme.read_bytes()
+        if not _index_content_matches(root, readme_rel, entries.get(readme_rel, []), data):
+            return False
+        current = data.decode("utf-8").splitlines()
+        expected, err = _sync_readme_counts(readme, current.copy(), slug, _fact_counts(text))
+        if err or current != expected:
+            return False
+    lines = text.splitlines()
+    for delta in deltas:
+        loc = _locate_target(lines, delta)
+        row = split_row_cells(lines[loc[2]]) if loc and loc[2] >= 0 else None
+        if row != (None if delta["op"] == "retire" else delta["after_cells"]):
+            return False
+    return True
+
+
 def run_closeout_gate(root: Path, req_root_rel: str, *,
                       dry_report: bool = False) -> dict:
     """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
@@ -1696,11 +1750,26 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     requirements_meta_writes: list[str] = []
     any_applied = False
     attempt = current_attempt(req_dir)
+    # 上轮已成功的域保留在新台账中。发生漂移时保留原台账，禁止用重复应用来覆盖现场。
+    applied = {slug: rec for slug, rec in ((attempt or {}).get("domains") or {}).items()
+               if rec.get("status") == "applied"}
+    for slug, record in applied.items():
+        try:
+            if slug in deltas and _applied_domain_matches(root, slug, record, deltas[slug]):
+                continue
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            gate["findings"].append(str(exc))
+        gate["status"] = "conflict"
+        gate["findings"].append(f"已应用域 {slug} 与上次写回或本轮变更不一致，请核对事实和索引")
+        return gate
     superseded_attempts = []
     attempt_id = attempt["attempt_id"] if attempt else \
         f"fw-{_sha256((req_dir.name + str(len(attempts_load(req_dir)))).encode())[:8]}"
     req_text_current = None
     for slug in sorted(set(affected) | ({GLOBAL_KEY} if global_flag else set())):
+        if slug in applied:
+            domain_results[slug] = applied[slug]
+            continue
         if slug == GLOBAL_KEY:
             domain_results[slug] = {
                 "status": "skipped", "skipped_reason": "global_writeback_manual",
@@ -1781,29 +1850,26 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         new_lines = new_text.splitlines()
         new_lines, src_findings = _append_source_ids(new_lines, req_dir.name)
         rel_prd = path.relative_to(root).as_posix()
+        candidate = written.copy()
         readme_bundle = _readme_count_row_lines(root)
         readme_rel = None
         candidate_text = "\n".join(new_lines)
-        counts = (
-            len(set(FN_ID_RE.findall(candidate_text))),
-            len(set(RULE_ID_RE.findall(candidate_text))),
-            len(set(AC_ID_RE.findall(candidate_text))),
-        )
+        counts = _fact_counts(candidate_text)
         if readme_bundle:
             readme_path, rlines = readme_bundle
+            readme_rel = readme_path.relative_to(root).as_posix()
+            if readme_rel in written:
+                rlines = written[readme_rel].splitlines()
             rlines, readme_err = _sync_readme_counts(readme_path, rlines, slug, counts)
             if readme_err:
                 domain_results[slug] = {"status": "failed", "reason": readme_err,
                                         "written_files": []}
                 continue
-            readme_rel = readme_path.relative_to(root).as_posix()
-            written[readme_rel] = "\n".join(rlines) + "\n"
-        written[rel_prd] = "\n".join(new_lines) + "\n"
-        # 差分校验（先内存成文 → 校验 → 过才落盘）
-        new_fails, env_errs = _differential_validate(root, written)
+            candidate[readme_rel] = "\n".join(rlines) + "\n"
+        candidate[rel_prd] = candidate_text + "\n"
+        # 仅在该域通过后接纳整份候选，失败不能丢弃前面域已经通过的共享总表。
+        new_fails, env_errs = _differential_validate(root, candidate)
         if env_errs or new_fails:
-            for k in [k for k in written if k in (readme_rel, rel_prd)]:
-                written.pop(k, None)
             if new_fails:
                 # 校验器跑过了、候选新引入 FAIL ⇒ 域内容失败
                 domain_results[slug] = {
@@ -1817,6 +1883,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                     "status": "skipped", "skipped_reason": "differential_env_unavailable",
                     "reason": "；".join(env_errs), "written_files": []}
             continue
+        written = candidate
         domain_results[slug] = {"status": "applied", "written_files": [rel_prd] +
                                 ([readme_rel] if readme_rel else [])}
         any_applied = True

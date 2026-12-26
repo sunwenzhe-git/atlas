@@ -293,12 +293,8 @@ def test_register_refuses_unmerged_index_before_first_stage(tmp_path: Path, monk
 
 # ── D3 行编辑三操作 + retire 闭包（候选文档基面，NF2）────────────────────────
 
-def _lines() -> list[str]:
-    return _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
-
-
-def test_apply_modify_add() -> None:
-    lines = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
+def test_apply_modify_add(tmp_path: Path) -> None:
+    lines = _make_domain(tmp_path).read_text(encoding="utf-8").splitlines()
     deltas = [
         {"op": "modify", "target_type": "FN", "target_id": "FN-DEMO-001",
          "before_cells": ["FN-DEMO-001", "演示功能甲"],
@@ -313,8 +309,8 @@ def test_apply_modify_add() -> None:
     assert "演示功能乙" in text and "DEMO-R-02" in text
 
 
-def test_apply_retire_with_narrow_exception_and_closure() -> None:
-    lines = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
+def test_apply_retire_with_narrow_exception_and_closure(tmp_path: Path) -> None:
+    lines = _make_domain(tmp_path).read_text(encoding="utf-8").splitlines()
     # retire AC ⇒ 结构类清单行窄例外顺带删
     deltas = [{"op": "retire", "target_type": "AC", "target_id": "AC-DEMO-001",
                "before_cells": [], "after_cells": []}]
@@ -325,15 +321,15 @@ def test_apply_retire_with_narrow_exception_and_closure() -> None:
     # retire RULE 而 AC 仍回指 ⇒ 闭包冲突（候选文档基面）
     deltas2 = [{"op": "retire", "target_type": "RULE", "target_id": "DEMO-R-01",
                 "before_cells": [], "after_cells": []}]
-    lines3 = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
+    lines3 = _make_domain(tmp_path).read_text(encoding="utf-8").splitlines()
     new3, _ = _apply_deltas(lines3.copy(), deltas2)
     closure = _retire_closure_conflicts(new3, deltas2)
     assert closure and "DEMO-R-01" in closure[0]
 
 
-def test_retire_netting_candidate_base_nf2() -> None:
+def test_retire_netting_candidate_base_nf2(tmp_path: Path) -> None:
     """NF2：modify AC 去掉回指 + 同批 retire 规则 ⇒ 候选文档上无冲突。"""
-    lines = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
+    lines = _make_domain(tmp_path).read_text(encoding="utf-8").splitlines()
     deltas = [
         {"op": "modify", "target_type": "AC", "target_id": "AC-DEMO-001",
          "before_cells": ["AC-DEMO-001", "DEMO-R-01", "MANUAL-01"],
@@ -420,6 +416,77 @@ def _prepare_gate_fixture(root: Path) -> Path:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
     subprocess.run(["git", "commit", "-qm", "deltas"], cwd=root, check=True, capture_output=True)
     return req
+
+
+@pytest.mark.parametrize("fail_second", [False, True])
+def test_shared_counts_and_partial_domain_retry(tmp_path: Path, monkeypatch, fail_second: bool) -> None:
+    from _support import fact_writeback as fw
+
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _make_req(root, metadata={"affected_domains": "demo, other", "affects_global_fact": "否"})
+    demo = _make_domain(root)
+    other = _make_domain(root, "other")
+    other.write_text(other.read_text(encoding="utf-8").replace("DEMO", "OTHER"), encoding="utf-8")
+    readme = demo.parent / "README.md"
+    readme.write_text("".join(f"| {s} | {s}-facts.md | — | 已覆盖 | 1 | 1 | 1 |\n"
+                             for s in ("demo", "other")), encoding="utf-8")
+    _commit_all(root)
+    assert register_fact_snapshot(root, req)["status"] == "registered"
+    with (req / REQUIREMENT_DOC_FILE).open("a", encoding="utf-8") as doc:
+        doc.write("\n## 按域变更 delta\n")
+        for slug in ("demo", "other"):
+            fn = f"FN-{slug.upper()}-002"
+            doc.write(f"\n### 域：{slug}\n\n| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n"
+                      f"|---|---|---|---|---|\n| add | FN | {fn} | | {fn} \\| 新功能 |\n")
+    _commit_all(root)
+    req_rel = req.relative_to(root).as_posix()
+    readme_rel = readme.relative_to(root).as_posix()
+    demo_rel = demo.relative_to(root).as_posix()
+    other_rel = other.relative_to(root).as_posix()
+
+    def validate(_root, written):
+        return (["other invalid"] if fail_second and other_rel in written else [], [])
+
+    monkeypatch.setattr(fw, "_differential_validate", validate)
+    gate = run_closeout_gate(root, req_rel)
+    if fail_second:
+        assert gate["status"] == "partial", gate
+        assert readme.read_text(encoding="utf-8").count("| 2 | 1 | 1 |") == 1
+        assert set(gate["written_files"]) == {readme_rel, demo_rel}
+        original = demo.read_bytes()
+        fail_second = False
+        demo.write_bytes(original + b"local edit\n")
+        blocked = run_closeout_gate(root, req_rel)
+        assert not blocked["status_advanced"] and demo.read_bytes() == original + b"local edit\n"
+        demo.write_bytes(original)
+        counted = readme.read_bytes()
+        readme.write_bytes(counted.replace(b"| 2 |", b"| 9 |"))
+        assert run_closeout_gate(root, req_rel)["status"] == "conflict"
+        readme.write_bytes(counted)
+        gate = run_closeout_gate(root, req_rel)
+        assert demo.read_bytes() == original
+    assert gate["status"] == "applied" and gate["status_advanced"], gate
+    assert readme.read_text(encoding="utf-8").count("| 2 | 1 | 1 |") == 2
+    assert subprocess.check_output(["git", "show", f":{readme_rel}"], cwd=root) == readme.read_bytes()
+    assert fw.attempt_written_files(root, req_rel) == {readme_rel, demo_rel, other_rel}
+
+
+def test_initial_snapshot_preserves_independently_staged_requirement(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    req = _make_req(root, metadata={"affected_domains": "demo"})
+    _make_domain(root)
+    _commit_all(root)
+    doc = req / REQUIREMENT_DOC_FILE
+    rel = doc.relative_to(root).as_posix()
+    original = doc.read_bytes()
+    doc.write_bytes(original + b"staged draft\n")
+    subprocess.run(["git", "add", "--", rel], cwd=root, check=True)
+    doc.write_bytes(original + b"unstaged draft\n")
+    result = register_fact_snapshot(root, req)
+    assert result["status"] == "error" and "索引" in str(result["findings"])
+    assert doc.read_bytes() == original + b"unstaged draft\n"
+    assert subprocess.check_output(["git", "show", f":{rel}"], cwd=root) == original + b"staged draft\n"
 
 
 def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> None:
@@ -1694,6 +1761,7 @@ def test_sync_changes_apply_merges_records_and_is_idempotent(
     _commit_all(root)
     base_doc = base / "requirement.md"
     base_before = base_doc.read_text(encoding="utf-8")
+    items_before = (base / "items.md").read_bytes()
     # CLI 预览：只读
     args = argparse.Namespace(requirement="product/requirements/demo-req",
                               apply=False, json=False, dry_run=False)
@@ -1717,6 +1785,11 @@ def test_sync_changes_apply_merges_records_and_is_idempotent(
     rows = attempts_load(base)
     assert rows and rows[-1]["attempt_id"] == "merge-demo-req"
     assert rows[-1]["merged_files"] == result["files"]
+    (base / "items.md").write_bytes(items_before)
+    assert workflow.cmd_sync_changes(args, root) == 0
+    assert "待并入 1" in capsys.readouterr().out
+    assert attempts_load(base) == rows
+    (base / "items.md").write_text(base_items, encoding="utf-8", newline="\n")
     # 重跑幂等
     again = apply_closed_changes_merge(root, base)
     assert again["merged"] == [] and again["files"] == [] and again["errors"] == []
