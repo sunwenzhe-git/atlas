@@ -80,6 +80,7 @@ from _support.workflow_dispatch import (  # noqa: E402
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
+    archive_context, archived_context_index_paths,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _reindex_archived_card, latest_review_dir, review_report_state
 )
@@ -2077,6 +2078,14 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
     if args.dry_run:
         print(f"$ # 归档 {len(pending)} 项到 {tasks_dir / 'archive'}/{date.today():%Y-%m}"
               "（dry-run 不移动）")
+        if args.unit and not pending:
+            for t in targets:
+                dest = Path(t["_dir"])
+                try:
+                    if archive_context(root, dest, dest) or archived_context_index_paths(root, dest):
+                        print(f"  - [{t['id']}] 修复归档上下文并核对 Git 索引")
+                except (FinishError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                    return die(f"无法预览归档上下文：{exc}", code=2)
         return 0
     if args.unit and pending and pending[0].get("status") != "completed":
         # 顺序错归「前置不满足」（RFC-20261122-07 退出码语义修正：非门红）

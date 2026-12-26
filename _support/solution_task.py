@@ -126,9 +126,13 @@ def _slug_collision(member: Path, slug: str) -> Path | None:
 
 
 def _context_update(path: Path, expected: str) -> bytes | None:
+    old = path.read_bytes() if path.is_file() else b""
+    return updated_context_bytes(old, expected)
+
+
+def updated_context_bytes(old: bytes, expected: str) -> bytes | None:
     """仅替换本工具写入的旧指针，保留手写 JSONL 行及其换行符。"""
     reason = "跨仓任务父级指针"
-    old = path.read_bytes() if path.is_file() else b""
     rows = []
     found = False
     for line in old.splitlines(keepends=True):

@@ -886,19 +886,51 @@ def archive_month(t_dir: Path, tasks_root: Path, task_id: str | None = None) -> 
     return t_dir.parent.name
 
 
+def _archive_pointer(root: Path, source: Path, dest: Path) -> str | None:
+    if not (source / "solution.md").is_file():
+        return None
+    task = json.loads((source / "task.json").read_text(encoding="utf-8"))
+    meta = task.get("meta") if isinstance(task, dict) else None
+    if isinstance(meta, dict) and meta.get("solution") and meta.get("member"):
+        return (dest / "solution.md").relative_to(root).as_posix()
+    return None
+
+
 def archive_context(root: Path, source: Path, dest: Path) -> dict[str, bytes]:
     """提前算出成员卡两条托管路径的精确变化，普通同名笔记不参与。"""
-    if not (source / "solution.md").is_file():
-        return {}
     try:
-        task = json.loads((source / "task.json").read_text(encoding="utf-8"))
-        meta = task.get("meta") if isinstance(task, dict) else None
-        if not isinstance(meta, dict) or not meta.get("solution") or not meta.get("member"):
+        expected = _archive_pointer(root, source, dest)
+        if not expected:
             return {}
-        expected = (dest / "solution.md").relative_to(root).as_posix()
         return load_module("solution_task").context_updates(source, expected)
     except (OSError, ValueError) as exc:
         raise FinishError(f"归档前无法核对成员任务上下文：{exc}", cause="environment") from exc
+
+
+def archived_context_index_paths(root: Path, dest: Path) -> list[str]:
+    """从索引前像重放托管变更。只补登精确匹配的已跟踪文件，不夹带工作区编辑。"""
+    if not (root / ".git").exists():
+        return []
+    expected = _archive_pointer(root, dest, dest)
+    if not expected:
+        return []
+    rels = [(dest / name).relative_to(root).as_posix() for name in ("check.jsonl", "implement.jsonl")]
+    tracked = subprocess.run(["git", "ls-files", "-z", "--", *rels], cwd=root,
+                             capture_output=True, timeout=15, check=True).stdout
+    pending = []
+    for entry in tracked.split(b"\0"):
+        if not entry:
+            continue
+        rel = os.fsdecode(entry)
+        old = subprocess.run(["git", "show", ":" + rel], cwd=root,
+                             capture_output=True, timeout=15, check=True).stdout
+        update = load_module("solution_task").updated_context_bytes(old, expected)
+        if update is None:
+            continue
+        if (root / rel).read_bytes().replace(b"\r\n", b"\n") != update.replace(b"\r\n", b"\n"):
+            raise ValueError(f"{rel} 另有未暂存改动，保留索引，请核对上下文")
+        pending.append(rel)
+    return pending
 
 
 def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
@@ -990,6 +1022,12 @@ def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
                            capture_output=True, check=True, timeout=30)
             archived["index_updated"] = True
             return
+        if archived.get("status") == "already":
+            paths = archived_context_index_paths(root, dest)
+            if paths:
+                subprocess.run(["git", "add", "-u", "--", *paths], cwd=root,
+                               capture_output=True, check=True, timeout=30)
+                archived["index_updated"] = True
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         detail = os.fsdecode(exc.stderr).strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
         warning = (f"任务已归档但 Git 索引迁移未完成：{detail}。"

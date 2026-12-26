@@ -1106,6 +1106,48 @@ def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: st
     assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [new]
 
 
+@pytest.mark.parametrize("state", ["clean", "lock", "split"])
+def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path, state: str) -> None:
+    root = _git_repo(tmp_path)
+    unit = "AB"
+    dest = root / ".atlas/tasks/archive/2026-11" / unit
+    dest.mkdir(parents=True)
+    meta = {"id": unit, "status": "completed", "meta": {"member": "api", "solution": "demo"}}
+    (dest / "task.json").write_text(json.dumps(meta), encoding="utf-8")
+    (dest / "solution.md").write_text("# parent\n", encoding="utf-8")
+    old = json.dumps({"file": ".atlas/tasks/AB/solution.md", "reason": "跨仓任务父级指针"}) + "\n"
+    for name in ("implement.jsonl", "check.jsonl"):
+        (dest / name).write_text(old, encoding="utf-8")
+    _commit_all(root, "legacy archive")
+    path = dest / "check.jsonl"
+    rel = path.relative_to(root).as_posix()
+    args = ["archive", "--unit", unit]
+    original = path.read_bytes()
+    if state == "split":
+        path.write_bytes(b'{"file":"staged"}\n' + original)
+        subprocess.run(["git", "add", "--", rel], cwd=root, check=True)
+        path.write_bytes(b'{"file":"unstaged"}\n' + original)
+    preview = run(root, *args, "--dry-run")
+    assert preview.returncode == 0 and "AB" in preview.stdout and "上下文" in preview.stdout
+    assert original in path.read_bytes()
+    if state == "lock":
+        lock = root / ".git/index.lock"
+        lock.touch()
+        try:
+            assert "索引" in run(root, *args).stderr
+        finally:
+            lock.unlink()
+    retry = run(root, *args, "--json")
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    indexed = subprocess.check_output(["git", "show", ":" + rel], cwd=root)
+    if state == "split":
+        assert "索引" in retry.stderr and b"staged" in indexed and b"unstaged" not in indexed
+        assert b"unstaged" in path.read_bytes()
+    else:
+        assert json.loads(indexed)["file"] == rel.rsplit("/", 1)[0] + "/solution.md"
+        assert not subprocess.check_output(["git", "diff", "--name-only"], cwd=root)
+
+
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:
     """T7 dogfood 缺陷钉：归档后索引跟随迁移，避免 active + archive 双份同 ID 卡同树。"""
     import shutil as _shutil
