@@ -90,6 +90,13 @@ def test_k_fenced_and_commented_lines_are_ignored(tmp_path: Path) -> None:
     assert "card_acceptance_missing" in codes(root)
 
 
+def test_card_fences_and_comments_follow_the_outer_block() -> None:
+    example = "- 示例\n\n    ~~~text\n    atlas-acceptance: AC-SOLUTION-001\n    ~~~"
+    assert card.accepted_acs(example)[0] is None
+    real = "<!--\n~~~text\n-->\natlas-acceptance: AC-SOLUTION-002"
+    assert card.accepted_acs(real)[1:] == (["AC-SOLUTION-002"], {}, 4)
+
+
 def test_k_notes_do_not_change_projection(tmp_path: Path) -> None:
     root = new_repo(tmp_path)
     write(root, CARD, (root / CARD).read_text(encoding="utf-8")
@@ -337,6 +344,14 @@ def test_reference_lists_do_not_define_acs() -> None:
         text = (f"## 五、验收标准\n\n#### {title}\n\n"
                 "| AC ID | 场景 |\n|---|---|\n| AC-HOME-999 | 只是引用 |\n")
         assert not card.defined_acs(text)
+
+
+def test_retired_ac_before_acceptance_section_is_not_a_definition(tmp_path: Path) -> None:
+    root = _domain_repo(tmp_path, acceptance="atlas-acceptance: AC-HOME-999")
+    facts = root / DOMAIN_FACTS
+    retired = "| AC ID | 退役原因 |\n|---|---|\n| AC-HOME-999 | 已删除 |\n\n"
+    facts.write_text(facts.read_text(encoding="utf-8").replace("## 五", retired + "## 五"), encoding="utf-8")
+    assert "card_acceptance_absent" in codes(root)
 
 
 def test_domain_ac_malformed_shape_rejected(tmp_path: Path) -> None:

@@ -64,8 +64,7 @@ CARD_KV_RE = re.compile(r"(\w+)\s*=\s*([^；;]+)")
 
 def strip_card_ignored(text: str) -> str:
     """去围栏代码块与 HTML 注释块（I5）；保留行结构以便报行号。"""
-    return re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m.group().count("\n"),
-                  strip_fences(text), flags=re.S)
+    return strip_fences(text, card=True)
 
 
 def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
@@ -88,25 +87,28 @@ def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
 def defined_acs(text: str) -> set[str]:
     """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
     definitions: set[str] = set()
-    in_section = None  # 旧版无二级章节的事实表允许自定义描述列名。
+    lines = strip_card_ignored(text).splitlines()
+    # 只有整份文档都没有二级章节时，才按旧式的独立事实表解释。
+    legacy = not any(re.match(r"^ {0,3}##\s+", line) for line in lines)
+    in_section = legacy
     references = False
     in_table = None
-    for line in strip_card_ignored(text).splitlines():
+    for line in lines:
         heading = re.match(r"^ {0,3}(#{1,4})\s+(.+)", line)
         if heading:
-            references = line.lstrip().startswith((STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
+            references = f"{heading[1]} {heading[2]}".startswith((STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
             if heading.group(1) == "##":
                 in_section = bool(re.match(r"(?:五[、.．]\s*)?(?:验收|AC\b)", heading.group(2)))
         cells = _split_md_row(line)
         if not cells:
             in_table = None
             continue
-        if references or in_section is False or len(cells) < 2:
+        if references or not in_section or len(cells) < 2:
             continue
         cid = cells[0].strip("` ")
         is_id = AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid)
         if in_table is None:
-            in_table = bool(is_id or (in_section is None and cid == "AC ID") or
+            in_table = bool(is_id or (legacy and cid == "AC ID") or
                             (cid in {"AC ID", "AC"} and
                              cells[1].startswith(("场景", "描述", "验收", "断言"))))
         if in_table and is_id and cells[1]:
@@ -608,13 +610,23 @@ def detect_requirement_root(ref: Path, root: Path | None = None) -> Path | None:
     return None
 
 
-def strip_fences(text: str, *, require_closed: bool = False) -> str:
+def strip_fences(text: str, *, require_closed: bool = False, card: bool = False) -> str:
     """剥离 Markdown 围栏；关闭必须同字符且长度不短于开启。"""
     out: list[str] = []
     fence_char: str | None = None
     fence_len = 0
+    in_comment = False
     for line in text.splitlines():
-        match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
+        # 卡片可在列表里嵌套围栏。注释和代码块互不解析对方的开闭符。
+        if card and fence_char is None and (in_comment or not line.lstrip().startswith(("```", "~~~"))):
+            if in_comment:
+                _, end, line = line.partition("-->")
+                in_comment = not end
+            if not in_comment:
+                line = re.sub(r"<!--.*?-->", "", line)
+                line, start, _ = line.partition("<!--")
+                in_comment = bool(start)
+        match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line.lstrip() if card else line)
         if fence_char is None:
             if match:
                 fence_char = match.group(1)[0]
