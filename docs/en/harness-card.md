@@ -37,7 +37,7 @@ Atlas is not an agent runtime and does not call a model. It sits alongside which
 | Question | Atlas's answer |
 | --- | --- |
 | Who writes the code? | The Agent Harness. Atlas does not generate application code. |
-| What does Atlas do to the repository? | Reads it, reconciles it, and writes governance assets (产品事实s, structural facts, acceptance cases, seals). |
+| What does Atlas do to the repository? | Reads it, reconciles it, and writes governance assets (product facts, structural facts, acceptance cases, seals). |
 | How many orchestration entry points are there? | One. `apply` compiles a requirement, or an existing codebase, into the project-level expected assets before implementation starts. |
 | What is the unit of accountability? | A task bound to the upstream assets it was accepted against, recorded as a seal with history-safe semantics. |
 
@@ -47,7 +47,7 @@ Atlas is not an agent runtime and does not call a model. It sits alongside which
 | --- | --- |
 | Where do contracts live? | In the Git repository, not in a session, a vendor cloud, or a chat transcript. |
 | What survives an agent switch? | Everything that matters: expected assets, structural facts, acceptance cases, and seals. |
-| How are the assets organized? | Three rings — a structure baseline (what exists), a project-level产品事实with acceptance criteria (what should be true), and acceptance cases (how "true" is proven). |
+| How are the assets organized? | Three rings — a structure baseline (what exists), project-level product facts with acceptance criteria (what should be true), and acceptance cases (how "true" is proven). |
 | How is the harness installed and refreshed? | `atlas init` assembles it; `atlas update` refreshes assembled assets without overwriting business configuration; `atlas upgrade` upgrades the CLI itself. |
 
 ## 5. Evidence — how to check these claims without trusting this page

@@ -1,98 +1,69 @@
 ---
 layout: home
+description: Atlas 把需求、验收标准、测试和审查记录放进 Git 仓库。了解如何接入已有项目、建立新项目基线，以及验证第一条需求。
 
 hero:
   name: Atlas
-  text: 践行 Project Harness 的全流程工作流
-  tagline: “Coding Agent 有 Agent Harness，而项目全生命周期更需要 Project Harness。”——原创项目级治理引擎
+  text: AI 编程的 Project Harness
+  tagline: 从一条需求追到改动、测试和审查记录。换个 Agent，团队仍然知道为什么改、怎样才算交付。
   image:
     src: /images/e2e-console.png
-    alt: Atlas E2E 控制台
+    alt: Atlas E2E 用例评审控制台
   actions:
     - theme: brand
-      text: 🚀 30 秒快速上手
+      text: 快速开始
       link: /guide/quick-start
     - theme: alt
-      text: 📊 主流框架横评与选型
-      link: /guide/comparison
+      text: 接入已有项目
+      link: /guide/legacy-adoption
     - theme: alt
-      text: ⚡ 查看创新设计
-      link: /innovations/e2e-console
+      text: 什么是 Project Harness？
+      link: /concepts/project-harness
 
 features:
-  - icon: 🎯
-    title: 应然资产先行 (Spec-Driven)
-    details: 坚决杜绝“盲写代码、事后补文档”。需求提出后先由 apply 编译进产品事实与 E2E 资产，先定规则再动手。
-  - icon: 🖥️
-    title: E2E 用例评审控制台
-    details: 纯标准库本地服务，带 500ms 慢动作弹窗回放。执行绿灯才解锁人工 Review，单写者原子提交账本。
-  - icon: 🕸️
-    title: 语义透镜 (FRAS) 影响面反查
-    details: 仓内两级语义行（cognition.fras）反向一跳反查，影响面候选有据可查；无透镜诚实 not_ready，收口对账兜底。
-  - icon: 🔨
-    title: 变异证明 (Mutation Proving)
-    details: 拒绝形同虚设的假门禁。每条机器规则都配一组注入脏数据的变异钉子（M 系列，编号已到 M93）：正常数据 PASS + 脏数据必红，双向核对通过才准入网。
-  - icon: 🛡️
-    title: 实例 ⑤ 只读独立审查
-    details: 独立进程只读 diff 审查，按“应审 N / 实审 M”对账，防止大模型跳过文件、少审漏审。
-  - icon: 🔒
-    title: 纯 Git 原生单源
-    details: 不绑定任何笔记软件或私有平台。契约、门禁、用例与规则全部活在业务 Git 仓库内，开箱即用。
-  - icon: 🚦
-    title: 门禁四态与退出码纪律
-    details: 逐门一行输出 ok / FAIL / WARN / SKIP，FAIL 硬阻断退出码 1；前置未就绪判定为 SKIP 并附原因，永不当绿灯放行。
-  - icon: 📡
-    title: 流水线自感知上报
-    details: 规则与真实业务发生结构性冲突时不许静默绕过；结构化提炼现场后一键直推云端设计池，成熟结论再回填契约。
-  - icon: 🧭
-    title: 视觉面：版面结构断言
-    details: 页面写几行骨架声明（筛选栏在表格上方），真跑量真实位置验关系成立——摆错当场红，精确指名。补上 E2E 对版面失明的空格（v0.5.0 beta）。
+  - title: 写代码之前，先说清验收标准
+    details: 把需求拆成可以核对的条目，标出要改变的业务规则。已有功能沿用项目记录，减少每次换会话都要重讲的背景。
+    link: /guide/quick-start#first-task
+    linkText: 跟一条需求走一遍
+  - title: 写完之后，让独立审查者核对
+    details: 把需求原文、确认稿和实际改动放在一起。声明了任务路径时，审查者还能看到哪些文件改出了范围。
+    link: /concepts/review
+    linkText: 看审查如何进行
+  - title: 交付之前，看真实应用怎么跑
+    details: 在本地浏览器里看脚本操作，检查页面交互。脚本通过后再记录人工评审，相关内容变化时能识别过期记录。
+    link: /innovations/e2e-console
+    linkText: 了解评审控制台
 ---
 
 <div class="vp-doc" style="max-width: 960px; margin: 40px auto; padding: 0 24px;">
 
-## 💡 为什么开发者选择 Atlas？
+## 「保存成功」之后，刷新页面试试
 
-在纯粹依赖 Agent 自由发挥的 AI 辅助编程（Vibe Coding）中，开发者普遍会遇到难以逾越的工程陷阱：
+假设用户改了昵称，页面弹出「保存成功」，刷新后却又变回旧名字。要发现这个问题，团队需要事先约定**哪一步才算成功**，并能查到这一步有没有执行。
 
-| 自由放养的传统 Vibe Coding | 🛡️ Atlas 应然资产治理与机器门禁 |
+| 你想知道 | 在 Atlas 里查什么 |
 |---|---|
-| **上下文失忆**：会话一压缩，模型遗忘历史决策，反复推翻既有架构 | **单一真相源**：项目级产品事实锁死业务规则，新会话一秒读懂系统边界 |
-| **“伪完成”幻觉**：仅凭前端组件和 Toast 自证成功，数据根本没落盘 | **有头慢动作控制台**：慢速真实弹窗回放，刷新复断言，眼见为实 |
-| **单源事实坍塌**：接口契约、代码实现与测试用例散落各处，修 A 坏 B | **双向机器对账门**：testid 实然 ⇔ 应然集合严格相等，多写漏写一票否决 |
-| **形式主义自审**：同一个 Agent 自写自审，永远是一团和气的“毫无问题” | **独立审查架构**：跨进程隔离、只审不改、N/M 评审文件数强对账 |
+| 需求怎么定的？ | [产品事实与验收标准](/concepts/rings)：保存后重新打开个人资料页，仍显示新昵称。 |
+| 测试验证了什么？ | [结果断言](/innovations/assertions)：重新读取资料，比较实际昵称和期望值，不能只看提示。 |
+| 这次真的跑了吗？ | [检查结果](/gates/iron-gates)：看关联用例的执行记录。快速检查没报错，不代表浏览器跑过。 |
 
----
+## 从你的项目开始
 
-## ⚡ 极速开始：只需两行
+在目标 Git 仓库根目录打开终端，准备好 Node.js 18+ 和 Python 3.10+：
 
 ```bash
-# 1. 全局安装 CLI
 npm install -g atlas-project-harness
-
-# 2. 进入项目目录一键装配
-cd your-project && atlas init
+atlas init
 ```
 
-> **平滑升级与刷新**：
-> - 升级全局 CLI：`atlas upgrade`（升级当前正在运行的那份安装，按它所在的 npm prefix 装；不会去改系统目录里的另一份，也不建议 sudo）；
-> - 刷新项目工程线束：`atlas update`（安全刷新 `.atlas/` 资产与平台 Skills，业务代码与配置严格保护）。
->
-> **日常开发工作流**：通过 `atlas workflow`（或直接在对话中用大白话提需求）即可串联计划、最小上下文派工、独立审查与收口；需求收口前显式刷新结构事实并跑完独立审查，零手动对账负担！
+然后在 **Coding Agent 对话里**选择首次接入方式：已有代码用 `/atlas-apply adopt`，全新项目用 `/atlas-apply all`。和 Agent 核对应用路径和配置，建立项目基线，再回到终端运行 `atlas check --fast`。
 
----
+- **多个独立 Git 仓库**：先看[多仓接入](/guide/solution)，由父仓管理清单和版本锁。
+- **纯后端项目**：看[测试与验收标准对账](/guide/backend-test)，不需要为接口搭一个页面。
+- **正在评估工具**：看[框架横评与选型](/guide/comparison)和[架构分工](/concepts/architecture)。
 
-## 💬 社区与交流群
+## 社区交流
 
-加入 Atlas 官方钉钉交流群，探讨 AI 编程与 Project Harness 实践、交流工作流落地经验、反馈真实业务场景：
-
-<div align="center" style="margin: 28px 0;">
-  <a href="https://qr.dingtalk.com/action/joingroup?code=v1,k1,wnhPdhM5jGAW/bvbixua4P0eUPQGBoodsrdcpLeOEG1uRVJIwrSsXmL8oFqU5ajJ&_dt_no_comment=1&origin=1" target="_blank" style="text-decoration: none;">
-    <img src="/images/atlas-dingtalk-group.png" alt="Atlas 钉钉交流群" width="240" style="border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); display: inline-block;" />
-  </a>
-  <p style="margin-top: 12px; color: var(--vp-c-text-2); font-size: 14px;">
-    📱 钉钉扫码，或 <a href="https://qr.dingtalk.com/action/joingroup?code=v1,k1,wnhPdhM5jGAW/bvbixua4P0eUPQGBoodsrdcpLeOEG1uRVJIwrSsXmL8oFqU5ajJ&_dt_no_comment=1&origin=1" target="_blank">点击此处直接唤起入群</a>（二维码永久有效）
-  </p>
-</div>
+[加入钉钉交流群](/guide/community) · [在 GitHub 反馈问题](https://github.com/sunwenzhe-git/atlas/issues) · [参与贡献](/guide/contributing) · [English overview](/en/)
 
 </div>

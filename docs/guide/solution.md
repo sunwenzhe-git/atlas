@@ -33,20 +33,19 @@
 
 ## 三、接入（三步）
 
-```bash
-# ① 各成员仓先装配 + 开户
-cd web && atlas init          # 装线束（已有 Atlas 资产的仓跳过）
-#   再对 Agent 说一句：「帮我把这个项目接入 Atlas 工作流」（存量项目 = /atlas-apply adopt）
-cd ../api && atlas init && …
+1. **先接入成员仓。** 分别在 `web/` 和 `api/` 中执行 `atlas init`，再在各自的 Agent 会话里用 `/atlas-apply adopt` 接入已有代码。已完成接入的成员跳过此步。
+2. **在父仓识别成员。** 父目录应是独立的 Git 仓库，成员目录保持未跟踪且不被忽略。回到父仓根目录执行：
 
-# ② 父仓识别成员并建 solution 层
-cd ..            # 这里是父仓（solution 根）
-atlas solution adopt --name <方案名>
+   ```bash
+   atlas solution adopt --name demo
+   ```
 
-# ③ 父仓提交清单、配置、锁与父级资产
-git add -A ':!web' ':!api' && git commit -m "adopt solution"
-atlas solution check
-```
+3. **确认父仓的首次提交。** 检查 `git status`，只暂存并提交父仓的清单、配置、锁、接线与父级资产，避免把成员目录一起加入。父仓有了 `HEAD` 后再检查：
+
+   ```bash
+   atlas solution diff
+   atlas solution check
+   ```
 
 **成员目录必须保持 untracked**：在父仓执行 `git clean -ffdx` 会连成员工作区一起删掉。
 
@@ -206,7 +205,7 @@ atlas solution task create --requirement REQ-001 --apply
 
 - 这是**合法过渡态**，不是错误：`solution check` 会为每个成员常驻
   `未装线束` 提醒，属预期；
-- 但它不是 Phase 1 的目标形态，`unified`（父仓统持）要等 Phase 2；
+- 这种布局不等于启用 `unified`。当前支持的 `federated` 模式仍按成员仓分别检查本地资产；
 - 迁移方向：成员逐仓 `atlas init` + 开户 → 域资产下沉 → 父仓只留跨仓产品事实/ E2E / 清单 / 锁。
   **在第一条真实跨仓需求出现之前迁移成本最低**（此时成员资产量最小）。
 

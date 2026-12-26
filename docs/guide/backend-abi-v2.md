@@ -93,7 +93,7 @@ v1 的归一化记录以「文件 + 行号」为隐含身份，抽取器一换�
 
 ## 5. 门判定
 
-输入：manifest、execution、产品事实声明的 AC 集合（`owned_acs`）、模式、可选基线。
+输入：manifest、execution、产品事实声明的 AC 集合（`owned_acs`）、模式、可选基线、`debt_policy`（当前接线校验器固定以 `debt_policy=true` 调用）。
 
 | 场景 | advisory | enforce |
 |---|---|---|
@@ -109,8 +109,8 @@ v1 的归一化记录以「文件 + 行号」为隐含身份，抽取器一换�
 
 - **advisory** 只降级「覆盖类」缺口；测试失败与基线退化仍是硬失败。
 - 基线按 `AC -> {covered: bool, dims: []}` 比对：原先 `covered=true` 现在不是，或已覆盖维度减少，即净减。
-- 基线文件：`.atlas/runs/backend-abi-v2-baseline.json`（`scripts/backend_abi_v2_baseline.py --write` 生成）。缺失 ⇒ advisory `[BASELINE]` WARN、enforce ⇒ 退出码 `3`（先跑基线脚本）；损坏 ⇒ 退出码 `2`；净减 ⇒ `1`。
-- `dims` 缺口本身只 WARN，不随 `mode` 升 FAIL。
+- 基线文件：`.atlas/runs/backend-abi-v2-baseline.json`（`scripts/backend_abi_v2_baseline.py --write` 生成）。缺失 ⇒ advisory WARN（基线未落盘，不阻断）、enforce ⇒ 退出码 `3`（先跑基线脚本）；损坏 ⇒ 退出码 `2`；净减 ⇒ `1`。
+- 维度不单独设缺口门：非法 token 只移入 `dims_bad` 并报 WARN，维度减少按基线净减判 `FAIL`。
 
 ## 6. 退出码
 
@@ -144,9 +144,9 @@ backend_test:
 | `test_dir` | 项目根相对 POSIX 路径 |
 | `extractor` / `extractor_command` | 二选一；同时声明 = `2` |
 | `result` / `result_command` | 二选一；同时声明 = `2` |
-| `report_path` | 必须位于 `.adapter-out/` |
+| `report_path` | 必须位于 `.adapter-out/`；非法 ⇒ 未就绪 `3` |
 
-- `targets[]` 必填；v2 **不再兼容顶层平铺字段**，只写平铺字段而没有 `targets` ⇒ 退出码 `2`。
+- `targets[]` 必填；v2 **不再兼容顶层平铺字段**，只写平铺字段而没有 `targets` ⇒ 接线校验器记未就绪（退出码 `3`，`atlas_check` 记 `SKIP`；`validate_declaration` 纯函数层对缺 `targets` 报配置错误 `2`）。
 - `mode: enforce` 缺 `extractor`/`extractor_command` 或缺 `result`/`result_command` ⇒ 退出码 `3`。
 - `targets` 不是数组、项不是对象、`mode` 越界 ⇒ 退出码 `2`。
 

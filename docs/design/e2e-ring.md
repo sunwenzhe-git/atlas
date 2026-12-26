@@ -1,13 +1,13 @@
 ---
 title: E2E 环设计
-description: E2E = 页面分片 + 总索引（唯一入口、机器可校验、一例一片、分片键只认页面）；testid 应然（分片）⇔ 实然（前端源码）双向校验；状态 red→green；完成门硬门 + 显式例外；Node-Playwright 单轨。
+description: E2E = 页面分片 + 总索引（唯一入口、机器可校验、一例一片、分片键只认页面）；testid 应然（分片）⇔ 实然（前端源码）双向校验；状态 red→green；完成门硬门 + 显式例外；浏览器轨 Node-Playwright 单轨，非浏览器/外部靶场走 external/hybrid 外部执行器。
 ---
 
 # E2E 环设计
 
 > E2E 用例 = **页面分片 + 总索引**：唯一入口、机器可校验、一例一片、分片键只认页面；testid **应然源 = 用例分片，实然 = 前端源码**，按页由机器**双向集合校验**。
 >
-> 契约正文位于 `.atlas/rings/e2e/reference.md` + `.atlas/skills/atlas-e2e/SKILL.md`，本页是设计依据。
+> 契约正文见 `.atlas/rings/e2e/reference.md`。会话技能 `atlas-e2e` 位于项目的宿主技能目录。
 
 ---
 
@@ -31,7 +31,7 @@ E2E 在真实项目里有三种典型死法：
 
 - 总索引 `e2e-index.md`（唯一入口 + 状态账本）；
 - 页面分片 `cases/<page>.md`（每例一片，**唯一要人维护的东西**）；
-- 派生脚本 `scripts/<page>.ts`（机器生成、可重生成）；
+- 派生脚本 `scripts/<page>.spec.ts`（机器生成、可重生成）；
 - 前端源码里的 `data-testid`（执行锚点）。
 
 一条需求流过五步：
@@ -85,7 +85,7 @@ E2E 在真实项目里有三种典型死法：
 product/e2e/
 ├── e2e-index.md        总索引（唯一入口；主表 + 反向视图）
 ├── cases/<page>.md     页面分片（`atlas-case` 块）
-└── scripts/<page>.ts   E2E 脚本（由分片派生，Node-Playwright 单轨）
+└── scripts/<page>.spec.ts   浏览器页 E2E 脚本（由分片派生；Node-Playwright 单轨）
 ```
 
 **三条硬规则**：① 总索引唯一入口且机器可校验；② 一例一片（归断言落点页，跨页记 `pages[]` 不复制）；③ 分片键只认页面。
@@ -121,8 +121,8 @@ product/e2e/
 
 - 分片另有 `intent` 字段：**可证伪的一句话声明**（这条用例证明什么），不得是「页面显示正确」类模糊表述。
 - **`step` / `expected` 行式语法**：`<动词> <testid> [<值>]  # 中文说明`，词表封闭：
-  - **动作（14 词，封闭）**：`click` `fill` `type` `select` `check` `uncheck` `press` `hover` `dispatch` `refresh` `goto` `waitFor` `download` `upload`（`click` / `hover` 缺省追加 `force: true`，`dispatch` = 合成事件直发，`type` = 逐字键入——力面三态、适用边界与值域封闭见契约 §5.5）
-  - **断言（13 词，封闭）**：`text` `contains` `count` `visible` `hidden` `enabled` `disabled` `checked` `unchecked` `value` `countOptions` `attr` `delta`（相对值增量断言，应对未读数 / 购物车类累加业务，无需硬编码初始基数）
+  - **动作（16 词，封闭）**：`click` `fill` `type` `select` `check` `uncheck` `press` `hover` `read` `refresh` `goto` `waitFor` `download` `upload` `dispatch` `send`（`click` / `hover` 缺省追加 `force: true`，`dispatch` = 合成事件直发，`type` = 逐字键入，`read` = 运行时取数入用例变量，`send` = 动作阶段发请求并捕获响应标量入变量——力面三态、适用边界与值域封闭见契约 §5.5）
+  - **断言（16 词，封闭）**：`text` `contains` `count` `countOptions` `visible` `hidden` `absent` `enabled` `disabled` `checked` `unchecked` `value` `attr` `delta` `request` `api`（`delta` = 相对值增量断言，应对未读数 / 购物车类累加业务，无需硬编码初始基数；`absent` = 元素不存在；`request` = 请求载荷断言；`api` = 主动接口断言）
   - `expected` 行可加 `initial:` / `unchanged:` 豁免前缀；中文降为 `#` 注释。
 
 ---
@@ -135,7 +135,7 @@ product/e2e/
 - **用例结构硬规则**：**R7** 同一用例内对同一实体不得既断言存在又断言消失（一个可判定终态 = 一条用例）；**R8** 断言前必须让目标元素可见（先切页签 / 展开）；**R10** 跨页用例的终态断言必须落在断言落点页上求值；**precondition 不得说谎**。
 - **R9 空转禁止 + 零步基线（运行期门）**：`expected` 的每条断言在**未执行任何 `step` 的初始态**必须**不成立**。生成器按页产 `test_<page>__zero_step_baseline`——只 `goto`，逐条求值该页全部用例断言并集，命中即 FAIL 并指名。两条显式豁免：`initial:`（本就该在初始态成立 ⇒ 排除出基线）；`unchanged:`（「动作不改变它」才是被测属性 ⇒ 双向判定）。
 - **seed 数据模型**：`precondition` 升为**结构化 seed 块**（实体 × 字段，幂等 upsert，session 实体统一「已登录」）；播种通道 = `stack-profile` e2e 段**声明式**；**声明 / 发射解耦开关**（`e2e.seed.mode: enforce | declare`）——`enforce` 每条用例独立发射运行期播种，`declare` 只参与静态 models 对账与依赖标注（专为状态累加链项目设计，避免破坏性动作被前置播种强行撤销）。
-- **追溯门（跨环，WARN）**：域内页面全「已实现」的域，其域级产品事实定义的每个 AC 必须被索引主表 ≥1 条 `关联AC` 指向，零挂靠 ⇒ WARN + 逐域清单。覆盖关系是**派生量**（真相源 = 主表 `关联AC` + 域级 AC 定义行），不设手工对账表。
+- **追溯门（跨环，WARN）**：覆盖就绪的域（页级 `覆盖就绪`，缺列回落 `实现状态=已实现`），其域级产品事实定义的每个 AC 必须被索引主表 ≥1 条 `关联AC` 指向（或登记不可验清单），零挂靠 ⇒ WARN + 逐域清单。覆盖关系是**派生量**（真相源 = 主表 `关联AC` + 域级 AC 定义行），不设手工对账表。
 - **网络打桩派生**：用例分片声明的 `mock:` 与 fixture 在生成期编译并内联；fixture 引用缺失时生成器中止，孤儿与 schema 收紧由作者与独立审查承担（§5.8）。
 - **判据 / 探针独立对拍**：门的三部分（判据句、探针、统计）都可能单独错，须拿与被测对象**不同来源**的事实对拍。
 
@@ -143,10 +143,10 @@ product/e2e/
 
 ## 八、脚本与执行
 
-- 运行器由 `product/stack-profile.yaml` 的 `e2e.runner` 决定；一页一脚本，派生可重生成（定制放 `scripts/_support/`）。
-- `baseURL` 不硬编码：唯一地址 = `e2e.app_base_url`（**真实应用单段**）；为 `null` ⇒ 生成器报「未就绪」（退出码 3 + `--json` 的 `not_ready`），调用方判 `SKIP`，不猜默认。
+- 运行器由 `product/stack-profile.yaml` 的 `e2e.runner` 决定（`node-playwright` 缺省 | `external` | `hybrid`；`python-playwright` 已退役）；浏览器页一页一脚本，派生可重生成（定制放 `scripts/_support/`）；`external:<target>` 页不生成 `.spec.ts`，统一写 `<scripts_dir>/.atlas-external-manifest.json`。
+- `baseURL` 不硬编码：唯一地址 = `e2e.app_base_url`（**真实应用单段**，浏览器轨使用；纯 `external` 时可空）；为 `null` ⇒ 生成器报「未就绪」（退出码 3 + `--json` 的 `not_ready`），调用方判 `SKIP`，不猜默认。
 - **就绪探针（区分真红与假红）**：执行前用**标准库 TCP 探针**探测靶场服务；未声明地址或端口不通 ⇒ 显式判 `SKIP (ENV_ISSUE)`，防止「服务没起」被误当成整批用例断言 `FAIL`。
-- **运行器单轨化**：整体退役 python-playwright，单轨定型为 **Node-Playwright**（`@playwright/test`）；生成脚本一律为一页一脚本 `scripts/<page>.ts`，通过 `testMatch: "scripts/*.ts"` 确定性收集。
+- **运行器定型**：整体退役 python-playwright，浏览器轨定型为 **Node-Playwright**（`@playwright/test`）；生成脚本一律为一页一脚本 `scripts/<page>.spec.ts`。非浏览器 / 外部靶场走 **`e2e.runner: external | hybrid`**（`RFC-20261216-02`）：页面表用 `external:<target>` 路由，外部执行器把真实输出归一为 `e2e-external-report` v2 信封（`shared/schemas/e2e-external-report.json`；探针不通 ⇒ `SKIP env_not_ready`，`source=manual` / 漏覆盖 / 假绿 ⇒ `FAIL`）。
 - **测试环境运行隔离**：全栈 E2E / 后端真实测试与本地 dev server 隔离，后端测试统一采用独立库（如 `app_test`），杜绝测试过程清空 / 污染前端日常联调数据。
 - **运行态排查留底与证据链**：E2E 运行失败时保留排查现场，生成结构化证据快照（含终端错误留底与 failure 截屏），杜绝偶发红灯被静默吞掉。
 - **断言须真可见**：`text` / `contains` / `value` 先断可见再比值（隐藏元素同样有文本，直比 = 假绿）。
@@ -191,6 +191,6 @@ product/e2e/
 
 | 环 | 接口 |
 |---|---|
-| `atlas facts` | **AC → 用例上游**（`关联AC` 回指 AC ID）；AC 文案规范 = 文案类断言来源；「用户旅程走查」用户确认 = 前置人侧门 |
-| `atlas structure` | `structure/` 事实 = **参考基线仅参照**；`data-models` 事实 = seed × models 静态对账对象；路由表 = 影响面识别输入 |
-| `atlas apply` | 影响面识别（需求文本 + 路由表 + **索引页面表**）；apply 在实现前跑，新用例置 `red`、不回写执行状态 |
+| `atlas-facts` | **AC → 用例上游**（`关联AC` 回指 AC ID）；AC 文案规范 = 文案类断言来源；「用户旅程走查」用户确认 = 前置人侧门 |
+| `atlas-structure` | `structure/` 事实 = **参考基线仅参照**；`data-models` 事实 = seed × models 静态对账对象；路由表 = 影响面识别输入 |
+| `atlas-apply` | 影响面识别（需求文本 + 路由表 + **索引页面表**）；apply 在实现前跑，新用例置 `red`、不回写执行状态 |

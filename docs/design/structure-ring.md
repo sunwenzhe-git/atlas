@@ -1,6 +1,6 @@
 ---
 title: 结构环设计
-description: 第一环：读代码产出实然结构事实，落 .atlas/spec/structure/，既是项目级事实又能被 `atlas workflow dispatch` 注入；适配器 AST/正则抽取 + 多信号投票候选域；CGC 图谱为可选增强，仅两条有限消费面（routes 文件枚举 + advisory 影响面基准，DESIGN.md D77）、用前现刷。
+description: 第一环：读代码产出实然结构事实，落 .atlas/spec/structure/，既是项目级事实又能被 `atlas workflow dispatch` 注入；适配器 regex 抽取 + 多信号投票候选域；外部 AST 图谱已 D202 退役，语义透镜（FRAS）为可选影响面基准（atlas 只读不产，未维护即 not_ready），基线新鲜度由收口显式刷新承担。
 ---
 
 # 结构环设计
@@ -38,34 +38,34 @@ description: 第一环：读代码产出实然结构事实，落 .atlas/spec/str
 
 ---
 
-## 三、代码图谱（CGC）对结构环的深度优化
+## 三、语义透镜（FRAS）与影响面基准
 
-Atlas 把 **CGC（CodeGraphContext，MIT）** 作为**可选增强**集成（消费面只有两条：`routes` 的文件枚举通道与 advisory 影响面基准，边界由 `DESIGN.md` D77 定形）：补「文件枚举范围一致」与「影响面有可对账基准」两个具体场景。**事实抽取与候选域聚类不走图谱**——抽取的解析逻辑两端同份；域归类拨归 `rings/structure/reference.md` §2.1 的多信号投票。
+结构适配器负责枚举源码中的事实，候选域由多种信号共同决定。项目维护的 `cognition.fras` 用于识别潜在影响面和结构召回，不参与事实枚举或域划分。
 
-### 3.1 事实抽取：从正则盲盒 → 适配器 + 语义透镜
+### 3.1 事实抽取与影响分析的分工
 
 - **痛点**：传统适配器靠 `os.walk` + 正则遍历源码。在现代工程（文件式路由、AST 别名导入、动态路由）里经常**抽 0 条**，抽取只好靠 Agent 肉眼通读，浪费大量上下文 Token。
 - **历史**（2026-10-05 图谱批 → 2026-11-19 D202 退役）：外部 AST 图谱双通道（`--backend graph|regex`）曾作为抽取增强；前后端双场实测证明调用边对现代工程全线失效后退役。`--backend` 旗标与 cgc 兼容 shim 已移除（2026-12-08 退役收尾），适配器统一走 regex 枚举，输出 `backend: regex` 恒定。
-- **语义透镜**：代码定位改走两级 cognition.fras 业务说明的反向 1-hop 反查（`adapters/_graph.py`，接触面见 `shared/stack-profile.md` §3.6）——给影响面推导供候选，不给抽取供枚举。
+- **语义透镜**：代码定位改走两级 cognition.fras 业务说明的反向 1-hop 反查（`adapters/_graph.py`，接触面见 `shared/stack-profile.md` §3.6）——给影响面推导供候选，不给抽取供枚举；透镜行由采纳仓 AOCI 管线 / 人工维护，atlas 只读不产。
 - **确定性铁律**：枚举排序固定、输出无时间戳，同一代码态重跑**字节级一致**（对账门的存在前提）。
 
 ### 3.2 候选域提议：从人工猜测 → 多信号投票聚类
 
 - **痛点**：结构抽取第一步要从散乱代码里「提议候选域」供产品事实定稿。靠目录名启发式人工猜测，面对扁平目录或跨目录调用时主观且易误判。
-- **多信号投票**（实现口径，`rings/structure/reference.md` §2.1）：信号 = 路由 / 页面目录簇 · 模块 / 目录簇 · 数据表 / 模型命名簇 · 接口路径前缀簇；跨域或信号冲突的域标「信号冲突」，由产品事实定稿。**不走调用拓扑聚类**——`DESIGN.md` D77 ① 明文否掉；cgc 0.6.13 实测 JSX 渲染引用不产生调用边，调用拓扑对组件世界也不成图。
+- **多信号投票**（实现口径，`rings/structure/reference.md` §2.1）：信号 = 路由 / 页面目录簇 · 模块 / 目录簇 · 数据表 / 模型命名簇 · 接口路径前缀簇；跨域或信号冲突的域标「信号冲突」，由产品事实定稿。**不走调用拓扑聚类**——`DESIGN.md` D77 ① 明文否掉；外部图谱时代实测 JSX 渲染引用不产生调用边，调用拓扑对组件世界也不成图。
 
-### 3.3 事实新鲜度：用前现刷（Zero-Daemon）
+### 3.3 事实新鲜度：显式刷新 + 收口新鲜度门
 
 - **痛点**：结构文档生成后极易随代码演进腐化；若起常驻后台 watcher，watcher 又容易静默挂掉或漏事件。
-- **用前现刷**：适配器与刷新脚本调用前强制执行 `_graph.ensure_index()`——比对当前 `git HEAD` 与脏文件指纹，无变化秒过、有变化现刷，用「构造」杜绝过期状态，而不是靠常驻守护进程。
-- **全量索引决断**：受控实验证实 `cgc update` 的增量语义**只加不减**（删除已提交文件后仍残留废弃符号），会使调用链与符号表对已删代码静默答错。因此 Atlas 坚决维持 `index --force` **全量重建**（约 17 秒），以绝对确定性保障结构基准不失真。
+- **显式刷新**：实现完成后、收口前运行 `python3 .atlas/scripts/refresh_structure.py --root . --chain`。检查输出并处理漂移，`finish` 会核对结构事实的新鲜度。
+- **基线冻结**：`_meta.json.baseline` 记录刷新基线；`--chain` 无漂移且四前置满足时自动推进，有漂移冻结待终审；显式 `--apply` 零变化承诺不推进，`--advance-baseline` 显式越过。
 
 ### 3.4 结构事实向下游贯通：影响面推导 + 对账门
 
-- **影响面推导**：基于图谱衍生 `.atlas/scripts/impact_report.py`（沿调用拓扑 BFS 分层反查 L1 / L2 / L3），为后续变更产出 `impact.json` 影响面预测。
-- **变异对账闭环**：在 apply / 收口阶段，由 `impact_reconcile.py` 执行双向对账门（预测影响面 vs 实际 `git diff`），漏改或基准漂移显式报警，完成「结构基准 ↔ 代码实现 ↔ 变更收口」的闭环。
+- **影响面推导**：`scripts/impact_report.py` 基于两级 `cognition.fras` 的 R 边做反向 1-hop 单跳反查（path 级、排序去重），产出 `impact.json` 候选面（advisory 基准；未维护透镜 ⇒ 退出码 3 `not_ready`，预测集退化需求卡声明集）。多跳传递面归 agent 语义判断，机器只给候选。
+- **对账闭环**：在 apply / 收口阶段，由 `impact_reconcile.py` 执行双向对账门（预测影响面 vs 实际 `git diff`），漏改或基准漂移显式报警，完成「结构基准 ↔ 代码实现 ↔ 变更收口」的闭环。
 
-> 图优化的更多工程设计见 [代码图谱 (Code Graph)](/innovations/code-graph)。
+> 语义透镜的更多工程设计见 [语义透镜 (FRAS)](/innovations/code-graph)。
 
 ---
 
@@ -96,7 +96,7 @@ Atlas 把 **CGC（CodeGraphContext，MIT）** 作为**可选增强**集成（消
 │   ├── domains/<domain>.md         # L2：paths = 域 globs
 │   ├── global/                     # directory-map / routes
 │   └── {current,legacy}/<domain>/  # apis / data-models
-├── .adapter-out/                   # 适配器提取中间件、图谱新鲜度标记（.gitignore，不入库）
+├── .adapter-out/                   # 适配器提取中间件（.gitignore，不入库）
 ├── .atlas/                         # atlas 包（含 adapters/_graph.py、scripts/impact_report.py）
 └── product/                        # prd / e2e
 ```
@@ -119,6 +119,6 @@ Atlas 把 **CGC（CodeGraphContext，MIT）** 作为**可选增强**集成（消
 | 通道 | 谁跑 | 何时 | 覆盖 |
 |---|---|---|---|
 | **语义** | 结构环语义区（AI / 人工） | 收口后按需 | 经验 / 规范 / 坑（`atlas:facts` 标记**外**） |
-| **事实** | `refresh_structure.py`（读适配器 → 填 `atlas:facts` 区 → 推进基线） | 显式 `--chain`（收口后 / CI）或手动 | 表 / 字段 / 路由 / 接口（标记**内**） |
+| **事实** | `refresh_structure.py`（读适配器 → 填 `atlas:facts` 区 → 推进基线） | 显式 `--chain`（收口前或在 CI 中）或手动 | 表 / 字段 / 路由 / 接口（标记**内**） |
 
-事实刷新是**纯脚本**，收口后 / CI 显式调用（D205 退役钩子；finish 时没刷新就退回，拒收没刷新的收口），升级无接线冲突。语义区留给 AI，事实区由脚本保鲜。
+事实区由脚本刷新，语义区由 Agent 维护。任务归档不会自动触发刷新。

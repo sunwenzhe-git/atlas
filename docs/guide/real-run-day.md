@@ -5,7 +5,7 @@
 
 ## 0. 隔离口径(2026-10-24 维护者拍板)
 
-- 维护者/使用者正在用的 checkout **不碰**(分支可能被占用)。真跑日在靶场仓的 **detached worktree** 里执行:`git worktree add --detach <独立目录> <基线 ref>`——不建分支、不切用户分支、**不提交**;产物(重装配、`.atlas-run/`)全部留在 worktree,用完即弃或留观察。
+- 维护者/使用者正在用的 checkout **不碰**(分支可能被占用)。真跑日在靶场仓的 **detached worktree** 里执行:`git worktree add --detach <独立目录> <基线 ref>`——不建分支、不切用户分支、**不提交**;重装配产物留在 worktree,用完即弃或留观察;运行期证据默认落仓库外(见 §2)。
 - 登录态 `state.json` 若被 gitignore(通常如此):从用户 checkout **只读复制**到 worktree 对应位置(不覆盖、不删除原文件;会话短命,复制后立即用)。
 - 会写盘的动作(重装配、跑 E2E、复制登录态)按报备规矩在执行前说明。
 
@@ -17,16 +17,16 @@
 
 1. **重装配**:靶场仓(或其 worktree)里跑 `install.sh --update`(等价 `atlas update`)——副本、装配戳、MANIFEST 一次到位。
 2. **装配基线校验**:跑 `atlas check`,确认「装配版本」行 ok(D145 manifest 配对校验先行;`manifest.digest ≠ 装配戳 ⇒ WARN 指名重装`,逐文件指名差异)。
-3. **生成物重生成 + 对账**:分片重生成;对账旧失败构件目录(`.atlas-run/`)——**Playwright 每次起跑会清空它**(留证留存窗口 = 到下一次起跑,跨轮取证先归档)。
+3. **生成物重生成 + 对账**:分片重生成;对账旧失败构件目录(运行期目录,默认仓库外 `/tmp/atlas-e2e/<repo>/current`,控制台按 run 分配 `<cache>/atlas-e2e/<repo-slug>/runs/<run-id>/`)——**Playwright 每次起跑会清空当前 run 目录**(留证留存窗口 = 到下一次起跑;`atlas_verify` 起跑前与 teardown 会把证据归档到 `<evidence>/<run-id>/`,跨轮取证仍可先归档)。
 4. **净场协议**(先例 2026-10-17):清零 → 静置 >15s 节流窗 → 复清,再起跑。
 5. **真跑**:按分片跑 E2E(全局兜底链路按 gates 2.2 口径)。
-6. **留档**:证据落 `product/e2e/reviews/<日期>/`(README + results.json;留证产物路径一并登记)。
+6. **留档**:证据落 `product/e2e/reviews/<日期>/`(README + report.json;运行目录内 results.json 留证产物路径一并登记)。
 
 ## 3. 咬合清单(七项,逐项勾;咬合一处、回写一处)
 
 | # | 咬合对象 | 判「咬到」的证据 | 回写面 |
 |---|---|---|---|
-| 1 | D108 失败留证 | 注红/失败轮 ⇒ `.atlas-run/<用例目录>/` 出 trace.zip+截图成对(2026-10-25 首轮实测:红 28 构件);随后全绿轮 ⇒ 零新增(实测 2 passed 零构件) | gates 2.2 行 |
+| 1 | D108 失败留证 | 注红/失败轮 ⇒ 运行期目录(默认 `/tmp/atlas-e2e/<repo>/current`,控制台按 run 注入 `ATLAS_RUN_DIR`;证据归档到 `ATLAS_EVIDENCE_DIR`,默认 `/tmp/atlas-e2e/<repo>/evidence`)出 trace.zip+截图成对(2026-10-25 首轮实测:红 28 构件);随后全绿轮 ⇒ 零新增(实测 2 passed 零构件) | gates 2.2 行 |
 | 2 | adapters 面(D70/F42 `adapter_gaps`) | `atlas check` 的 adapter_gaps 行现状与升档规则比对(逐格,不预填) | gates 对应行 |
 | 3 | hover 未解观察(bugs 未解段) | 若复现:trace 在手 ⇒ 按「复现 ≥2 次 + 固定节拍证据」判升/出 | bugs.md 该行 |
 | 4 | goto 计数递增(bugs 未解段) | 复跑对照:递增仍在/消失 | bugs.md 该行 |

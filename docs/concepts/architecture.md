@@ -65,7 +65,7 @@
 * **定义**：“这一次迭代具体改什么、哪个 Agent 来改、怎么一步步改”；
 * **执行体**：由内置的 `atlas workflow` 承担（负责任务调度与需求级流程挂载；底层对接各类 Agent 交互平台）；
 * **特性**：
-  * 任务卡（`prd.md`、`implement.md`）随着开发结束而归档；
+  * 任务卡与派工单（`prd.md`、`dispatch.md` 等）随着开发结束而归档；
   * 会话上下文随着任务完结而重置；
   * 任务只对当前具体修改负责，没有项目全局视野。
 
@@ -75,12 +75,13 @@
 
 在传统的任务执行流中，开发者常常“先写代码，写完随手写两句说明”；在 Atlas 中，这个流程被严格逆转：
 
-1. **Phase 1.6 强约束**：需求卡被批准后、动手写代码之前，强制触发 `atlas-apply <需求ID>`（由 Agent 在会话中执行的技能）；
-2. **三问门分流**：
+1. **需求落点与任务卡**：先用 `atlas workflow requirement` 建需求落点并置 `已确认`（`<资产根>/requirements/<slug>/requirement.md` + `items.md`），再 `atlas workflow plan --requirement <落点>` 建任务卡；任务卡只承接引用需求条目，不复制需求正文。需求变更 / 缺陷分别落 `changes/<CHG-id>/`、`bugs/<BUG-id>/` 增量节点；
+2. **实现前触发 `atlas-apply <需求ID>`**：由 Agent 在会话中执行的技能（不是终端命令；`dispatch` 派工单不自动下发该步骤，需显式触发）；
+3. **三问门分流**：
    * 改动了既有系统能力？
    * 需要人类确认新的 UI 交互？
    * 该功能需要可重复自动化验收？
-3. **编译应然资产**：
+4. **编译应然资产**：
    * 若有任一为“是”，必须先在 `product/facts/` 中更新受影响域的 AC，并在 `product/e2e/cases/` 生成用例分片；
    * 只有应然资产编译就绪并通过全部前置门禁，Agent 才被允许进入代码编写阶段。
 
@@ -92,7 +93,7 @@
 
 | Agent Harness 子系统 | 课程落点 | Atlas 对应 | Atlas 的差异 |
 |---|---|---|---|
-| Instructions | AGENTS.md / CLAUDE.md | init 注入指针 + skills 瘦桩 + `shared/global-rules.md` | 入口是路由，规则随包版本化 |
+| Instructions | AGENTS.md / CLAUDE.md | init 注入指针 + 项目技能副本 + `shared/global-rules.md` | 入口是路由，规则随包版本化 |
 | State | progress.md / feature_list.json | 执行层任务 + 结构基线 + ADR + E2E 索引 | 门禁判定 + 人审落账，跨会话可对账（门禁只报告，不改写资产） |
 | Verification | init.sh / 测试命令 | `atlas check` 两档 + 硬门 + 变异证明 | 双向对账，门禁自证会红 |
 | Scope | WIP=1 / 完成定义 | 三问门 + AC + 覆盖维度 | 需求级裁剪；覆盖维度只提示缺口，不替代语义审查 |

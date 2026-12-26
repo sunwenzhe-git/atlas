@@ -1,195 +1,159 @@
-# 30 秒快速上手
+# 快速开始：从安装到第一条需求
 
-Atlas 采用现代化的一键全局 CLI 机制，内置自建任务执行层（`atlas workflow`），你可以在任何新老项目中以极简命令启动。
+首次使用分三步：**在终端安装工具 → 在 Agent 对话里建立项目基线 → 回到终端检查**。已完成接入？直接看[第一条需求](#first-task)或[升级与更新](#update)。
 
----
+::: tip 多个独立 Git 仓库？
+如果前端、后端分别有自己的 `.git`，请先看[多仓接入](/guide/solution)。不要把父目录当成一个普通应用来初始化。单仓里有多个应用，仍按本页操作。
+:::
 
-## 1. 依赖环境准备
+## 1. 在终端安装 {#install}
 
-在开始之前，请确保你的开发环境满足以下要求：
+准备 **Node.js 18+、Python 3.10+ 和 Git**。Windows 原生 PowerShell / CMD（beta）可用 `py -3` 或 `python`，不要求安装 Git Bash。只有使用内置浏览器运行器时，项目才需要提供 Playwright 和浏览器。
 
-* **Node.js 18+**（CLI 运行环境）
-* **Python 3.10+**（核心校验器与生成引擎）
-* **Playwright**（E2E 测试运行器：Node 版，由项目 `node_modules` 提供）
-
----
-
-## 2. 全局安装 CLI 与项目初始化
-
-在你的终端中执行：
+在项目根目录运行：
 
 ```bash
-# 全局安装 Atlas CLI
 npm install -g atlas-project-harness
-
-# 进入你的项目目录
-cd your-project
-
-# 一键初始化并装配 Atlas 工作流（自动探测平台、下发 Skills 与契约）
+atlas version
 atlas init
-
-# 如项目已有自己的文档规范（例如产品文档在 docs/），首次装配时指定资产根
-atlas init --assets-root docs
 ```
 
-首次 `atlas init` 会询问**项目级资产根**（回车 = 默认 `product/`），也可用 `--assets-root` / `--adr-dir` 非交互指定；选择写入项目根 `atlas.config.yaml`（git 跟踪）。`atlas update` 只读该配置，不重新询问或换根。
+首次交互安装时，按回车使用默认资产根 `product/`。如果产品文档统一放在 `docs/`，把最后一行**换成** `atlas init --assets-root docs`。选择会写入 `atlas.config.yaml`；下文所有 `product/` 路径都以默认值为例。
 
-**`.atlas/` 里哪些要提交**：`atlas init` 会往项目已有的 `.gitignore` 追加一条默认规则——`.atlas/*` 忽略，但放行 `.atlas/tasks/` 与 `.atlas/spec/`。被忽略的是**装配包**（契约、校验器、模板，`atlas update` 会整包刷新，不需要进仓库）；**要提交的是 `.atlas/spec/`（结构事实）和 `.atlas/tasks/`（任务账本）**——它们和资产根下的产品事实一样随项目变化，其中域清单、项目约定和收口证据无法从代码重新生成。不提交的话，同事克隆后会缺这些文件，结构刷新与收尾检查都会按「未开户」跳过。有两种情况 Atlas 不会替你写这条规则：项目没有 `.gitignore`（不首创，只在报告里给出建议行），或你已写过自己的 `.atlas` 规则（以你的为准）——这两种情况请自行确认 `spec/` 与 `tasks/` 没被忽略。
+看到「装配完成」，说明工具已就位。此时 `product/stack-profile.yaml` 还是草稿，**项目基线尚未建立**。
 
-### `atlas init` 会自动为你完成什么？
+::: details 安装改了哪些文件？哪些要进 Git？
+- `.atlas/` 保存工具、模板、校验器和契约。装配副本可用 `atlas update` 刷新；`.atlas/spec/`（结构和项目约定）与 `.atlas/tasks/`（任务和证据）是项目自己的内容，要随仓库提交。
+- `atlas.config.yaml`、资产根里的项目文档和 `AGENTS.md` 中的 Atlas 指引也要随项目保留。安装器按项目情况处理测试配置和 Pi 扩展。
+- 项目技能装入已存在的 `.agents/skills/`、`.claude/skills/`、`.codex/skills/`；未找到这些目录时默认创建 `.agents/skills/`。`atlas-reviewer` 是单独的只读审查者配置。
+- 若项目没有 `.gitignore`，安装器只提示建议；已有自定义 `.atlas` 规则时也不会替你改写。检查 `git status`，确保没有忽略 `spec/` 和 `tasks/`。默认建议为：
 
-**四样主件**（atlas 与宿主执行器之间的全部耦合面）：
-
-1. **整包镜像**：把契约、环文档、校验器、模板、适配器整包复制到项目 `.atlas/`（日后所有规则与机器校验的唯一正本；skill 与文档都指回这里，不存第二份）；
-2. **下发专用 Skills 瘦桩**：按探测到的平台目录（`.agents/skills/`、`.claude/skills/`、`.codex/skills/`）各装一份轻量入口——`atlas-structure`、`atlas-facts`、`atlas-e2e`、`atlas-apply`、`atlas-grill`、`atlas-design-review`、`atlas-ablate`。桩本身不装规则，第一步就指回 `.atlas/`；
-3. **建立执行层骨架**：`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`；并做项目接线（`AGENTS.md` 指针 / 测试配置 / `.gitignore` / pi 扩展，幂等）；
-4. **只读审查 Agent**：*（pi 宿主）*`.pi/` 下落地并登记 `/atlas` 控制台扩展（`/atlas status` 报**开户态**——「装配 ≠ 开户」，非 pi 项目不创建 `.pi/`），并下发 `atlas-reviewer` 只读审查者配置（工具集不含写文件与 bash）。结构事实刷新**无钩子**（D205 退役 `after_archive`）：收口后显式跑 `refresh_structure.py --chain`，finish 时没刷新就退回，拒收没刷新的收口。
-
-**两步卫生件**：清理历史遗留 / 已退役的 skill；建资产根骨架（默认 `product/`；由 `atlas.config.yaml` 解析，已有内容永不覆盖）。
-
-### 升级与更新机制（Update & Upgrade）
-
-Atlas 支持两层解耦的平滑升级机制：
-
-1. **升级全局 CLI（`atlas upgrade`）**：  
-   当 Atlas 官方发布了新版本时，`upgrade` 会安装到**当前正在运行的那份**所在的 npm prefix（不是 npm 默认 prefix）：
-   ```bash
-   atlas upgrade              # 自动升级至 latest 标签（只动正在运行的那份）
-   atlas upgrade --tag beta   # 升级至指定标签（如 beta）
-   atlas upgrade --dry-run    # 仅预览目标 prefix 与安装命令
-   ```
-   > 机器上若有两份安装（例如用户 prefix 与 `/usr/local`），它会先打印两份路径、标明生效的那份，只升级生效的那份；目标目录不可写时会退出并给非 sudo 处置——**不要用 `sudo npm install -g`**，那会多出一份系统安装。
-
-2. **刷新项目内工程线束（`atlas update`）**：  
-   升级全局 CLI 后，进入你的项目目录，一键安全刷新 `.atlas/` 资产与平台 Skills 瘦桩：
-   ```bash
-   cd your-project
-   atlas update               # 安全刷新当前项目工程线束与平台 Skills
-   atlas update --dry-run     # 预览更新改动，不实际写入
-   ```
-   > 🛡️ **安全保证**：`atlas update` 会刷新 `.atlas/` 核心契约、校验器、模板、项目接线与平台 Skills 瘦桩，并重新对账生成 `.atlas/VERSION` 版本戳；你的业务资产（如 `<资产根>/stack-profile.yaml`（默认 `product/stack-profile.yaml`）、已编写的 E2E 用例与领域规格等）受到严格保护，绝不覆盖。
-
----
-
-## 3. 核对技术栈画像 (`<资产根>/stack-profile.yaml`，默认 `product/stack-profile.yaml`)
-
-安装完成后，项目根目录会生成一份技术栈画像草稿。**不用你手改**：首跑开户时 Agent 会带着你逐项核对（`origin` / `apps` / `role` / `adapters`）后落盘。出厂草稿含占位符，未替换占位符前 `atlas check` 必有门禁 FAIL —— 这是 fail-closed 的预期行为，不是装坏了：
-
-```yaml
-product: MyAwesomeApp
-origin: greenfield          # greenfield: 全新项目 | adopt: 存量老项目接入
-
-apps:
-  - name: web
-    path: frontend
-    kind: frontend          # frontend | backend | fullstack | mobile
-    role: landing           # landing: 当前落地实现 | legacy: 事实来源（重构/存量项目才有）
-    stack: React + Vite     # 自由文本，仅作展示，atlas 不据此做任何判断
-  - name: api
-    path: backend
-    kind: backend
-    role: landing
-    stack: FastAPI
-
-adapters:                   # null = 该类事实降级为 agent 撰写
-  routes: null              # 路由 / 页面清单
-  api: null                 # 接口清单
-  models: null              # 数据模型清单
-  tests: null               # 测试现状
-
-e2e:
-  runner: node-playwright
-  node_modules: frontend/node_modules   # node 运行器的依赖目录（相对项目根）
-  app_base_url: http://127.0.0.1:8000
-  review: null              # null = 默认使用会话模型；可配置备用模型做交叉审查
-
-```
-
-> `apps[]` 的 `name` / `path` / `kind` / `role` 四项为**必填**（缺一即被 `validate_stack_profile` 判 FAIL），`origin` 只有 `greenfield` / `adopt` 两个取值。
-
----
-
-## 4. 怎么快速使用？（大白话五场景）
-
-Atlas 完全做到了**“日常全自动，低频全靠大白话”**：
-
-### 场景 A：存量老项目首次接入（最常用）
-唤起技能（确定性入口）：
 ```text
-/atlas-apply adopt
+.adapter-out/
+.atlas/*
+!.atlas/tasks/
+!.atlas/spec/
 ```
-也可以只说一句大白话，让 Agent 自己选模式：
-```text
-“帮我把这个项目接入 Atlas 工作流”
-```
-无论哪种入口，Agent 都会扫描现有代码拓扑，建立应然资产起点（不瞎猜老业务用例，只登记基线），并在开户前与你核对画像草稿、把占位符换成真实路径。
+:::
 
-> ⚠️ **装配 ≠ 开户**：`atlas init` 只装配线束（`.atlas/`、资产根骨架（默认 `product/`）、AGENTS.md 指针）。**开户产物是 `<资产根>/facts/`（旧仓 `prd/`） 与 `.atlas/spec/structure/` 的内容**——两者为空就是尚未开户。所以「已经装过 atlas」不代表已接入：若 Agent 回你「已接入」或反问「是不是接过了」，直接敲 `/atlas-apply adopt`（开户按产物存在与否断点续跑）。
+## 2. 在 Agent 对话里首次接入 {#adopt}
 
-> 完整流程、为什么存量页面不会把门禁刷红、后端项目的补充配置，见 [存量项目接入指南 (adopt)](/guide/legacy-adoption)。
+用支持项目技能的 Coding Agent 打开同一个仓库。下面两个入口**只选一个**。`atlas-apply` 是会话技能，不是终端里的 `atlas apply` 命令。
 
-### 场景 B：全新空白项目立项
-唤起技能：
-```text
-/atlas-apply all
-```
-或对 Agent 说：
-```text
-“跑一下三环全量构建，建立应然基线”
-```
-Agent 全量串行初始化 `structure → facts → e2e`。
+| 你的项目 | 在对话里输入 | 会得到什么 |
+|---|---|---|
+| 已经有代码 | `/atlas-apply adopt` | 盘点现有结构，记录各业务域的基本产品事实；不为老页面批量补写历史用例。见[存量项目接入](/guide/legacy-adoption) |
+| 从零开始 | `/atlas-apply all` | 依次建立结构事实、产品事实和端到端验收用例（E2E） |
 
-### 场景 C：日常迭代提需求（100% 自动无感）
-你**无需手工拼装校验流程**，只需先建需求落点再创建任务（如 `atlas workflow requirement --slug opt-01 --text "优化配音列表"` → 置 `**状态**：已确认` → `atlas workflow plan --unit OPT-01 --requirement product/requirements/opt-01`）：
-* 工作流在 Phase 1.6 **自动调度 Agent 执行** `atlas-apply <需求ID>` 技能完成应然资产编译；
-* 需求要拆成多张**互相独立**的任务卡时，在需求节点写拆分声明 `split.md`（与 `requirement.md` / `items.md` 同目录；表 `| 组 | 条目 | 依赖 | 标题 |`，条目列只写本节点 `items.md` 的条目 ID，依赖列写组 id、空 / `—` 表示独立可并行），再跑 `atlas workflow plan --unit <ID> --requirement <落点>`：≥2 组生成 `<ID>-01..NN` 平级卡、1 组仍是 `<ID>` 单卡，每张卡预填该组 `requirement-items.md` 领取引用行；幽灵 ID / 跨节点 ID / 依赖成环等直接报错（exit 2），条目未被任何组引用只 WARN；AC 写进组标题（`AC-<DOMAIN>-NNN` 且已沉淀产品事实）；重跑 plan 按当前声明重写机器行并保留人工行，改动了已推进卡的依赖、标题或拆分组时命令行会 WARN 提示；不再生成的纯机器骨架子卡默认只报告、不删除，确认后加 `--prune-orphans` 清理；
-* 需求写完收口时，显式跑 `refresh_structure.py --chain` 刷新最新代码事实（无钩子，finish 时没刷新就退回，拒收没刷新的收口）；多张卡并行时收口次序固定：全部写完 → 统一暂存 → 逐卡交错 `verify A → finish A → verify B → finish B`（别先全量 verify 再逐个 finish——变更/缺陷节点会被自动暂存的产物判 `scope_stale`），每张卡 verify 审的是**整个暂存区**（`review_scope.files` 含其他卡改动，门不拦，全绿不等于只审过本卡；卡自带 `paths` / 覆盖矩阵才把审查对到本卡）。
+如果宿主不显示斜杠菜单，也可以直接说：「请用项目里的 `atlas-apply` 技能接入这个已有项目。先和我核对技术栈画像，再建立基线。」
 
-任务做到一半想看进度，跑 `atlas workflow progress --unit <任务ID>`（只读探针：聚合派工 / 暂存改动 / 审查轮次 / 覆盖矩阵四格，不写盘不改状态）。注意「命中」只是路径级存在性而非内容级证据，验收结论仍以 `verify` 与审查报告为准。
+核对 `product/stack-profile.yaml` 时，重点看以下几项：
 
-### 场景 D：一键体检与门禁自检
-随时可在终端跑一条命令检查全项目应然资产与门禁状态（`--fast` 为秒级轻量体检，仅跑静态校验器与生成物新鲜度；默认模式还会跑出厂测试与浏览器真跑）：
+| 字段 | 怎么核对 |
+|---|---|
+| `origin` | 已有项目用 `adopt`，新项目用 `greenfield` |
+| `apps[]` | 每个应用都要有 `name`、相对项目根的 `path`、`kind` 和 `role` |
+| `kind` / `role` | 类型为 `frontend`、`backend`、`fullstack` 或 `mobile`。当前实现用 `landing`，只作参考的旧实现用 `legacy`；存量项目不等于 `legacy` |
+| `adapters` | 检查路由、接口、模型和测试各自的提取方式。`null` 表示该项没有自动提取，需由 Agent 维护 |
+| `e2e` | 要跑浏览器用例时，确认运行器、依赖目录和测试环境地址。纯后端可看[后端测试接入](/guide/backend-test) |
+
+## 3. 回到终端检查 {#check}
+
 ```bash
 atlas check --fast
 ```
 
-### 场景 E：启动可视化 E2E 控制台
-在终端敲入一行命令，立刻拉起本地有头慢动作控制台：
+先看每一行，再看末尾的「当前阶段」和「建议下一步」。`ok` 表示这一项检查通过，`WARN` 提醒你核对，`FAIL` 会让检查以退出码 1 结束。`SKIP` 表示没执行，`N/A` 表示不适用。
+
+| 看到的结果 | 下一步 |
+|---|---|
+| 「已装配 · 待开户」，`validate_stack_profile` 指出无效的 `kind` / `role` | 回到 Agent 核对画像。若刚安装，出厂占位符还没替换；不必重装 |
+| `validate_facts` 提示缺 `product/facts/facts.md` | 检查资产根是否正确，按第 2 步继续建立产品事实。只有空目录不算完成接入 |
+| `validate_structure` 跳过，提示缺 `_meta.json` | 检查 `.atlas/spec/structure/` 是否已有结构基线，让 Agent 完成结构盘点 |
+| E2E 显示 `N/A` 或 `SKIP` | 看行内原因。存量项目刚接入时可能还没有用例；有验收要求时，必须另查实际执行结果 |
+
+`--fast` 不运行 E2E。要验收浏览器行为，先准备好用例、脚本、依赖和隔离的测试环境，启动应用，再运行 `atlas check`。想看一条用例如何操作，用 `atlas console` 打开[评审控制台](/innovations/e2e-console)。这两种检查都不能替代项目自己的单测或集成测试。
+
+## 4. 跟一条需求走一遍 {#first-task}
+
+日常可以直接告诉 Agent：「按 Atlas 做昵称编辑。验收标准是保存后刷新个人资料页仍显示新昵称。先和我确认本次范围。」以下是底层操作，方便你核对进度或手动接手，**不是一组要连续粘贴执行的命令**。
+
+### 创建候选稿，确认要改的行为
+
 ```bash
-atlas console
+atlas workflow requirement --slug profile-name --text "修改昵称后，刷新个人资料页仍显示新昵称。"
 ```
 
-### 场景 F：多仓产品（solution，Phase 1）
-当产品由多个独立 git 仓组成时，不要在父目录直接 `atlas init`；用 solution 层做只读整合：
+这会在 `product/requirements/profile-name/` 创建确认稿 `requirement.md` 和条目表 `items.md`。`profile-name` 是需求目录名，下面的 `PROFILE-01` 是领取这条需求的任务卡 ID。
+
+1. 和 Agent 核对范围、验收标准、受影响的业务域（`affected_domains`）与「按域变更 delta」（每个域具体改了什么）。先核对已有产品事实，不要把拟议行为当成现状。
+2. 确认后把 `requirement.md` 中的 `**状态**：候选` 改为 `**状态**：已确认`。候选稿不能建卡。
+3. 对本例中受影响的域，确保其产品事实已提交且与 `HEAD` 一致，再登记事实快照。该命令会更新并暂存确认稿，以便收口时判断基线是否变化。
 
 ```bash
-# 在父目录（solution 根）执行；Phase 1 只支持 federated
-atlas solution init --name <方案名> --member web=web --member api=api
-# 已有成员资产时自动识别
-atlas solution adopt --name <方案名>
-# 只读查看 / 对账 / 检查 / 锁定
-atlas solution status
-atlas solution diff
-atlas solution check
-atlas solution lock --update
+atlas workflow fact-snapshot --requirement product/requirements/profile-name
 ```
 
-- 父级 `init` 只建立 `atlas.solution.yaml`、首版锁（成员齐全且不在 detached HEAD 时）与父级产品事实骨架；不迁移成员资产，`unified` 属 Phase 2。
+### 建卡、领取条目、准备实现
 
-完整的玩法说明（职责矩阵 / 成员开户 / 第一条跨仓需求 walkthrough / 需求路由 / 日常锁维护）见 [多仓接入玩法](./solution.md)。
-- solution 根需先 `git init`（成员目录保持 untracked、不 ignore）；`atlas solution check` 在根非 git 时会 WARN。
-- 成员仓保持独立、untracked 且不被 ignore；solution 根只跟踪 Atlas 资产、清单与锁。
-- Phase 1 不搬移成员产品事实/结构/E2E，不做成员代码提交；`unified` 与成员代码提交属 Phase 2，`import`/`export` 属 Phase 3，多 host / 跨仓图谱等属 Phase 4 可选增强。
-- CI 门禁用 `atlas solution check --strict`：锁须随父仓提交，流水线按锁逐成员 clone + checkout 后再跑（命令样例见 `shared/solution.md` §5.1）。
-- ⚠️ 成员目录是 untracked：在 solution 根执行 `git clean -ffdx` 会删除整个成员工作区及未提交改动。
-- 契约正文见 `shared/solution.md`。
-
-跨仓需求派单（Phase 1 增量）：
 ```bash
-# 在 atlas.solution.yaml 写 requirements[]（requirement_root 引用成员落点，scope 已废弃），并在 solution-facts.md 写 AC
-atlas solution requirement create --id REQ-001 --text "父完整需求" --member web=@slice.md --apply
-# 成员/父落点置 已确认 后建卡（旧跨仓卡原地 migrate）
-atlas solution task create --requirement REQ-001 --apply
-atlas solution task status --requirement REQ-001
+atlas workflow plan --unit PROFILE-01 --requirement product/requirements/profile-name
 ```
-`create` 默认 dry-run；`--apply` 只写成员 `.atlas/tasks`（`--no-start`，不自动领取），任务仍需成员自己 `atlas workflow plan`。
+
+`--requirement` 引用需求落点，不能传一段说明文字。打开 `.atlas/tasks/PROFILE-01/requirement-items.md`，按模板领取 `items.md` 的条目，例如来源 `product/requirements/profile-name#R-01`，并更新领取数。再生成派工单：
+
+```bash
+atlas workflow dispatch --unit PROFILE-01
+```
+
+查看 `.atlas/tasks/PROFILE-01/dispatch.md`。实现前让 Agent 执行 `/atlas-apply PROFILE-01`，核对受影响的规则和用例。这个例子要验证的是刷新后读到的昵称，而非「保存成功」提示是否出现。
+
+### 验证改动，再交给独立审查者
+
+完成实现后，跑项目测试和适用的 E2E，补齐任务卡 `coverage-matrix.md` 中条目与验证证据的对应关系。刷新结构事实（Windows 可用 `python` 替代 `python3`）：
+
+```bash
+python3 .atlas/scripts/refresh_structure.py --root . --chain
+```
+
+查看刷新结果，用 `git add` 暂存本次要交付的文件。**审查范围是整个暂存区**，先核对清单：
+
+```bash
+git diff --cached --stat
+atlas workflow verify --unit PROFILE-01
+```
+
+- `verify` 默认不跑项目测试。需要把确定的测试命令并入审查时，用 `--check-cmd`，例如项目确实提供 `npm test` 时可加 `--check-cmd "npm test"`。
+- 会话执行器首次返回「待审」时，把 `review-request.md` 交给独立的子 Agent，只审不改；按派工包返回 `cli.json` 后复跑 `verify`。详见[独立审查](/concepts/review)。
+- 随时可以用 `atlas workflow progress --unit PROFILE-01` 查看进度。路径命中只说明有哪些文件改动，不代表验收通过。
+
+::: warning 审查报告是 PASS，但测试失败了？
+以这次核验的完整结果为准。比如 `npm test` 失败，先修复问题，核对暂存区，再带上原命令重跑 `atlas workflow verify --unit PROFILE-01 --check-cmd "npm test"`。省略测试命令重跑，不能证明失败的测试已经通过。见[审查与检查结果怎么读](/concepts/review#verification-results)。
+:::
+
+核验通过、适用的验收完成后再收口：
+
+```bash
+atlas workflow finish --unit PROFILE-01
+atlas check --fast
+```
+
+收口后核对需求状态和产品事实的写回结果。已收口的需求变更并回原需求目录的确认稿和条目表。
+
+- **审查内容已变化**：核对新暂存的文件，重新 `verify` 后再 `finish`。
+- **写回时暂存失败**：用 `git status`、`git diff` 和 `git diff --cached` 区分未暂存内容与已暂存内容。先解决索引冲突，保留重试期间的人工修改，再按错误提示重试。文件出现在工作区不等于已经暂存成功。
+
+::: details 一条需求要拆成多张任务卡怎么办？
+在同一需求目录的 `split.md` 中写表 `| 组 | 条目 | 依赖 | 标题 |`。条目引用本节点 `items.md` 的 ID，依赖写组 ID，空或 `—` 表示独立。再运行 `plan`：两组及以上生成 `PROFILE-01-01`、`PROFILE-01-02` 等卡；只有一组仍用原卡 ID。检查未分组条目的警告。
+
+共用暂存区时，先完成所有改动并统一暂存，再按 `verify A → finish A → verify B → finish B` 交错收口。前一张卡的写回可能改变暂存区，使提前生成的审查结果过期。需要隔离改动时，在主工作树用 `atlas workflow worktree init --name profile` 创建独立工作树；分支完成并提交后，回主树用 `atlas workflow worktree merge --name profile` 合并，再跑 `atlas check --fast`。
+:::
+
+## 升级与更新 {#update}
+
+| 目的 | 先预览 | 确认后运行 |
+|---|---|---|
+| 升级当前生效的全局 CLI | `atlas upgrade --dry-run` | `atlas upgrade`，或用 `atlas upgrade --tag beta` 指定标签 |
+| 刷新某个项目的工具和技能 | `atlas update --dry-run` | 在该项目根目录运行 `atlas update` |
+
+两步作用范围不同。全局升级不会逐个改写你的项目；项目更新沿用 `atlas.config.yaml` 中的资产根。若机器上有多份 CLI，先看预览列出的实际安装位置，避免用 `sudo` 再装一份。升级前可查[更新日志](/guide/changelog)。

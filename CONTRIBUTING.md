@@ -41,7 +41,7 @@ npm run docs:build
 
 ## 跨平台测试与远程 CI 回路
 
-Atlas CI 固定覆盖四条环境轨（均写入 `ATLAS_TEST_ENV`）：`ubuntu-posix`（`ubuntu-22.04`）、`macos`（`macos-15`）、`windows-git-bash`（`windows-2022`）、`windows-native`（`windows-2022` + `ATLAS_DISABLE_GIT_BASH=1`）。
+[GitHub Actions](.github/workflows/tests.yml) 覆盖三种环境：`ubuntu-posix`、`windows-git-bash` 和 `windows-native`（隔离 Git Bash）。macOS 在本地跑全量。四种环境都保留测试收集基线；修改测试后，在 macOS 上用 `ATLAS_TEST_ENV=macos python3 -m pytest tests/ -q` 同时校验实时收集结果与基线。
 
 - **平台中立与 skip 治理**：测试代码统一使用 `tests/_platform.py` 的 `env_label()` / `platform_skip(...)` / 跨平台夹具 helper，禁止在 `tests/test_*.py` 裸写 `os.name` / `sys.platform` / `platform.system`，禁止在 helper 函数内隐藏 `pytest.skip`。全部跳过声明须登记在 `tests/platform_skips.json` 并指向 `research/` triage 锚点，由 `tests/test_platform_skips.py`（静态 AST + 四环境 collected 基面）与 `.github/scripts/pytest_dispatch.py`（运行时 `skip-audit.json`）双层校验。
 - **本机无 Windows 时的远程验证**：把分支推到 GitHub 远端后，通过 `.github/workflows/tests.yml` 的 `workflow_dispatch` 触发：

@@ -56,11 +56,10 @@ Atlas 随包自带了一个**纯 Python 标准库编写的本地轻量级可视�
 * 点击单条用例右侧的**「执行」**按钮，立刻弹起真实的 Playwright 浏览器窗口；
 * 自带慢动作滑块（默认 `500ms` 慢速步进）：人类可以清晰、从容地看清模型的每一次点击、文本输入、下拉选单和弹窗跳转；
 * 按钮是否跳动、样式是否错位、文案是否符合业务直觉，肉眼一目了然。
+* 外部靶场用例（`e2e.runner` 为 `external` / `hybrid`，页面路由 `external:<target>`）走 `e2e.external.targets[].run_case_command`，经环境变量 `ATLAS_EXTERNAL_EXEC_REF` 注入当前用例引用，不弹 Playwright 窗口；指纹按 `ext_target` / `ext_digest` 隔离到目标粒度。
 
 ### 2. “执行通过”才解锁“人工 Review”（严肃门禁）
-* 控制台设立了极其严肃的状态机锁：**只有当底层 Playwright 脚本在真实应用中跑出绿色通过态，右侧的「人工 Review 通过」勾选框才会真正解锁**；
-* 杜绝脚本红灯但人类盲目打勾放行；
-* 也杜绝脚本绿灯但界面视觉崩塌的伪通过。
+只有执行通过的用例才能勾选「人工 Review 通过」。脚本验证的是已写出的断言；如果布局错位或交互不符合预期，即使脚本通过，也应保留未通过状态并记录问题。
 
 ### 3. 单并发隔离与故障现场保留
 * **单并发控制（Concurrency = 1）**：同一时间严格只跑一条用例，其余执行按钮临时置灰，防止多用例并行读写数据库导致数据污染；
@@ -69,19 +68,18 @@ Atlas 随包自带了一个**纯 Python 标准库编写的本地轻量级可视�
 
 ### 4. 单写者架构与提交落盘 (Append-Only Ledger)
 * **本地状态保护**：页面上的每一次执行状态与人工勾选，先且仅保存在浏览器本地（`localStorage`，刷新页面不丢失）；
-* **原子落盘**：只有人类审视全盘无误、点击右上角全局**「提交」**按钮时，才一次性原子写入两处：
-  1. 向 `product/e2e/reviews/console/events.jsonl` 追加一条不可篡改的事件快照；
-  2. 派生人读的 `product/e2e/reviews/console/ledger.md` 评审账本；
-  3. 原子回写 `product/e2e/e2e-index.md` 索引表中的用例状态列（`red → green`）。
+* **提交记录**：点击右上角全局**「提交」**按钮后，服务端更新以下记录（路径按 `layout.assets_root` 解析，默认资产根为 `product/`）：
+  1. 向 `<资产根>/e2e/reviews/console/events.jsonl` 追加事件快照，并派生人读的 `<资产根>/e2e/reviews/console/ledger.md` 评审账本；
+  2. 原子回写 `<资产根>/e2e/e2e-index.md` 索引表中的用例状态列（`red → green`）。
 
 ### 5. 评审指纹与陈旧度（内容一变，勾就作废；无关的改动不连坐）
-* **它补的洞**：账本原先只记「这条被人工勾过」，不记「勾的是哪一版」。审完之后代码继续改、生成脚本重新发射，账本仍然显示已评审——这是最隐蔽的一类假验收：**曾经有人看过 ≠ 当前版本已验收**；
-* **指纹形态（D174）**：逐用例快照写入 `prov.fp = {script, block, rest, shared, app}`——`block` 是该 `test(...)` 到下一个 `test(` 的原文，`rest` 是同文件块外原文（imports / 文件内 helper），`shared` 是从 spec / config / setup / prepare 静态 import 闭包可达的非 spec 脚本聚合散列（未被引用的探针不参与），`app` 是应用代码**工作区内容**散列。提交事件另存 `prov = {head_sha, scripts_hash, git_dirty, actor_type}` 供留痕与旧条目回退；
-* **失效范围 = 实际变化面**：只改一条 test ⇒ 只作废该条；改同文件块外代码 ⇒ 该文件全部用例作废；共享脚本或应用代码内容变 ⇒ 全部作废；commit 本身、提交账本本身不作废任何评审；用例换脚本 / 脚本里找不到 ⇒ 作废；
+* **这个标记回答什么**：人确认的是哪一版用例。评审仍然有效，不代表最新的应用代码已经回归通过。
+* **指纹形态（D174 / D198）**：逐用例快照写入 `prov.fp = {script, block, rest, shared, app, case}`（外部靶场另带 `ext_target` / `ext_digest`）——`block` 是该 `test(...)` 到下一个 `test(` 的原文，`rest` 是同文件块外原文（imports / 文件内 helper），`shared` 是从 spec / config / setup / prepare 静态 import 闭包可达的非 spec 脚本聚合散列（未被引用的探针不参与），`app` 是应用代码**工作区内容**散列，`case` 是用例分片 `atlas-case` 块的归一化内容散列（**新条目的唯一权威**）。提交事件另存 `prov = {head_sha, scripts_hash, git_dirty, actor_type}` 供留痕与旧条目回退；
+* **失效范围 = 实际变化面**：新条目以 `fp.case` 为准——只有用例内容（`step` / `expected` / `testid` 等）变化才作废该条；生成物重生成、共享脚本变化、应用代码变化都不再作废已审状态；外部靶场配置或适配器脚本变化 ⇒ 该靶场用例作废；commit 本身、提交账本本身不作废任何评审；用例换脚本 / 脚本里找不到 ⇒ 作废。旧条目无 `fp.case` 时退回比生成物 `block` / `rest`（忽略 `shared` / `app`）；更旧条目无 `fp` 时退回 `head_sha` + `scripts_hash` 比较（fail-closed）；
 * **对产物免疫**：`test-results/`、`playwright-report/`、trace、截图、`.last-run.json` **一律不入指纹**，否则「跑一轮就脏一次」会把真信号淹成噪声；
 * **四态复算**（`fresh` / `stale` / `legacy` / `unreviewed`）在**服务端**按当前工作区指纹逐用例计算，前端只消费结论：
   * `stale`（上述内容已变）⇒ 徽标「STALE 需重审」、复选框禁用、不计入「已评审」、顶栏单列「需重审」计数、纳入「只看未评审」筛选；
   * `legacy`（旧账本条目没有指纹）⇒ **同等按「需重审」处理**，绝不冒充已核验——否则旧条目被重新提交一次就"洗白"成新版本已验收；
   * 读不到当前指纹时同样落 `legacy`（fail-closed，不报「新鲜」）；
 * **重跑即失效**：重新执行一条用例会清掉它身上的旧勾选，新结果必须重新被人看一眼；
-* **`actor_type` 的诚实边界**：取值 `human | agent`（环境变量 `ATLAS_ACTOR_TYPE` 声明），它是**操作者的自述**、不是密码学证明。因此控制台只做「如实暴露」，真正的收口阻断仍由门禁与 `shared/closeout.md` 承担——框架不假装能证明屏幕前坐着人。
+* **`actor_type` 的诚实边界**：取值 `human | agent | unknown`（环境变量 `ATLAS_ACTOR_TYPE` 声明，非法值落 `unknown`），它是**操作者的自述**、不是密码学证明。因此控制台只做「如实暴露」，真正的收口阻断仍由门禁与 `shared/closeout.md` 承担——框架不假装能证明屏幕前坐着人。

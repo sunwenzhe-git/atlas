@@ -92,15 +92,30 @@ export default defineConfig({
 
     nav: [
       { text: '快速开始', link: '/guide/quick-start' },
-      { text: '框架横评', link: '/guide/comparison' },
-      { text: 'Token 工程', link: '/guide/token-engineering' },
-      { text: '核心架构', link: '/concepts/architecture' },
-      { text: '设计方案', link: '/design/overview' },
-      { text: '创新设计', link: '/innovations/e2e-console' },
-      { text: '门禁系统', link: '/gates/iron-gates' },
-      { text: '技能生态', link: '/ecosystem/skills' },
+      {
+        text: '了解 Atlas',
+        items: [
+          { text: '什么是 Project Harness', link: '/concepts/project-harness' },
+          { text: '框架横评与选型', link: '/guide/comparison' },
+          { text: '核心架构', link: '/concepts/architecture' },
+          { text: '设计方案', link: '/design/overview' },
+          { text: 'Token 工程', link: '/guide/token-engineering' }
+        ]
+      },
+      {
+        text: '使用指南',
+        items: [
+          { text: '存量项目接入', link: '/guide/legacy-adoption' },
+          { text: '多仓接入', link: '/guide/solution' },
+          { text: '技能与 Agent', link: '/ecosystem/skills' },
+          { text: '独立审查', link: '/concepts/review' },
+          { text: 'E2E 评审控制台', link: '/innovations/e2e-console' },
+          { text: '门禁系统', link: '/gates/iron-gates' }
+        ]
+      },
       { text: '社区交流', link: '/guide/community' },
       { text: '更新日志', link: '/guide/changelog' },
+      { text: 'English', link: '/en/' },
       { text: `v${pkg.version}`, link: 'https://github.com/sunwenzhe-git/atlas/releases' }
     ],
 
@@ -109,6 +124,21 @@ export default defineConfig({
     ],
 
     sidebar: [
+      {
+        text: '🚀 开始使用',
+        collapsed: false,
+        items: [
+          { text: '快速开始：从安装到第一条需求', link: '/guide/quick-start' },
+          { text: '存量项目接入指南 (adopt)', link: '/guide/legacy-adoption' },
+          { text: '多仓接入指南 (solution)', link: '/guide/solution' },
+          { text: '后端测试与 AC 提取', link: '/guide/backend-test' },
+          { text: '后端测试 ABI 参考', link: '/guide/backend-abi-v2' },
+          { text: '主流框架横评与选型', link: '/guide/comparison' },
+          { text: 'Token 节流与上下文工程', link: '/guide/token-engineering' },
+          { text: '破局 Vibe Coding', link: '/guide/how-it-works' },
+          { text: '更新日志 (Changelog)', link: '/guide/changelog' }
+        ]
+      },
       {
         text: '📐 设计方案',
         collapsed: false,
@@ -135,25 +165,11 @@ export default defineConfig({
         ]
       },
       {
-        text: '🚀 开始使用',
-        collapsed: false,
-        items: [
-          { text: '30 秒快速上手', link: '/guide/quick-start' },
-          { text: '存量项目接入指南 (adopt)', link: '/guide/legacy-adoption' },
-          { text: '多仓接入玩法 (solution)', link: '/guide/solution' },
-          { text: '后端测试与 AC 提取', link: '/guide/backend-test' },
-          { text: '主流框架横评与选型', link: '/guide/comparison' },
-          { text: 'Token 节流与上下文工程', link: '/guide/token-engineering' },
-          { text: '破局 Vibe Coding', link: '/guide/how-it-works' },
-          { text: '更新日志 (Changelog)', link: '/guide/changelog' }
-        ]
-      },
-      {
         text: '⚡ 创新设计',
         collapsed: false,
         items: [
           { text: 'E2E 用例评审控制台', link: '/innovations/e2e-console' },
-          { text: '代码图谱 (Code Graph)', link: '/innovations/code-graph' },
+          { text: '语义透镜与影响分析 (FRAS)', link: '/innovations/code-graph' },
           { text: '变异证明 (Mutation Proving)', link: '/innovations/mutation-proving' },
           { text: '断言规范与累加链解耦', link: '/innovations/assertions' },
           { text: '流水线自感知上报', link: '/innovations/self-reporting' },

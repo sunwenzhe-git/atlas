@@ -13,7 +13,7 @@
           │
           ▼
   2. 基于模板记录问题取证与决策权衡
-     cp proposals/TEMPLATE.md proposals/RFC-YYYYMMDD-01-主题.md
+     cp proposals/TEMPLATE.md proposals/RFC-YYYYMMDD-序号-英文主题.md
           │
           ▼
   3. 修改代码并追加测试钉子 (tests/)
@@ -49,7 +49,7 @@ Atlas 要求所有对流水线本体的改动，必须将**“问题记录 + 决
 3. **改动面清单 (Affected Surface)**：
    * 涉及的契约、校验器、适配器；
 4. **验证与测试结果 (Verification)**：
-   * 本地 `pytest tests/` 与 `atlas check` 输出。
+   * 本地 `pytest tests/` 与 `python3 scripts/atlas_check.py --fast` 输出。
 
 ---
 

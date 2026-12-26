@@ -26,12 +26,10 @@ letting machines compare it with reality.
 
 Atlas separates two planes:
 
-- **The project plane** describes the repository as it should be: business rules, acceptance criteria,
-  structural facts, and acceptance cases that can actually fail.
-- **The requirements plane** describes a single change: the task, the implementation, and its close-out.
+- **The project plane** separates what the code does today (structural facts) from what users should expect (business rules, acceptance criteria and test cases).
+- **The requirements plane** tracks a single change from a confirmed requirement to tasks, implementation and review.
 
-Work always enters through the project plane. A requirement is compiled into the expected assets *before*
-implementation starts, so that "what should happen" is written down before "what was built" exists.
+Before implementation, agree on what should change. For example, a successful display-name edit should survive a page reload. A “Saved” message alone doesn't establish that.
 
 ## Core concepts
 
@@ -42,13 +40,9 @@ not as conversation history. They are the reference against which implementation
 states what the product should be, and another proves acceptance against a real running application. Each
 ring has a single owner and a single output location.
 
-**Gates.** A gate is a machine reconciliation between declared assets and actual code, artifacts or tests.
-Gates return a verdict and an exit code. They cannot be negotiated with; if the expected and the actual do
-not match, the gate fails.
+**Gates.** `atlas check` compares declarations with the available evidence. A `FAIL` blocks the check; a `WARN` flags something to inspect. `SKIP` means the check didn't run and `N/A` means it doesn't apply. Neither counts as a passing test.
 
-**Assembly and adoption.** Assembling the harness is not the same as adopting it. Assembly installs the
-contracts, validators and skill stubs into a project. Adoption produces the expected assets for that
-project. A project that was assembled but never adopted has no expected state yet.
+**Assembly and adoption.** In your project root, install the CLI with `npm install -g atlas-project-harness` and run `atlas init`. Then use `/atlas-apply adopt` for an existing project or `/atlas-apply all` for a new one in your coding agent's chat. Confirm the project profile and run `atlas check --fast` in the terminal. This quick check doesn't run end-to-end tests.
 
 **Apply.** Apply is the orchestration step that compiles a requirement, or an existing codebase, into the
 project-level assets. It runs before implementation, not after.
@@ -56,13 +50,9 @@ project-level assets. It runs before implementation, not after.
 **Workflow.** The execution layer plans a task, dispatches only the facts and conventions relevant to the
 files being touched, verifies the change independently, and closes the task out with a receipt.
 
-**Seals.** A seal is a signed acceptance record. It binds a delivered change to the upstream assets it was
-accepted against, so that later readers can tell what was accepted, against which version, and in what
-order.
+**Seals.** A seal records which version of the upstream assets a change was checked against.
 
-**Independent review.** Review happens in a separate process with a fresh context and read-only access.
-The reviewer is not the author, and the number of files actually reviewed is reconciled against the number
-that should have been reviewed.
+**Independent review.** An external CLI or a separate agent with a fresh context reviews the change without editing it. `atlas workflow verify` reviews staged changes; it doesn't run project tests by default.
 
 ## What Atlas is not
 

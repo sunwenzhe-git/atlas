@@ -90,7 +90,7 @@ GPU 显存资源受限，主流厂商的动态 KV Cache 存活时间（TTL）通
 
 > 本节涉及的扩展组件（rtk / context-mode / subagents / warm-cache 等）的完整清单，见姊妹篇 [Pi Agent 生产级扩展清单](/ecosystem/pi-extensions)。
 >
-> **📍 归属口径（防误读）**：第二、三、四维（subagent 路由 / RTK / warm-cache）挂在 **Pi 宿主侧配置**（`~/.pi/agent/`），**不随 atlas npm 包分发**——本文是「Pi 宿主 + Atlas 线束」组合的生产实践记录，不是 atlas 包能力清单。atlas 包在这套组合里的角色 = 工程线束（应然资产 + 机器门禁）与第五维的图谱 advisory 基准。
+> **📍 归属口径（防误读）**：第二、三、四维（subagent 路由 / RTK / warm-cache）挂在 **Pi 宿主侧配置**（`~/.pi/agent/`），**不随 atlas npm 包分发**——本文是「Pi 宿主 + Atlas 线束」组合的生产实践记录，不是 atlas 包能力清单。atlas 包在这套组合里的角色 = 工程线束（应然资产 + 机器门禁）与第五维的语义透镜 advisory 基准。
 
 ---
 
@@ -230,7 +230,7 @@ pi.on("tool_call", async (event, ctx) => {
 
 前四维主要在执行调度与工具管道上控制膨胀，而最源头的代码理解，则依托 **Atlas** 的语义透镜 advisory 基准与宿主侧检索扩展的配合：
 1. **语义透镜反查（atlas 包件）**：结构事实区的两级 cognition.fras 业务说明（F/R/A/S 紧凑行）反向一跳反查，在 Agent 修改模块前先生成 Impact Analysis 候选（advisory 基准，不是门——候选集入独立字段不进对账集；未维护透镜行 ⇒ 诚实 `not_ready`，影响面退化需求卡声明集），让必读文件集合有据可查，不靠全仓盲目 Grep。详见 [语义透镜 (FRAS)](/innovations/code-graph)；
-2. **外部化检索沙箱（宿主侧，非 atlas 包件）**：将庞大的 API 文档与历史提交日志下沉至本地轻量全文检索库（Pi 扩展 `npm:context-mode`，挂在 `~/.pi/agent/`），模型仅提取检索片段，与图谱切片互补，把百万级仓库背景信息移出会话主干。
+2. **外部化检索沙箱（宿主侧，非 atlas 包件）**：将庞大的 API 文档与历史提交日志下沉至本地轻量全文检索库（Pi 扩展 `npm:context-mode`，挂在 `~/.pi/agent/`），模型仅提取检索片段，与语义透镜切片互补，把百万级仓库背景信息移出会话主干。
 
 ---
 
@@ -252,14 +252,14 @@ pi.on("tool_call", async (event, ctx) => {
 
 如果说 **Pi Agent + RTK + Warm-Cache** 帮你打造了一个“极致省料、手脚麻利的超级工人”，那么 **Atlas** 就是守护你整个代码仓库不腐化、不假通过、不迷失方向的**“工业级工程线束（Project Harness）”**。
 
-在 Atlas 中，我们不仅通过**代码结构事实（可选图谱增强）**和**单一事实源**为 Agent 精准瘦身上下文，还提供了：
-- 🛡️ **先把应然规则记下来**：产品事实与测试契约不锁定，代码不准动；
-- 🎬 **E2E 慢动作评审控制台**：有头浏览器回放 + 强制刷新断言，彻底终结“只改前端不落库”的伪完成；
-- ⚖️ **变异证明门禁**：四态严苛判定（FAIL / WARN / SKIP / ok），拒绝假通过。
+在 Atlas 中，我们不仅通过**代码结构事实与语义透镜（FRAS，可选增强）**和**单一事实源**为 Agent 精准瘦身上下文，还提供了：
+- 🛡️ **先确认验收标准**：实现前识别本次要改的规则和用例；
+- 🎬 **E2E 评审控制台**：看浏览器如何操作，检查刷新后的真实结果；
+- ⚖️ **[机器门禁](/gates/iron-gates)**：区分通过、失败、警告、跳过与不适用。
 
 欢迎体验并加入我们的开源社区，一起探索 AI 时代的确定性软件工程：
 
 - 📦 **一键安装**：`npm install -g atlas-project-harness`
 - 💻 **GitHub 仓库**：[https://github.com/sunwenzhe-git/atlas](https://github.com/sunwenzhe-git/atlas) （如果本文对你有启发，欢迎点个 Star ⭐！）
 - 📖 **官方文档站**：[https://sunwenzhe-git.github.io/atlas/](https://sunwenzhe-git.github.io/atlas/)
-- 🚀 **快速上手**：[30 秒快速上手](/guide/quick-start) ｜ [主流框架横评与选型](/guide/comparison)
+- 🚀 **快速上手**：[快速开始](/guide/quick-start) ｜ [主流框架横评与选型](/guide/comparison)
