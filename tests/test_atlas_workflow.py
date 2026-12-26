@@ -4085,6 +4085,74 @@ def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: 
     assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
 
 
+def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -> None:
+    """M405（issue #123）：同一候选换一条必然通过的命令，不得清除失败记录。"""
+    unit = "T-CHECK-BIND"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    command = _counted_check(root)
+    failure = run(root, *verify, "--check-cmd", command, "--json")
+    assert failure.returncode == EXIT_GATE_FAIL, failure.stdout + failure.stderr
+
+    swapped = run(root, *verify, "--check-cmd", f'"{sys.executable}" -c "pass"', "--json")
+    assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
+    assert json.loads(swapped.stdout)["paused_reason"] == "verify_command_failed"
+    assert command in swapped.stderr
+    state = root / ".atlas/tasks" / unit / "verify-check.json"
+    entry = json.loads(state.read_text(encoding="utf-8"))["checks"][0]
+    assert entry["status"] == "failed"
+    assert entry["retry_command"] == command
+
+    blocked = run(root, "finish", "--unit", unit, "--json")
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert command in blocked.stderr
+
+    (root / "check-fixed").touch()
+    recovered = run(root, *verify, "--check-cmd", command, "--json")
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+    assert json.loads(recovered.stdout)["status"] == "ok"
+    assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+def test_standalone_check_command_swap_keeps_failed_record(tmp_path: Path) -> None:
+    """M406（issue #123）：直接暂存审查入口同判——换命令通过不写 `passed`，也不新开审查轮。"""
+    from _platform import write_py_cli_shim
+
+    unit = "T-DIRECT-SWAP"
+    root = _verification_project(tmp_path, unit)
+    command = _counted_check(root)
+    fake_path = PKG_ROOT / "tests/fixtures/fake_review_cli.py"
+    cli = write_py_cli_shim(root, "review_cli", fake_path.read_text(encoding="utf-8"))
+    (root / "product/stack-profile.yaml").write_text(
+        f"impl_review:\n  executor: cli\n  cli: {cli.as_posix()}\n  llm: local\n",
+        encoding="utf-8")
+
+    def review(check: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT.with_name("atlas_review.py")), "--root", str(root),
+             "--unit", unit, "--staged", "--check-cmd", check, *args],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "FAKE_REVIEW_FILE": "src/a.ts"})
+
+    failed = review(command)
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stdout + failed.stderr
+    report_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    swapped = review(f'"{sys.executable}" -c "pass"', "--round", "2")
+    assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
+    assert command in swapped.stderr
+    assert not (report_dir / "findings" / f"{unit}.r2.json").exists()
+    state = json.loads((root / ".atlas/tasks" / unit / "verify-check.json").read_text(encoding="utf-8"))
+    assert state["checks"][0]["status"] == "failed"
+
+    (root / "check-fixed").touch()
+    repaired = review(command, "--round", "2")
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    assert run(root, "finish", "--unit", unit, "--json").returncode == 0
+
+
 def test_standalone_staged_check_blocks_task_finish_and_can_recover(tmp_path: Path) -> None:
     from _platform import write_py_cli_shim
     from _support.guarded_continuation import WriteLock

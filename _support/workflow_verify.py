@@ -118,19 +118,42 @@ def read_check_state(task_dir: Path) -> list[dict]:
         scopes = check.get("report_scopes", [])
         if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
             raise ValueError(f"检查状态的审查范围无效：{path}")
+        for key in ("command", "retry_command"):
+            if key in check and not isinstance(check[key], str):
+                raise ValueError(f"检查状态的命令无效：{path}")
     return checks
 
 
+def _bound_command(check: dict) -> str | None:
+    """该候选须重跑通过的命令：优先取绑定的原命令，旧记录退回本次命令。"""
+    return check.get("retry_command") or check.get("command")
+
+
+def _command_hint(check: dict) -> str:
+    """阻断说明里带上须重跑的命令（记录里有才带）。"""
+    required = _bound_command(check)
+    return f"（命令：{required}）" if required else ""
+
+
 def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
-                      status: str, *, report_scope: str | None = None) -> list[dict]:
+                      status: str, *, report_scope: str | None = None,
+                      command: str | None = None) -> list[dict]:
     remaining = []
     report_scopes = {report_scope} if report_scope else set()
+    retry_command = None
     for check in checks:
         if _same_candidate(check["candidate"], candidate):
             report_scopes.update(check.get("report_scopes", []))
+            if status != "passed" and check["status"] != "passed":
+                # 上一次未通过（失败 / 未完成）的命令继续绑定本候选，直到它自己通过。
+                retry_command = _bound_command(check)
         else:
             remaining.append(check)
     entry = {"candidate": candidate, "status": status}
+    if command is not None:
+        entry["command"] = command
+    if retry_command is not None:
+        entry["retry_command"] = retry_command
     if report_scopes:
         entry["report_scopes"] = sorted(report_scopes)
     remaining.append(entry)
@@ -154,24 +177,54 @@ class ExplicitCheck:
     """同一审查候选的检查事务。调用方负责持有工作流写锁。"""
 
     def __init__(self, root: Path, task_dir: Path, unit: str, trees: list[str], *,
-                 range_trees: list[dict] | None = None):
+                 range_trees: list[dict] | None = None, command: str | None = None):
         self.root = root
         self.task_dir = task_dir
         self.unit = unit
+        self.command = command.strip() if isinstance(command, str) else None
         self.checks = read_check_state(task_dir)
         self.candidate = check_candidate(root, trees, range_trees=range_trees)
         self.record("pending")
 
-    def record(self, status: str, *, report: tuple[Path, str] | None = None) -> None:
+    def _required_command(self) -> str | None:
+        """本候选上一次未通过（失败 / 未完成）的检查命令；无 ⇒ None。"""
+        for check in self.checks:
+            if _same_candidate(check["candidate"], self.candidate) and check["status"] != "passed":
+                return _bound_command(check)
+        return None
+
+    def binding_conflict(self) -> str | None:
+        """检查已通过，但本候选绑定的命令与本次不同 ⇒ 返回说明；可清除 ⇒ None。"""
+        required = self._required_command()
+        if self.command is None or required is None or required == self.command:
+            return None
+        return (f"本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
+                f"上次命令：{required}；本次命令：{self.command}。"
+                f"请用上次那条命令重跑并通过（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
+
+    def reject(self) -> None:
+        """换命令的通过不予采纳：记录恢复为原命令的失败态。"""
+        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, "failed",
+                                        command=self._required_command())
+
+    def record(self, status: str, *, report: tuple[Path, str] | None = None) -> str | None:
+        """落盘检查结果；`passed` 因命令不符被拒时返回说明，其余返回 None。"""
+        if status == "passed":
+            conflict = self.binding_conflict()
+            if conflict:
+                self.reject()
+                return conflict
         report_scope = _report_scope_key(self.root, *report) if report else None
         self.checks = write_check_state(self.task_dir, self.checks, self.candidate, status,
-                                        report_scope=report_scope)
+                                        report_scope=report_scope, command=self.command)
+        return None
 
     def changed(self) -> bool:
         trees = self.candidate["trees"]
         after = _refresh_candidate(self.root, self.candidate)
         if not _same_candidate(after, self.candidate):
-            self.checks = write_check_state(self.task_dir, self.checks, after, "pending")
+            self.checks = write_check_state(self.task_dir, self.checks, after, "pending",
+                                            command=self.command)
             return True
         if "heads" in self.candidate:
             return False
@@ -236,7 +289,8 @@ def check_state_blocker(root: Path, task_dir: Path, *, include_report: bool = Tr
                         return ("verify_command_failed",
                                 f"有未通过或未完成的范围检查记录，{_RANGE_CHECK_RETRY}")
                     return ("verify_command_failed",
-                            "有未通过或未完成的显式检查记录，请核对当前候选并重跑 verify --check-cmd")
+                            "有未通过或未完成的显式检查记录，请核对当前候选并重跑 verify --check-cmd"
+                            + _command_hint(check))
                 continue
             trees = tuple(candidate["trees"])
             if any(not scope_core.tree_abs(root, scope_core.normalize_tree_root(root, tree)).is_dir()
@@ -248,9 +302,11 @@ def check_state_blocker(root: Path, task_dir: Path, *, include_report: bool = Tr
             if _same_candidate(candidate, current[key]):
                 status = "失败" if check["status"] == "failed" else "未完成"
                 if heads is not None:
-                    return "verify_command_failed", f"当前范围候选的显式检查{status}，{_RANGE_CHECK_RETRY}"
+                    return ("verify_command_failed",
+                            f"当前范围候选的显式检查{status}，{_RANGE_CHECK_RETRY}{_command_hint(check)}")
                 return ("verify_command_failed",
-                        f"当前暂存候选的显式检查{status}，请重跑 verify --check-cmd")
+                        f"当前暂存候选的显式检查{status}，请用同一条命令重跑 verify --check-cmd"
+                        f"{_command_hint(check)}")
     except (OSError, ValueError, scope_core.ScopeError) as exc:
         return "environment", f"无法确认显式检查状态：{exc}"
     return None

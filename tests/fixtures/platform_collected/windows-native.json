@@ -920,6 +920,8 @@
     "tests/test_atlas_workflow.py::test_regression_relation_findings_with_new_keys",
     "tests/test_atlas_workflow.py::test_verify_runs_new_check_after_review_and_preserves_findings",
     "tests/test_atlas_workflow.py::test_finish_blocks_failed_check_with_passing_review_then_recovers",
+    "tests/test_atlas_workflow.py::test_failed_check_cannot_be_cleared_by_a_different_command",
+    "tests/test_atlas_workflow.py::test_standalone_check_command_swap_keeps_failed_record",
     "tests/test_atlas_workflow.py::test_standalone_staged_check_blocks_task_finish_and_can_recover",
     "tests/test_atlas_workflow.py::test_range_check_blocks_unchanged_content_after_staging_then_recovers[True]",
     "tests/test_atlas_workflow.py::test_range_check_blocks_unchanged_content_after_staging_then_recovers[False]",

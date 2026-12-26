@@ -1450,7 +1450,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     if args.check_cmd:
         try:
             # 命令运行前落盘；中断或结果落盘失败也不能经由旧审查放行。
-            explicit_check = ExplicitCheck(root, task_dir, args.unit, trees)
+            explicit_check = ExplicitCheck(root, task_dir, args.unit, trees, command=args.check_cmd)
             check_step, check_rc = run_toolchain_check(
                 root, args.check_cmd, 1800, output=sys.stderr if args.json else None)
             if check_rc:
@@ -1459,6 +1459,12 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             if explicit_check.changed():
                 check_step.update(status="FAIL", detail="candidate_changed")
                 return pause("verify_command_failed", "检查期间候选发生变化，请核对改动后重跑 verify --check-cmd")
+            if not check_rc:
+                # 命令换了：通过不予采纳，也不必再跑独立审查。
+                conflict = explicit_check.binding_conflict()
+                if conflict:
+                    explicit_check.reject()
+                    return pause("verify_command_failed", conflict)
         except (OSError, ValueError, review_scope_core.ScopeError) as exc:
             return pause("environment", f"无法完成显式检查：{exc}")
     else:
@@ -1493,7 +1499,9 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
                 check_step.update(status="FAIL", detail="candidate_changed")
                 return pause("verify_command_failed", "核验期间候选发生变化，请重跑 verify --check-cmd")
             if not check_rc:
-                explicit_check.record("passed")
+                rejected = explicit_check.record("passed")
+                if rejected:
+                    return pause("verify_command_failed", rejected)
         except (OSError, ValueError, review_scope_core.ScopeError) as exc:
             return pause("environment", f"无法保存显式检查结果：{exc}")
     # 项目测试提示（RFC-20261220-02 收窄版）：只读告知「项目声明了哪些测试命令、

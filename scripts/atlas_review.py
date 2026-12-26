@@ -1081,7 +1081,9 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 return typed_failure("verify_command_failed",
                                      die("核验期间候选发生变化，请重跑显式检查", code=1))
             if final and not check_rc:
-                task_check.record("passed")
+                rejected = task_check.record("passed")
+                if rejected:
+                    return typed_failure("verify_command_failed", die(rejected, code=1))
         except (OSError, ValueError, scope_core.ScopeError) as exc:
             return typed_failure("environment", die(f"无法保存显式检查结果：{exc}"))
         return None
@@ -1100,7 +1102,8 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                             return die("工作树存在未暂存改动：请暂存后重跑显式检查")
                     task_check = ExplicitCheck(root, check_task_dir, args.unit,
                                                [tree["root"] for tree in pinned_trees],
-                                               range_trees=None if args.staged else pinned_trees)
+                                               range_trees=None if args.staged else pinned_trees,
+                                               command=args.check_cmd)
                 except (OSError, ValueError, scope_core.ScopeError) as exc:
                     return typed_failure("environment", die(f"无法开始显式检查：{exc}"))
             step, check_rc = run_toolchain_check(root, args.check_cmd, args.check_timeout)
@@ -1120,6 +1123,12 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 else:
                     print(f"WARN: 确定性检查失败（exit={check_rc}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)
+            if not check_rc and task_check is not None:
+                conflict = task_check.binding_conflict()
+                if conflict:
+                    # 命令换了：通过不予采纳，也不新开审查轮。
+                    task_check.reject()
+                    return typed_failure("verify_command_failed", die(conflict, code=1))
             refusal = confirm_task_check()
             if refusal is not None:
                 return refusal
