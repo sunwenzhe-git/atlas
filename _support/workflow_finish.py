@@ -907,30 +907,80 @@ def archive_context(root: Path, source: Path, dest: Path) -> dict[str, bytes]:
         raise FinishError(f"归档前无法核对成员任务上下文：{exc}", cause="environment") from exc
 
 
-def archived_context_index_paths(root: Path, dest: Path) -> list[str]:
-    """从索引前像重放托管变更。只补登精确匹配的已跟踪文件，不夹带工作区编辑。"""
+def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
+                         *, dry_run: bool = False) -> bytes:
+    """按已暂存对象迁移路径，只改写任务状态与托管指针。绝不扫入目录中新文件。"""
     if not (root / ".git").exists():
-        return []
-    expected = _archive_pointer(root, dest, dest)
-    if not expected:
-        return []
-    rels = [(dest / name).relative_to(root).as_posix() for name in ("check.jsonl", "implement.jsonl")]
-    tracked = subprocess.run(["git", "ls-files", "-z", "--", *rels], cwd=root,
-                             capture_output=True, timeout=15, check=True).stdout
-    pending = []
-    for entry in tracked.split(b"\0"):
-        if not entry:
+        return b""
+
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, input=data, capture_output=True,
+                              check=True, timeout=15).stdout
+
+    tasks = root / ".atlas" / "tasks"
+    candidates = [source] if source else [tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
+    new = dest.relative_to(root).as_posix()
+    prefixes = [p.relative_to(root).as_posix() for p in candidates if not p.exists() and not p.is_symlink()]
+    entries = []
+    origins = set()
+    for row in git("ls-files", "--stage", "-z", "--", *prefixes, new).split(b"\0"):
+        if not row:
             continue
-        rel = os.fsdecode(entry)
-        old = subprocess.run(["git", "show", ":" + rel], cwd=root,
-                             capture_output=True, timeout=15, check=True).stdout
-        update = load_module("solution_task").updated_context_bytes(old, expected)
-        if update is None:
+        fields, raw = row.split(b"\t", 1)
+        mode, oid, stage = fields.split()
+        rel = os.fsdecode(raw)
+        if stage != b"0":
+            raise ValueError(f"{rel} 存在未解决的索引冲突")
+        prefix = next((p for p in [*prefixes, new] if rel.startswith(p + "/")), None)
+        if prefix is None:
+            raise ValueError(f"索引记录不是任务目录：{rel}")
+        origins.add(prefix)
+        entries.append((mode, oid, rel, new + rel[len(prefix):]))
+    if not entries:
+        return b""
+    if len(origins) != 1:
+        raise ValueError("源卡和目标归档存在多份已跟踪记录，保留索引，请核对")
+    moving = new not in origins
+    if moving:
+        names = b"".join(os.fsencode(target) + b"\0" for _, _, _, target in entries)
+        ignored = subprocess.run(["git", "check-ignore", "-z", "--stdin"], cwd=root,
+                                 input=names, capture_output=True, timeout=15)
+        if ignored.returncode == 0:
+            raise ValueError("目标被 Git 忽略：" + os.fsdecode(ignored.stdout.split(b"\0")[0]))
+        if ignored.returncode != 1:
+            ignored.check_returncode()
+    pointer = _archive_pointer(root, dest, dest)
+    edits = []
+    for mode, oid, rel, target in entries:
+        name = target[len(new) + 1:]
+        update = None
+        if name in ("implement.jsonl", "check.jsonl", "task.json") and mode not in (b"100644", b"100755"):
+            raise ValueError(f"任务元数据不是普通文件：{rel}")
+        if pointer and name in ("implement.jsonl", "check.jsonl"):
+            before = git("show", ":" + rel)
+            update = load_module("solution_task").updated_context_bytes(before, pointer)
+        elif moving and name == "task.json":
+            # finish 在移动前写入这三个字段；其余内容沿用原暂存版本。
+            before = json.loads(git("show", ":" + rel))
+            current = json.loads((root / target).read_bytes())
+            if not isinstance(before, dict) or not isinstance(current, dict):
+                raise ValueError(f"任务元数据格式无效：{rel}")
+            if current.get("status") == "completed" and before.get("status") != "completed":
+                for key in ("status", "e2e_precondition", "structure_freshness"):
+                    if key in current:
+                        before[key] = current[key]
+                update = json.dumps(before, ensure_ascii=False, indent=2).encode("utf-8")
+        if update is None and not moving:
             continue
-        if (root / rel).read_bytes().replace(b"\r\n", b"\n") != update.replace(b"\r\n", b"\n"):
-            raise ValueError(f"{rel} 另有未暂存改动，保留索引，请核对上下文")
-        pending.append(rel)
-    return pending
+        if moving:
+            edits.append(b"0 " + oid + b"\t" + os.fsencode(rel) + b"\0")
+        if update is not None:
+            write = [] if dry_run else ["-w"]
+            oid = git("hash-object", *write, f"--path={target}", "--stdin", data=update).strip()
+            if name != "task.json" and oid != git("hash-object", f"--path={target}", "--", target).strip():
+                raise ValueError(f"{target} 另有未暂存改动，保留索引，请核对上下文")
+        edits.append(mode + b" " + oid + b"\t" + os.fsencode(target) + b"\0")
+    return b"".join(edits)
 
 
 def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
@@ -996,38 +1046,13 @@ def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
     if not (root / ".git").exists() or not archived.get("path"):
         return
     dest = root / archived["path"]
-    tasks = root / ".atlas" / "tasks"
-    sources = [t_dir] if archived.get("status") == "moved" else [
-        tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
+    source = t_dir if archived.get("status") == "moved" else None
     try:
-        for source in sources:
-            if source.exists() or source.is_symlink():
-                continue
-            old = source.relative_to(root).as_posix()
-            new = dest.relative_to(root).as_posix()
-            tracked = subprocess.run(["git", "ls-files", "-z", "--", old], cwd=root,
-                                     capture_output=True, timeout=15, check=True).stdout
-            if not tracked:
-                continue
-            # Git 遇到显式忽略目标仍可能暂存旧路径的删除，故先逐文件核对忽略规则。
-            targets = [new + os.fsdecode(p)[len(old):] for p in tracked.split(b"\0") if p]
-            ignored = subprocess.run(["git", "check-ignore", "-z", "--stdin"], cwd=root,
-                                     input=os.fsencode("\0".join(targets) + "\0"),
-                                     capture_output=True, timeout=15)
-            if ignored.returncode == 0:
-                raise ValueError("目标被 Git 忽略：" + os.fsdecode(ignored.stdout.split(b"\0")[0]))
-            if ignored.returncode != 1:
-                ignored.check_returncode()
-            subprocess.run(["git", "add", "-A", "--", old, new], cwd=root,
-                           capture_output=True, check=True, timeout=30)
+        edits = _archive_index_edits(root, dest, source)
+        if edits:
+            subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=root,
+                           input=edits, capture_output=True, check=True, timeout=30)
             archived["index_updated"] = True
-            return
-        if archived.get("status") == "already":
-            paths = archived_context_index_paths(root, dest)
-            if paths:
-                subprocess.run(["git", "add", "-u", "--", *paths], cwd=root,
-                               capture_output=True, check=True, timeout=30)
-                archived["index_updated"] = True
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         detail = os.fsdecode(exc.stderr).strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
         warning = (f"任务已归档但 Git 索引迁移未完成：{detail}。"

@@ -1104,9 +1104,10 @@ def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: st
     retried = run(root, *args)
     assert retried.returncode == 0, retried.stdout + retried.stderr
     assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [new]
+    assert json.loads(subprocess.check_output(["git", "show", ":" + new], cwd=root))["status"] == "completed"
 
 
-@pytest.mark.parametrize("state", ["clean", "lock", "split"])
+@pytest.mark.parametrize("state", ["clean", "lock", "split", "eol"])
 def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path, state: str) -> None:
     root = _git_repo(tmp_path)
     unit = "AB"
@@ -1118,10 +1119,15 @@ def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path,
     old = json.dumps({"file": ".atlas/tasks/AB/solution.md", "reason": "跨仓任务父级指针"}) + "\n"
     for name in ("implement.jsonl", "check.jsonl"):
         (dest / name).write_text(old, encoding="utf-8")
-    _commit_all(root, "legacy archive")
     path = dest / "check.jsonl"
+    if state == "eol":
+        subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=root, check=True)
+        path.write_bytes(b'{"file":"note"}\n' + old.encode())
+    _commit_all(root, "legacy archive")
     rel = path.relative_to(root).as_posix()
     args = ["archive", "--unit", unit]
+    if state == "eol":
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n", 1))
     original = path.read_bytes()
     if state == "split":
         path.write_bytes(b'{"file":"staged"}\n' + original)
@@ -1143,9 +1149,41 @@ def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path,
     if state == "split":
         assert "索引" in retry.stderr and b"staged" in indexed and b"unstaged" not in indexed
         assert b"unstaged" in path.read_bytes()
+    elif state == "eol":
+        assert indexed.startswith(b'{"file":"note"}\n') and path.read_bytes().startswith(b'{"file":"note"}\r\n')
+        assert "索引" in retry.stderr
     else:
         assert json.loads(indexed)["file"] == rel.rsplit("/", 1)[0] + "/solution.md"
         assert not subprocess.check_output(["git", "diff", "--name-only"], cwd=root)
+
+
+def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    active = root / ".atlas/tasks/MOVE"
+    active.mkdir(parents=True)
+    (active / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
+    note = active / "notes.md"
+    note.write_bytes(b"base\n")
+    _commit_all(root)
+    note.write_bytes(b"staged\n")
+    subprocess.run(["git", "add", "--", str(note)], cwd=root, check=True)
+    note.write_bytes(b"unstaged\n")
+    lock = root / ".git/index.lock"
+    lock.touch()
+    args = ["archive", "--unit", "MOVE"]
+    try:
+        assert "索引" in run(root, *args).stderr
+    finally:
+        lock.unlink()
+    dest = f".atlas/tasks/archive/{_month()}/MOVE"
+    (root / dest / "private-note.txt").write_bytes(b"private")
+    preview = run(root, *args, "--dry-run")
+    retried = run(root, *args, "--json")
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert subprocess.check_output(["git", "show", f":{dest}/notes.md"], cwd=root) == b"staged\n"
+    assert (root / dest / "notes.md").read_bytes() == b"unstaged\n"
+    assert not subprocess.check_output(["git", "ls-files", "--", f"{dest}/private-note.txt"], cwd=root)
+    assert "MOVE" in preview.stdout and "索引" in preview.stdout
 
 
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:

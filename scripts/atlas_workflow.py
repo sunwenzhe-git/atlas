@@ -80,7 +80,7 @@ from _support.workflow_dispatch import (  # noqa: E402
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
-    archive_context, archived_context_index_paths,
+    archive_context, _archive_index_edits,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _reindex_archived_card, latest_review_dir, review_report_state
 )
@@ -2082,8 +2082,10 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
             for t in targets:
                 dest = Path(t["_dir"])
                 try:
-                    if archive_context(root, dest, dest) or archived_context_index_paths(root, dest):
+                    if archive_context(root, dest, dest):
                         print(f"  - [{t['id']}] 修复归档上下文并核对 Git 索引")
+                    elif _archive_index_edits(root, dest, dry_run=True):
+                        print(f"  - [{t['id']}] 补登归档 Git 索引")
                 except (FinishError, OSError, ValueError, subprocess.SubprocessError) as exc:
                     return die(f"无法预览归档上下文：{exc}", code=2)
         return 0
