@@ -1593,10 +1593,14 @@ def test_refresh_preserves_both_sides_and_rejects_ambiguous_markers(tmp_path) ->
     assert run(tmp_path, "--apply").returncode == 0
     assert all(p.read_bytes() == data for p, data in before.items())
     broken = files[-1]
-    broken.write_bytes(before[broken] + marker)
-    result = run(tmp_path, "--apply")
-    assert result.returncode and "标记" in result.stderr
-    assert broken.read_bytes() == before[broken] + marker
+    end = b"<!-- atlas:facts:end -->"
+    for ambiguous in (before[broken] + marker,
+                      b"Use `" + marker + b"` here\nmanual text\nend `" + end + b"`.",
+                      b"~~~md\n" + marker + b"\nmanual text\n" + end + b"\n~~~\n"):
+        broken.write_bytes(ambiguous)
+        result = run(tmp_path, "--apply")
+        assert result.returncode and "标记" in result.stderr
+        assert broken.read_bytes() == ambiguous
 
 
 def test_complete_empty_artifacts_record_last_row_removal(tmp_path) -> None:

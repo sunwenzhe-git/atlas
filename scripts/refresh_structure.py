@@ -47,6 +47,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support import change_set  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.governance_io import atomic_write_bytes  # noqa: E402
+from _support.workflow_plan import strip_fences  # noqa: E402
 
 BEGIN = "<!-- atlas:facts:begin -->"
 END = "<!-- atlas:facts:end -->"
@@ -195,8 +196,10 @@ def _fact_borders(path: Path, old: str) -> tuple[str, str]:
     """只允许一对有序标记。首次接入的无标记文档整段保留在事实区后。"""
     if BEGIN not in old and END not in old:
         return "", old
-    if old.count(BEGIN) != 1 or old.count(END) != 1 or old.index(BEGIN) > old.index(END):
-        die(f"{path}: 事实区标记必须成对、唯一且顺序正确，拒绝覆盖")
+    visible = strip_fences(old).splitlines()
+    if (old.count(BEGIN) != 1 or old.count(END) != 1 or old.index(BEGIN) > old.index(END)
+            or BEGIN not in visible or END not in visible):
+        die(f"{path}: 事实区标记必须独占正文行、成对、唯一且顺序正确，拒绝覆盖")
     return old.split(BEGIN, 1)[0], old.split(END, 1)[1]
 
 
