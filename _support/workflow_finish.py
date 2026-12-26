@@ -31,7 +31,7 @@ from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, 
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
 from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
 from _support.prd_tables import section_text
-from _support.review_policy import validate_v2_report_fields
+from _support.review_policy import validate_report_data, validate_v2_report_fields
 from _support.siblings import load_module
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
@@ -367,8 +367,7 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
                       "schema_version 必须为正整数"), "review_artifact_incomplete"
     errors = []
     if version >= 4:
-        validator = load_module("validate_review_report")
-        result = validator.validate_report_data(review_file.parent, data)
+        result = validate_report_data(review_file.parent, data)
         errors = [c["detail"] for c in result.checks if c["level"] == "FAIL"]
     elif version >= 2:
         errors = validate_v2_report_fields(data)
