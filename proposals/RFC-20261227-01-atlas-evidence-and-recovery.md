@@ -1,10 +1,16 @@
 # 核验、写回与恢复按当前任务和实际产物判定
 
-> 提案编号 RFC-20261227-01  
-> 提案作者 @RicePeng  
-> 关联状态 草案  
-> 影响范围 工作流、验收、需求、跨仓、结构、装配  
-> 决议记录 沿用现有校验器与命令，调整证据归属、复用条件、失败恢复及写入顺序。涉及核心规则，须由维护者人工复核。
+> 提案编号 RFC-20261227-01
+>
+> 提案作者 @RicePeng
+>
+> 关联状态 草案
+>
+> 影响范围 工作流、验收、需求、跨仓、结构、装配
+>
+> 决议记录 不适用（沿用现有命令和校验器，修正输入归属、复用条件与失败恢复）。涉及核心规则，须由维护者人工复核。
+>
+> [独立审查与复现记录](REVIEW-20261227-01-atlas-evidence-and-recovery.md)
 
 ## 1. 现象与取证
 
@@ -46,3 +52,185 @@
 ## 3. 改动面
 
 本批按问题分开提交实现与回归，统一同步门册计数、平台夹具和源包地图。以同一 PR 的文件清单及逐项回归为准。
+
+
+## 4. 验证与测试结果
+
+### 4.1 回归范围
+
+验收以同一候选、实际任务归属、磁盘内容和 Git 暂存内容为准。§1 的每条报告都列有复现操作。新增回归同时检查返回值和产生的文件，覆盖重复执行、输入改变、索引锁、未暂存编辑、路径冲突和失败恢复。测试使用隔离仓库，未执行真实全局升级，未发送离线队列中的测试问题。
+
+### 4.2 宿主装配与工作流
+
+使用 `atlas eval host --strict` 将 `b7c64f7` 和 `18e25b8` 分别更新到同一合成宿主的独立检出。用 `atlas eval gate --strict` 读取台账，结果为 PASS。装配清单、宿主说明、技能副本和接线标记均完整。规划、派工成功，无合格报告时拒绝收口。跨需求同号任务防覆盖与同秒离线队列防覆盖均从失败变为通过。合计 2 项始终通过、2 项转为通过、0 项回归，锚点缺失和基础设施告警均为 0。
+
+### 4.3 实际执行入口
+
+- Windows Chrome 与 Playwright 执行合成站点，用默认、显式目录分别读取报告并回填。用真实 pytest 对照上一轮 JUnit 与本轮提前退出、失败和恢复成功。
+- 在隔离 PATH 中用本地 `npm.cmd` 记录升级参数。交叉指定新旧项目根目录，标准输出均可按单个 JSON 解码。
+- 两个成员使用相同相对路径、不同验收标准，交换成员顺序后分别检查签发值和校验结果。Linux 下用 Bun 的模拟 Pi 宿主验证续跑，归档前后保留非托管上下文。
+- 用发布标签 `v0.7.0-beta.6` 首装并派发一张普通任务卡，再以候选版本执行普通更新。在途状态、任务文件、需求与事实保持原样。发布版的有效成员卡由新旧校验器分别验证，均为 0 错误、0 告警。
+
+### 4.4 测试与自检
+
+- `18e25b8` 在 WSL Ubuntu、Python 3.12、Node 20、Bun 和 Chromium 下，通过 `.github/scripts/pytest_dispatch.py --run --mode full --env ubuntu-posix` 运行全套测试。收集 3,334 项，3,326 项通过，8 项按平台条件跳过，0 项失败、0 项错误，跳过审计通过。另有 14 个子测试通过。
+- 同一实现的 Windows 原生定向回归通过 25 项，包含真实 Chrome。Windows 全量结果另列于 PR。本机普通进程创建符号链接返回 WinError 1314，原版也能复现。未绕过系统权限或把跳过项计入通过。
+- `scripts/sync_artifacts.py --check` 通过，平台清单、地图、规范一致性和安装基准共 48 项通过。源包 `scripts/atlas_check.py --fast` 返回 OK。
+
+### 4.5 留出验证
+
+**结论为未闭族。** 本次验证支持下列具体修复。异常终止、第三方执行器及其他仓库布局仍有未覆盖的组合。
+
+**触发核对。** §1 从实际复现的问题出发，未以历史编号直接判定缺陷。独立审查再次发现了同类的证据归属、写入边界和输入漂移问题。触发 (b) 成立。对照 `duty-review/bugs.md` 同根归纳段，手工核对如下。
+
+| 段级锚 | 本次路径及判断 |
+| --- | --- |
+| structure 事实抽取 ①② | `adapters/api.py`、`scripts/refresh_structure.py` 命中。按真实 FastAPI 配置、文件解码结果、标记边界验证。 |
+| E2E ①③ | `_support/e2e_*.py`、`_support/pw_runner.py`、`scripts/atlas_verify.py`、`scripts/e2e_console.py`、`validators/` 命中。检查脚本和索引、真实报告及应用内容是否属于同一批。 |
+| 安装与装配 | `install.py`、`bin/atlas.js`、`patches/project-wiring/apply-wiring.py` 命中。推导器未覆盖接线脚本，将其纳入逆序标记与失败前无写入的回归。 |
+| 执行层回收、图谱通道、自感知上报 | 未改进程回收、退役图谱或采集判据。工作流、续跑修改归属和恢复，`atlas_report.py` 只改离线文件命名和创建。仅凭脚本名称会误判命中。 |
+
+**留出与对照。** 在最初探针及首批实现之外，独立审查提供了新的触发条件。六个用例分别引入执行期间修改输入、准备阶段失败且存在旧跟踪包、应用身份不可得、另一需求的在途同组卡、手写区内的分隔符示例、宿主目录被普通文件占用。它们改变文件类型、生命周期、归属或解析上下文，观察的是执行结果、实际写入和证据归属。正向对照检查原有失败证据、成功批复用、空暂存区、幂等刷新、安装预览。
+
+下列操作仅限一次性测试副本。固定测试与其余文件为 `862ae0b`，只将下列四个实现文件替换为首批实现 `298b684`。由此可单独观察增量修复，不能把这一结果用作原版全部缺陷的红证。替换实现后六项新用例失败，五项对照仍通过。逐字节恢复实现后再次验证。
+
+```bash
+cases=(
+  tests/test_atlas_verify.py::test_verify_rejects_input_drift_during_a_run
+  tests/test_atlas_verify.py::test_failed_preparation_does_not_inherit_old_trace
+  tests/test_atlas_verify.py::test_missing_app_identity_cannot_reuse_success
+  tests/test_atlas_workflow.py::test_run_only_dispatches_cards_planned_for_this_requirement
+  tests/test_refresh_facts.py::test_refresh_preserves_both_sides_and_rejects_ambiguous_markers
+  tests/test_install_selfcheck.py::test_update_stops_before_replacing_a_file_at_a_host_directory
+)
+controls=(
+  tests/test_atlas_verify.py::test_run_failure_report_keeps_gate_rows_and_evidence
+  tests/test_atlas_verify.py::test_exactly_one_real_run_per_green_batch
+  tests/test_atlas_workflow.py::test_run_stops_before_verify_when_index_empty
+  tests/test_refresh_facts.py::test_idempotent
+  tests/test_install_selfcheck.py::test_f54_dry_run_writes_nothing_and_leaves_no_residue_on_fresh_target
+)
+mods=(scripts/atlas_verify.py scripts/atlas_workflow.py scripts/refresh_structure.py install.py)
+# 当前目录为仅用于对照的 862ae0b 副本
+python3 -m pytest -q --tb=short -p no:cacheprovider "${cases[@]}" "${controls[@]}"
+# 11 passed in 13.22s
+for p in "${mods[@]}"; do git show "298b684:$p" > "$p"; done
+python3 -m pytest -q --tb=short -p no:cacheprovider "${controls[@]}"
+# 5 passed in 4.37s
+python3 -m pytest -q --tb=short -p no:cacheprovider "${cases[@]}"
+# 6 failed in 5.65s
+git restore --source=862ae0b --worktree -- "${mods[@]}"
+for p in "${mods[@]}"; do git show "862ae0b:$p" | cmp - "$p"; done
+git diff --exit-code --quiet
+python3 -m pytest -q --tb=short -p no:cacheprovider "${cases[@]}" "${controls[@]}"
+# 11 passed in 10.34s
+```
+
+四次 pytest 合计约 34 秒。用例设计与独立审查同步完成，未单独计时。评审过程见 [REVIEW-20261227-01](REVIEW-20261227-01-atlas-evidence-and-recovery.md)。
+
+<details>
+<summary>路径交叉检查原始记录（第三轮独立复核与最终实现）</summary>
+
+第三轮审查者在 `d76f56d` 独立运行 `git diff --name-only b7c64f7 d76f56d` 和 `python scripts/closeout_derive.py --diff-base b7c64f7`。文档收尾前在 `18e25b8` 复跑，两份路径清单和两份推导结果分别完全一致，原始输出合列如下。
+
+```text
+$ git diff --name-only b7c64f7 18e25b8
+CHANGELOG.md
+_support/backend_exec_v2.py
+_support/bug_backflow.py
+_support/e2e_external.py
+_support/e2e_index_core.py
+_support/evidence_archive.py
+_support/fact_writeback.py
+_support/guarded_continuation.py
+_support/layout.py
+_support/pw_runner.py
+_support/review_policy.py
+_support/solution.py
+_support/solution_e2e.py
+_support/solution_seal.py
+_support/solution_task.py
+_support/workflow_dispatch.py
+_support/workflow_finish.py
+_support/workflow_plan.py
+_support/workflow_progress.py
+_support/workflow_verify.py
+adapters/api.py
+bin/atlas.js
+docs/guide/backend-abi-v2.md
+docs/guide/solution.md
+docs/map/adapters.md
+docs/map/atlas-map.html
+docs/map/cli.md
+docs/map/e2egen.md
+docs/map/gates.md
+docs/map/graph.md
+docs/map/index.md
+extensions/pi.ts
+install.py
+patches/project-wiring/apply-wiring.py
+proposals/RFC-20261227-01-atlas-evidence-and-recovery.md
+scripts/atlas_apply_seal.py
+scripts/atlas_bug.py
+scripts/atlas_check.py
+scripts/atlas_continue.py
+scripts/atlas_report.py
+scripts/atlas_review.py
+scripts/atlas_solution.py
+scripts/atlas_verify.py
+scripts/atlas_workflow.py
+scripts/e2e_console.py
+scripts/impact_reconcile.py
+scripts/impact_report.py
+scripts/refresh_structure.py
+scripts/validate_review_report.py
+shared/gates.md
+shared/solution.md
+tests/fixtures/platform_collected/macos.json
+tests/fixtures/platform_collected/ubuntu-posix.json
+tests/fixtures/platform_collected/windows-git-bash.json
+tests/fixtures/platform_collected/windows-native.json
+tests/platform_skips.json
+tests/test_adapter_api.py
+tests/test_apply_record.py
+tests/test_atlas_check.py
+tests/test_atlas_report.py
+tests/test_atlas_solution.py
+tests/test_atlas_verify.py
+tests/test_atlas_verify_playground.py
+tests/test_atlas_workflow.py
+tests/test_backend_abi_v2.py
+tests/test_backend_exec_v2.py
+tests/test_bug_backflow.py
+tests/test_bug_workflow_integration.py
+tests/test_cli_commands.py
+tests/test_fact_writeback.py
+tests/test_guarded_continuation.py
+tests/test_guarded_continuation_p2.py
+tests/test_impact_reconcile.py
+tests/test_impact_report.py
+tests/test_install_selfcheck.py
+tests/test_multi_repo_review_scope.py
+tests/test_project_wiring.py
+tests/test_refresh_facts.py
+tests/test_requirement_only_mode.py
+tests/test_solution_e2e_cli.py
+tests/test_solution_e2e_view.py
+tests/test_solution_task.py
+tests/test_task_card.py
+tests/test_workflow_progress.py
+validators/validate_backend_abi_v2.py
+validators/validate_task_card.py
+$ python scripts/closeout_derive.py --diff-base b7c64f7
+本清单不含语义触发行，正文自查
+本轮改动 86 个文件（atlas 自有对账面 71 个；业务面 15 个，只计条数）
+[自动] 步骤 1 —— 触发：任一工作单元收尾；改共享内核（`_support/`）；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩；改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 1）
+[自动] 步骤 2 —— 触发：改共享内核（`_support/`）；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 2）
+[人工] 步骤 3 —— 触发：改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 3）
+[人工] 步骤 5 —— 触发：改共享内核（`_support/`）；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 5）
+[人工] 步骤 7 —— 触发：改共享内核（`_support/`）；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 7）
+[人工] 步骤 13 —— 触发：任一工作单元收尾（判据指针：closeout.md §2 步骤 13）
+[WARN] atlas 自有面文件未命中任何触发行：patches/project-wiring/apply-wiring.py（触发表可能漏了一行，或这张表该扩了）
+```
+
+</details>
