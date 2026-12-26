@@ -609,8 +609,8 @@ def test_advance_undeclared_dirty_refuses_then_override_backs_loud() -> None:
         assert "structure.local_dirty_paths" in r1.stdout and "--advance-baseline" in r1.stdout, r1.stdout
         r2 = run(root, "--chain", "--advance-baseline")
         assert r2.returncode == 0, r2.stdout + r2.stderr
-        # 全未跟踪目录在 porcelain 折叠为 `?? svc/`（目录形态，不含子文件名）
-        assert "显式人工背书" in r2.stdout and "svc/" in r2.stdout, r2.stdout
+        # 显式背书时列出实际忽略的未跟踪文件。
+        assert "显式人工背书" in r2.stdout and "svc/pending.py" in r2.stdout, r2.stdout
         meta_now = json.loads((root / ".atlas" / "spec" / "structure" / "_meta.json").read_text(encoding="utf-8"))
         assert meta_now["baseline"]["commit"] == head_sha(root)
 
@@ -1620,3 +1620,21 @@ def test_complete_empty_artifacts_record_last_row_removal(tmp_path) -> None:
                      ("current/home/data-models.md", "users"),
                      ("global/data-models-shared.md", "shared_t")):
         assert key not in (base / rel).read_text(encoding="utf-8")
+
+
+def test_baseline_uses_all_untracked_paths_independent_of_git_display(tmp_path) -> None:
+    build(tmp_path)
+    git_ready(tmp_path)
+    write_profile(tmp_path, "product: demo\napps: []\nadapters: {}\n")
+    (tmp_path / ".atlas/config.yaml").write_text(
+        "structure:\n  local_dirty_paths:\n    - scratch/local.txt\n", encoding="utf-8")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (scratch / "local.txt").write_text("allowed", encoding="utf-8")
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "normal"], cwd=tmp_path, check=True)
+    ok = run(tmp_path, "--chain")
+    assert "advanced baseline" in ok.stdout and "scratch/local.txt" in ok.stdout
+    (scratch / "local.txt.bak").write_text("not declared", encoding="utf-8")
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=tmp_path, check=True)
+    blocked = run(tmp_path, "--chain")
+    assert "不推进" in blocked.stdout and "scratch/local.txt.bak" in blocked.stdout

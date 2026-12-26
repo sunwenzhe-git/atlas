@@ -44,6 +44,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _support import change_set  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.governance_io import atomic_write_bytes  # noqa: E402
 
@@ -926,8 +927,7 @@ def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
     「结构事实新鲜度」前置下唯一可达的重锚出路）/ 产品侧干净（2026-11-26 `RFC-20261126-01`
     收窄：豁免前缀 + `structure.local_dirty_paths` 申报面不算脏——申报消费 loud log 留痕；
     剩余脏面无 override ⇒ 拒推进，有 override ⇒ loud log 列出被忽略面后推进，facts =
-    人工背书的 worktree 态）。SHA 前缀归一比较。porcelain 读面带
-    `-c core.quotePath=false`（与 finish 侧同口径，中文/特殊路径不转义，评审 M2）。
+    人工背书的 worktree 态）。与 finish 复用以 NUL 分隔的 Git 路径枚举，逐文件检查未跟踪项。
     """
     if drifts and not override:
         log("  baseline: 存在未终审键级漂移 ⇒ 冻结待终审（诚实 ratchet；--advance-baseline 可显式越过）")
@@ -942,44 +942,38 @@ def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
     if not ok:
         log("  baseline: git HEAD 不可得 ⇒ SKIP 推进")
         return
-    ok2, porcelain = _git(root, "-c", "core.quotePath=false", "status", "--porcelain")
-    if ok2:
-        dirty = []
-        prefixes = clean_exempt_prefixes(root)
-        declared = load_local_dirty_paths(root)
-        declared_hits: list[str] = []
-        for line in porcelain.splitlines():
-            # v1 格式 `XY path`：_git 的 .strip() 会吃掉首行前导空格 ⇒ 不能盲切 [3:]，
-            # 按状态字符扫描到 path 起点（行首空格跳2位即可见 path）。
-            i = 0
-            while i < len(line) and line[i] == " ":
-                i += 1
-            i += 2  # 跳过两位状态字符
-            while i < len(line) and line[i] == " ":
-                i += 1
-            rest = line[i:]
-            if rest and not rest.startswith(prefixes):
-                if declared_dirty_hit(rest, declared):
-                    declared_hits.append(rest)
-                    continue
-                dirty.append(rest)
-        if declared_hits:
-            # 申报消费必须响亮留痕（评审 C1：申报载体 .atlas/config.yaml 不入库，
-            # 人审点 = 本日志 + finish 归档 task.json 的豁免清单行）
-            log("  baseline: 申报本地脏面豁免（structure.local_dirty_paths）"
-                f"{len(declared_hits)} 条：{' '.join(declared_hits[:5])}"
-                + ("…" if len(declared_hits) > 5 else ""))
-        if dirty:
-            if override:
-                log("  baseline: --advance-baseline 显式人工背书 ⇒ 忽略未申报脏面 "
-                    f"{len(dirty)} 条：{' '.join(dirty[:3])}"
-                    + ("…" if len(dirty) > 3 else "")
-                    + "（facts = 人工背书的 worktree 态，RFC-20261126-01）")
-            else:
-                log(f"  baseline: 产品侧工作树有未提交改动（{dirty[:3]}…）⇒ 不推进"
-                    "（不给未审定代码背书；确属常驻不打算提交的本地面先申报 "
-                    "structure.local_dirty_paths，或 --advance-baseline 显式背书）")
-                return
+    try:
+        entries = change_set.status_entries(root, strict=True)
+    except change_set.ScopeError as exc:
+        log(f"  baseline: 无法读取工作树状态 ⇒ 不推进（{exc}）")
+        return
+    dirty = []
+    prefixes = clean_exempt_prefixes(root)
+    declared = load_local_dirty_paths(root)
+    declared_hits: list[str] = []
+    for _, rest in entries:
+        if rest and not rest.startswith(prefixes):
+            if declared_dirty_hit(rest, declared):
+                declared_hits.append(rest)
+                continue
+            dirty.append(rest)
+    if declared_hits:
+        # 申报消费必须响亮留痕（评审 C1：申报载体 .atlas/config.yaml 不入库，
+        # 人审点 = 本日志 + finish 归档 task.json 的豁免清单行）
+        log("  baseline: 申报本地脏面豁免（structure.local_dirty_paths）"
+            f"{len(declared_hits)} 条：{' '.join(declared_hits[:5])}"
+            + ("…" if len(declared_hits) > 5 else ""))
+    if dirty:
+        if override:
+            log("  baseline: --advance-baseline 显式人工背书 ⇒ 忽略未申报脏面 "
+                f"{len(dirty)} 条：{' '.join(dirty[:3])}"
+                + ("…" if len(dirty) > 3 else "")
+                + "（facts = 人工背书的 worktree 态，RFC-20261126-01）")
+        else:
+            log(f"  baseline: 产品侧工作树有未提交改动（{dirty[:3]}…）⇒ 不推进"
+                "（不给未审定代码背书；确属常驻不打算提交的本地面先申报 "
+                "structure.local_dirty_paths，或 --advance-baseline 显式背书）")
+            return
     cur = cur.splitlines()[0] if cur else ""
     old = (meta.get("baseline") or {}).get("commit") or ""
     if sha_matches_prefix(cur, old):

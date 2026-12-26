@@ -83,10 +83,10 @@ def die(msg: str) -> None:
 
 
 def git(root: Path, *args: str) -> str:
-    pr = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=30)
+    pr = subprocess.run(["git", *args], cwd=str(root), capture_output=True, timeout=30)
     if pr.returncode != 0:
-        raise ReconcileError(f"git {' '.join(args)} 失败: {(pr.stderr or '').strip()[:200]}")
-    return pr.stdout
+        raise ReconcileError(f"git {' '.join(args)} 失败: {pr.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return pr.stdout.decode("utf-8", "surrogateescape")
 
 
 def head_of(root: Path) -> str:
@@ -162,10 +162,14 @@ def _excluded(path: str, policy: dict) -> bool:
     return False
 
 
+def _tracked_diff(root: Path, base: str) -> set[str]:
+    return set(filter(None, git(root, "diff", "--name-only", "-z", base, "--").split("\0")))
+
+
 def _actual_v2(root: Path, base: str, policy: dict) -> tuple[list[str], list[str]]:
-    tracked = {ln.strip() for ln in git(root, "diff", "--name-only", base).splitlines() if ln.strip()}
-    untracked = {ln.strip() for ln in git(root, "ls-files", "--others", "--exclude-standard").splitlines()
-                 if ln.strip()}
+    tracked = _tracked_diff(root, base)
+    raw = git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    untracked = set(filter(None, raw.split("\0")))
     candidates = tracked | untracked
     excluded = sorted(p for p in candidates if _excluded(p, policy))
     actual = sorted(p for p in candidates if not _excluded(p, policy))
@@ -352,7 +356,7 @@ def reconcile(root: Path, *, task_id: str | None = None, impact_path: Path | Non
         if head_now and head_report and head_now != head_report:
             warns.append(f"基准 head 漂移：报告生成于 {head_report[:12] or '(空)'}，"
                          f"当前 {head_now[:12] or '(空)'}——报告生成后有过提交，差集解释权归人")
-        actual = {ln.strip() for ln in git(root, "diff", "--name-only", base).splitlines() if ln.strip()}
+        actual = _tracked_diff(root, base)
 
     miss = sorted(actual - predicted)
     over = sorted(predicted - actual)

@@ -160,3 +160,24 @@ def _load_ir():
 
 if __name__ == "__main__":
     sys.exit(0)
+
+
+def test_reconcile_keeps_git_path_identity_in_both_versions(tmp_path) -> None:
+    mk_repo(tmp_path)
+    rel, local = "订单.py", "本地笔记.md"
+    _git(tmp_path, "config", "core.quotePath", "true")
+    _git(tmp_path, "mv", "b.py", rel)
+    _git(tmp_path, "commit", "-qam", "rename")
+    base = _git(tmp_path, "rev-parse", "HEAD").strip()
+    (tmp_path / rel).write_text("changed\n", encoding="utf-8")
+    (tmp_path / local).write_text("local", encoding="utf-8")
+    task_dir = mk_impact(tmp_path, head=base, touched=[rel], diff_base=base).parent
+    result = run(tmp_path, "--task", "T1", "--diff-base", base)
+    assert result.returncode == 0, result.stderr
+    report = json.loads((task_dir / "impact-reconcile.json").read_text(encoding="utf-8"))
+    assert report["miss"] == report["over"] == []
+    ir = _load_ir()
+    policy = ir._exclusion_policy(tmp_path, task_dir)
+    policy["declared"] = [local]
+    actual, excluded = ir._actual_v2(tmp_path, base, policy)
+    assert actual == [rel] and local in excluded

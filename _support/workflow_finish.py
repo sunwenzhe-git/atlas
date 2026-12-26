@@ -782,24 +782,14 @@ def _load_refresh_helpers() -> tuple | None:
 def _worktree_dirty_paths(root: Path, prefixes: tuple[str, ...],
                           trees: list[dict] | None = None) -> list[str] | None:
     """非豁免的**未暂存（工作树≠索引）∪ 未跟踪**路径（门脏面，RFC-20261122-05）。"""
-    if trees:
-        member = tuple(str(t.get("root")) + "/" for t in trees
-                       if isinstance(t, dict) and str(t.get("root") or ".") != ".")
-        try:
-            paths = change_set.unstaged_content_paths(root, trees)
-        except Exception:  # noqa: BLE001
-            return None
-        return sorted(p for p in paths
-                      if not p.startswith(prefixes) and not p.startswith(member))
-    ok, diff = _git_out(root, "-c", "core.quotePath=false", "diff", "--name-only")
-    if not ok:
+    member = tuple(str(t.get("root")) + "/" for t in trees or []
+                   if isinstance(t, dict) and str(t.get("root") or ".") != ".")
+    try:
+        paths = change_set.unstaged_content_paths(root, trees)
+    except Exception:  # noqa: BLE001
         return None
-    ok2, others = _git_out(root, "-c", "core.quotePath=false",
-                           "ls-files", "--others", "--exclude-standard")
-    if not ok2:
-        return None
-    paths = [ln.strip() for ln in (diff + "\n" + others).splitlines() if ln.strip()]
-    return sorted(p for p in paths if not p.startswith(prefixes))
+    return sorted(p for p in paths
+                  if not p.startswith(prefixes) and not p.startswith(member))
 
 
 def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> dict:
