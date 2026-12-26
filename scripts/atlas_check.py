@@ -1492,7 +1492,7 @@ def check_e2e(root: Path, rows: Row, page: str | None) -> None:
         if plevel == "FAIL" or elevel == "FAIL":
             # 任一轨失败即不得留下可回填的外部快照（RFC-20261216-02 §2.1(4)⑤）：
             # 外部轨自身通过时已写过快照，此处必须撤掉，否则跨批残留成回填面。
-            e2e_external.clear_external_results(root)
+            e2e_external.clear_external_results(root, keep_diagnostics=True)
             rows.add("E2E 真跑（hybrid）", "FAIL", combined_summary,
                      command="", full_output=combined_output,
                      code=(pcode or ecode or 1),

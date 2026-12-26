@@ -49,7 +49,8 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support import evidence_archive as evidence  # noqa: E402
 from _support import e2e_external, pw_runner  # noqa: E402
-
+from _support import e2e_external, pw_runner  # noqa: E402
+from _support.e2e_index_core import main_case_rows  # noqa: E402
 PRE_TIMEOUT_S = 180
 BATCH_CASE_ID = "verify-batch"  # RFC-20261025-02 批级语义:显式批标识,非用例 ID(D121)
 # 附录 B v2(D151):backfill 的 claim task 名(写面残留行/冲突报告里的「在办任务」)。
@@ -283,21 +284,14 @@ def _ledger_signature(root: Path) -> dict:
 def _index_case_ids(root: Path, index: Path | None = None) -> set[str]:
     """e2e-index.md 主表的用例 ID 集(B4 断言①的比对源;形态与 `e2e_console.writeback` 同源)。"""
     index = index or load_layout(root).e2e_index
-    ids: set[str] = set()
-    for line in index.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("| E2E-"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if cells and cells[0].startswith("E2E-"):
-                ids.add(cells[0])
-    return ids
+    return {cells[0] for _, cells in main_case_rows(index.read_text(encoding="utf-8").splitlines())}
 
 
 def _index_state_of(root: Path, cid: str, index: Path | None = None) -> str | None:
     index = index or load_layout(root).e2e_index
-    for line in index.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith(f"| {cid} ") or line.lstrip().startswith(f"| {cid}|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            return cells[6] if len(cells) > 6 else None
+    for _, cells in main_case_rows(index.read_text(encoding="utf-8").splitlines()):
+        if cells[0] == cid:
+            return cells[6]
     return None
 
 
@@ -345,13 +339,12 @@ def step_backfill(root: Path, *, before: dict[Path, tuple | None] | None = None,
         return {"name": "backfill", "status": "FAIL", "detail": detail,
                 "duration_ms": int((time.perf_counter() - started) * 1000)}
 
-    # ---- B4 断言①(写前):draft 键集 ⊆ 索引行 ID 集。writeback 对未知键静默丢弃,
-    #      必须执行器自己数;未知 ID ⇒ 整批拒绝(exit 非 0,不部分写)。
+    # B4：整批检查回填对象，拿到写锁后 writeback 也会按当时索引复核。
     ids = _index_case_ids(root, index)
     unknown = sorted(set(draft) - ids)
     if unknown:
         return _fail_step(f"B4 断言①失败:draft 含索引不存在用例 {unknown[:5]}"
-                          "(writeback 对未知键静默丢弃 ⇒ 整批拒绝;出路 = 人工经 console 核对)")
+                          "（整批拒绝；请经控制台核对索引）")
 
     # ---- B3:claim take → 基线 → 回填 → 复检 → release(失败路径也 release,不产残留)。
     try:
@@ -520,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
     real_run += run.get("real_run_count", 0)
     rows = run.get("rows", [])
     if run["status"] == "FAIL":
-        return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence)
+        return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence, before=before)
 
     # backfill = 附录 B v2(D151):全链绿批 run 后、留档前;FAIL ⇒ 停环(不落档)。
     gate = next(row for row in rows if _is_e2e_row(row))
@@ -531,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
     bf = step_backfill(root, before=before, runner=runner)
     steps.append(bf)
     if bf["status"] == "FAIL":
-        return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence)
+        return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence, before=before)
 
     report = {"ok": True, "short_circuit": False, "steps": steps, "rows": rows,
               "real_run_count": real_run, "archive": None,
@@ -549,17 +542,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _fail(root: Path, steps: list[dict], rows: list[dict], real_run: int, as_json: bool,
-          pre_evidence: dict | None = None) -> int:
+          pre_evidence: dict | None = None, before: dict[Path, tuple | None] | None = None) -> int:
     """失败停环:停在该步、结构化报告、下游不静默跳过;失败不落档(重跑不被短路)。"""
     # 失败后证据归档（RFC-20261104-01 S1）：只复制、只观 WARN，不改判（仍 exit 1）。
-    try:
-        _failed = evidence.failed_case_ids(load_layout(root).e2e_run_dir)
-    except LayoutError:
-        _failed = []
+    ui_report = pw_runner.fresh_result({p: stamp for p, stamp in (before or {}).items()
+                                        if p.name == "results.json"})
     fail_evidence = evidence.archive_run_artifacts(
-        root, source="atlas_verify", phase="fail", failed_cases=_failed)
+        root, source="atlas_verify", phase="fail", run_dir=ui_report.parent if ui_report else None)
     ext_failed: list[str] = []
-    ext_res = e2e_external.load_external_failures(root)
+    ext_res = e2e_external.load_external_failures(root) if real_run else None
     if isinstance(ext_res, dict):
         for _tname, tdata in (ext_res.get("targets") or {}).items():
             if isinstance(tdata, dict):

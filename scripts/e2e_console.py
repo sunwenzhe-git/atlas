@@ -96,6 +96,7 @@ if str(HERE.parent) not in sys.path:
 from _support.siblings import load_module  # noqa: E402
 from _support.manual_block import parse_manual  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.e2e_index_core import main_case_rows  # noqa: E402
 from _support.solution import load_manifest  # noqa: E402
 from _support.win_compat import join_command, pid_exists  # noqa: E402
 
@@ -2181,13 +2182,14 @@ def writeback(root: Path, draft: dict, apply: bool, source: str = "app") -> dict
     index = load_layout(root).e2e_index
     lines = index.read_text(encoding="utf-8").splitlines()
     changes: list[dict] = []
-    out: list[str] = []
-    for line in lines:
-        if not line.startswith("| E2E-"):
-            out.append(line)
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    matched: set[str] = set()
+    for i, cells in main_case_rows(lines):
         cid = cells[0]
+        if cid not in draft:
+            continue
+        if cid in matched:
+            raise SnapshotError(f"索引主表重复用例：{cid}")
+        matched.add(cid)
         before = list(cells)
         note = ""
         snap = draft.get(cid)
@@ -2203,9 +2205,12 @@ def writeback(root: Path, draft: dict, apply: bool, source: str = "app") -> dict
         if cells != before:
             changes.append({"id": cid, "from": {"状态": before[6]},
                             "to": {"状态": cells[6]}, "note": note})
-        out.append("| " + " | ".join(cells) + " |")
+            lines[i] = "| " + " | ".join(cells) + " |"
+    unknown = sorted(set(draft) - matched)
+    if unknown:
+        raise SnapshotError(f"索引主表不存在用例：{unknown[:5]}")
     if apply and changes:
-        index.write_text("\n".join(out) + "\n", encoding="utf-8")
+        index.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {"apply": apply, "changed": len(changes), "changes": changes}
 
 
@@ -2495,7 +2500,11 @@ class Handler(BaseHTTPRequestHandler):
         prov = repo_provenance(self.app.root)
         current = dict(prov, **review_fingerprint(self.app.root))
         current["solution_root"] = _is_solution_root(self.app.root)
-        res = writeback(self.app.root, draft, apply, source)
+        try:
+            res = writeback(self.app.root, draft, apply, source)
+        except SnapshotError as exc:
+            self._json({"ok": False, "error": str(exc)}, 409)
+            return
         if apply:
             snap = {cid: _compact(v, current, cid) for cid, v in draft.items()}
             reviewed_scope = [cid for cid, v in draft.items() if (v.get("reviewed") or {}).get("pass")]

@@ -443,7 +443,7 @@ def test_trace_off_is_na_but_archive_still_passes() -> None:
 def test_unknown_trace_policy_is_warn_never_na() -> None:
     """B4：策略未知 ⇒ WARN，不得 N/A（假绿来源）。"""
     ev = _evidence_mod()
-    out = ev.trace_axis(None, ["E2E-X"], trace_present=False)
+    out = ev.trace_axis(None, ["E2E-X"], traced_cases=set())
     assert out["status"] == "WARN", out
 
 
@@ -640,3 +640,48 @@ print(json.dumps({
             ln for ln in idx_after.splitlines() if "E2E-EXT-002" in ln
         ][0] + "|", idx_after
         assert not (root / "product/e2e/reviews/console/events.jsonl").exists()
+
+
+def test_index_spacing_and_unmatched_draft_are_consistent(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    mod = load_verify()
+    console, _ = mod._import_console()
+    index = tmp_path / "product/e2e/e2e-index.md"
+    text = FAKE_INDEX.replace("| E2E-A-001 |", "|  E2E-A-001 |")
+    index.write_text(text, encoding="utf-8")
+    draft = {"E2E-A-001": {"ok": True}}
+    assert mod._index_state_of(tmp_path, "E2E-A-001") == "red"
+    assert console.writeback(tmp_path, draft, False)["changed"] == 1
+    with pytest.raises(console.SnapshotError, match="E2E-A-999"):
+        console.writeback(tmp_path, {**draft, "E2E-A-999": {"ok": True}}, True)
+    assert index.read_text(encoding="utf-8") == text
+    report = json.loads(run(tmp_path, "--json").stdout)
+    assert report["ok"] and report["steps"][-1]["backfill"]["changed"] == 1
+    assert mod._index_state_of(tmp_path, "E2E-A-001") == "green"
+
+
+def test_trace_is_required_per_failed_case(tmp_path: Path) -> None:
+    make(tmp_path)
+    ev = _evidence_mod()
+    run_dir = tmp_path / "product/e2e/scripts/.atlas-run"
+    cids = ["E2E-A-001", "E2E-A-002"]
+    policy = {cid: {"request_assertion": False} for cid in cids}
+    specs = []
+    for cid in cids:
+        trace = run_dir / cid / "trace.zip"
+        trace.parent.mkdir(parents=True)
+        with zipfile.ZipFile(trace, "w") as zf:
+            zf.writestr("case.txt", cid)
+        attachments = [{"name": "trace", "path": str(trace)}]
+        specs.append({"title": f"{cid} sample", "tests": [{"status": "unexpected",
+                      "results": [{"status": "failed", "attachments": attachments}]}]})
+    (run_dir / "results.json").write_text(json.dumps({"suites": [{"specs": specs}]}), encoding="utf-8")
+    full = ev.archive_run_artifacts(tmp_path, source="test", phase="fail", trace_policy=policy)
+    assert full["trace"]["status"] == "PASS" and not full["partial"]
+    (run_dir / cids[1] / "trace.zip").unlink()
+    partial = ev.archive_run_artifacts(tmp_path, source="test", phase="fail", trace_policy=policy)
+    assert partial["trace"]["cases"] == {cids[0]: "pass", cids[1]: "missing"}
+    assert partial["status"] == "WARN" and partial["partial"]
+    saved = json.loads((tmp_path / partial["dir"] / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["trace"] == partial["trace"] and saved["verdict"] == "fail"

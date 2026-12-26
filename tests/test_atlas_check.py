@@ -2279,3 +2279,18 @@ e2e:
         assert "passed" in hyb_row["detail"] and "svc-a" in hyb_row["detail"], (
             f"外部轨应自身通过才构成该场景：{hyb_row}")
         assert not stale_res.is_file(), "UI 轨失败后不得留下外部回填快照"
+
+        # 外部轨失败时仅撤掉可回填快照，本批诊断仍可供验收报告引用。
+        result_file = root / ".adapter-out/a.json"
+        payload = json.loads(result_file.read_text(encoding="utf-8"))
+        payload["executions"][0].update(outcome="failed", reason="current assertion")
+        result_file.write_text(json.dumps(payload), encoding="utf-8")
+        ck._run_playwright_e2e = _ui_fail
+        try:
+            ck.check_e2e(root, ck.Row(), None)
+        finally:
+            ck._run_playwright_e2e = _orig_pw
+        assert not stale_res.is_file()
+        diagnosis = ck.e2e_external.load_external_failures(root)
+        assert diagnosis and not diagnosis["backfillable"] and not diagnosis["draft"]
+        assert "E2E-SVC-001" in str(diagnosis["targets"]["svc-a"]["failed_details"])
