@@ -463,7 +463,7 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
     for existing in existing_tasks:
         if existing["id"] not in new_ids:
             continue
-        if existing.get("_archived") and (split is None or not existing.get("split_group")):
+        if existing["id"] in reserved_archive_ids and (split is None or not existing.get("split_group")):
             continue  # 下方给出更具体的归档命名空间 / 旧卡诊断
         owner = normalize_requirement_ref(root, existing.get("requirement_root"))
         if owner != norm_req:
