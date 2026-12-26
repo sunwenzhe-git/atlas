@@ -31,6 +31,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.prd_tables import STRUCT_LIST_HEAD, UNVER_LIST_HEAD  # noqa: E402
 
 AC_RE = re.compile(r"(?<![A-Za-z0-9_-])AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}(?![A-Za-z0-9_-])")
 # 比 AC_RE 更宽的探测族：用于发现非法词形 / 截断 / 方案层 token（RFC-20261221-02）
@@ -59,39 +60,12 @@ AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
 NONE_RE = re.compile(
     r"^none(?:[（(](.*?)[）)])?$", re.S)
 CARD_KV_RE = re.compile(r"(\w+)\s*=\s*([^；;]+)")
-FENCE_RE = re.compile(r"^(```|~~~)")
 
 
 def strip_card_ignored(text: str) -> str:
     """去围栏代码块与 HTML 注释块（I5）；保留行结构以便报行号。"""
-    out: list[str] = []
-    in_fence = False
-    in_comment = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if in_comment:
-            if "-->" in line:
-                in_comment = False
-                line = line.split("-->", 1)[1]
-                stripped = line.strip()
-            else:
-                out.append("")
-                continue
-        if not in_fence and "<!--" in line:
-            head, _, tail = line.partition("<!--")
-            if "-->" in tail:
-                line = head + tail.split("-->", 1)[1]
-                stripped = line.strip()
-            else:
-                in_comment = True
-                line = head
-                stripped = line.strip()
-        if FENCE_RE.match(stripped):
-            in_fence = not in_fence
-            out.append("")
-            continue
-        out.append("" if in_fence else line)
-    return "\n".join(out)
+    return re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m.group().count("\n"),
+                  strip_fences(text), flags=re.S)
 
 
 def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
@@ -113,25 +87,28 @@ def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
 
 def defined_acs(text: str) -> set[str]:
     """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", strip_fences(text), flags=re.S)
     definitions: set[str] = set()
-    in_section = True
+    in_section = None  # 旧版无二级章节的事实表允许自定义描述列名。
+    references = False
     in_table = None
-    for line in text.splitlines():
-        heading = re.match(r"^ {0,3}##\s+(.+)", line)
+    for line in strip_card_ignored(text).splitlines():
+        heading = re.match(r"^ {0,3}(#{1,4})\s+(.+)", line)
         if heading:
-            in_section = bool(re.match(r"(?:五[、.．]\s*)?(?:验收|AC\b)", heading.group(1)))
+            references = line.lstrip().startswith((STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
+            if heading.group(1) == "##":
+                in_section = bool(re.match(r"(?:五[、.．]\s*)?(?:验收|AC\b)", heading.group(2)))
         cells = _split_md_row(line)
         if not cells:
             in_table = None
             continue
-        if not in_section or len(cells) < 2:
+        if references or in_section is False or len(cells) < 2:
             continue
         cid = cells[0].strip("` ")
         is_id = AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid)
         if in_table is None:
-            in_table = bool(is_id or (cid in {"AC ID", "AC"} and
-                                      cells[1].startswith(("场景", "描述", "验收", "断言"))))
+            in_table = bool(is_id or (in_section is None and cid == "AC ID") or
+                            (cid in {"AC ID", "AC"} and
+                             cells[1].startswith(("场景", "描述", "验收", "断言"))))
         if in_table and is_id and cells[1]:
             definitions.add(cid)
     return definitions

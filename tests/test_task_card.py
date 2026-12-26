@@ -84,7 +84,8 @@ def test_k_title_description_shell_does_not_count(tmp_path: Path) -> None:
 
 def test_k_fenced_and_commented_lines_are_ignored(tmp_path: Path) -> None:
     acceptance = ("```text\natlas-acceptance: AC-SOLUTION-001\n```\n\n"
-                  "<!--\natlas-acceptance: AC-SOLUTION-001\n-->")
+                  "<!--\natlas-acceptance: AC-SOLUTION-001\n-->\n"
+                  "````md\n```text\natlas-acceptance: AC-SOLUTION-002\n```\n````")
     root = new_repo(tmp_path, acceptance=acceptance)
     assert "card_acceptance_missing" in codes(root)
 
@@ -329,6 +330,13 @@ def test_domain_ac_absent_in_prd_is_fabrication(tmp_path: Path) -> None:
         f.write("\n<!-- AC-HOME-999 已退役 -->\n文字引用 AC-HOME-999\n"
                 "\n## 七、变更记录\n\n| 旧编号 | 说明 |\n|---|---|\n| AC-HOME-999 | 已退役 |\n")
     assert "card_acceptance_absent" in codes(root)
+
+
+def test_reference_lists_do_not_define_acs() -> None:
+    for title in ("结构类 AC 清单", "不可验 AC 清单"):
+        text = (f"## 五、验收标准\n\n#### {title}\n\n"
+                "| AC ID | 场景 |\n|---|---|\n| AC-HOME-999 | 只是引用 |\n")
+        assert not card.defined_acs(text)
 
 
 def test_domain_ac_malformed_shape_rejected(tmp_path: Path) -> None:
