@@ -3111,7 +3111,10 @@ def test_finish_c1_staged_impl_with_scope_seal_passes(tmp_path: Path) -> None:
              "schema_version": 2, "hash_source": "index", "trees": manifest["trees"],
              "files": manifest["files"]}
     report = r_dir / "review.json"
-    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1, "reviewed": 1}
+    (r_dir / "README.md").write_text("review", encoding="utf-8")
+    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1,
+            "unit": "T-S10", "scope": "staged", "root": str(root), "expected": 1,
+            "reviewed": 1, "checks": [], "other": []}
     tampered = {**scope, "files": [{**scope["files"][0], "sha256": "a" * 64}]}
     report.write_text(json.dumps({**data, "review_scope": tampered}), encoding="utf-8")
     _plan_and_dispatch(root, "T-S10")
@@ -4090,6 +4093,54 @@ def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: 
     assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
 
 
+def test_each_failed_check_must_recover_on_the_same_candidate(tmp_path: Path) -> None:
+    unit = "T-CHECK-MANY"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    commands = []
+    for name in ("lint", "types", "tests"):
+        script = root / f"check-{name}.py"
+        script.write_text("from pathlib import Path\n"
+                          f"raise SystemExit(not Path('{name}.ok').exists())\n", encoding="utf-8")
+        commands.append(f'"{sys.executable}" "{script}"')
+        result = run(root, *verify, "--check-cmd", commands[-1], "--json")
+        assert json.loads(result.stdout)["paused_reason"] == "verify_command_failed"
+    for idx in (0, 2, 1):
+        (root / ("lint.ok", "types.ok", "tests.ok")[idx]).touch()
+        result = run(root, *verify, "--check-cmd", commands[idx], "--json")
+        finish = run(root, "finish", "--unit", unit, "--json")
+        if idx == 1:
+            assert result.returncode == finish.returncode == 0, result.stderr + finish.stderr
+        else:
+            assert result.returncode == finish.returncode == EXIT_GATE_FAIL
+            assert commands[1] in finish.stderr
+
+
+def test_invalid_pass_report_cannot_be_reused_or_archived(tmp_path: Path) -> None:
+    unit = "T-INVALID-PASS"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    receipt = review_dir / "cli.json"
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    data["comments"] = [{"severity": "low", "category": "style", "path": "src/a.ts",
+                         "start_line": 1, "end_line": 1, "content": "Readability: align wording."}] * 2
+    data["summary"]["comments"] = 2
+    receipt.write_text(json.dumps(data), encoding="utf-8")
+    for args in (verify, ("finish", "--unit", unit, "--json")):
+        result = run(root, *args)
+        assert result.returncode != 0, result.stdout
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert "重复 finding 指纹" in result.stderr
+    retry = run(root, *verify)
+    assert retry.returncode != 0, retry.stdout
+    assert not json.loads(retry.stdout).get("reused")
+
+
 def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -> None:
     """M405（issue #123）：同一候选换一条必然通过的命令，不得清除失败记录。"""
     unit = "T-CHECK-BIND"
@@ -4573,6 +4624,7 @@ def test_finish_diagnoses_committed_content(tmp_path: Path) -> None:
     assert run(root, *verify).returncode == 0
 
     subprocess.run(["git", "commit", "-qm", "commit reviewed"], cwd=str(root), check=True)
+    assert json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]["stage"] == "verify"
     blocked = run(root, "finish", "--unit", unit)
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
     assert "已提交到 HEAD" in blocked.stderr and "留在暂存区" in blocked.stderr, blocked.stderr
@@ -4597,6 +4649,7 @@ def test_finish_diagnoses_partially_committed_content(tmp_path: Path) -> None:
 
     subprocess.run(["git", "commit", "-qm", "commit a only", "--", "src/a.ts"],
                    cwd=str(root), check=True)
+    assert json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]["stage"] == "verify"
     blocked = run(root, "finish", "--unit", unit, "--json")
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
     result = json.loads(blocked.stdout)

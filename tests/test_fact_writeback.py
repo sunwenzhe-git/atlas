@@ -937,8 +937,11 @@ def test_allowed_extra_nb1_M274(tmp_path: Path) -> None:
     manifest = scope_core.build_manifest(root, staged, head=None, hash_source="worktree")
     review = root / "product" / "reviews" / "2026-11-29-impl-review-T-X"
     review.mkdir(parents=True)
+    (review / "README.md").write_text("review", encoding="utf-8")
     (review / "review.json").write_text(json.dumps({
         "status": "PASS", "ok": True, "schema_version": 4,
+        "unit": "T-X", "round": 1, "root": str(root), "scope": "staged",
+        "expected": 1, "reviewed": 1, "checks": [], "other": [],
         "review_scope": {"manifest": "scope-manifest.json", "sha256": manifest["scope_sha256"],
                          "files": manifest["files"],
                          "hash_source": "worktree"},

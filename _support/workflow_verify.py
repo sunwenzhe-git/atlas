@@ -121,18 +121,26 @@ def read_check_state(task_dir: Path) -> list[dict]:
         for key in ("command", "retry_command"):
             if key in check and not isinstance(check[key], str):
                 raise ValueError(f"检查状态的命令无效：{path}")
+        pending = check.get("pending_commands")
+        if pending is not None and (not isinstance(pending, list) or not pending
+                                    or not all(isinstance(c, str) and c for c in pending)):
+            raise ValueError(f"检查状态的待重跑命令无效：{path}")
     return checks
 
 
-def _bound_command(check: dict) -> str | None:
-    """该候选须重跑通过的命令：优先取绑定的原命令，旧记录退回本次命令。"""
-    return check.get("retry_command") or check.get("command")
+def _pending_commands(check: dict) -> list[str]:
+    """旧台账的 retry_command 和最后一次失败命令也分别有效。"""
+    if check["status"] == "passed":
+        return []
+    if "pending_commands" in check:
+        return check["pending_commands"]
+    return list(dict.fromkeys(c for c in (check.get("retry_command"), check.get("command")) if c))
 
 
 def _command_hint(check: dict) -> str:
     """阻断说明里带上须重跑的命令（记录里有才带）。"""
-    required = _bound_command(check)
-    return f"（命令：{required}）" if required else ""
+    required = _pending_commands(check)
+    return f"（命令：{'、'.join(required)}）" if required else ""
 
 
 def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
@@ -140,20 +148,25 @@ def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
                       command: str | None = None) -> list[dict]:
     remaining = []
     report_scopes = {report_scope} if report_scope else set()
-    retry_command = None
+    pending: dict[str, None] = {}
     for check in checks:
         if _same_candidate(check["candidate"], candidate):
             report_scopes.update(check.get("report_scopes", []))
-            if status != "passed" and check["status"] != "passed":
-                # 上一次未通过（失败 / 未完成）的命令继续绑定本候选，直到它自己通过。
-                retry_command = _bound_command(check)
+            pending.update(dict.fromkeys(_pending_commands(check)))
         else:
             remaining.append(check)
+    if status == "passed":
+        pending.pop(command, None)
+        if pending:
+            status = "failed"
+    elif command:
+        pending[command] = None
     entry = {"candidate": candidate, "status": status}
     if command is not None:
         entry["command"] = command
-    if retry_command is not None:
-        entry["retry_command"] = retry_command
+    if pending:
+        entry["pending_commands"] = list(pending)
+        entry["retry_command"] = next(iter(pending))
     if report_scopes:
         entry["report_scopes"] = sorted(report_scopes)
     remaining.append(entry)
@@ -186,26 +199,22 @@ class ExplicitCheck:
         self.candidate = check_candidate(root, trees, range_trees=range_trees)
         self.record("pending")
 
-    def _required_command(self) -> str | None:
-        """本候选上一次未通过（失败 / 未完成）的检查命令；无 ⇒ None。"""
+    def binding_conflict(self) -> str | None:
+        """本次检查通过后，仍须逐条重跑同一候选上的其他失败或未完成命令。"""
         for check in self.checks:
-            if _same_candidate(check["candidate"], self.candidate) and check["status"] != "passed":
-                return _bound_command(check)
+            if not _same_candidate(check["candidate"], self.candidate):
+                continue
+            others = [c for c in _pending_commands(check) if c != self.command]
+            if others:
+                return (f"本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
+                        f"请逐条重跑并通过：{'、'.join(others)}"
+                        f"（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
         return None
 
-    def binding_conflict(self) -> str | None:
-        """检查已通过，但本候选绑定的命令与本次不同 ⇒ 返回说明；可清除 ⇒ None。"""
-        required = self._required_command()
-        if self.command is None or required is None or required == self.command:
-            return None
-        return (f"本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
-                f"上次命令：{required}；本次命令：{self.command}。"
-                f"请用上次那条命令重跑并通过（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
-
     def reject(self) -> None:
-        """换命令的通过不予采纳：记录恢复为原命令的失败态。"""
-        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, "failed",
-                                        command=self._required_command())
+        """仅消除本次已通过的命令，其余命令继续阻断。"""
+        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, "passed",
+                                        command=self.command)
 
     def record(self, status: str, *, report: tuple[Path, str] | None = None) -> str | None:
         """落盘检查结果；`passed` 因命令不符被拒时返回说明，其余返回 None。"""

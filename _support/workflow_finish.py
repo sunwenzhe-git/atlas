@@ -31,7 +31,8 @@ from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, 
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
 from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
 from _support.prd_tables import section_text
-from _support.review_policy import validate_v4_report_fields
+from _support.review_policy import validate_v2_report_fields
+from _support.siblings import load_module
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
     load_tasks,
@@ -162,16 +163,19 @@ def _scope_rebuild(root: Path, paths: list[str], scope: dict) -> dict:
     return scope_core.build_manifest(root, paths, head=head_ref, hash_source=hash_source)
 
 
-def _head_blob_sha256(root: Path, rel: str) -> str | None:
+def _head_blob_sha256(root: Path, rel: str, trees: list[dict] | None) -> str | None:
     try:
-        return scope_core.base_blob_sha256(root, "HEAD", rel)
+        if trees:
+            tree, rel = scope_core.split_tree_path(rel, trees)
+            root = scope_core.tree_abs(root, tree)
+        return scope_core.base_blob_sha256(root, "HEAD", rel) or scope_core.HASH_ABSENT
     except (OSError, scope_core.ScopeError, ValueError):
         return None
 
 
-def _empty_staged_reason(root: Path, recorded: dict[str, str]) -> str:
-    """暂存区为空时的可区分诊断：受审内容已提交到 HEAD vs 只是不在暂存区。"""
-    committed = sorted(p for p, sha in recorded.items() if _head_blob_sha256(root, p) == sha)
+def _empty_staged_reason(root: Path, recorded: dict[str, str], trees: list[dict] | None) -> str:
+    """暂存区为空时，按文件所属仓区分已提交和取消暂存。"""
+    committed = sorted(p for p, sha in recorded.items() if _head_blob_sha256(root, p, trees) == sha)
     if len(committed) == len(recorded):
         return ("受审内容已提交到 HEAD（暂存区为空）：`workflow finish` 要求受审实现留在暂存区——"
                 "请在提交前收口；或恢复暂存（如 `git reset --soft HEAD~1`）后重跑 finish")
@@ -224,7 +228,13 @@ def _scope_matches(root: Path, data: dict, *,
     recorded = {f.get("path"): f.get("sha256", "") for f in files
                 if isinstance(f, dict) and f.get("path")}
     if recorded and not staged:
-        return False, _empty_staged_reason(root, recorded)
+        return False, _empty_staged_reason(root, recorded, trees)
+    # 重建会固定原审查的 base，不能区分同路径上针对不同 HEAD 内容的两次删除。
+    if trees and scope.get("hash_source") == "index":
+        for item in files:
+            if (item.get("sha256") == scope_core.HASH_ABSENT and item["path"] in staged
+                    and _head_blob_sha256(root, item["path"], trees) != item.get("base_sha256")):
+                return False, f"暂存删除的原文已变（{item['path']}）：须重新审查后重跑 verify"
     try:
         manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
@@ -345,9 +355,7 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} 顶层不是 JSON 对象"), \
             "review_artifact_incomplete"
 
-    # 检查 review.json 是否合规且无阻塞项。字段口径以 cli_review_convert 的实际产出为准：
-    # `status ∈ {PASS, WARN, FAIL}` + `ok` —— PASS 已由 `review_policy.calculate_status` 保证
-    # 「无阻断 Critical、无 Major、无 M≠N 等下限」，此处不重复实现严重度判定（判据单源）。
+    # 先保留旧报告的状态诊断；正式 v4 报告与转换时共用完整的静态校验。
     status_raw = data.get("status")
     status = str(status_raw or "").strip().upper()
     if status not in {"PASS", "WARN", "FAIL"}:
@@ -357,11 +365,16 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     if type(version) is not int or version < 1:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} "
                       "schema_version 必须为正整数"), "review_artifact_incomplete"
+    errors = []
     if version >= 4:
-        errors = validate_v4_report_fields(data)
-        if errors:
-            return None, (f"评审产物不完整（需重跑审查）：{review_file} "
-                          + "；".join(errors)), "review_artifact_incomplete"
+        validator = load_module("validate_review_report")
+        result = validator.validate_report_data(review_file.parent, data)
+        errors = [c["detail"] for c in result.checks if c["level"] == "FAIL"]
+    elif version >= 2:
+        errors = validate_v2_report_fields(data)
+    if errors:
+        return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                      + "；".join(errors)), "review_artifact_incomplete"
     return data, "", ""
 
 

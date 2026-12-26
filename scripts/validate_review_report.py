@@ -83,6 +83,13 @@ def validate_report(d: Path, scope_manifest: Path | None = None) -> Result:
     except (OSError, json.JSONDecodeError) as e:
         res.add("review.json 可读", "FAIL", f"解析失败：{e}")
         return res
+    return validate_report_data(d, data, scope_manifest)
+
+
+def validate_report_data(d: Path, data: dict, scope_manifest: Path | None = None) -> Result:
+    """转换校验与工作流复用同一份已读取的报告。"""
+    res = Result()
+    rj = d / "review.json"
     if not isinstance(data, dict):
         res.add("review.json 可读", "FAIL", "顶层不是 JSON 对象")
         return res

@@ -1603,7 +1603,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
                 check_step.update(status="FAIL", detail="candidate_changed")
                 return pause("verify_command_failed", "检查期间候选发生变化，请核对改动后重跑 verify --check-cmd")
             if not check_rc:
-                # 命令换了：通过不予采纳，也不必再跑独立审查。
+                # 还欠其他命令，不新开审查轮。
                 conflict = explicit_check.binding_conflict()
                 if conflict:
                     explicit_check.reject()

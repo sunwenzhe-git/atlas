@@ -195,6 +195,7 @@ def _write_review(fixture: BugFixture, *, with_anchor: bool = True,
         root, [IMPL], base="HEAD", head="INDEX", hash_source="index")
     data = {
         "schema_version": 4, "unit": UNIT, "round": 1,
+        "root": str(root), "scope": "staged", "expected": 1, "reviewed": 1,
         "ok": True, "status": "PASS", "checks": [], "other": [],
         "review_scope": {
             "manifest": "scope-manifest.json",
@@ -206,6 +207,7 @@ def _write_review(fixture: BugFixture, *, with_anchor: bool = True,
         data["change_backflow"] = (copy.deepcopy(anchor) if anchor is not None
                                    else review_anchor(root, fixture.req_root, fixture.record))
     _write_json(fixture.review_file, data)
+    fixture.review_file.with_name("README.md").write_text("review", encoding="utf-8")
     return data
 
 
@@ -479,14 +481,18 @@ def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path)
 
     manifest = scope_core.build_manifest(
         root, [IMPL], base="HEAD", head="INDEX", hash_source="index")
-    _write_json(root / "product/reviews/2026-11-26-impl-review-T-NORMAL/review.json", {
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [],
+    review = root / "product/reviews/2026-11-26-impl-review-T-NORMAL/review.json"
+    _write_json(review, {
+        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": [],
+        "unit": "T-NORMAL", "round": 1, "root": str(root), "scope": "staged",
+        "expected": 1, "reviewed": 1,
         "review_scope": {
             "manifest": "scope-manifest.json",
             "sha256": manifest["scope_sha256"], "files": manifest["files"],
             "hash_source": "index",
         },
     })
+    review.with_name("README.md").write_text("review", encoding="utf-8")
     task = load_tasks(root / ".atlas/tasks")[0]
     assert validate_backflow(root, task) == {
         "applicable": False, "findings": [], "warnings": [], "cause": "", "artifacts": {},

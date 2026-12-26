@@ -432,7 +432,9 @@ def _formal_report(root: Path, unit: str, paths: list[str], *, status: str = "PA
     from _support import review_scope_core
 
     data: dict = {"schema_version": 4 if with_scope else 3, "ok": status != "FAIL",
-                  "status": status, "unit": unit}
+                  "status": status, "unit": unit, "round": 1, "root": str(root),
+                  "scope": "staged", "checks": [], "other": [], "expected": len(paths),
+                  "reviewed": len(paths), "budget_exceeded": status == "WARN"}
     if with_scope:
         scope = review_scope_core.build_manifest(root, paths, base="HEAD", head="INDEX",
                                                  hash_source="index")
@@ -441,6 +443,7 @@ def _formal_report(root: Path, unit: str, paths: list[str], *, status: str = "PA
                                 "files": scope["files"]}
     rdir = root / "product" / "reviews" / f"2026-12-19-impl-review-{unit}"
     rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "README.md").write_text("review", encoding="utf-8")
     report = rdir / "review.json"
     report.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return report
@@ -536,6 +539,15 @@ def test_progress_advice_and_finish_seal_agree_across_report_states(tmp_path: Pa
     _git(root, "add", "src/other.py")
     assert _both_entries(root, unit) == ("verify", False, "scope_stale")
     _git(root, "rm", "-q", "--cached", "src/other.py")
+    assert _both_entries(root, unit) == ("finish", True, "")
+
+    # 已写成 PASS 的第四轮报告也不能绕过复议签名。
+    data = json.loads(report.read_text(encoding="utf-8"))
+    data.update(round=4, escalation={"to": "owner", "reason": "reconsider"})
+    report.write_text(json.dumps(data), encoding="utf-8")
+    assert _both_entries(root, unit) == ("verify", False, "review_artifact_incomplete")
+    data["escalation"]["approved_by"] = "reviewer"
+    report.write_text(json.dumps(data), encoding="utf-8")
     assert _both_entries(root, unit) == ("finish", True, "")
 
     # 报告半截

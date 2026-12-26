@@ -214,6 +214,30 @@ def test_workflow_verify_helpers_include_member_tree(tmp_path: Path) -> None:
     assert wf._resolve_verify_trees(root, args, {"paths": ["web/x.ts"]}) == [".", "web"]
 
 
+def test_replaced_member_deletion_requires_new_review(tmp_path: Path) -> None:
+    from _support import change_set, review_scope_core as core, workflow_progress as wp
+    from _support.workflow_finish import _scope_matches
+
+    root = make_root(tmp_path)
+    web = add_member(root)
+    git(web, "rm", "-q", "x.ts")
+    trees = core.pin_trees(root, [".", "web"], base="HEAD", head="INDEX", hash_source="index")
+    manifest = core.build_manifest(root, ["web/x.ts"], trees=trees, pin_refs=False,
+                                   hash_source="index", round_no=1)
+    scope = {**manifest, "sha256": manifest["scope_sha256"]}
+    report = {"review_scope": scope}
+    assert _scope_matches(root, report) == (True, "")
+    (web / "x.ts").write_text("export const x = 99\n", encoding="utf-8")
+    git(web, "add", "x.ts")
+    git(web, "commit", "-qm", "new deletion baseline")
+    git(web, "rm", "-q", "x.ts")
+    staged = change_set.staged_files(root, trees)
+    ok, why = _scope_matches(root, report)
+    assert not ok and "web/x.ts" in why
+    drift, why = wp._scope_drift(root, scope, staged, set())
+    assert drift and "web/x.ts" in why
+
+
 def test_progress_scope_drift_is_tree_aware(tmp_path: Path) -> None:
     from _support import change_set, workflow_progress as wp
     from _support import review_scope_core as core

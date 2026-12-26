@@ -1151,15 +1151,15 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 else:
                     print(f"WARN: 确定性检查失败（exit={check_rc}），继续执行审查以便汇总全部问题",
                           file=sys.stderr)
-            if not check_rc and task_check is not None:
-                conflict = task_check.binding_conflict()
-                if conflict:
-                    # 命令换了：通过不予采纳，也不新开审查轮。
-                    task_check.reject()
-                    return typed_failure("verify_command_failed", die(conflict, code=1))
             refusal = confirm_task_check()
             if refusal is not None:
                 return refusal
+            if not check_rc and task_check is not None:
+                conflict = task_check.binding_conflict()
+                if conflict:
+                    # 还欠其他命令，不新开审查轮。
+                    task_check.reject()
+                    return typed_failure("verify_command_failed", die(conflict, code=1))
 
     inputs_dir: Path | None = None
     if executor == "cli":
