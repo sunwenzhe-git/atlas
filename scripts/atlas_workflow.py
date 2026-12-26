@@ -1355,7 +1355,7 @@ def _change_kind(root: Path, task: dict | None) -> str | None:
 
 def _run_change_backflow(root: Path, task: dict) -> tuple[int, dict, str]:
     cmd = [sys.executable, str(HERE / "atlas_change.py"), "--root", str(root),
-           "run", "--unit", task["id"], "--from", "staged", "--auto-stage", "--json"]
+           "run", "--unit", str(task["requirement_root"]), "--from", "staged", "--auto-stage", "--json"]
     try:
         result = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
                                 errors="replace", timeout=180)

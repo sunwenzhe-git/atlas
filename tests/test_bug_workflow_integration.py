@@ -842,3 +842,16 @@ def test_increment_finish_never_writes_base_status(tmp_path: Path) -> None:
     assert "**状态**：已确认" in base_doc.read_text(encoding="utf-8")
     from validators import validate_increment_lineage as lineage
     assert lineage.validate(fixture.root).status == "PASS"
+
+
+def test_backflow_uses_bound_requirement_even_when_unit_names_another_node(tmp_path: Path) -> None:
+    fixture = _make_change_intake_fixture(tmp_path, slug="demo-req/changes/CHG-20261202-01")
+    other = make_requirement_root(
+        fixture.root, slug=UNIT, kind="缺陷", related="demo-req#R-01", item_ids=("R-01",))
+    write_record(other, new_record(
+        UNIT, "demo-req#R-01", "test", sha256_bytes((other / "work/缺陷报告.md").read_bytes())))
+    before = (other / RECORD_FILE).read_bytes()
+    result, payload, _ = workflow._run_change_backflow(fixture.root, fixture.task)
+    assert result == 0, payload
+    assert (other / RECORD_FILE).read_bytes() == before
+    assert read_record(fixture.req_root)["backflow_status"] == "applied"

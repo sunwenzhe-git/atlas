@@ -79,7 +79,22 @@ def _report_field(req_root: Path, report_rel: str, keys: tuple[str, ...]) -> str
 
 def _stage_artifacts(root: Path, req_root: Path, record: dict) -> None:
     paths = sorted(artifact_paths(root, req_root, record))
+    # git add 遇到忽略路径时可能先暂存其它路径，再以非零状态退出。
+    _run(root, ["git", "add", "--dry-run", "--", *paths])
     _run(root, ["git", "add", "--", *paths])
+
+
+def _append_links(record: dict, args: argparse.Namespace) -> bool:
+    changed = False
+    for key, value in (("commits", args.commit), ("pull_requests", args.pr)):
+        if value and value not in record["links"][key]:
+            record["links"][key].append(value)
+            changed = True
+    if changed:
+        append_history(record, "linked", source_sha256=record["source"]["sha256"],
+                       document_sha256={item["path"]: item["after_sha256"]
+                                        for item in record["documents"]})
+    return changed
 
 
 def _increment_lineage_failures(root: Path, req_root: Path) -> list[dict]:
@@ -106,7 +121,8 @@ def _decision_replacements(root: Path, req_root: Path, record: dict,
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise BackflowError(f"决策文件不可读：{exc}", cause="bug_backflow_pending")
-    if not isinstance(payload, dict) or payload.get("unit", payload.get("bug")) != record["id"]:
+    if (not isinstance(payload, dict) or payload.get("unit", payload.get("bug")) != record["id"]
+            or payload.get("bug", record["id"]) != record["id"]):
         raise BackflowError("决策文件 unit 与当前变更/缺陷不一致", cause="bug_backflow_pending")
     if payload.get("source_sha256") != source_sha256:
         raise BackflowError("决策文件 source_sha256 与当前实现 diff 不一致", cause="bug_backflow_pending")
@@ -120,6 +136,8 @@ def _decision_replacements(root: Path, req_root: Path, record: dict,
     for index, item in enumerate(decisions):
         if not isinstance(item, dict) or set(item) != required:
             raise BackflowError(f"决策文件 decisions[{index}] 键集不符", cause="bug_backflow_pending")
+        if not isinstance(item["id"], str) or not isinstance(item["conflict_id"], str):
+            raise BackflowError("决策 id/conflict_id 必须为 string", cause="bug_backflow_pending")
         if item["id"] in seen:
             raise BackflowError(f"决策 id 重复：{item['id']}", cause="bug_backflow_pending")
         seen.add(item["id"])
@@ -332,7 +350,12 @@ def run(args: argparse.Namespace, root: Path) -> int:
         except (OSError, UnicodeError) as exc:
             raise BackflowError(f"报告不可读：{exc}", cause="bug_backflow_missing")
         req_root = bootstrap_defect(root, args.unit, args.requirement, report_text,
-                                    args.stage, kind=kind)
+                                    args.stage, kind=kind, dry_run=args.dry_run)
+        if args.dry_run:
+            _emit({"status": "preview", "unit": args.unit, "bug": args.unit,
+                   "requirement_root": req_root.relative_to(root).as_posix(),
+                   "would_create": True}, args.json)
+            return 0
         try:
             record = read_record(req_root)
             assert record is not None
@@ -370,7 +393,12 @@ def run(args: argparse.Namespace, root: Path) -> int:
     record = read_record(req_root)
     stage_source = "record"
     metadata_changed = False
-    root_cause_dirty = False
+    if action == "show" and record is not None:
+        findings = validate_record(record, requirement_root=req_root, root=root)
+        findings.extend(dedupe_findings(root, record, req_root))
+        _emit({"status": "invalid" if findings else "ok",
+               "record": record, "findings": findings}, args.json)
+        return exit_code_for("bug_backflow_invalid") if findings else 0
     if record is None:
         if record_path.exists() or action != "run":
             raise BackflowError("record.json 缺失或不可解析", cause="bug_backflow_missing")
@@ -384,9 +412,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
         keys = ("根因",) if declared == "缺陷" else ("变更原因", "原因")
         record["root_cause"] = _report_field(req_root, report_rel, keys)
         refresh_hashes(record)
-        write_record(req_root, record)
         metadata_changed = True
-    else:
+    elif action == "run":
         if record.get("report", {}).get("path") != report_rel:
             raise BackflowError("record.report.path 与 requirement.md 类型不一致",
                                 cause="bug_backflow_invalid")
@@ -394,49 +421,34 @@ def run(args: argparse.Namespace, root: Path) -> int:
         if record["report"]["sha256"] != report_sha:
             record["report"]["sha256"] = report_sha
             record["dedupe_key"] = dedupe_key_for(declared, report_rel, related, report_sha)
-            refresh_hashes(record)
-            write_record(req_root, record)
+            append_history(record, "analysis", source_sha256=record["source"]["sha256"],
+                           document_sha256={report_path.relative_to(root).as_posix(): report_sha})
             metadata_changed = True
         if args.stage and record["stage"] != args.stage:
             record["stage"] = args.stage
             stage_source = "cli"
             refresh_hashes(record)
-            write_record(req_root, record)
             metadata_changed = True
         if args.root_cause is not None and record.get("root_cause") != args.root_cause:
             record["root_cause"] = args.root_cause
             refresh_hashes(record)
             metadata_changed = True
-            root_cause_dirty = True
         elif not str(record.get("root_cause") or "").strip():
             keys = ("根因",) if declared == "缺陷" else ("变更原因", "原因")
             record["root_cause"] = _report_field(req_root, report_rel, keys)
             if record["root_cause"]:
                 refresh_hashes(record)
-                write_record(req_root, record)
                 metadata_changed = True
     findings = validate_record(record, requirement_root=req_root, root=root)
     findings.extend(dedupe_findings(root, record, req_root))
     if findings:
         raise BackflowError("；".join(findings), cause="bug_backflow_invalid")
 
-    if action == "show":
-        _emit({"status": "ok", "record": record, "findings": findings}, args.json)
-        return 0
     if action == "link":
         if not args.commit and not args.pr:
             raise BackflowError("link 至少需要 --commit 或 --pr", cause="bug_backflow_missing")
-        changed = False
-        if args.commit and args.commit not in record["links"]["commits"]:
-            record["links"]["commits"].append(args.commit)
-            changed = True
-        if args.pr and args.pr not in record["links"]["pull_requests"]:
-            record["links"]["pull_requests"].append(args.pr)
-            changed = True
-        if changed:
-            append_history(record, "linked", source_sha256=record["source"]["sha256"],
-                           document_sha256={item["path"]: item["after_sha256"]
-                                            for item in record["documents"]})
+        changed = _append_links(record, args)
+        if changed and not args.dry_run:
             write_record(req_root, record)
         _emit({"status": "ok", "unchanged": not changed, "unit": args.unit, "bug": args.unit,
                "links": record["links"]}, args.json)
@@ -455,40 +467,23 @@ def run(args: argparse.Namespace, root: Path) -> int:
     fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
     if (record.get("backflow_status") == "applied"
             and _same_source(source) and not fresh["findings"]):
-        if root_cause_dirty:
-            write_record(req_root, record)
-        if args.commit or args.pr:
-            changed = False
-            if args.commit and args.commit not in record["links"]["commits"]:
-                record["links"]["commits"].append(args.commit)
-                changed = True
-            if args.pr and args.pr not in record["links"]["pull_requests"]:
-                record["links"]["pull_requests"].append(args.pr)
-                changed = True
-            if changed:
-                append_history(record, "linked", source_sha256=record["source"]["sha256"],
-                               document_sha256={item["path"]: item["after_sha256"]
-                                                for item in record["documents"]})
-                write_record(req_root, record)
-            _emit({"status": "ok", "unchanged": not changed and not metadata_changed,
-                   "unit": args.unit, "bug": args.unit, "links": record["links"]}, args.json)
-            return 0
         if args.decision_file:
-            try:
-                replay = json.loads(Path(args.decision_file).read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-                raise BackflowError(f"决策文件不可读：{exc}", cause="bug_backflow_pending")
-            replay_decisions = replay.get("decisions") if isinstance(replay, dict) else None
-            known = {item.get("id") for item in record.get("decisions", [])}
-            if (isinstance(replay_decisions, list) and replay_decisions
-                    and all(isinstance(item, dict) and item.get("id") in known
-                            for item in replay_decisions)):
-                _emit({"status": "ok", "unchanged": not metadata_changed,
-                       "unit": args.unit, "bug": args.unit,
-                       "source_sha256": record["source"]["sha256"]}, args.json)
-                return 0
-        _emit({"status": "ok", "unchanged": not metadata_changed, "unit": args.unit,
-               "bug": args.unit, "source_sha256": record["source"]["sha256"]}, args.json)
+            replacements = _decision_replacements(
+                root, req_root, record, record["source"]["sha256"], Path(args.decision_file))
+            # 每轮按 path/id 顺序追加，文档 change_ref 指向本轮该路径的首份签字。
+            refs = {doc["change_ref"] for doc in record["documents"] if doc["change_ref"]}
+            decisions = record["decisions"]
+            start = next((i for i, item in enumerate(decisions) if item["id"] in refs), len(decisions))
+            if sorted(replacements, key=lambda item: (item["path"], item["id"])) != decisions[start:]:
+                raise BackflowError("重放决策与本轮已应用签字不一致", cause="bug_backflow_pending")
+        changed = _append_links(record, args) or metadata_changed
+        if changed and not args.dry_run:
+            write_record(req_root, record)
+        payload = {"status": "ok", "unchanged": not changed, "unit": args.unit,
+                   "bug": args.unit, "source_sha256": record["source"]["sha256"]}
+        if args.commit or args.pr:
+            payload["links"] = record["links"]
+        _emit(payload, args.json)
         return 0
     previous_status = record.get("backflow_status")
     previous_source = record.get("source", {}).get("sha256")
@@ -554,7 +549,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
 
     if open_conflicts and not replacements:
         unchanged = (previous_status == "needs_decision"
-                     and same
+                     and not metadata_changed and same
                      and previous_impacts == impacts
                      and previous_conflicts == record["conflicts"]
                      and previous_root_cause == record.get("root_cause"))
@@ -577,24 +572,17 @@ def run(args: argparse.Namespace, root: Path) -> int:
         raise BackflowError("没有可确认的回推文档", cause="bug_backflow_pending")
 
     include_structure = any(item.get("kind") == "spec" for item in impacts)
-    results, _after_hashes = _apply_transaction(
-        root, req_root, record, replacements, confirmed, include_structure=include_structure)
-    _assert_increment_lineage(root, req_root)
-    if args.commit or args.pr:
-        changed = False
-        if args.commit and args.commit not in record["links"]["commits"]:
-            record["links"]["commits"].append(args.commit)
-            changed = True
-        if args.pr and args.pr not in record["links"]["pull_requests"]:
-            record["links"]["pull_requests"].append(args.pr)
-            changed = True
-        if changed:
-            append_history(record, "linked", source_sha256=record["source"]["sha256"],
-                           document_sha256={item["path"]: item["after_sha256"]
-                                            for item in record["documents"]})
+
+    def finalize() -> None:
+        _assert_increment_lineage(root, req_root)
+        if _append_links(record, args):
             write_record(req_root, record)
-    if getattr(args, "auto_stage", False):
-        _stage_artifacts(root, req_root, record)
+        if args.auto_stage:
+            _stage_artifacts(root, req_root, record)
+
+    results, _after_hashes = _apply_transaction(
+        root, req_root, record, replacements, confirmed,
+        include_structure=include_structure, finalize=finalize)
     _emit({"status": "ok", "unit": args.unit, "bug": args.unit,
            "backflow_status": record["backflow_status"], "stage": record["stage"],
            "stage_source": stage_source, "source_sha256": record["source"]["sha256"],
