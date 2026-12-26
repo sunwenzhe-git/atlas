@@ -456,6 +456,19 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
     except PlanError as exc:
         return die(str(exc))
 
+    # 按整批预检，在首次写卡之前拒绝跨需求复用（包括跳过的归档组卡）。
+    norm_req = normalize_requirement_ref(root, req_rel)
+    new_ids = {t["id"] for t in tasks}
+    for existing in existing_tasks:
+        if existing["id"] not in new_ids:
+            continue
+        if existing.get("_archived") and (split is None or not existing.get("split_group")):
+            continue  # 下方给出更具体的归档命名空间 / 旧卡诊断
+        owner = normalize_requirement_ref(root, existing.get("requirement_root"))
+        if owner != norm_req:
+            return die(f"任务 {existing['id']} 的 requirement_root 与本次需求不一致"
+                       f"（原为 {owner or '空'}，本次 {norm_req}），请更换 --unit")
+
     if split is None:
         markers = count_layout_markers(req_text)
         if markers:
@@ -469,8 +482,6 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
             print(f"WARN（拆分声明）: 本轮只生成单卡 {args.unit}，既有子卡 "
                   f"{'、'.join(active_children)} 将列为孤儿（默认保留）", file=sys.stderr)
     else:
-        norm_req = normalize_requirement_ref(root, req_rel)
-        new_ids = {t["id"] for t in tasks}
         others: list[str] = []
         for t in existing_tasks:
             if t.get("_archived"):
@@ -1134,6 +1145,12 @@ def cmd_migrate_legacy(args: argparse.Namespace, root: Path) -> int:
 
 
 def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
+    result = _dispatch(args, root)
+    return 0 if isinstance(result, str) else result
+
+
+def _dispatch(args: argparse.Namespace, root: Path) -> str | int:
+    """派工成功时返回实际卡号；没有派工时返回 CLI 退出码。"""
     tasks_dir = _read_tasks_root(root)
     # 显式 --unit 时连归档一起查：已 completed 的任务要给出「已完成」而不是「未找到」。
     all_tasks = load_tasks(tasks_dir, include_archived=bool(args.unit))
@@ -1232,7 +1249,7 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
                 print("  开工前：本卡缺 requirement_root（旧直填卡）——先运行 "
                       f"`atlas workflow migrate-legacy --unit {target_task['id']} --apply` 迁移，"
                       "再按 requirement 模式领取条目并补 coverage-matrix.md 四列覆盖")
-    return 0
+    return target_task["id"]
 
 
 def cmd_context(args: argparse.Namespace, root: Path) -> int:
@@ -2186,20 +2203,9 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
         return rc
 
     print(f"\n=== [2/4] 执行 Dispatch 分发派单 ===")
-    rc = cmd_dispatch(sub_args, root)
-    if rc != 0:
-        return rc
-
-    # plan 可能把大任务拆成 <unit>-NN：Verify/Finish 必须落到实际被派发的那个任务卡上
-    tasks_dir = _read_tasks_root(root)
-    group = [t for t in load_tasks(tasks_dir)
-             if t["id"] == args.unit or t["id"].startswith(f"{args.unit}-")]
-    children = [t for t in group
-                if re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"])]
-    active = next((t for t in children if t.get("status") == "in_progress"), None)
-    if active is None:
-        active = next((t for t in group if t.get("status") == "in_progress"), None)
-    run_unit = active["id"] if active else args.unit
+    run_unit = _dispatch(sub_args, root)
+    if isinstance(run_unit, int):
+        return run_unit
 
     if not _has_staged_changes(root):
         rerun = f"--unit {args.unit}"

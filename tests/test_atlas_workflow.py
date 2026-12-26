@@ -299,6 +299,11 @@ def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
         (root / ".atlas" / "tasks" / "T-02-01" / "task.json").read_text(encoding="utf-8"))
     assert meta1["status"] == "in_progress"
     assert meta1["depends_on"] == ["T-02-02"]
+    for verb in ("status", "progress"):
+        data = json.loads(run(root, verb, "--unit", "T-02-01", "--json").stdout)
+        action = data["tasks"][0]["next_action"] if verb == "status" else data["next_step"]
+        assert action["stage"] == "blocked" and "T-02-02" in action["summary"]
+    assert json.loads(run(root, "dispatch", "--json").stdout)["unit"] == "T-02-02"
 
 
 def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
@@ -436,6 +441,51 @@ def test_dispatch_group_prefix_resolves_first_subtask(tmp_path: Path) -> None:
     meta = json.loads((root / ".atlas" / "tasks" / "T-09-01" / "task.json").read_text(encoding="utf-8"))
     assert meta["status"] == "in_progress"
     assert (root / ".atlas" / "tasks" / "T-09-01" / "dispatch.md").is_file()
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_plan_does_not_reuse_another_requirements_card(tmp_path: Path, archived: bool) -> None:
+    root = make_clean_project(tmp_path)
+    for slug in ("alpha", "beta"):
+        req = make_split_root(root, slug=slug)
+        write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "G1", "B")])
+    plan = ("plan", "--unit", "OWNER", "--requirement")
+    assert run(root, *plan, "product/requirements/alpha").returncode == 0
+    assert run(root, "dispatch", "--unit", "OWNER-01").returncode == 0
+    tasks = root / ".atlas/tasks"
+    card = tasks / "OWNER-01/task.json"
+    if archived:
+        meta = json.loads(card.read_text(encoding="utf-8"))
+        meta["status"] = "completed"
+        card.write_text(json.dumps(meta), encoding="utf-8")
+        assert run(root, "archive", "--unit", "OWNER-01").returncode == 0
+    before = {p: p.read_bytes() for p in tasks.rglob("task.json")}
+    refused = run(root, *plan, "product/requirements/beta")
+    assert refused.returncode == EXIT_USAGE and "requirement_root" in refused.stderr
+    assert {p: p.read_bytes() for p in tasks.rglob("task.json")} == before
+
+
+def test_run_follows_dispatch_when_topological_order_differs(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [("G1", "R-01", "G3", "A"), ("G2", "R-02", "—", "B"),
+                      ("G3", "R-03", "—", "C")])
+    args = ("--unit", "RUN", "--requirement", "product/requirements/demo-req")
+    assert run(root, "plan", *args, "--paths", "src/a.ts").returncode == 0
+    for uid in ("RUN-03", "RUN-02"):
+        assert run(root, "dispatch", "--unit", uid).returncode == 0
+    paused = run(root, "run", *args)
+    assert "dispatch @ RUN-02" in paused.stdout
+    assert "派工单：.atlas/tasks/RUN-02/dispatch.md" in paused.stdout
+    _staged_impl(root)
+    (root / "src/a.ts").write_text("dirty\n", encoding="utf-8")
+    failed = run(root, "run", *args)
+    assert failed.returncode != 0
+    tasks = root / ".atlas/tasks"
+    assert not (tasks / "RUN-03/attempts.jsonl").exists()
+    attempt = json.loads((tasks / "RUN-02/attempts.jsonl").read_text(encoding="utf-8"))
+    assert attempt["unit"] == "RUN-02" and attempt["cause"] == "worktree_dirty"
 
 
 def test_run_stops_before_verify_when_index_empty(tmp_path: Path) -> None:

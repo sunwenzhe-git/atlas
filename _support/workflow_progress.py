@@ -402,16 +402,17 @@ def task_next_action(
             "summary": "任务已完成，可归档至 .atlas/tasks/archive/",
         }
 
-    if status == "todo":
+    if status in ("todo", "in_progress") and completed_ids is not None:
         deps = [str(d).strip() for d in (task.get("depends_on") or []) if str(d).strip()]
-        if completed_ids is not None:
-            missing_deps = [d for d in deps if d not in completed_ids]
-            if missing_deps:
-                return {
-                    "stage": "blocked",
-                    "command": "",
-                    "summary": f"等待前置依赖完成：{', '.join(missing_deps)}",
-                }
+        missing_deps = [d for d in deps if d not in completed_ids]
+        if missing_deps:
+            return {
+                "stage": "blocked",
+                "command": "",
+                "summary": f"等待前置依赖完成：{', '.join(missing_deps)}",
+            }
+
+    if status == "todo":
         return {
             "stage": "dispatch",
             "command": f"atlas workflow dispatch --unit {uid}",
