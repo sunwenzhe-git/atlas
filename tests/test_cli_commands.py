@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 import pytest
 
-from _platform import VALID_ENV_LABELS, platform_skip
+from _platform import VALID_ENV_LABELS, is_windows, platform_skip
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 ATLAS_BIN = PKG_ROOT / "bin" / "atlas.js"
@@ -461,7 +461,7 @@ def test_cli_upgrade_uses_platform_prefix_and_real_shim(tmp_path: Path):
     for script in (ATLAS_BIN, PLATFORM_JS):
         shutil.copy(script, root / "bin")
     shutil.copy(PKG_ROOT / "package.json", root)
-    prefix = parent / "lib" if os.name == "nt" else parent
+    prefix = parent / "lib" if is_windows() else parent
     log = tmp_path / "npm.log"
     bindir = _fake_npm(tmp_path, "/other", log)
     (bindir / "npm.cmd").write_text(
