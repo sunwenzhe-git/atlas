@@ -45,6 +45,8 @@ E_TERM_SOURCE = "E_TERM_SOURCE"
 E_TERM_QUANTITY = "E_TERM_QUANTITY"
 E_TERM_NOSECTION = "E_TERM_NOSECTION"
 E_TERM_POSITION = "E_TERM_POSITION"
+E_TERM_ORDER = "E_TERM_ORDER"
+E_TERM_SELFCHECK = "E_TERM_SELFCHECK"
 E_EXP_TOKENS = "E_EXP_TOKENS"
 E_EXP_POSITION = "E_EXP_POSITION"
 E_GOAL_BANDS = "E_GOAL_BANDS"
@@ -54,7 +56,9 @@ E_SKIP_EXAMPLE = "E_SKIP_EXAMPLE"
 E_EXT_REVIEW_TRIAGE = "E_EXT_REVIEW_TRIAGE"
 E_EXT_REVIEW_POSITION = "E_EXT_REVIEW_POSITION"
 
-_TERM_MARKERS = ("术语定稿唯一落点", "8–12", "不另立词表节")
+_TERM_ORDER = "按其对实现方案、产品行为或验收标准的影响程度从高到低排序"
+_TERM_SELFCHECK = "能自行查证的现状或基线不得反问用户"
+_TERM_MARKERS = ("术语定稿唯一落点", "8–12", "不另立词表节", _TERM_ORDER, _TERM_SELFCHECK)
 _GOAL_MARKERS = ("野心目标", "兜底线", "验收边界")
 _EXT_MARKERS = ("外部 / 自动代码评审建议五分拣", "后三类默认不自动落码", "先读仓核实")
 
@@ -77,8 +81,12 @@ def _violations(text: str) -> list[str]:
         bad.append(E_TERM_QUANTITY)
     if "不另立词表节" not in text:
         bad.append(E_TERM_NOSECTION)
+    if _TERM_ORDER not in text:
+        bad.append(E_TERM_ORDER)
+    if _TERM_SELFCHECK not in text:
+        bad.append(E_TERM_SELFCHECK)
 
-    # 位置断言：三条术语纪律必须**同时**落在 §1 标题与「结构化回读」之间。
+    # 位置断言：术语纪律必须**同时**落在 §1 标题与「结构化回读」之间。
     sec1 = text.find("## 1. 需求起手")
     readback = text.find("1. **结构化回读**")
     if sec1 == -1 or readback == -1 or not all(
@@ -163,6 +171,10 @@ _MUTATIONS: list[tuple[Callable[[str], str], str]] = [
     (_drop("后三类默认不自动落码"), E_EXT_REVIEW_TRIAGE),
     (_drop("先读仓核实"), E_EXT_REVIEW_TRIAGE),
     (lambda t: _relocate(t, "外部 / 自动代码评审建议五分拣", "## 5. 与既有面的关系"), E_EXT_REVIEW_POSITION),
+    (_drop(_TERM_ORDER), E_TERM_ORDER),
+    (_drop(_TERM_SELFCHECK), E_TERM_SELFCHECK),
+    (lambda t: _relocate(t, _TERM_ORDER, "## 3. 意见处置"), E_TERM_POSITION),
+    (lambda t: _relocate(t, _TERM_SELFCHECK, "## 3. 意见处置"), E_TERM_POSITION),
 ]
 
 
