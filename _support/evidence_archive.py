@@ -309,6 +309,7 @@ def archive_run_artifacts(
     trace_policy: dict | None = None,
     failed_cases: list[str] | None = None,
     request_trace: bool | None = None,
+    current_files: set[Path] | None = None,
 ) -> dict:
     """归档一次运行的证据面；**永不为判定负责**（失败只落 WARN）。"""
     root = Path(root)
@@ -332,7 +333,10 @@ def archive_run_artifacts(
             return result
 
     files = collect_evidence(run_dir)
-    attachments = _failed_traces(run_dir) if phase == "fail" or failed_cases else {}
+    if current_files is not None:
+        files = [p for p in files if p in current_files]
+    read_report = current_files is None or (run_dir / "results.json") in current_files
+    attachments = _failed_traces(run_dir) if read_report and (phase == "fail" or failed_cases) else {}
     if failed_cases and len(failed_cases) == 1 and not (run_dir / "results.json").exists():
         # 控制台独立单案超时，终止信号可能只来得及刷新 trace，没有 JSON。
         attachments[failed_cases[0]] = {p.absolute() for p in files if p.name == "trace.zip"}

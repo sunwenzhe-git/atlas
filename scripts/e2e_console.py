@@ -448,7 +448,7 @@ _APP_FILE_CACHE: dict[str, tuple[int, int, str]] = {}
 def _is_app_path(rel: str, e2e_rel: str) -> bool:
     if rel == e2e_rel or rel.startswith(e2e_rel + "/"):
         return False
-    if rel == ".atlas" or rel.startswith(".atlas/"):
+    if rel == ".atlas" or rel.startswith((".atlas/", ".adapter-out/", ".atlas-evidence/")):
         return False
     if rel == "node_modules" or rel.startswith("node_modules/") or "/node_modules/" in rel:
         return False
@@ -484,7 +484,9 @@ def _member_app_entries(root: Path, member: Path) -> list[str] | None:
     tracked = _git_paths(member, "ls-files", "-z")
     if tracked is None:
         return None
-    untracked = _git_paths(member, "ls-files", "-o", "--exclude-standard", "-z") or []
+    untracked = _git_paths(member, "ls-files", "-o", "--exclude-standard", "-z")
+    if untracked is None:
+        return None
     try:
         e2e_rel = load_layout(member).e2e_dir.resolve().relative_to(member).as_posix()
     except (LayoutError, ValueError):
@@ -502,7 +504,7 @@ def app_fingerprint(root: Path) -> str | None:
 
     评审绑定的应是「当时被测应用的内容」，不是 `HEAD`：commit 本身、提交账本
     都不该让全部用例失效。范围 = 工作区里 git 已跟踪 + 未忽略的新文件，
-    排除 E2E 环（脚本/索引/账本）、`.atlas/`、`node_modules/` 与 `*.md`
+    排除 E2E 环、Atlas 自有记录与适配器产出、`node_modules/` 与 `*.md`
     （文档不是运行时证据）；未提交改动天然计入（读的是工作区内容）。
 
     solution 根（`atlas.solution.yaml`）下，成员代码在各自仓库内：按成员仓
@@ -523,7 +525,9 @@ def app_fingerprint(root: Path) -> str | None:
     tracked = _git_paths(root, "ls-files", "-z")
     if tracked is None:
         return None
-    untracked = _git_paths(root, "ls-files", "-o", "--exclude-standard", "-z") or []
+    untracked = _git_paths(root, "ls-files", "-o", "--exclude-standard", "-z")
+    if untracked is None:
+        return None
     lay = load_layout(root)
     try:
         e2e_rel = lay.e2e_dir.resolve().relative_to(root).as_posix()

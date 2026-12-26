@@ -159,11 +159,52 @@ def test_run_failure_report_keeps_gate_rows_and_evidence() -> None:
         assert data["archive"] is None
 
 
+def _init_app(root: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / ".gitignore").write_text(".verify-prep-count\n.atlas-run-invocations\n", encoding="utf-8")
+
+
+def test_missing_app_identity_cannot_reuse_success(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    assert run(tmp_path, "--json").returncode == 0
+    (tmp_path / ".verify-check-mode").write_text("fail", encoding="utf-8")
+    failed = run(tmp_path, "--json")
+    assert failed.returncode == 1 and _invocations(tmp_path) == 2
+
+
+def test_verify_rejects_input_drift_during_a_run(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    _init_app(tmp_path)
+    check = tmp_path / ".atlas/scripts/atlas_check.py"
+    with check.open("a", encoding="utf-8") as f:
+        f.write("\n(root / 'product/e2e/scripts/changed.spec.ts').write_text('changed')\n")
+    index = tmp_path / "product/e2e/e2e-index.md"
+    before = index.read_bytes()
+    p = run(tmp_path, "--json")
+    assert p.returncode == 1 and "变" in p.stdout
+    assert index.read_bytes() == before and not load_verify().archive_dir(tmp_path).exists()
+
+
+def test_failed_preparation_does_not_inherit_old_trace(tmp_path: Path) -> None:
+    make(tmp_path)
+    old = tmp_path / "product/e2e/scripts/.atlas-run"
+    old.mkdir()
+    (old / "trace.zip").write_bytes(b"previous")
+    (old / "results.json").write_text('{"suites":[]}', encoding="utf-8")
+    (tmp_path / ".verify-prep-mode").write_text("fail", encoding="utf-8")
+    report = json.loads(run(tmp_path, "--json").stdout)
+    assert report["failed_step"] == "pre" and report["evidence_archive"]["pre_run"]["files"]
+    assert not report["evidence"] and not report["evidence_archive"]["fail"]["files"]
+
+
 def test_existing_archive_short_circuits_whole_batch(tmp_path: Path) -> None:
     """只复用同一验收对象的完整成功批。"""
     root = tmp_path
     make(root)
     make_index(root)
+    _init_app(root)
     archive = load_verify().archive_dir(root)
     archive.mkdir(parents=True)
     (archive / "report.json").write_text('{"ok":', encoding="utf-8")
@@ -223,6 +264,7 @@ def test_exactly_one_real_run_per_green_batch() -> None:
     变异 **MB20**:run 跳过判据摘除/恒重跑 ⇒ 语义破 ⇒ 本钉(与钉⑤)红。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _init_app(root)
         make(root)
         assert run(root).returncode == 0
         assert _invocations(root) == 1, _invocations(root)
@@ -295,6 +337,7 @@ def test_backfill_never_touches_review_ledger() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         make(root)
+        _init_app(root)
         make_index(root)
         make_ledger(root)
         before = _ledger_bytes(root)
@@ -379,14 +422,18 @@ def test_failed_batch_archives_evidence() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         make(root)
+        old = root / "product/e2e/scripts/.atlas-run"
+        old.mkdir()
+        (old / "test-failed-old.png").write_bytes(b"previous")
         (root / ".verify-check-mode").write_text("fail", encoding="utf-8")
         proc = run(root, "--json")
         assert proc.returncode == 1, proc.stdout + proc.stderr
         ms = _manifests(root)
         assert ms, "失败批未归档"
-        d = json.loads(ms[0].read_text(encoding="utf-8"))
+        d = next(m for p in ms if (m := json.loads(p.read_text(encoding="utf-8")))["phase"] == "fail")
         names = {Path(f["path"]).name for f in d["files"]}
         assert {"trace.zip", "test-failed-1.png"} <= names, names
+        assert "test-failed-old.png" not in names
         assert d.get("verdict") == "fail", d
 
 

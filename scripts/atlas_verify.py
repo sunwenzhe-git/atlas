@@ -174,13 +174,18 @@ def step_run(root: Path, py: str) -> dict:
             "duration_ms": dur, "rows": rows, "real_run_count": 1}
 
 
-def _evidence_paths(root: Path) -> list[str]:
-    d = load_layout(root).e2e_run_dir
-    if not d.is_dir():
-        return []
-    hits = [str(p.relative_to(root)) for p in sorted(d.rglob("*"))
-            if p.is_file() and (p.name == "trace.zip" or p.name.startswith("test-failed"))]
-    return hits[:20]
+def _current_ui_evidence(before: dict[Path, tuple | None]) -> tuple[Path | None, set[Path]]:
+    """按本轮写入选择运行目录。即使进程没来得及写 JSON，也保留新附件。"""
+    reports = {p: stamp for p, stamp in before.items() if p.name == "results.json"}
+    current = pw_runner.fresh_result(reports)
+    for report in ([current] if current else reports):
+        files = {p for p in evidence.collect_evidence(report.parent)
+                 if pw_runner.result_stamp(p) != before.get(p)}
+        if report == current or files:
+            if report == current:
+                files.add(report)
+            return report.parent, files
+    return None, set()
 
 
 def archive_dir(root: Path) -> Path:
@@ -453,6 +458,7 @@ def _reusable_archive(root: Path) -> bool:
         gates = [row for row in report["rows"] if _is_e2e_row(row)]
         return bool(gates and all(r["status"] in ("ok", "WARN") for r in gates)
                     and (d / "README.md").read_text(encoding="utf-8") == _archive_readme(report)
+                    and report["target"].get("app")
                     and report["target"] == _verification_target(root))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -461,7 +467,9 @@ def _reusable_archive(root: Path) -> bool:
 def write_archive(root: Path, report: dict) -> str:
     d = archive_dir(root)
     report["completed_at"] = datetime.now().isoformat(timespec="seconds")
-    report["target"] = _verification_target(root)
+    # 起跑后唯一的预期输入变化是本次回填更新了索引。
+    console, _ = _import_console()
+    report["target"]["index"] = console._content_digest(load_layout(root).e2e_index)
     if d.exists() or d.is_symlink():
         # 旧档不完整或已换候选；保留旧证据，不在原目录上拼接两批结果。
         d.rename(d.with_name(f"{d.name}-previous-{time.time_ns()}"))
@@ -506,13 +514,25 @@ def main(argv: list[str] | None = None) -> int:
     if pre["status"] == "FAIL":
         return _fail(root, steps, [], 0, args.json, pre_evidence=pre_evidence)
 
-    paths = (*pw_runner.result_paths(root, lay.e2e_scripts_dir), e2e_external.external_results_path(root))
+    ui_paths = pw_runner.result_paths(root, lay.e2e_scripts_dir)
+    external = e2e_external.external_results_path(root)
+    paths = (*ui_paths, external, external.with_name(e2e_external.EXTERNAL_FAILURE_NAME))
     before = {p: pw_runner.result_stamp(p) for p in paths}
+    for report_path in ui_paths:
+        before.update({p: pw_runner.result_stamp(p) for p in evidence.collect_evidence(report_path.parent)})
+    target = _verification_target(root)
     run = step_run(root, py=sys.executable)
     steps.append(run)
     real_run += run.get("real_run_count", 0)
     rows = run.get("rows", [])
     if run["status"] == "FAIL":
+        return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence, before=before)
+
+    after = _verification_target(root)
+    changed = [key for key in target if target[key] != after[key]]
+    if changed:
+        run.update(status="FAIL", detail=f"验收对象在执行期间发生变化（{', '.join(changed)}），"
+                   "请核对后重跑；本批不回填、不留成功档")
         return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence, before=before)
 
     # backfill = 附录 B v2(D151):全链绿批 run 后、留档前;FAIL ⇒ 停环(不落档)。
@@ -527,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(root, steps, rows, real_run, args.json, pre_evidence=pre_evidence, before=before)
 
     report = {"ok": True, "short_circuit": False, "steps": steps, "rows": rows,
-              "real_run_count": real_run, "archive": None,
+              "real_run_count": real_run, "target": target, "archive": None,
               "evidence_archive": {"pre_run": pre_evidence, "fail": None}}
     report["archive"] = write_archive(root, report)
     if args.json:
@@ -545,12 +565,14 @@ def _fail(root: Path, steps: list[dict], rows: list[dict], real_run: int, as_jso
           pre_evidence: dict | None = None, before: dict[Path, tuple | None] | None = None) -> int:
     """失败停环:停在该步、结构化报告、下游不静默跳过;失败不落档(重跑不被短路)。"""
     # 失败后证据归档（RFC-20261104-01 S1）：只复制、只观 WARN，不改判（仍 exit 1）。
-    ui_report = pw_runner.fresh_result({p: stamp for p, stamp in (before or {}).items()
-                                        if p.name == "results.json"})
+    before = before or {}
+    run_dir, current = _current_ui_evidence(before)
     fail_evidence = evidence.archive_run_artifacts(
-        root, source="atlas_verify", phase="fail", run_dir=ui_report.parent if ui_report else None)
+        root, source="atlas_verify", phase="fail", run_dir=run_dir, current_files=current)
     ext_failed: list[str] = []
-    ext_res = e2e_external.load_external_failures(root) if real_run else None
+    failure = e2e_external.external_results_path(root).with_name(e2e_external.EXTERNAL_FAILURE_NAME)
+    ext_res = (e2e_external.load_external_failures(root)
+               if failure in before and pw_runner.fresh_result({failure: before[failure]}) else None)
     if isinstance(ext_res, dict):
         for _tname, tdata in (ext_res.get("targets") or {}).items():
             if isinstance(tdata, dict):
@@ -559,7 +581,8 @@ def _fail(root: Path, steps: list[dict], rows: list[dict], real_run: int, as_jso
               "real_run_count": real_run, "archive": None,
               "failed_step": next((s["name"] for s in reversed(steps) if s["status"] == "FAIL"), None),
               "completed_steps": [s["name"] for s in steps if s["status"] in {"ok", "SKIP"}],
-              "evidence": _evidence_paths(root),
+              "evidence": [evidence._display_path(p, root) for p in sorted(current)
+                           if evidence.is_evidence_file(p.name)][:20],
               "external_failed_details": ext_failed,
               "evidence_archive": {"pre_run": pre_evidence, "fail": fail_evidence}}
     if as_json:
