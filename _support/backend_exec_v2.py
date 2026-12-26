@@ -69,6 +69,14 @@ def _cap(items: list[str], limit: int = 8) -> str:
     return "、".join(items[:limit]) + f"…（共 {len(items)}）"
 
 
+def _result_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_ino, info.st_mtime_ns, info.st_size
+
+
 def _relative_path(root: Path, value: Any) -> Path | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -274,6 +282,7 @@ def _produce_into(
             raise _Contract(f"{label}: result 必须是非空字符串")
         if _relative_path(root, result_file) is None:
             raise _Contract(f"{label}: result 必须是项目根相对 POSIX 路径：{result_file!r}")
+        path = root / result_file
         command = target.get("command")
         if command and run_command:
             if not isinstance(command, str) or not command.strip():
@@ -282,8 +291,11 @@ def _produce_into(
             if not argv:
                 raise _Contract(f"{label}: command 为空")
             result.command = argv
-            _run(argv, root, timeout)  # 测试失败非 0 不阻断：结果文件才是事实
-        path = root / result_file
+            previous = _result_stamp(path)
+            proc = _run(argv, root, timeout)
+            if previous is not None and _result_stamp(path) == previous:
+                raise _NotReady(f"{label}: command 退出码 {proc.returncode}，"
+                                f"本次未更新结果文件：{result_file}")
         if not path.is_file():
             raise _NotReady(f"{label}: 结果文件不存在：{result_file}")
         records = _records_from_file(path, label)

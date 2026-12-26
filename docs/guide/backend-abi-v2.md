@@ -162,7 +162,7 @@ backend_test:
 - `result`：读取结果文件：
   - `.ndjson` / `.jsonl` / `.json`：同上；
   - `.xml`：JUnit XML，`<testcase>` 必须带 `<property name="atlas.test_id" value="..."/>`，否则退出码 `2`（不静默猜测 test_id）。
-- `command`：仅在 `result` 模式且 `run_command=true` 时执行；测试失败导致非 0 退出**不阻断**，结果文件才是事实。
+- `command` 仅在 `result` 模式且 `run_command=true` 时执行。本轮必须新建或更新 `result`，只更新 `report_path` 仍返回未就绪（`3`）。若命令因断言失败退出非零，使用本轮新结果判分。未执行命令时仍可读取离线结果。
 - `report_path`：跑前删除，跑后按 §8 判新鲜度。
 
 退出码：已产出 `0`（测试 outcome 由门判定）；输出非法 / schema 不合法 / 重复 `test_id` / `result` 越界 = `2`；命令缺失/超时/非 0（`result_command`）、结果文件或报告缺失/过期 = `3`。

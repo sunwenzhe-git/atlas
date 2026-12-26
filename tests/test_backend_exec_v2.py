@@ -59,14 +59,26 @@ def test_result_command_json_array(tmp_path: Path):
 def test_result_file_after_failing_command(tmp_path: Path):
     out = tmp_path / ".adapter-out"
     out.mkdir()
-    (out / "exec.ndjson").write_text(
-        '{"test_id": "t1", "outcome": "passed"}\n', encoding="utf-8")
-    command = _script(tmp_path, "raise SystemExit(1)\n")
-    result = exec_v2.produce(
-        {"name": "backend", "command": command, "result": ".adapter-out/exec.ndjson"},
-        root=tmp_path)
-    assert result.exit_code == 0, (result.errors, result.not_ready)
-    assert _pairs(result) == [("t1", "passed")]
+    path = out / "exec.ndjson"
+    old = '{"test_id": "t1", "outcome": "passed"}\n'
+    path.write_text(old, encoding="utf-8")
+    command = _script(tmp_path, (
+        "from pathlib import Path\n"
+        "Path('.adapter-out/other.json').write_text('{}')\n"
+        "raise SystemExit(7)\n"))
+    target = {"name": "backend", "command": command, "result": ".adapter-out/exec.ndjson"}
+    for extra in ({}, {"report_path": ".adapter-out/other.json"}):
+        result = exec_v2.produce({**target, **extra}, root=tmp_path)
+        assert result.exit_code == 3 and "exec.ndjson" in str(result.not_ready)
+        assert not _pairs(result) and path.read_text(encoding="utf-8") == old
+    offline = exec_v2.produce(target, root=tmp_path, run_command=False)
+    assert _pairs(offline) == [("t1", "passed")]
+    _script(tmp_path, (
+        "from pathlib import Path\n"
+        "Path('.adapter-out/exec.ndjson').write_text('{\"test_id\":\"t1\",\"outcome\":\"failed\"}')\n"
+        "raise SystemExit(1)\n"))
+    current = exec_v2.produce(target, root=tmp_path)
+    assert current.exit_code == 0 and _pairs(current) == [("t1", "failed")]
 
 
 def test_junit_xml_outcomes(tmp_path: Path):

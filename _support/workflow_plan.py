@@ -55,6 +55,24 @@ class PlanError(ValueError):
     """输入或规划预检错误。"""
 
 
+def defined_acs(text: str) -> set[str]:
+    """只认事实表首列的定义，略过注释、示例和引用清单。"""
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", strip_fences(text), flags=re.S)
+    definitions: set[str] = set()
+    references = False
+    for line in text.splitlines():
+        if re.match(r"^#{1,4}\s+", line):
+            references = line.startswith(("#### 结构类 AC 清单", "#### 不可验 AC 清单"))
+        if references or not line.lstrip().startswith("|"):
+            continue
+        cells = line.split("|")
+        if len(cells) >= 3 and cells[2].strip():
+            cid = cells[1].strip().strip("`")
+            if AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid):
+                definitions.add(cid)
+    return definitions
+
+
 def scan_known_acs(root: Path) -> dict[str, str]:
     """扫描项目内所有已知的 AC ID 及来源文件相对路径。"""
     root = root.resolve()
@@ -76,10 +94,8 @@ def scan_known_acs(root: Path) -> dict[str, str]:
             except OSError:
                 continue
             rel = str(p.relative_to(root)).replace("\\", "/")
-            for m in AC_RE.finditer(text):
-                ac_id = m.group(0)
-                if ac_id not in acs:
-                    acs[ac_id] = rel
+            for ac_id in sorted(defined_acs(text)):
+                acs.setdefault(ac_id, rel)
     return acs
 
 

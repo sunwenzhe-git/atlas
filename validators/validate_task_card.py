@@ -21,6 +21,7 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.workflow_plan import defined_acs  # noqa: E402
 
 AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
 ACS_POINTER_RE = re.compile(r"^[ \t]*[-*]?[ \t]*acs:[ \t]*(.+?)\s*$", re.M)
@@ -118,11 +119,7 @@ def pointer_acs(card_dir: Path) -> list[str]:
 
 
 def _prd_ac_tokens(root: Path) -> set[str]:
-    """采纳仓域级 PRD 中出现过的 AC 编号全集（存在性校验数据源）。
-
-    单源 = `load_layout(root).facts_dir` rglob（与 `workflow_plan.scan_known_acs` 同源，
-    支持自定义 assets_root 与任意子目录 AC 定义）；全文词匹配（\b 边界），防杜撰编号。
-    """
+    """扫描域级 AC 定义，与计划入口共用判据。"""
     tokens: set[str] = set()
     root = Path(root)
     try:
@@ -143,8 +140,7 @@ def _prd_ac_tokens(root: Path) -> set[str]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for m in re.finditer(r"\bAC-[A-Z][A-Z0-9_]*-\d{3}\b", text):
-            tokens.add(m.group(0))
+        tokens.update(defined_acs(text))
     return tokens
 
 
