@@ -55,21 +55,85 @@ class PlanError(ValueError):
     """输入或规划预检错误。"""
 
 
+AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
+NONE_RE = re.compile(
+    r"^none(?:[（(](.*?)[）)])?$", re.S)
+CARD_KV_RE = re.compile(r"(\w+)\s*=\s*([^；;]+)")
+FENCE_RE = re.compile(r"^(```|~~~)")
+
+
+def strip_card_ignored(text: str) -> str:
+    """去围栏代码块与 HTML 注释块（I5）；保留行结构以便报行号。"""
+    out: list[str] = []
+    in_fence = False
+    in_comment = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if in_comment:
+            if "-->" in line:
+                in_comment = False
+                line = line.split("-->", 1)[1]
+                stripped = line.strip()
+            else:
+                out.append("")
+                continue
+        if not in_fence and "<!--" in line:
+            head, _, tail = line.partition("<!--")
+            if "-->" in tail:
+                line = head + tail.split("-->", 1)[1]
+                stripped = line.strip()
+            else:
+                in_comment = True
+                line = head
+                stripped = line.strip()
+        if FENCE_RE.match(stripped):
+            in_fence = not in_fence
+            out.append("")
+            continue
+        out.append("" if in_fence else line)
+    return "\n".join(out)
+
+
+def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
+    """返回 `(raw, acs, none_fields, line_no)`；`raw is None` = 无专用行。"""
+    cleaned = strip_card_ignored(text)
+    for index, line in enumerate(cleaned.splitlines(), 1):
+        m = AC_LINE_RE.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        none = NONE_RE.match(raw)
+        if none:
+            fields = {k: v.strip() for k, v in CARD_KV_RE.findall(none.group(1) or "")}
+            return raw, [], fields, index
+        tokens = [t.strip() for t in re.split(r"[,，、]", raw) if t.strip()]
+        return raw, tokens, {}, index
+    return None, [], {}, 0
+
+
 def defined_acs(text: str) -> set[str]:
-    """只认事实表首列的定义，略过注释、示例和引用清单。"""
+    """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", strip_fences(text), flags=re.S)
     definitions: set[str] = set()
-    references = False
+    in_section = True
+    in_table = None
     for line in text.splitlines():
-        if re.match(r"^#{1,4}\s+", line):
-            references = line.startswith(("#### 结构类 AC 清单", "#### 不可验 AC 清单"))
-        if references or not line.lstrip().startswith("|"):
+        heading = re.match(r"^ {0,3}##\s+(.+)", line)
+        if heading:
+            in_section = bool(re.match(r"(?:五[、.．]\s*)?(?:验收|AC\b)", heading.group(1)))
+        cells = _split_md_row(line)
+        if not cells:
+            in_table = None
             continue
-        cells = line.split("|")
-        if len(cells) >= 3 and cells[2].strip():
-            cid = cells[1].strip().strip("`")
-            if AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid):
-                definitions.add(cid)
+        if not in_section or len(cells) < 2:
+            continue
+        cid = cells[0].strip("` ")
+        is_id = AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid)
+        if in_table is None:
+            in_table = bool(is_id or (cid in {"AC ID", "AC"} and
+                                      cells[1].startswith(("场景", "描述", "验收", "断言"))))
+        if in_table and is_id and cells[1]:
+            definitions.add(cid)
     return definitions
 
 

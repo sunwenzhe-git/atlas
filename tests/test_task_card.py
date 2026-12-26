@@ -326,7 +326,8 @@ def test_domain_ac_accepted_when_present_in_prd(tmp_path: Path) -> None:
 def test_domain_ac_absent_in_prd_is_fabrication(tmp_path: Path) -> None:
     root = _domain_repo(tmp_path, acceptance="atlas-acceptance: AC-HOME-999")
     with (root / DOMAIN_FACTS).open("a", encoding="utf-8") as f:
-        f.write("\n<!-- AC-HOME-999 已退役 -->\n文字引用 AC-HOME-999\n")
+        f.write("\n<!-- AC-HOME-999 已退役 -->\n文字引用 AC-HOME-999\n"
+                "\n## 七、变更记录\n\n| 旧编号 | 说明 |\n|---|---|\n| AC-HOME-999 | 已退役 |\n")
     assert "card_acceptance_absent" in codes(root)
 
 

@@ -926,7 +926,7 @@ def _resolve_card_file(member_dir: Path, card_path: str) -> Path | None:
 
 def card_acs(data: dict, member: dict, card: Path) -> list[str]:
     """与成员卡校验器复用验收行解析。旧卡没有 task.json 时仍按所属成员仓定位。"""
-    from _support.siblings import load_module
+    from _support.workflow_plan import accepted_acs
 
     task = card.with_name("task.json")
     if task.is_file():
@@ -940,7 +940,7 @@ def card_acs(data: dict, member: dict, card: Path) -> list[str]:
                 or meta.get("solution", data["solution"]) != data["solution"]):
             raise SealError(f"任务卡归属与封条成员 {member['name']} 不一致：{card}")
     text = card.read_text(encoding="utf-8")
-    return load_module("validate_task_card").accepted_acs(text)[1]
+    return accepted_acs(text)[1]
 
 
 def _apply_record_findings(root: Path, data: dict, seal: dict,
