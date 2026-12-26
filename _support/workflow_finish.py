@@ -934,6 +934,8 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(t_dir), str(dest))
+                if (dest / "solution.md").is_file():
+                    load_module("solution_task").ensure_context(root, dest)
                 fsync_dir(dest)
                 fsync_dir(dest.parent)
                 fsync_dir(archive_root)

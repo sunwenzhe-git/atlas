@@ -1272,6 +1272,10 @@ def test_k07_projection_change_without_reason_rejected(repo: Path) -> None:
 
 
 def test_k08_projection_change_with_reason_green(repo: Path) -> None:
+    member = repo / "web"
+    (member / CARD).write_text("atlas-acceptance: AC-SOLUTION-002\n", encoding="utf-8")
+    assert "card_acceptance_mismatch" in _error_codes(repo)
+    git(member, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qam", "update AC")
     payload = seal.build_seal_payload(
         repo, core.load_manifest(repo), SEAL_REL, assets_root="product",
         kind="binding", card_path=CARD,
@@ -1386,3 +1390,29 @@ def test_t09_no_reason_when_nothing_changes_passes(repo: Path) -> None:
     _lock_and_green(repo)
     assert _reason_findings(repo, "seal_renewal_reason_missing") == []
     assert _reason_findings(repo, "seal_renewal_reason_superfluous") == []
+
+
+def test_sign_uses_only_named_members_card_and_archive(repo: Path) -> None:
+    other = repo / CARD
+    other.parent.mkdir(parents=True)
+    other.write_text("atlas-acceptance: AC-SOLUTION-002\n", encoding="utf-8")
+    card = repo / "web" / CARD
+    archived = repo / "web/.atlas/tasks/archive/2026-11" / card.parent.name
+    args = [sys.executable, str(SEAL_SCRIPT), "--root", str(repo),
+            "--seal", SEAL_REL, "--card", CARD, "--e2e-status", "ready",
+            "--case", CASE_ID, "--json"]
+    for moved in (False, True):
+        if moved:
+            archived.parent.mkdir(parents=True)
+            card.parent.rename(archived)
+        result = subprocess.run(args, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        payload = json.loads(result.stdout)["payload"]
+        assert payload["card"]["projection"]["acceptance_acs"] == ["AC-SOLUTION-001"]
+        commit(repo, SEAL_REL, message="renew member")
+    result = subprocess.run([*args, "--acceptance-acs", "AC-SOLUTION-002",
+                             "--reason", "card-acceptance-change"], capture_output=True, text=True)
+    assert result.returncode == 2 and "不一致" in result.stderr
+    (archived / "prd.md").unlink()
+    missing = subprocess.run(args, capture_output=True, text=True)
+    assert missing.returncode == 2 and "--card" in missing.stderr

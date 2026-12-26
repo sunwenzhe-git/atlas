@@ -119,43 +119,56 @@ def _slug_collision(member: Path, slug: str) -> Path | None:
     tasks = _tasks_root(member)
     if not tasks.is_dir():
         return None
-    for path in sorted(tasks.rglob(f"*-{slug}")):
+    for path in sorted(tasks.rglob(f"[0-9][0-9]-[0-9][0-9]-{slug}")):
         if path.is_dir():
             return path
     return None
 
 
-def _context_has(task_dir: Path, kind: str) -> bool:
-    path = task_dir / f"{kind}.jsonl"
-    if not path.is_file():
-        return False
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+def _context_update(path: Path, expected: str) -> bytes | None:
+    """仅替换本工具写入的旧指针，保留手写 JSONL 行及其换行符。"""
+    reason = "跨仓任务父级指针"
+    old = path.read_bytes() if path.is_file() else b""
+    rows = []
+    found = False
+    for line in old.splitlines(keepends=True):
         try:
             item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        ref = str(item.get("file") or item.get("path") or "")
-        if ref.endswith("solution.md"):
-            return True
-    return False
+        except ValueError:
+            item = None
+        if isinstance(item, dict):
+            ref = item.get("file") or item.get("path")
+            if isinstance(ref, str) and Path(ref) == Path(expected):
+                found = True
+            elif item.get("reason") == reason:
+                continue
+        rows.append(line)
+    content = b"".join(rows)
+    if not found:
+        if content and not content.endswith(b"\n"):
+            content += b"\n"
+        entry = {"file": expected, "reason": reason}
+        content += (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    return content if content != old else None
 
 
-def _context_ok(task_dir: Path) -> bool:
-    return all(_context_has(task_dir, kind) for kind in ("implement", "check"))
+def _context_ok(member: Path, task_dir: Path) -> bool:
+    pointer = task_dir / "solution.md"
+    expected = pointer.relative_to(member).as_posix()
+    return pointer.is_file() and all(
+        _context_update(task_dir / f"{kind}.jsonl", expected) is None
+        for kind in ("implement", "check"))
 
 
-def _ensure_context(member: Path, task_dir: Path, rel: str) -> None:
-    """原生写实现/检查上下文指针（`.jsonl` 每行一个 `{"file": ...}`）。
+def ensure_context(member: Path, task_dir: Path) -> None:
+    from _support.governance_io import atomic_write_bytes
 
-    `rel` 是任务目录相对成员仓的路径；`solution.md` 就在任务目录里，故指针写成
-    `<rel>/solution.md`，与 `find_task` 的 `_context_has` 判据一致。
-    """
+    expected = (task_dir / "solution.md").relative_to(member).as_posix()
     for kind in ("implement", "check"):
-        if _context_has(task_dir, kind):
-            continue
-        entry = {"file": f"{rel}/solution.md", "reason": "跨仓任务父级指针"}
-        (task_dir / f"{kind}.jsonl").write_text(
-            json.dumps(entry, ensure_ascii=False) + "\n", encoding="utf-8")
+        path = task_dir / f"{kind}.jsonl"
+        update = _context_update(path, expected)
+        if update is not None:
+            atomic_write_bytes(path, update)
 
 
 def _layout_mod():
@@ -306,7 +319,7 @@ def task_findings(root: Path, data: dict, requirement: str | None = None) -> lis
         found = find_task(member, data["solution"], req["id"], req["member"]) \
             if member.is_dir() else None
         pointer_ok = bool(found and (found[0] / "solution.md").is_file())
-        context_ok = bool(found and _context_ok(found[0]))
+        context_ok = bool(found and _context_ok(member, found[0]))
         if not found:
             findings.append(_finding(
                 "task_missing", "WARN", f"{req['id']}/{req['member']}: 成员任务缺失",
@@ -611,18 +624,6 @@ def _migrate_legacy_card(root: Path, data: dict, req: dict, task_dir: Path,
                          assets_root: str) -> dict:
     wf = _wf_plan()
     member_name = req["member"]
-    # 封条判据在父仓：<assets_root>/reviews/apply/<member>/<task-id>.seal.json
-    lay_mod = _layout_mod()
-    try:
-        parent_assets = lay_mod.load_layout(root).assets_root
-    except lay_mod.LayoutError as exc:
-        raise TaskError(f"solution 根布局非法：{exc}") from exc
-    seal_path = parent_assets / "reviews" / "apply" / member_name / f"{task_dir.name}.seal.json"
-    if seal_path.exists() or seal_path.is_symlink():
-        raise TaskError(
-            f"旧卡 {task_dir.name} 已存在封条 {seal_path}：拒绝迁移；"
-            "先确认封条前置后执行 `atlas solution seal reanchor --review "
-            "REVIEW-YYYYMMDD-NN --from-a <SHA>`（旧首签 commit），再重跑迁移")
     task_json = task_dir / "task.json"
     prd_path = task_dir / "prd.md"
     pointer_path = task_dir / "solution.md"
@@ -660,8 +661,7 @@ def _migrate_legacy_card(root: Path, data: dict, req: dict, task_dir: Path,
             _pointer(root, member, data, req, assets_root,
                      requirement_root=member_root_rel, acs=member_acs),
             encoding="utf-8")
-        rel = task_dir.relative_to(member).as_posix()
-        _ensure_context(member, task_dir, rel)
+        ensure_context(member, task_dir)
     except Exception:
         # 写失败回滚已写文件（保留原证据）
         try:
@@ -727,6 +727,13 @@ def create_tasks(root: Path, data: dict, requirement: str,
             old_root = existing_data.get("requirement_root")
             legacy_missing_root = not (isinstance(old_root, str) and old_root.strip())
             if legacy_missing_root:
+                parent_assets = _layout_mod().load_layout(root).assets_root
+                seal_path = (parent_assets / "reviews" / "apply" / req["member"]
+                             / f"{task_dir.name}.seal.json")
+                if seal_path.exists() or seal_path.is_symlink():
+                    raise TaskError(
+                        f"旧卡 {task_dir.name} 已有封条 {seal_path}，不支持自动迁移。"
+                        "请保留原卡与封条，交由维护者审查迁移方案；重锚不会解除此限制。")
                 if update:
                     raise TaskError(
                         f"{req['member']}: 旧卡 {task_dir.name} 缺 requirement_root；"
@@ -753,7 +760,7 @@ def create_tasks(root: Path, data: dict, requirement: str,
                               and f"- requirement_root: {member_root_rel}" in pointer.read_text(
                                   encoding="utf-8", errors="replace"))
                 items_ok = (task_dir / "requirement-items.md").is_file()
-                action = ("skip" if pointer_ok and _context_ok(task_dir) and items_ok
+                action = ("skip" if pointer_ok and _context_ok(member, task_dir) and items_ok
                           else "repair")
                 plans.append({"member": req["member"], "member_path": str(member),
                               "task": str(task_dir), "action": action,
@@ -802,8 +809,7 @@ def create_tasks(root: Path, data: dict, requirement: str,
                 _pointer(root, member, data, req, assets_root,
                          requirement_root=member_root_rel, acs=member_acs),
                 encoding="utf-8")
-            rel = task_dir.relative_to(member).as_posix()
-            _ensure_context(member, task_dir, rel)
+            ensure_context(member, task_dir)
             if plan["action"] == "repair":
                 items = task_dir / "requirement-items.md"
                 if not items.is_file():
@@ -849,8 +855,7 @@ def create_tasks(root: Path, data: dict, requirement: str,
             _pointer(root, member, data, req, assets_root,
                      requirement_root=member_root_rel, acs=member_acs),
             encoding="utf-8")
-        rel = task_dir.relative_to(member).as_posix()
-        _ensure_context(member, task_dir, rel)
+        ensure_context(member, task_dir)
         done.append({"member": req["member"], "task": str(task_dir),
                      "action": "create",
                      "git_add": f"git -C {plan.get('member_rel', req['member'])} "
@@ -879,7 +884,7 @@ def task_status(root: Path, data: dict, requirement: str | None = None) -> dict:
         ac_missing = [] if source["state"] == "source_unavailable" else \
             [ac for ac in req["acs"] if ac not in defs]
         pointer_ok = bool(found and (found[0] / "solution.md").is_file())
-        context_ok = bool(found and _context_ok(found[0]))
+        context_ok = bool(found and _context_ok(member, found[0]))
         req_root_rel = req.get("requirement_root")
         req_root_str = req_root_rel.strip() if isinstance(req_root_rel, str) else None
         member_acs: list[str] = []
