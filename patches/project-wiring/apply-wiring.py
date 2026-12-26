@@ -318,6 +318,17 @@ def main() -> int:
 
     results = [wire_agents(target), wire_project(target), wire_gitignore(target)]
     results += wire_pi_extension(target)
+    for row in results:
+        if "_write" not in row:
+            continue
+        dest, _ = row["_write"]
+        for rel in dest.relative_to(target).parents:
+            parent = target / rel
+            if parent.exists() and not parent.is_dir():
+                row.update(status="error", detail=f"接线目录被文件占用：{rel.as_posix()}")
+                break
+        if dest.exists() and not dest.is_file():
+            row.update(status="error", detail=f"接线文件路径非普通文件：{row['file']}")
     errors = sum(1 for r in results if r["status"] == "error")
 
     if write and not errors:

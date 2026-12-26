@@ -768,3 +768,26 @@ def test_invalid_default_adr_and_reversed_wiring_fail_before_init(tmp_path) -> N
         assert not (tmp_path / "atlas.config.yaml").exists()
     assert _install(tmp_path, "--no-skill", "--no-wiring", "--adr-dir", "decisions").returncode == 0
     assert adr.read_bytes() == b"keep" and agents.read_bytes() == original
+
+
+def test_update_stops_before_replacing_a_file_at_a_host_directory(tmp_path) -> None:
+    import subprocess
+
+    for rel, flags in ((".agents/skills/atlas-apply", ["--no-wiring"]),
+                       (".pi/extensions", ["--no-skill"])):
+        root = tmp_path / rel.split("/")[0]
+        conflict = root / rel
+        conflict.parent.mkdir(parents=True)
+        conflict.write_bytes(b"original")
+        old = root / ".atlas/scripts/old.py"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"old")
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "old"]):
+            subprocess.run(["git", *args], cwd=root, check=True, env=_test_env())
+        conflict.write_bytes(b"edited")
+        for extra in (["--dry-run"], []):
+            r = _install(root, "--update", *flags, *extra)
+            assert r.returncode != 0 and rel in (r.stdout + r.stderr).replace("\\", "/")
+            assert conflict.read_bytes() == b"edited" and old.read_bytes() == b"old"
+        assert _install(root, "--update", "--no-skill", "--no-wiring", "--dry-run").returncode == 0

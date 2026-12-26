@@ -486,9 +486,22 @@ def main() -> None:
     stale_skills = [(rel, p) for rel in platform_dirs if INSTALL_SKILL
                     for p in sorted((Path(TARGET) / rel).glob("atlas-*"))
                     if p.is_dir() and not (PKG / "skills" / p.name).is_dir()]
-    skill_roots = tuple(f"{rel}/{src.name}/" for rel in platform_dirs for src in skill_srcs)
-    skill_roots += tuple(f"{rel}/{p.name}/" for rel, p in stale_skills)
-    host_files = wiring_files | {f"{base}/{src.name}" for base in agent_bases for src in agent_srcs}
+    skill_dirs = {f"{rel}/{src.name}" for rel in platform_dirs for src in skill_srcs}
+    skill_dirs.update(f"{rel}/{p.name}" for rel, p in stale_skills)
+    skill_roots = tuple(f"{path}/" for path in skill_dirs)
+    agent_files = {f"{base}/{src.name}" for base in agent_bases for src in agent_srcs}
+    host_files = wiring_files | agent_files | skill_dirs
+    for rel in sorted(skill_dirs | agent_files):
+        dest = Path(TARGET) / rel
+        for parent in Path(rel).parents:
+            path = Path(TARGET) / parent
+            if path.exists() and not path.is_dir():
+                say(f"错误：宿主目录被文件占用：{parent.as_posix()}")
+                die(2)
+        if dest.is_symlink() or (dest.exists() and not (
+                dest.is_dir() if rel in skill_dirs else dest.is_file())):
+            say(f"错误：宿主目标类型冲突，拒绝覆盖：{rel}")
+            die(2)
 
     # ── 触点脏树守卫（F34 / F55 两语义；--dry-run 同口径报告）──
     if IS_UPDATE and shutil.which("git"):
