@@ -4,7 +4,7 @@
 > 提案作者 @RicePeng  
 > 关联状态 草案  
 > 影响范围 工作流、验收、需求、跨仓、结构、装配  
-> 决议记录 不适用。本批修复已有判据的输入归属和写入顺序，不新增独立检查项或提升原有 WARN 等级。
+> 决议记录 沿用现有校验器与命令，调整证据归属、复用条件、失败恢复及写入顺序。涉及核心规则，须由维护者人工复核。
 
 ## 1. 现象与取证
 
@@ -26,6 +26,8 @@
 | [#142](https://github.com/sunwenzhe-git/atlas/issues/142) | 刷新丢失标记外说明，采集缺口和空集合可能令旧事实获得新基线，自定义接口描述地址被忽略。 |
 | [#143](https://github.com/sunwenzhe-git/atlas/issues/143) | 同一中文路径以显式路径和 Git 差异输入结果不同。隐藏或折叠未跟踪文件改变基线判断。 |
 | [#144](https://github.com/sunwenzhe-git/atlas/issues/144) | 已跟踪的宿主文件有编辑时被覆盖，旧装配漏认转义路径。目录冲突或接线标记损坏时已有部分落盘。 |
+| [#145](https://github.com/sunwenzhe-git/atlas/issues/145) | Windows 预览与实际调用 npm.cmd 不一致，全局前缀误判。指定项目检查仍按当前目录选版本，提示污染 JSON。 |
+| [#146](https://github.com/sunwenzhe-git/atlas/issues/146) | 同秒离线保存同名或截短后同名的问题，第二份覆盖第一份，两次却均提示保存成功。 |
 
 ## 2. 决策与权衡
 
