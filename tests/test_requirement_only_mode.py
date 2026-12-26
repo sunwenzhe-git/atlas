@@ -437,6 +437,63 @@ def test_migrate_legacy_apply_preserves_keys_and_non_section1(tmp_path: Path) ->
     assert json.loads(p_again.stdout)["status"] == "skipped"
 
 
+def test_migrate_legacy_keeps_relative_links_valid(tmp_path: Path) -> None:
+    """issue #128：迁移正文时相对证据链接仍指向同一目标——旧卡 work/ 随正文复制到新落点，
+    仓内其它目标改写为等价相对路径，无法解析 / 代码内的引用原样保留并告警。"""
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas" / "tasks" / "T-OLD"
+    other = root / ".atlas" / "tasks" / "T-OTHER"
+    other.mkdir(parents=True)
+    (other / "note.md").write_text("# 旁证\n", encoding="utf-8")
+    (card / "work" / "sub").mkdir(parents=True)
+    (card / "work" / "evidence.md").write_text("证据正文\n", encoding="utf-8")
+    (card / "work" / "sub" / "shot.png").write_bytes(b"\x89PNG\r\n")
+    prd = card / "prd.md"
+    text = prd.read_text(encoding="utf-8")
+    old_sec1 = "## 1. 任务背景与目标\n旧正文第一行\n旧正文第二行\n"
+    assert old_sec1 in text
+    text = text.replace(old_sec1, (
+        "## 1. 任务背景与目标\n旧正文第一行\n"
+        "证据见 [证据](work/evidence.md#一) 与 ![截图](work/sub/shot.png)，"
+        "旁证见 [旁证](../T-OTHER/note.md)，外部 [官网](https://example.com/a)，"
+        "锚点 [本节](#2-确认口径与证据台账)，缺失 [不存在](work/none.md)，"
+        "代码内 `[伪](work/evidence.md)` 不改，\n"
+        "```\n[围栏内](work/evidence.md)\n```\n"
+        "旧正文第二行\n"))
+    prd.write_text(text, encoding="utf-8")
+
+    dry = run(root, "migrate-legacy", "--unit", "T-OLD", "--json")
+    assert dry.returncode == 0, dry.stderr
+    assert not (root / "product/requirements/T-OLD").exists()
+    dry_links = json.loads(dry.stdout).get("links")
+    assert dry_links is not None, "dry-run 也要报告链接处理结果"
+    assert dry_links["warn"], "无法自动处理的引用须列入告警"
+
+    p = run(root, "migrate-legacy", "--unit", "T-OLD", "--apply", "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    new_dir = root / "product/requirements/T-OLD"
+    assert (new_dir / "work" / "evidence.md").is_file(), "旧卡 work/ 应随正文复制到新落点"
+    doc = (new_dir / "requirement.md").read_text(encoding="utf-8")
+    assert "[证据](work/evidence.md#一)" in doc
+    assert "![截图](work/sub/shot.png)" in doc
+    assert (new_dir / "work" / "evidence.md").read_text(encoding="utf-8") == "证据正文\n"
+    assert (new_dir / "work" / "sub" / "shot.png").read_bytes() == b"\x89PNG\r\n"
+    assert "[旁证](../../../.atlas/tasks/T-OTHER/note.md)" in doc
+    assert "[官网](https://example.com/a)" in doc
+    assert "[本节](#2-确认口径与证据台账)" in doc
+    assert "[不存在](work/none.md)" in doc
+    assert "`[伪](work/evidence.md)`" in doc
+    assert "[围栏内](work/evidence.md)" in doc
+    assert any("work/none.md" in w["link"] for w in payload["links"]["warn"])
+    assert any(w["to"] == "../../../.atlas/tasks/T-OTHER/note.md"
+               for w in payload["links"]["rewritten"])
+
+    again = run(root, "migrate-legacy", "--unit", "T-OLD", "--apply", "--json")
+    assert json.loads(again.stdout)["status"] == "skipped"
+    assert (new_dir / "requirement.md").read_text(encoding="utf-8") == doc
+
+
 def test_migrate_legacy_exempt_and_generated_r01_and_param_guards(tmp_path: Path) -> None:
     root = _legacy_project(tmp_path)
     card = root / ".atlas" / "tasks" / "T-OLD"

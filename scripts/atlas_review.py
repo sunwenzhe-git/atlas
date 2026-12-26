@@ -260,6 +260,30 @@ def _req_source_pointers(root: Path, req_root: Path) -> list[str]:
     return lines
 
 
+_ASSUMPTION_HEADING_RE = re.compile(r"^##\s+.*(确认来源|实现方(补充)?假设).*$")
+
+
+def _requirement_provenance_lines(req_doc: Path) -> list[str]:
+    """抽取确认稿「确认来源与实现方假设」节原文（按需节；无该节或为空 ⇒ []）。"""
+    try:
+        text = req_doc.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return []
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines)
+                  if _ASSUMPTION_HEADING_RE.match(ln.strip())), None)
+    if start is None:
+        return []
+    body: list[str] = []
+    for ln in lines[start + 1:]:
+        if ln.startswith("## "):
+            break
+        body.append(ln.rstrip())
+    while body and not body[-1].strip():
+        body.pop()
+    return body if any(b.strip() for b in body) else []
+
+
 def _range_changed_files(root: Path, ref_from: str, ref_to: str) -> list[str] | None:
     """范围模式下的变更文件清单（供 _classify_staged 算范围外提示）。"""
     try:
@@ -326,10 +350,13 @@ def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespa
     if req_root is not None:
         src_lines = _req_source_pointers(root, req_root)
         if src_lines:
+            provenance = _requirement_provenance_lines(req_root / "requirement.md")
             lines += [
                 "## 需求落点与原始口径对照",
                 *src_lines,
-                "- 核对要求：若确认稿相对原始口径多出接口参数、返回包装或共享层改动且无需求方依据，按需求外改动写入 `checks[]`（至少 `Major`）。",
+                *(["", "### 确认稿：确认来源与实现方假设（原文摘录）", *provenance]
+                  if provenance else []),
+                "- 核对要求：若确认稿相对原始口径多出接口参数、返回包装或共享层改动且无需求方依据，按需求外改动写入 `checks[]`（至少 `Major`）；确认稿「实现方补充假设」为「待确认」却已进入实现且无需求方确认证据 ⇒ 同判。",
                 "",
             ]
     lines += ["## 受影响域 AC", f"- `{prd if prd.endswith('/') else prd + '/'}`", "",
@@ -442,7 +469,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "## 权威输入", f"- 背景：`{background}`", manifest_ptr,
         "- 审查焦点三问（全文见 `.atlas/shared/independent-review.md` §10.4）：",
         *[f"  {ln}" for ln in _load_focus_questions_text(root)],
-        "- 越界与原始口径核对：若确认稿相对 `items.md`/原始报告多出接口参数、返回包装或共享层改动，且无需求方依据，须在 `focus_questions` 标 `finding` 并写入 `comments[]`（至少 `high`/`medium`）。", "",
+        "- 越界与原始口径核对：若确认稿相对 `items.md`/原始报告多出接口参数、返回包装或共享层改动，且无需求方依据，须在 `focus_questions` 标 `finding` 并写入 `comments[]`（至少 `high`/`medium`）；确认稿「实现方补充假设」中「待确认」项已进入实现且无需求方确认证据 ⇒ 同判。", "",
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
         "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
@@ -927,6 +954,7 @@ def main() -> int:
     ap.add_argument("--resolves", help="跨轮关闭声明文件")
     ap.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队")
     ap.add_argument("--escalate-reason", help="round ≥ 4 升级复议理由")
+    ap.add_argument("--escalate-approved-by", help="round ≥ 4 升级复议批准人（签字类字段，非空字符串）")
     ap.add_argument("--accept-scope-drift", help="用户确认接受内容漂移：当前 scope_sha256")
     ap.add_argument("--accept-by", help="确认人（--accept-scope-drift 时必填）")
     ap.add_argument("--accept-reason", help="确认理由（--accept-scope-drift 时必填）")
@@ -1360,6 +1388,8 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
         conv += ["--escalate-to", args.escalate_to]
     if args.escalate_reason:
         conv += ["--escalate-reason", args.escalate_reason]
+    if args.escalate_approved_by:
+        conv += ["--escalate-approved-by", args.escalate_approved_by]
     if args.accept_scope_drift:
         conv += ["--accept-scope-drift", args.accept_scope_drift]
     if args.accept_by:

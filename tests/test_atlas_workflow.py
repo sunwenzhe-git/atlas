@@ -568,10 +568,13 @@ def test_verify_review_cmd_forwards_escalation_args(tmp_path: Path) -> None:
     args = argparse.Namespace(
         unit="T-ESC", check_cmd=None, resolves=None, dry_run=True,
         escalate_to="arch-lead", escalate_reason="round4 收敛争议复议",
+        escalate_approved_by="arch-owner",
     )
     cmd = mod.build_verify_review_cmd(args, tmp_path, 4, tmp_path / "atlas_review.py")
     assert cmd[cmd.index("--escalate-to") + 1] == "arch-lead"
     assert cmd[cmd.index("--escalate-reason") + 1] == "round4 收敛争议复议"
+    assert "--escalate-approved-by" in cmd, cmd
+    assert cmd[cmd.index("--escalate-approved-by") + 1] == "arch-owner"
     assert "--dry-run" in cmd
 
 
@@ -3953,11 +3956,13 @@ def test_regression_relation_findings_with_new_keys(tmp_path: Path) -> None:
 
 # ── A1 工作树漂移门 + B 陈旧锚（issue #81/#82）────────────────────────────────
 
-def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
+def _write_cli_json(r_dir: Path, path: str = "src/a.ts", *,
+                    paths: list[str] | None = None) -> None:
+    files = paths if paths is not None else [path]
     (r_dir / "cli.json").write_text(json.dumps({
         "status": "completed",
         "executor": "session-subagent",
-        "summary": {"files_reviewed": 1, "comments": 0},
+        "summary": {"files_reviewed": len(files), "comments": 0},
         "focus_questions": {
             "impact_radius": "none",
             "responsibility": "none",
@@ -3965,8 +3970,8 @@ def _write_cli_json(r_dir: Path, path: str = "src/a.ts") -> None:
         },
         "comments": [], "warnings": [],
         "manifest": {"coverage": {
-            "selected": [{"path": path}],
-            "completed": [{"path": path}],
+            "selected": [{"path": p} for p in files],
+            "completed": [{"path": p} for p in files],
             "failed": [], "waived": [], "reused": [],
         }},
     }), encoding="utf-8")
@@ -4555,6 +4560,49 @@ def test_finish_rejects_review_worktree_stale(tmp_path: Path) -> None:
     p3 = run(root, "finish", "--unit", "T-STALE")
     assert p3.returncode == 1, p3.stdout + p3.stderr
     assert "worktree_staleness" in p3.stderr
+
+
+def test_finish_diagnoses_committed_content(tmp_path: Path) -> None:
+    """issue #127：先提交再收口——报错指明受审内容已提交到 HEAD（与「内容已变」区分）。"""
+    unit = "T-COMMIT"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    assert run(root, *verify).returncode == 0
+
+    subprocess.run(["git", "commit", "-qm", "commit reviewed"], cwd=str(root), check=True)
+    blocked = run(root, "finish", "--unit", unit)
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    assert "已提交到 HEAD" in blocked.stderr and "留在暂存区" in blocked.stderr, blocked.stderr
+    assert "worktree_staleness" not in blocked.stderr
+
+    subprocess.run(["git", "reset", "--soft", "HEAD~1"], cwd=str(root), check=True)
+    recovered = run(root, "finish", "--unit", unit)
+    assert recovered.returncode == 0, recovered.stdout + recovered.stderr
+
+
+def test_finish_diagnoses_partially_committed_content(tmp_path: Path) -> None:
+    """issue #127：只提交部分受审文件——报「受审文件已不在暂存面」并列出路径（scope_stale），
+    不报含糊的「工作树又发生变化」。"""
+    unit = "T-PARTIAL"
+    root = _verification_project(tmp_path, unit)
+    _staged_impl(root, "b.ts")
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir, paths=["src/a.ts", "src/b.ts"])
+    assert run(root, *verify).returncode == 0
+
+    subprocess.run(["git", "commit", "-qm", "commit a only", "--", "src/a.ts"],
+                   cwd=str(root), check=True)
+    blocked = run(root, "finish", "--unit", unit, "--json")
+    assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
+    result = json.loads(blocked.stdout)
+    assert result["paused_reason"] == "scope_stale", result
+    assert "不在暂存面" in blocked.stderr and "src/a.ts" in blocked.stderr, blocked.stderr
+    assert "worktree_staleness" not in blocked.stderr
 
 
 @pytest.mark.parametrize("body", ['{"status": "PA', "[]", '{"ok": true}'])

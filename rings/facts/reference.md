@@ -518,6 +518,8 @@ product/facts/
 | `work/目标态预览.md` | 可选派生件（`atlas workflow preview --out`） | **派生投影非真相源、不进 facts/**（2026-11-28 `RFC-20261128-01-B3` D7）；不撞报告路径分型门 |
 | `record.json`（需求变更/缺陷） | 回推状态、影响面、文档前后哈希、签字决策、append-only 历史、diff 来源与 commit/PR | 机器台账；schema 见 `templates/bug/record.schema.json`，不复制需求/证据正文。**每个节点根一份**：`<base>/record.json`（仅当 base 自身是旧顶层变更/缺陷）、`<base>/changes/<CHG-id>/record.json`、`<base>/bugs/<BUG-id>/record.json`；**更深嵌套**（`work/`、`bugs/<BUG>/bugs/`、`changes/<CHG>/changes/`）即 FAIL |
 
+**确认来源（2026-12-26，issue #122 轻版）**：确认稿可按需带 `## 确认来源与实现方假设` 节（无实现方假设时写「无」或省略该节）——`- **需求方确认证据**：<日期 + 原话/链接/回复来源>`，以及 `| 假设 | 影响面 | 状态 | 确认依据 |` 表（`状态 ∈ 已确认 / 待确认`）。只列影响对外接口契约、共享模型/DAO/表结构、范围边界或用户可见行为的假设；纯实现细节不列。**`状态：已确认` 只以需求方确认为前提**：实现方自拟的上述假设默认标「待确认」，须先向需求方拍板，再由需求方或带确认证据的回复标「已确认」；实现方不得自行把自拟假设标「已确认」。审查侧按此节核对（`shared/independent-review.md` §10.4：背景内联原文摘录，待确认假设已进入实现且无确认证据 ⇒ finding）。本小节不设机器门，判据由审查者按原文核对。
+
 来源材料旧语义收口：`changes/`、`bugs/` 已保留给节点，**不再作来源材料子目录**；`changes/<项>/requirement.md` 且类型=需求变更才是变更节点，`bugs/<项>/requirement.md` 且类型=缺陷才是缺陷节点；有目录无节点 `requirement.md` ⇒ 旧来源材料 WARN 存量；symlink、类型与容器交叉 ⇒ FAIL（`.atlas/bugs/`、资产根 `bugs/` 仍是并行落点，见 §12.5 第 7 条）。
 
 登记 = `requirements/_index.md`（需求 slug / 类型 / 状态 / **父需求** / 关联需求 / 关联卡），**派生导航视图，非真相源、不作判据输入**；新增「父需求」列，变更节点与缺陷节点各占一行；不进 `product/facts/README.md` 追溯总表——追溯总表行形态受参数 4⑥ 行形态硬约束（已覆盖 / 未覆盖二值），需求登记行两态都不像。

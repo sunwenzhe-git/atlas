@@ -1021,8 +1021,9 @@ def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
 
 
 def write_requirement_root_files(root: Path, slug: str, doc_text: str,
-                                 items_text: str, *, dry_run: bool = False) -> dict:
-    """原子写入已渲染好的 `requirement.md` + `items.md`（供迁移工具复用同卷临时目录）。"""
+                                 items_text: str, *, dry_run: bool = False,
+                                 extra_files: dict[str, bytes] | None = None) -> dict:
+    """原子写入已渲染好的 `requirement.md` + `items.md`（及可选附带文件，供迁移工具复用同卷临时目录）。"""
     root = Path(root).resolve()
     slug = str(slug or "").strip()
     if not REQUIREMENT_SLUG_RE.fullmatch(slug):
@@ -1062,6 +1063,13 @@ def write_requirement_root_files(root: Path, slug: str, doc_text: str,
         tmp_dir.mkdir(exist_ok=False)
         (tmp_dir / REQUIREMENT_DOC_FILE).write_bytes(doc_text.encode("utf-8"))
         (tmp_dir / "items.md").write_bytes(items_text.encode("utf-8"))
+        for rel, data in (extra_files or {}).items():
+            rel_path = Path(rel)
+            if rel_path.is_absolute() or ".." in rel_path.parts or not rel_path.parts:
+                raise PlanError(f"附带文件路径非法：{rel!r}")
+            dest = tmp_dir / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
         if target.exists() or target.is_symlink():
             raise PlanError(f"需求落点已存在或为 symlink：{req_rel}（拒绝覆盖）")
         os.rename(tmp_dir, target)

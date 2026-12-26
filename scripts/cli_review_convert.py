@@ -206,6 +206,7 @@ def main() -> int:
                     help="报告契约版本（缺省：delta=v3，非 delta=v2）")
     ap.add_argument("--escalate-to", help="round >= 4 轮次上限升级复议人/团队")
     ap.add_argument("--escalate-reason", help="round >= 4 轮次上限升级复议理由")
+    ap.add_argument("--escalate-approved-by", help="round >= 4 轮次上限升级复议批准人（签字类字段，非空字符串）")
     ap.add_argument("--delta-only", action="store_true", help="是否为差量评审（首轮之后）")
     ap.add_argument("--base-sha", help="差量评审对比基线 HEAD SHA")
     ap.add_argument("--head-sha", help="差量评审的止点 SHA（v3 delta 必填；不得用 --to 兼取）")
@@ -237,9 +238,12 @@ def main() -> int:
         return die("round 必须 ≥ 1")
     # 轮次上限属**过程收敛纪律**（D129），与报告形态版本无关 ⇒ 不因 --schema-version 1 而放行
     # （校验器侧仍只对新落盘的 v2 报告判 escalation，避免回扫历史 v1 报告造成永久红门）。
+    escalation_args = (args.escalate_to, args.escalate_reason, args.escalate_approved_by)
     if args.round >= ROUND_CAP:
-        if not (args.escalate_to and args.escalate_reason):
-            return die(f"round={args.round} 达到 {ROUND_CAP} 轮收敛上限：必须提供 --escalate-to 与 --escalate-reason 登记升级复议")
+        if not all(value and str(value).strip() for value in escalation_args):
+            return die(f"round={args.round} 达到 {ROUND_CAP} 轮收敛上限：必须提供 --escalate-to、--escalate-reason 与 --escalate-approved-by 登记升级复议")
+    elif any(escalation_args) and not all(value and str(value).strip() for value in escalation_args):
+        return die("升级复议必须同时提供 --escalate-to、--escalate-reason 与 --escalate-approved-by")
     if not UNIT_RE.fullmatch(args.unit):
         return die(f"unit「{args.unit}」含文件名不安全字符")
     if bool(args.ref_from) != bool(args.ref_to):
@@ -437,7 +441,8 @@ def main() -> int:
         review["waived_files"] = waived_files
         review["reused_files"] = reused_files
     if args.escalate_to:
-        review["escalation"] = {"to": args.escalate_to, "reason": args.escalate_reason}
+        review["escalation"] = {"to": args.escalate_to, "reason": args.escalate_reason,
+                                "approved_by": args.escalate_approved_by}
     if resolves_entries:
         review["resolves"] = resolves_entries
     if fq_value is not None:
@@ -477,7 +482,7 @@ def main() -> int:
               for w in warnings]
     if args.escalate_to:
         lines += [f"- **升级复议（{ROUND_CAP} 轮收敛上限，本轮 round {args.round}）**："
-                  f"→ `{args.escalate_to}`：{args.escalate_reason}"]
+                  f"→ `{args.escalate_to}`：{args.escalate_reason}（批准：`{args.escalate_approved_by}`）"]
     if resolves_entries:
         lines += [f"- 跨轮关闭声明：{len(resolves_entries)} 条（`resolves`，由 "
                   f"`review_closure.py` 对账；非门，不改变本报告状态）"]

@@ -140,7 +140,7 @@ def test_converts_checks_with_fingerprint_and_v2_schema(tmp_path: Path) -> None:
 
 
 def test_round_4_refuses_without_escalation(tmp_path: Path) -> None:
-    """D129：round >= 4 必须显式声明 --escalate-to 与 --escalate-reason。"""
+    """D129：round >= 4 必须显式声明 --escalate-to、--escalate-reason 与 --escalate-approved-by。"""
     # 无 escalation ⇒ 拒绝
     r = run(tmp_path, ok_payload(), extra=["--expected-files", "1", "--round", "4"])
     assert r.returncode == 2 and "4 轮收敛上限" in r.stderr
@@ -150,14 +150,23 @@ def test_round_4_refuses_without_escalation(tmp_path: Path) -> None:
                                             "--schema-version", "1"])
     assert r1.returncode == 2 and "4 轮收敛上限" in r1.stderr, r1.stderr
 
-    # 有 escalation ⇒ 放行并记入报告
+    # 缺批准人 ⇒ 拒绝（issue #124：契约把 approved_by 列为必填，转换器须同判）
+    r_no = run(tmp_path, ok_payload(), extra=[
+        "--expected-files", "1", "--round", "4",
+        "--escalate-to", "arch-lead", "--escalate-reason", "收敛争议复议",
+    ])
+    assert r_no.returncode == 2 and "escalate-approved-by" in r_no.stderr, r_no.stderr
+
+    # 三项齐全 ⇒ 放行并记入报告
     r2 = run(tmp_path, ok_payload(), extra=[
         "--expected-files", "1", "--round", "4",
-        "--escalate-to", "arch-lead", "--escalate-reason", "收敛争议复议"
+        "--escalate-to", "arch-lead", "--escalate-reason", "收敛争议复议",
+        "--escalate-approved-by", "arch-owner",
     ])
     assert r2.returncode == 0
     review = json.loads((tmp_path / "report" / "review.json").read_text())
-    assert review["escalation"] == {"to": "arch-lead", "reason": "收敛争议复议"}
+    assert review["escalation"] == {"to": "arch-lead", "reason": "收敛争议复议",
+                                    "approved_by": "arch-owner"}
 
 
 def test_fingerprint_stable_across_line_numbers(tmp_path: Path) -> None:
@@ -641,10 +650,12 @@ def test_readme_renders_escalation_and_resolves(tmp_path: Path) -> None:
     payload = ok_payload([], files_reviewed=1, coverage=coverage(completed=("src/a.ts",)))
     r = run(tmp_path, payload, extra=["--expected-files", "1", "--resolves", src,
                                       "--escalate-to", "human-owner",
-                                      "--escalate-reason", "达到收敛上限需拍板"])
+                                      "--escalate-reason", "达到收敛上限需拍板",
+                                      "--escalate-approved-by", "lead-signer"])
     assert r.returncode == 0, r.stderr
     readme = (tmp_path / "report" / "README.md").read_text(encoding="utf-8")
     assert "升级复议" in readme and "human-owner" in readme and "达到收敛上限需拍板" in readme
+    assert "lead-signer" in readme
     assert "跨轮关闭声明：1 条" in readme
 
 

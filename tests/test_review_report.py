@@ -234,6 +234,14 @@ def test_v2_round_4_requires_escalation() -> None:
         p2 = run(mk_report(Path(td) / "r2", {**GOOD, "schema_version": 2, "round": 4, "escalation": esc}))
         assert p2.returncode == 0, p2.stdout
 
+        # issue #124：round=4 缺 approved_by（或为空串）⇒ FAIL
+        for i, bad in enumerate(({"to": "architecture-team", "reason": "争议边界需拍板"},
+                                 {"to": "architecture-team", "reason": "争议边界需拍板",
+                                  "approved_by": ""})):
+            p3 = run(mk_report(Path(td) / f"r3-{i}",
+                               {**GOOD, "schema_version": 2, "round": 4, "escalation": bad}))
+            assert p3.returncode == 1 and "approved_by" in p3.stdout, p3.stdout
+
 
 # ── 2026-10-31 RFC-20261031-01 Batch A：CLI coverage 失败面 ─────────────────────
 def test_cli_partial_warns() -> None:
@@ -482,6 +490,17 @@ def test_escalation_approved_by_must_be_string() -> None:
         esc2 = {**esc, "approved_by": "lead"}
         p2 = run(mk_report(Path(td) / "r2", {**GOOD, "schema_version": 2, "round": 4,
                                              "escalation": esc2}))
+        assert p2.returncode == 0, p2.stdout
+
+
+def test_round_4_escalation_requires_approved_by() -> None:
+    """M407（issue #124）：round ≥ 4 的 escalation 缺 approved_by ⇒ 校验器判失败（不再只查出现时非空）。"""
+    with tempfile.TemporaryDirectory() as td:
+        esc = {"to": "architecture-team", "reason": "争议边界需拍板"}
+        p = run(mk_report(Path(td) / "r1", {**GOOD, "schema_version": 2, "round": 4, "escalation": esc}))
+        assert p.returncode == 1 and "approved_by" in p.stdout, p.stdout
+        p2 = run(mk_report(Path(td) / "r2", {**GOOD, "schema_version": 2, "round": 4,
+                                             "escalation": {**esc, "approved_by": "lead"}}))
         assert p2.returncode == 0, p2.stdout
 
 

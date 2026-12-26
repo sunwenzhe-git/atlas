@@ -554,8 +554,10 @@ def validate_v2_report_fields(data: dict) -> list[str]:
     r = data.get("round")
     if isinstance(r, int) and r >= ROUND_CAP:
         esc = data.get("escalation")
-        if not isinstance(esc, dict) or not str(esc.get("to") or "").strip() or not str(esc.get("reason") or "").strip():
-            errs.append(f"round={r} 达到或超过 {ROUND_CAP} 轮收敛上限，必须登记有效 escalation（需含 to 与 reason）")
+        if (not isinstance(esc, dict) or not str(esc.get("to") or "").strip()
+                or not str(esc.get("reason") or "").strip()
+                or not signed_str(esc, "approved_by")):
+            errs.append(f"round={r} 达到或超过 {ROUND_CAP} 轮收敛上限，必须登记有效 escalation（需含 to、reason 与非空字符串 approved_by）")
     if "delta_only" in data:
         if not isinstance(data["delta_only"], bool):
             errs.append("`delta_only` 必须为 bool")

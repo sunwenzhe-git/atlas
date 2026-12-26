@@ -162,6 +162,45 @@ def _scope_rebuild(root: Path, paths: list[str], scope: dict) -> dict:
     return scope_core.build_manifest(root, paths, head=head_ref, hash_source=hash_source)
 
 
+def _head_blob_sha256(root: Path, rel: str) -> str | None:
+    try:
+        return scope_core.base_blob_sha256(root, "HEAD", rel)
+    except (OSError, scope_core.ScopeError, ValueError):
+        return None
+
+
+def _empty_staged_reason(root: Path, recorded: dict[str, str]) -> str:
+    """暂存区为空时的可区分诊断：受审内容已提交到 HEAD vs 只是不在暂存区。"""
+    committed = sorted(p for p, sha in recorded.items() if _head_blob_sha256(root, p) == sha)
+    if len(committed) == len(recorded):
+        return ("受审内容已提交到 HEAD（暂存区为空）：`workflow finish` 要求受审实现留在暂存区——"
+                "请在提交前收口；或恢复暂存（如 `git reset --soft HEAD~1`）后重跑 finish")
+    if committed:
+        return ("受审内容部分已提交到 HEAD（" + " ".join(committed)
+                + "），其余不在暂存区：`workflow finish` 要求受审实现留在暂存区——"
+                "请在提交前收口；或恢复暂存后重跑 finish")
+    return ("暂存区为空：受审内容不在暂存区（未暂存或已取消暂存）——请重新暂存受审文件后重跑 "
+            "finish；确认内容有变须重新审查（fresh review）")
+
+
+def _staleness_diagnosis(stale: dict, current: dict) -> tuple[str, str]:
+    """陈旧锚摘要不一致时的可区分诊断：内容变了（review_worktree_stale）vs
+    受审文件已不在暂存面（已提交或取消暂存，scope_stale）。"""
+    old_files = {f.get("path"): f.get("sha256") for f in stale.get("files") or []
+                 if isinstance(f, dict) and f.get("path")}
+    cur_files = {f.get("path"): f.get("sha256") for f in current.get("files") or []
+                 if isinstance(f, dict) and f.get("path")}
+    changed = sorted(p for p in old_files if p in cur_files and old_files[p] != cur_files[p])
+    dropped = sorted(p for p in old_files if p not in cur_files)
+    if dropped and not changed:
+        return ("受审文件已不在暂存面（已提交或取消暂存：" + " ".join(dropped)
+                + "）：`workflow finish` 要求受审实现留在暂存区——请在提交前收口；"
+                "或恢复暂存后重跑 finish", "scope_stale")
+    detail = ("：" + " ".join(changed)) if changed else ""
+    return ("审查后工作树又发生变化（worktree_staleness 摘要不一致" + detail
+            + "）：请重新审查（fresh review）后重跑 verify，再 finish", "review_worktree_stale")
+
+
 def _scope_matches(root: Path, data: dict, *,
                    allowed_extra: set[str] | None = None) -> tuple[bool, str]:
     """检查报告落盘后暂存区内容未被替换（v4 内容封口）。
@@ -181,19 +220,21 @@ def _scope_matches(root: Path, data: dict, *,
     staged = staged_files(root, trees)
     if staged is None:
         return False, "无法读取暂存区，不能确认审查内容未被替换（请在 git 仓库内重跑 verify）"
+    files = scope.get("files") or []
+    recorded = {f.get("path"): f.get("sha256", "") for f in files
+                if isinstance(f, dict) and f.get("path")}
+    if recorded and not staged:
+        return False, _empty_staged_reason(root, recorded)
     try:
         manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
         return False, f"暂存区内容无法重算摘要：{exc}"
     if manifest.get("scope_sha256") == scope.get("sha256"):
         return True, ""
-    files = scope.get("files") or []
     if not files:
         return False, ("审查后暂存区内容已变化（review_scope 摘要不一致；旧报告无逐文件锚，"
                        "无法自动分类）：实审文件内容已变 ⇒ 须重新审查（fresh review）后重跑 "
                        "verify；实审文件未变 ⇒ 通常是审查产物误入暂存面，unstage 后重跑 finish")
-    recorded = {f.get("path"): f.get("sha256", "") for f in files
-                if isinstance(f, dict) and f.get("path")}
     extra = sorted(set(staged) - set(recorded))
     missing = sorted(set(recorded) - set(staged))
     changed = []
@@ -394,9 +435,8 @@ def check_task_review_passed(root: Path, unit: str, *,
         trees = _scope_trees(scope) if isinstance(scope, dict) else None
         current = change_set.worktree_staleness(root, unit, trees=trees)
         if current.get("sha256") != stale.get("sha256"):
-            return False, ("审查后工作树又发生变化（worktree_staleness 摘要不一致）："
-                           "请重新审查（fresh review）后重跑 verify，再 finish"), \
-                "review_worktree_stale"
+            reason, cause = _staleness_diagnosis(stale, current)
+            return False, reason, cause
 
     return True, str(latest_review_dir(root, unit)), ""
 

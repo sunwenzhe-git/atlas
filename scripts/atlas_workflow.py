@@ -14,7 +14,7 @@
   atlas workflow dispatch [--unit <ID>]
   atlas workflow verify --unit <ID> [--staged] [--check-cmd <CMD>]
                         [--round N] [--resolves <FILE>]
-                        [--escalate-to <人/团队> --escalate-reason <理由>]
+                        [--escalate-to <人/团队> --escalate-reason <理由> --escalate-approved-by <批准人>]
   atlas workflow finish --unit <ID>
   atlas workflow status [--unit <ID>] [--all]
   atlas workflow progress --unit <ID>   # 只读进度探针（RFC-20261122-02，不写盘不改状态）
@@ -310,6 +310,8 @@ def cmd_requirement(args: argparse.Namespace, root: Path) -> int:
         if not getattr(args, "dry_run", False):
             print("  下一步：补全确认稿并把 **状态** 置为「已确认」，再运行 "
                   f"`atlas workflow plan --unit <ID> --requirement {result['requirement_root']}`")
+            print("  （确认稿须区分来源：写明需求方确认证据；实现方自拟的接口/共享层/范围假设"
+                  "列「实现方补充假设」表并标「待确认」，先向需求方拍板）")
     return 0
 
 
@@ -603,6 +605,118 @@ def _prd_section1_body(text: str) -> tuple[str | None, str | None]:
     return "\n".join(lines[start:end]).strip(), None
 
 
+_LINK_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_MD_LINK_RE = re.compile(r"(!?)\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(\s+\"[^\"]*\")?\s*\)")
+_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+
+
+def _migration_link_transform(card_dir: Path, target_dir: Path, root: Path, report: dict):
+    """迁移正文单个相对链接的处理：旧卡 work/ 下目标随正文复制（链接不变）；仓内其它目标改写为
+    从新落点出发的等价相对路径；外部 URL / 锚点 / 解析不到的引用原样返回（后两类记告警）。"""
+    card_res = card_dir.resolve()
+    target_res = target_dir.resolve()
+    root_res = root.resolve()
+
+    def transform(raw: str) -> str:
+        if raw.startswith("#") or raw.startswith("/") or _LINK_SCHEME_RE.match(raw):
+            return raw
+        path_part, sep, anchor = raw.partition("#")
+        if not path_part:
+            return raw
+        candidate = (card_dir / path_part).resolve()
+        if not candidate.exists():
+            report["warn"].append({"link": raw, "reason": "目标不存在"})
+            return raw
+        try:
+            candidate.relative_to(root_res)
+        except ValueError:
+            report["warn"].append({"link": raw, "reason": "指向项目根外"})
+            return raw
+        if candidate == card_res or card_res in candidate.parents:
+            rel = candidate.relative_to(card_res).as_posix()
+            if rel == "work" or rel.startswith("work/"):
+                report["copied"].append(rel)
+                return raw
+            report["warn"].append({"link": raw,
+                                   "reason": f"指向旧卡内非 work/ 路径（{rel}）；迁移后仍指向旧卡"})
+            return raw
+        new_rel = Path(os.path.relpath(candidate, target_res)).as_posix()
+        if new_rel == path_part:
+            return raw
+        report["rewritten"].append({"from": raw, "to": new_rel + sep + anchor})
+        return new_rel + sep + anchor
+
+    return transform
+
+
+def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path,
+                            root: Path) -> tuple[str, dict]:
+    """迁移正文的相对链接处理：围栏代码与行内代码内原样保留，只处理正文里的内联链接。"""
+    report: dict = {"rewritten": [], "copied": [], "warn": []}
+    transform = _migration_link_transform(card_dir, target_dir, root, report)
+
+    def rewrite_plain(seg: str) -> str:
+        def repl(match: re.Match) -> str:
+            bang, text, target, title = (match.group(1), match.group(2),
+                                         match.group(3), match.group(4) or "")
+            new_target = transform(target)
+            if new_target == target:
+                return match.group(0)
+            return f"{bang}[{text}]({new_target}{title})"
+
+        return _MD_LINK_RE.sub(repl, seg)
+
+    out: list[str] = []
+    fence: str | None = None
+    for line in body.splitlines(keepends=True):
+        stripped = line.lstrip()
+        marker = stripped[:3]
+        if fence is None and marker in ("```", "~~~"):
+            fence = marker
+            out.append(line)
+            continue
+        if fence is not None:
+            if stripped.startswith(fence):
+                fence = None
+            out.append(line)
+            continue
+        content = line.rstrip("\n")
+        suffix = line[len(content):]
+        pos = 0
+        pieces: list[str] = []
+        for m in _INLINE_CODE_RE.finditer(content):
+            pieces.append(rewrite_plain(content[pos:m.start()]))
+            pieces.append(m.group(0))
+            pos = m.end()
+        pieces.append(rewrite_plain(content[pos:]))
+        out.append("".join(pieces) + suffix)
+    report["copied"] = sorted(set(report["copied"]))
+    return "".join(out), report
+
+
+def _migration_work_files(card_dir: Path) -> tuple[dict[str, bytes], list[dict]]:
+    """旧卡 work/ 下随正文复制到新落点的文件（键 = 相对新落点路径 `work/...`）。"""
+    work = card_dir / "work"
+    files: dict[str, bytes] = {}
+    warn: list[dict] = []
+    if not work.exists() and not work.is_symlink():
+        return files, warn
+    if work.is_symlink() or not work.is_dir():
+        return files, [{"link": "work/", "reason": "不是普通目录，未随正文复制"}]
+    for path in sorted(work.rglob("*")):
+        rel = path.relative_to(card_dir).as_posix()
+        if path.is_symlink():
+            warn.append({"link": rel, "reason": "符号链接，未复制"})
+            continue
+        if path.is_dir():
+            continue
+        try:
+            files[rel] = path.read_bytes()
+        except OSError as exc:
+            warn.append({"link": rel, "reason": f"读取失败：{exc}"})
+    return files, warn
+
+
 def _legacy_items_for_card(card_dir: Path, body: str, title: str) -> tuple[list[dict] | None, bool, bool, str | None]:
     """读旧卡 `requirement-items.md` 直填四列表；返回 (items, exempt, generated, error)。"""
     old_path = card_dir / REQUIREMENT_ITEMS_FILE
@@ -776,11 +890,12 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
 
     def result(status: str, message: str = "", *, req_rel: str | None = None,
                items: int = 0, exempt: bool = False,
-               generated: bool = False) -> dict:
+               generated: bool = False, links: dict | None = None) -> dict:
         out = dict(base_result)
         out.update({"status": status, "message": message,
                     "requirement_root": req_rel, "items": items,
-                    "exempt": exempt, "generated": generated})
+                    "exempt": exempt, "generated": generated,
+                    "links": links or {"rewritten": [], "copied": [], "warn": []}})
         return out
 
     raw_root = meta.get("requirement_root")
@@ -832,7 +947,15 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
         return result("error", f"需求落点布局不可读：{exc}")
     target = base / slug
     req_rel = target.relative_to(root).as_posix()
-    doc_text = render_requirement_doc(kind="初始需求", status="候选", title=title, body=body)
+    link_report: dict = {"rewritten": [], "copied": [], "warn": []}
+    work_files: dict[str, bytes] = {}
+    body_for_doc = body
+    if override_text is None:
+        body_for_doc, link_report = _rewrite_migration_body(
+            body, card_dir=card_dir, target_dir=target, root=root)
+        work_files, work_warn = _migration_work_files(card_dir)
+        link_report["warn"].extend(work_warn)
+    doc_text = render_requirement_doc(kind="初始需求", status="候选", title=title, body=body_for_doc)
     items_text = render_requirement_items_md(items)
     root_action = "create"
     if target.is_symlink():
@@ -855,30 +978,46 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
         items_ok = ((target / "items.md").is_file()
                     and not (target / "items.md").is_symlink()
                     and (target / "items.md").read_bytes() == items_text.encode("utf-8"))
+        work_conflict = [
+            rel for rel, data in work_files.items()
+            if (target / rel).exists() and (
+                (target / rel).is_symlink() or not (target / rel).is_file()
+                or (target / rel).read_bytes() != data)]
         if (not _valid_requirement_dir(target, base, slug) or kind != "初始需求"
-                or not doc_ok or not items_ok):
+                or not doc_ok or not items_ok or work_conflict):
             return result("error",
-                          f"目标落点 {req_rel} 已存在且内容不一致或非法；拒绝覆写，请手工处理")
+                          f"目标落点 {req_rel} 已存在且内容不一致或非法；拒绝覆写，请手工处理",
+                          links=link_report)
         root_action = "repair"
     if not apply:
         status = "repaired" if root_action == "repair" else "created"
         return result(status, f"可迁移（dry-run：条目 {len(items)} 条"
                       + ("，豁免" if exempt else "") + ("，生成 R-01" if generated else "") + "）",
-                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated,
+                      links=link_report)
     try:
         if root_action == "create":
-            write_requirement_root_files(root, slug, doc_text, items_text)
+            write_requirement_root_files(root, slug, doc_text, items_text, extra_files=work_files)
+        else:
+            for rel, data in work_files.items():
+                dest = target / rel
+                if dest.exists():
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
     except PlanError as exc:
-        return result("error", f"落点创建失败：{exc}")
+        return result("error", f"落点创建失败：{exc}", links=link_report)
     try:
         _write_migrated_card_files(card_dir, meta, req_rel, items, exempt, generated, title)
     except Exception as exc:  # noqa: BLE001
         return result("partial",
                       f"落点已就绪但卡写失败（已回滚卡文件）：{exc}；重跑本命令按 repair 收敛",
-                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+                      req_rel=req_rel, items=len(items), exempt=exempt, generated=generated,
+                      links=link_report)
     status = "repaired" if root_action == "repair" else "created"
     return result(status, "迁移完成（落点状态=候选：补确认稿并置 已确认 后 plan/verify/finish 生效）",
-                  req_rel=req_rel, items=len(items), exempt=exempt, generated=generated)
+                  req_rel=req_rel, items=len(items), exempt=exempt, generated=generated,
+                  links=link_report)
 
 
 def cmd_migrate_legacy(args: argparse.Namespace, root: Path) -> int:
@@ -946,6 +1085,8 @@ def cmd_migrate_legacy(args: argparse.Namespace, root: Path) -> int:
                 print(f"  落点：{res['requirement_root']}（条目 {res['items']} 条）")
             if apply and res["status"] in ("created", "repaired"):
                 print("  下一步：补全确认稿并把 **状态** 置为「已确认」，再运行 plan/verify/finish")
+                print("  （确认稿须区分来源：写明需求方确认证据；实现方自拟的接口/共享层/范围假设"
+                      "列「实现方补充假设」表并标「待确认」，先向需求方拍板）")
         return 0 if res["status"] in ("created", "repaired", "skipped") else 2
     results: list[dict] = []
     if tasks_dir.is_dir():
@@ -1284,6 +1425,8 @@ def build_verify_review_cmd(args: argparse.Namespace, root: Path, round_no: int,
         cmd.extend(["--escalate-to", args.escalate_to])
     if getattr(args, "escalate_reason", None):
         cmd.extend(["--escalate-reason", args.escalate_reason])
+    if getattr(args, "escalate_approved_by", None):
+        cmd.extend(["--escalate-approved-by", args.escalate_approved_by])
     if args.dry_run:
         cmd.append("--dry-run")
     return cmd
@@ -2268,6 +2411,7 @@ def main() -> int:
     p_ver.add_argument("--resolves", help="跨轮关闭声明文件（上一轮 findings 的处置）")
     p_ver.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队（透传 review）")
     p_ver.add_argument("--escalate-reason", help="round ≥ 4 升级复议理由（透传 review）")
+    p_ver.add_argument("--escalate-approved-by", help="round ≥ 4 升级复议批准人（透传 review）")
     p_ver.add_argument("--tree", action="append", default=None,
                        help="可重复：声明树根（相对清单根；缺省按 solution 声明或最近报告）")
 
@@ -2308,6 +2452,7 @@ def main() -> int:
     p_run.add_argument("--resolves", help="跨轮关闭声明文件")
     p_run.add_argument("--escalate-to", help="round ≥ 4 升级复议人/团队（透传 review）")
     p_run.add_argument("--escalate-reason", help="round ≥ 4 升级复议理由（透传 review）")
+    p_run.add_argument("--escalate-approved-by", help="round ≥ 4 升级复议批准人（透传 review）")
     p_run.add_argument("--force", action="store_true", help="允许无报告强制收口（测试用）")
 
     # fact-snapshot（RFC-20261128-01-B3 D1：变更包事实快照登记，mutating 写落点元数据块）

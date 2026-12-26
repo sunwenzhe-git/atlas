@@ -861,6 +861,40 @@ def test_session_review_inlines_three_questions_outside_paths_and_sources(tmp_pa
     assert '"executor": "session-subagent"' in req_text
 
 
+def test_review_background_inlines_confirmation_provenance_and_assumptions(tmp_path: Path) -> None:
+    """issue #122：确认稿「确认来源与实现方假设」节内联进审查背景与派工单核对要求；
+    「待确认」假设进入实现且无需求方确认证据时同判 finding。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    req_dir = root / "product" / "requirements" / "demo-req"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        "# 演示需求\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\n演示\n\n"
+        "## 确认来源与实现方假设\n\n"
+        "- **需求方确认证据**：2026-12-25 需求方回复「按此实现」\n"
+        "- **实现方补充假设**：\n\n"
+        "| 假设 | 影响面 | 状态 | 确认依据 |\n|---|---|---|---|\n"
+        "| 返回体包一层 `{code,data}` | 接口契约 | 待确认 | 需求原文未覆盖 |\n",
+        encoding="utf-8")
+    task_dir = root / ".atlas" / "tasks" / "U"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "U", "status": "in_progress",
+        "requirement_root": "product/requirements/demo-req", "paths": ["src/a.ts"],
+    }), encoding="utf-8")
+    stage(root, "src/a.ts", "export const a = 2\n")
+
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    d = report_dir(root)
+    bg_text = (d / "background.md").read_text(encoding="utf-8")
+    req_text = (d / "review-request.md").read_text(encoding="utf-8")
+    assert "### 确认稿：确认来源与实现方假设（原文摘录）" in bg_text
+    assert "按此实现" in bg_text
+    assert "返回体包一层 `{code,data}`" in bg_text and "待确认" in bg_text
+    assert "实现方补充假设" in req_text and "待确认" in req_text
+
+
 def test_session_review_notes_when_task_has_no_paths(tmp_path: Path) -> None:
     """无 paths 声明时显式提示无法机判范围边界，不静默假装已核对。"""
     root = make_project(tmp_path, impl_review=False)
