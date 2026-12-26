@@ -414,6 +414,8 @@ def step_backfill(root: Path, *, before: dict[Path, tuple | None] | None = None,
 def _verification_target(root: Path) -> dict:
     """复用控制台的验收对象指纹；索引取回填后的最终内容。"""
     console, _ = _import_console()
+    # 控制台轮询缓存只在单次取样内有效。等长替换可能保留原 mtime。
+    console._APP_FILE_CACHE.clear()
     lay = load_layout(root)
     return {
         "app": console.app_fingerprint(root),
@@ -469,7 +471,9 @@ def write_archive(root: Path, report: dict) -> str:
     report["completed_at"] = datetime.now().isoformat(timespec="seconds")
     # 起跑后唯一的预期输入变化是本次回填更新了索引。
     console, _ = _import_console()
-    report["target"]["index"] = console._content_digest(load_layout(root).e2e_index)
+    index = load_layout(root).e2e_index
+    console._APP_FILE_CACHE.pop(str(index), None)
+    report["target"]["index"] = console._content_digest(index)
     if d.exists() or d.is_symlink():
         # 旧档不完整或已换候选；保留旧证据，不在原目录上拼接两批结果。
         d.rename(d.with_name(f"{d.name}-previous-{time.time_ns()}"))

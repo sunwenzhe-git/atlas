@@ -173,13 +173,19 @@ def test_missing_app_identity_cannot_reuse_success(tmp_path: Path) -> None:
     assert failed.returncode == 1 and _invocations(tmp_path) == 2
 
 
-def test_verify_rejects_input_drift_during_a_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize("changed", ["script", "same-stat-app"])
+def test_verify_rejects_input_drift_during_a_run(tmp_path: Path, changed: str) -> None:
     make(tmp_path)
     make_index(tmp_path)
     _init_app(tmp_path)
     check = tmp_path / ".atlas/scripts/atlas_check.py"
     with check.open("a", encoding="utf-8") as f:
-        f.write("\n(root / 'product/e2e/scripts/changed.spec.ts').write_text('changed')\n")
+        if changed == "script":
+            f.write("\n(root / 'product/e2e/scripts/changed.spec.ts').write_text('changed')\n")
+        else:
+            (tmp_path / "app.js").write_bytes(b"old")
+            f.write("\nimport os\napp = root / 'app.js'\ns = app.stat()\n"
+                    "app.write_bytes(b'new')\nos.utime(app, ns=(s.st_atime_ns, s.st_mtime_ns))\n")
     index = tmp_path / "product/e2e/e2e-index.md"
     before = index.read_bytes()
     p = run(tmp_path, "--json")
