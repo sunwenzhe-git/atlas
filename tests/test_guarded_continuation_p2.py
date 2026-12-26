@@ -437,6 +437,8 @@ case "$#|$a1|$a2|$a3|$a4|$a5|$a6" in
     case "$a6" in ""|-*) deny "$@" ;; esac ;;
   '6|diff|--cached|-U0|--no-renames|--|'* )
     case "$a6" in ""|-*) deny "$@" ;; esac ;;
+  '6|diff|--no-ext-diff|--no-renames|--name-only|-z|--') : ;;
+  '5|status|--porcelain|-z|--untracked-files=all|--no-renames|') : ;;
   '2|diff|--name-only||||') : ;;
   '5|diff|--name-only|-z|'* )
     case "$a4" in ""|-*) deny "$@" ;; esac
