@@ -588,7 +588,7 @@ def strip_fences(text: str, *, require_closed: bool = False) -> str:
             fence_len = 0
         out.append("")
     if require_closed and fence_char is not None:
-        raise ValueError("Markdown 代码围栏未闭合，无法安全判断章节边界")
+        raise PlanError("Markdown 代码围栏未闭合，无法安全判断章节边界")
     return "\n".join(out)
 
 
@@ -1967,7 +1967,7 @@ def update_prd_markdown(existing: str, task: dict) -> str:
     details = task.get("details") or "根据需求完成相应模块改动及验收测试。"
     eol = "\r\n" if "\r\n" in existing else "\n"
     lines = existing.splitlines(keepends=True)
-    prose = strip_fences(existing).split("\n")
+    prose = strip_fences(existing, require_closed=True).split("\n")
     sec1 = next((i for i, ln in enumerate(prose) if re.match(r"^ {0,3}##\s+1\.", ln)), None)
     header_end = sec1 if sec1 is not None else len(lines)
     new_header: list[str] = []
@@ -2124,14 +2124,13 @@ def write_task_card(task_dir: Path, task: dict, *,
 
     if prd_path.is_file():
         try:
-            existing_prd = prd_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            existing_prd = None
-        prd_text = (update_prd_markdown(existing_prd, task)
-                    if existing_prd is not None else render_prd_markdown(task))
+            existing_prd = prd_path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise PlanError(f"已有任务卡不可读，拒绝覆盖：{prd_path}（{exc}）") from exc
+        prd_text = update_prd_markdown(existing_prd, task)
     else:
         prd_text = render_prd_markdown(task)
-    prd_path.write_text(prd_text, encoding="utf-8")
+    prd_path.write_bytes(prd_text.encode("utf-8"))
     atomic_write_json(task_json_path, meta)
     write_claim_items(task_dir, task, requirement_root_rel,
                       entries=task.get("split_entries"))

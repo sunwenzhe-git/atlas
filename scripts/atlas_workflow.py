@@ -696,7 +696,18 @@ def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path, root
 
     out = []
     visible = strip_fences(body).split("\n")
+    continuation = False
     for line_no, line in enumerate(body.splitlines(keepends=True), 1):
+        if continuation:
+            continuation = False
+            start = len(line) - len(line.lstrip(" \t"))
+            if visible[line_no - 1].strip():
+                span = _link_destination(line, start, True)
+                if span and span[0] < span[1]:
+                    lo, hi = span
+                    out.append(line[:lo] + transform(line[lo:hi]) + line[hi:])
+                    continue
+            warn(line.strip(), "无法安全识别引用式链接的续行，请人工核对")
         if not visible[line_no - 1].strip() or line.startswith(("    ", "\t")):
             out.append(line)
             continue
@@ -704,6 +715,9 @@ def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path, root
         cursor = 0
         for match in _LINK_START_RE.finditer(line):
             if match.start() < cursor or any(lo <= match.start() < hi for lo, hi in code):
+                continue
+            if match.group("ref") and not line[match.end():].strip():
+                continuation = True
                 continue
             span = _link_destination(line, match.end(), match.group("ref") is not None)
             if span is None:
@@ -864,8 +878,8 @@ def _write_migrated_card_files(card_dir: Path, meta: dict, req_rel: str,
             "details": requirement_pointer_text(req_rel),
         }
         if prd_path.is_file():
-            existing_prd = prd_path.read_text(encoding="utf-8")
-            prd_path.write_text(update_prd_markdown(existing_prd, task_view), encoding="utf-8")
+            existing_prd = prd_path.read_bytes().decode("utf-8")
+            prd_path.write_bytes(update_prd_markdown(existing_prd, task_view).encode("utf-8"))
         else:
             prd_path.write_text(render_prd_markdown(task_view), encoding="utf-8")
         old_items_text = None
@@ -940,12 +954,18 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
     if _REQ_SLUG_RE.fullmatch(slug) is None or slug in _RESERVED_REQ_SLUGS:
         return result("error", f"落点 slug 非法或为保留名：{slug!r}")
     title = str(meta.get("title") or unit).strip() or unit
-    body = ""
+    prd_path = card_dir / "prd.md"
+    if prd_path.is_symlink():
+        return result("error", "prd.md 为符号链接，拒绝改写")
     if override_text is not None:
+        if prd_path.is_file():
+            try:
+                strip_fences(prd_path.read_text(encoding="utf-8"), require_closed=True)
+            except (OSError, ValueError) as exc:
+                return result("error", f"无法安全更新 prd.md：{exc}")
         body = override_text.strip()
     else:
-        prd_path = card_dir / "prd.md"
-        if not prd_path.is_file() or prd_path.is_symlink():
+        if not prd_path.is_file():
             return result("error", "缺 prd.md，无法取 §1 正文（可用 --text/--from-file 覆盖）")
         try:
             prd_text = prd_path.read_text(encoding="utf-8")
@@ -953,7 +973,7 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
             return result("error", f"prd.md 不可读：{exc}")
         section, err = _prd_section1_body(prd_text)
         if err:
-            return result("error", err + "（可用 --text/--from-file 覆盖）")
+            return result("error", err if "围栏" in err else err + "（可用 --text/--from-file 覆盖）")
         body = (section or "").strip() or title
     if not body:
         body = title
