@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.7.0-beta.7] - 2026-12-27
 
 - `atlas review` 的自动 background 接线 §10.5「按域审查指引（REVIEW 模板）」：资产根 `reviews/` 下全部 `REVIEW-*.md` 按文件名排序列为指针（不复制正文；无文件显式写「无（缺文件 = 合法降级）」；显式 `--background` 原样收编不注入；契约 §10.5 补注入规则）——落刀期发现该条款此前「契约有、实现无、使用零」，同批修（RFC-20261227-01 §8）。
 - `atlas workflow worktree merge` 合完自动跑 `atlas_check --fast`（`--no-check` 跳过；检查器先找装配副本、缺失回落运行脚本同目录，带超时与进程组清理）：红 ⇒ 退出 1、打印 FAIL 行并给分档撤销提示（真合并 `git revert -m 1` / 快进且区间无合并提交 `git revert <pre>..HEAD` / 其余不给自动命令），同屏披露 `--fast` 不含项目测试；零新退出码（RFC-20261227-01 件 1）。
