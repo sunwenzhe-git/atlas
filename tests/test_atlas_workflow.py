@@ -1210,7 +1210,8 @@ def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path,
         assert not subprocess.check_output(["git", "diff", "--name-only"], cwd=root)
 
 
-@pytest.mark.parametrize("source", ["MOVE", "archive/2026-13/MOVE"], ids=["active", "bad-month"])
+@pytest.mark.parametrize("source", ["MOVE", "archive/2026-13/MOVE", "archive/2026-13/legacy"],
+                         ids=["active", "bad-month", "renamed"])
 def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_path: Path, source: str) -> None:
     root = _git_repo(tmp_path)
     active = root / ".atlas/tasks" / source
@@ -1247,6 +1248,23 @@ def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_pat
     assert json.loads((root / dest / state.name).read_bytes())["checks"] == []
     assert "MOVE" in preview.stdout and "索引" in preview.stdout
     assert not subprocess.check_output(["git", "ls-files", "--", active.relative_to(root).as_posix()], cwd=root)
+
+
+def test_archive_retry_never_adopts_a_different_task_by_directory_name(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    old = root / ".atlas/tasks/archive/2026-13/MOVE"
+    old.mkdir(parents=True)
+    (old / "task.json").write_text('{"id":"OTHER","status":"completed"}', encoding="utf-8")
+    _commit_all(root)
+    (old / "task.json").unlink()
+    old.rmdir()
+    dest = root / ".atlas/tasks/archive" / _month() / "MOVE"
+    dest.mkdir(parents=True)
+    (dest / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
+    before = subprocess.check_output(["git", "ls-files", "--stage"], cwd=root)
+    result = run(root, "archive", "--unit", "MOVE", "--json")
+    assert subprocess.check_output(["git", "ls-files", "--stage"], cwd=root) == before
+    assert "索引" in result.stderr
 
 
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:

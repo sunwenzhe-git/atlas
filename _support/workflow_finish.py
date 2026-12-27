@@ -1053,19 +1053,27 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
     tasks = root / ".atlas" / "tasks"
     candidates = [source] if source else [tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
     if source is None:
-        # 首次移动后旧目录可能已不存在。只从索引找同名、错月份的旧卡，
-        # 不把其它合法月份的归档当成需要迁移的来源。
-        pattern = f":(glob).atlas/tasks/{ARCHIVE_DIR}/*/*/task.json"
-        for raw in git("ls-files", "-z", "--", pattern).split(b"\0"):
-            if raw:
-                old = (root / os.fsdecode(raw)).parent
-                if old.name == dest.name and not is_archived_task_dir(tasks, old):
+        # 落盘后重试时，旧目录名未必是卡号。只看已从工作树移走的索引卡，
+        # 以暂存的 id 认领来源；同名异卡和多个来源均不改动索引。
+        deleted = git("ls-files", "--deleted", "-z", "--", ":(glob).atlas/tasks/**/task.json")
+        for raw in deleted.split(b"\0"):
+            if not raw:
+                continue
+            rel = os.fsdecode(raw)
+            old = (root / rel).parent
+            if old.exists() or old.is_symlink() or archive_month(old, tasks, dest.name):
+                continue
+            card = json.loads(git("show", ":" + rel))
+            if isinstance(card, dict) and card.get("id") == dest.name:
+                if old not in candidates:
                     candidates.append(old)
+            elif old.name == dest.name:
+                raise ValueError(f"旧索引任务卡与归档 ID 不一致：{rel}，保留索引，请核对")
     new = dest.relative_to(root).as_posix()
     prefixes = [p.relative_to(root).as_posix() for p in candidates if not p.exists() and not p.is_symlink()]
     entries = []
     origins = set()
-    for row in git("ls-files", "--stage", "-z", "--", *prefixes, new).split(b"\0"):
+    for row in git("--literal-pathspecs", "ls-files", "--stage", "-z", "--", *prefixes, new).split(b"\0"):
         if not row:
             continue
         fields, raw = row.split(b"\t", 1)
@@ -1112,6 +1120,8 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
             current = json.loads((root / target).read_bytes())
             if not isinstance(before, dict) or not isinstance(current, dict):
                 raise ValueError(f"任务元数据格式无效：{rel}")
+            if before.get("id") and before["id"] != dest.name:
+                raise ValueError(f"暂存任务卡与归档 ID 不一致：{rel}，保留索引，请核对")
             if current.get("status") == "completed" and before.get("status") != "completed":
                 for key in ("status", "e2e_precondition", "structure_freshness"):
                     if key in current:
