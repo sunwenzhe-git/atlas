@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -66,34 +67,56 @@ def _write(path: Path, text: str) -> None:
 
 # ── 1. 平台夹具 ──────────────────────────────────────────────────────────────
 
-def plan_platform_fixtures(root: Path, live_nodes: list[str]
+def platform_nodes(common: set[str], data: dict, env: str) -> set[str]:
+    """四轨只存差异。同步器和实收校验共用同一展开规则。"""
+    if data.get("env") != env or "nodes" in data:
+        raise ValueError(f"{env} 夹具格式错误，公共节点只能在 common.json 声明")
+    for key in ("add", "remove"):
+        values = data.get(key)
+        if (not isinstance(values, list) or not all(isinstance(n, str) and n for n in values)
+                or len(set(values)) != len(values)):
+            raise ValueError(f"{env} 的 {key} 必须为无重复的节点列表")
+    added, removed = set(data["add"]), set(data["remove"])
+    if added & common or removed - common:
+        raise ValueError(f"{env} 节点差异与公共清单不符，请核对 add/remove")
+    return (common - removed) | added
+
+
+def plan_platform_fixtures(root: Path, live_nodes: list[str], *, env: str | None = None
                            ) -> tuple[list[str], list[tuple[Path, str]]]:
-    """计算 4 轨 platform_collected `nodes` 与 baselines.collected 的待改项。"""
+    """从本轨实收扣除本轨增量，保留所有显式平台差异。"""
     reports: list[str] = []
     writes: list[tuple[Path, str]] = []
     col_dir = root / "tests" / "fixtures" / "platform_collected"
-    for env in ENVS:
-        path = col_dir / f"{env}.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"缺平台夹具：{path.relative_to(root).as_posix()}")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        old = data.get("nodes") or []
-        if old == live_nodes:
-            continue
-        data["nodes"] = live_nodes
-        writes.append((path, json.dumps(data, ensure_ascii=False, indent=2) + "\n"))
-        reports.append(f"  - {path.relative_to(root).as_posix()}: nodes {len(old)} → {len(live_nodes)}")
+    path = col_dir / "common.json"
+    old = json.loads(path.read_text(encoding="utf-8"))["nodes"]
+    if not isinstance(old, list) or len(set(old)) != len(old):
+        raise ValueError("common.json 需要无重复的 nodes 列表")
+    tracks = {e: json.loads((col_dir / f"{e}.json").read_text(encoding="utf-8")) for e in ENVS}
+    if env is None:
+        if any(d.get("add") or d.get("remove") for d in tracks.values()):
+            raise ValueError("存在分轨差异，须指定 ATLAS_TEST_ENV")
+        env = ENVS[0]
+    local = tracks[env]
+    common = sorted((set(live_nodes) - set(local["add"])) | set(local["remove"]))
+    expanded = {e: platform_nodes(set(common), data, e) for e, data in tracks.items()}
+    if expanded[env] != set(live_nodes) or len(live_nodes) != len(set(live_nodes)):
+        raise ValueError(f"{env} 实际收集与声明的节点差异冲突")
+    if old != common:
+        writes.append((path, json.dumps({"nodes": common}, ensure_ascii=False, indent=2) + "\n"))
+        reports.append(f"  - {path.relative_to(root).as_posix()}: nodes {len(old)} → {len(common)}")
     sp = root / "tests" / "platform_skips.json"
     if not sp.is_file():
         raise FileNotFoundError("缺 tests/platform_skips.json")
     skips = json.loads(sp.read_text(encoding="utf-8"))
     changed = False
     for env, info in (skips.get("baselines") or {}).items():
-        if isinstance(info, dict) and info.get("collected") != len(live_nodes):
+        count = len(expanded[env])
+        if isinstance(info, dict) and info.get("collected") != count:
             reports.append(
                 f"  - tests/platform_skips.json: baselines.{env}.collected "
-                f"{info.get('collected')} → {len(live_nodes)}")
-            info["collected"] = len(live_nodes)
+                f"{info.get('collected')} → {count}")
+            info["collected"] = count
             changed = True
     if changed:
         writes.append((sp, json.dumps(skips, ensure_ascii=False, indent=2) + "\n"))
@@ -164,7 +187,7 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
         return 2
 
     try:
-        fx_reports, fx_writes = plan_platform_fixtures(root, live)
+        fx_reports, fx_writes = plan_platform_fixtures(root, live, env=os.environ.get("ATLAS_TEST_ENV") or None)
         tk_reports, tk_writes = plan_ledger_tokens(root)
     except Exception as exc:  # noqa: BLE001 —— 缺件/派生失败响亮
         print(f"FAIL：前置失败（{exc}）")

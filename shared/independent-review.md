@@ -201,6 +201,9 @@ atlas-grill（提炼刺痛代价与致命冲突） → 用户拍板关键抉择
   - **`session`** = 当前会话派 **fresh-context 子代理**：`atlas review` 产 `review-request.md` 派工包（指针清单 + 产物骨架）并以「待审」退出；子代理只读派工包里的指针、**只写 `cli.json`**，不改业务代码 / 暂存区 ⇒ 骨架第 1 条同样成立；fresh context 由「不继承生成上下文」保证。
   - **派工绑定（`session` 专属，issue #105）**：派工时把 (需求 ID, round, 候选内容) 登记到 `<报告目录>/review-dispatch.json`——候选 = `--staged` 的暂存区改动（逐路径 mode 与 blob）或 `--from..--to` 解析后的提交对加范围内各文件的工作树内容摘要（提交解析不了 ⇒ 不派工）。复跑时三者**全对齐才消费 `cli.json`**；任一不符或没有派工登记 ⇒ 不消费：旧产物归档 `<报告目录>/cli.stale/`，按当前候选重新派工，仍以「待审」退出。同一候选同一轮可断点续跑；本轮已转换过（`findings/<unit>.r<round>.json` 已存在）⇒ 须递增 round。审查产物目录（报告目录 / E2E 验收留档）内的暂存变化不计入候选。
   - **增量复审覆盖（`session` 专属，round ≥ 2，issue #112）**：派工包另带「增量复审覆盖」节——上轮 findings 涉及文件（复审焦点；探索预算禁读历史轮产物，由派工单点名，子代理不自行翻 findings）、**本轮必审**（暂存面较上轮新增或已变化，须全部列入 `coverage.selected[]`）、**自动继承**（前轮已审且当前内容未变化，转换时自动并入本轮 v4 内容封口，无需重审，不占本轮实审）。缺口（已变化但未列入本轮实审）仍由 finish / verify 的全暂存区封口 `scope_stale` fail-closed 点名。
+  - **约定对照（件 2，`RFC-20261227-01`，2026-12-27）**：派工单（session）与自动生成的 background（cli）按范围文件路径列出命中的 `.atlas/spec/conventions/*.md` **指针**（至多 3 份；排除派生件 `testid.md`；排序沿用 `select_specs` 的具体度键；候选拿不到写「候选不可得」，无命中写「未命中」；显式 `--background` 原样收编、不注入本仓约定节）。审查义务两条（运行时由 `atlas_review._load_convention_rules_text` 自本节抽取）：
+    1. 实现代码偏离某条约定 ⇒ 可写 finding（`category: maintainability`，证据链指到 `conventions/<topic>.md:<行>`）；**约定只是证据源、不是判级器**——级别仍按 §10.4 三问与既有 Critical / Major / Minor 口径定，仅因偏离约定、无实质影响的应定为 Minor（定为 Minor 时不阻断收口）。
+    2. 本次改动让某条约定过时 ⇒ 在 `cli.json.warnings` 追加 `{"file": "<约定文件>", "type": "convention_stale", "message": "<一句话>"}`（转换器只收 dict）；**不改约定文件**（改已有约定走 `.atlas/shared/layout.md` §4.1 的确认门）。
   - **未声明 executor**：`cli` + `llm` 齐备才走 CLI，否则回落 `session`（不再用 `SKIP` 空洞把「未配置」伪装成已走完）。
   具体工具与模型归 `product/stack-profile.yaml` 的 `impl_review` 声明（CLI 执行器与审查模型解耦，null = 使用默认值；契约不写死特定模型）。
 - 业务上下文（「这次该干什么」）由**调用方组装后注入**（CLI 的 background 类参数）：内容 = 需求卡摘要 + 受影响域的 AC + 相关用例断言——这是 §6 第 4 条上下文最小化的落点，**不喂整仓**。
@@ -225,7 +228,7 @@ atlas-grill（提炼刺痛代价与致命冲突） → 用户拍板关键抉择
 
 - **机器越界信号与极简三问锚（2026-12-25，`RFC-20261225-01` / issue #121）**：`atlas review` 复用 `_support/workflow_progress.py::_classify_staged` 在派工单与背景置顶列出超出任务卡 `paths` 的文件清单（多卡暂存时只作高信号提示，不做盲目自动 FAIL），并解析真实 `requirement_root` 并排注入原始口径（`items.md`/`work/` 或节点报告）与确认稿（`requirement.md`）。`session` 执行器审查须在 `cli.json` 输出极简 3 键 `focus_questions`（`impact_radius` / `responsibility` / `special_cases_legacy` ∈ `{"none", "finding"}`）：缺字段或形态非法 exit 2 拒产，任一题标 `finding` 时 `checks[]` 须有条目（不得静默放行）；发现越界或确认稿夹带私货直接写入 `checks[]`（至少 `Major`），不设可自填豁免字段（确需受控保留走既有带签字 `disposition`/`resolves`）。`validate_review_report.py` 独立于 `schema_version` 校验该字段（历史 v4 与外部 CLI 未带该字段时零追溯红）。**确认来源同一口径（2026-12-26，issue #122 轻版）**：确认稿带 `## 确认来源与实现方假设` 节时，背景内联原文摘录（`确认来源与实现方假设` 与原始口径并排）；「实现方补充假设」为「待确认」却已进入实现且无需求方确认证据 ⇒ 同属「确认稿夹带私货」，写入 `checks[]`（至少 `Major`）；状态约束见 `rings/facts/reference.md` §12（`状态：已确认` 只以需求方确认为前提）。
 
-> **`atlas workflow verify` 不跑项目测试（2026-12-20，`RFC-20261220-02`）**：`verify` 的职责是「审暂存区 diff」，**不是**「跑测试」。项目测试命令由 `.adapter-out/tests/<app>.json`（`adapters/tests.py` 产物）声明，verify 只在结论面**提示**这些命令、不替用户执行——执行面的连带（e2e 需浏览器与起服务、快照/覆盖率写盘会打红 finish 的新鲜度门、子进程孤儿、采纳仓 `.gitignore` 不受 Atlas 控制）经两轮对抗评审均判爆炸半径超收益。要跑测试：按提示行传 `--check-cmd "<命令>"`，或交给项目自己的 CI。本边界与 §10.4 首句「测试在目标项目侧」同源，不是新裁决。传入 `--check-cmd` 即进入**显式检查**，结果按审查候选落 `.atlas/tasks/<unit>/verify-check.json`：命令失败或中断 ⇒ `verify` 以 `verify_command_failed` 暂停（exit 1；独立审查照跑，`review.json` 可为 PASS 但不构成整体通过），`finish` 对同一候选拒绝收口；重跑须用**同一条命令**重新执行并通过——换一条命令通过不清除失败记录（M405），省略 `--check-cmd` 也不清除；候选内容变化后按新候选重判。`atlas review --from..--to` 范围审查带 `--check-cmd` 同此判据，失败记录与其产出的报告绑定。
+> **`atlas workflow verify` 不跑项目测试（2026-12-20，`RFC-20261220-02`）**：`verify` 的职责是「审暂存区 diff」，**不是**「跑测试」。项目测试命令由 `.adapter-out/tests/<app>.json`（`adapters/tests.py` 产物）声明，verify 只在结论面**提示**这些命令、不替用户执行——执行面的连带（e2e 需浏览器与起服务、快照/覆盖率写盘会打红 finish 的新鲜度门、子进程孤儿、采纳仓 `.gitignore` 不受 Atlas 控制）经两轮对抗评审均判爆炸半径超收益。要跑测试：按提示行传 `--check-cmd "<命令>"`，或交给项目自己的 CI。本边界与 §10.4 首句「测试在目标项目侧」同源，不是新裁决。传入 `--check-cmd` 即进入**显式检查**，结果按候选内容与 Git 文件模式绑定，落 `.atlas/tasks/<unit>/verify-check.json`（只存命令摘要，不存命令原文）：命令失败或中断 ⇒ `verify` 以 `verify_command_failed` 暂停（exit 1；独立审查照跑，`review.json` 可为 PASS 但不构成整体通过），`finish` 对同一候选拒绝收口；重跑须用**同一条检查命令**重新执行并通过——换一条命令通过不清除失败记录（M405），省略 `--check-cmd` 也不清除；旧记录无原命令时按摘要标识核对原调用记录，确有错误可按 `--rebind-check <摘要前12位> <typo|tool-change|lost>` 显式重绑并再执行；审后未暂存修改使候选变化后按新候选重判。`atlas review --from..--to` 范围审查带 `--check-cmd` 同此判据，失败记录与其产出的报告绑定。
 
 1. **影响辐射面**：本次 diff 是否改变了本需求范围之外的模块所依赖的行为（接口契约、共享数据、公共语义）？
 2. **职责归属**：复杂逻辑是否堆积在不该承载它的层？本应在公共定义 / 数据源头一次解决的，是否被复制散落到了多个消费点？判例形态（2026-10-10 补，`3507 BQ`）：**单调用者的抽象层、无人设置的配置项**——为尚未到来的需求预留的层与旋钮，同样是堆积。（**展示层的防御性兜底不在此列**——保可用性的韧性设计不是堆积；用户 2026-10-09 纠正）
@@ -240,13 +243,13 @@ atlas-grill（提炼刺痛代价与致命冲突） → 用户拍板关键抉择
 - **边界（同轮定案）**：实现期的代码规范（「在正确的层解决」类准则）**不进本契约**——atlas 不介入业务代码规范的判定（§10 引言既定边界），代码规范由目标项目自己的 lint / typecheck / test 机器门承担；本节只是**收口侧的审查焦点**。测试反模式在 B 档只作**证据观察、不判分**。
 - 措辞纪律：不写任何框架名与语言特性（`global-rules.md` §1）。
 
-- **探索预算纪律（2026-11-21 补，方向性）**：fresh-context 审查派工带探索预算（只读指针与实审集、工具调用上界 N+8、round≥2 收窄到 findings 涉及面、异常扩面须在 warnings 登记）。实证为方向性：预算约束下同型轮次方差 0.01%、无约束同型任务 187k-683k 摆动（自进化 campaign 台账 R1-R5）；约束过紧致漏报的实证目前为零。
+- **探索预算纪律（2026-11-21 补，方向性）**：fresh-context 审查派工带探索预算（只读指针与实审集、工具调用上界 N+8+k（k = 本单列入的本仓约定份数，至多 3）、round≥2 收窄到 findings 涉及面、异常扩面须在 warnings 登记）。实证为方向性：预算约束下同型轮次方差 0.01%、无约束同型任务 187k-683k 摆动（自进化 campaign 台账 R1-R5）；约束过紧致漏报的实证目前为零。
 ### 10.5 按域审查指引（REVIEW 模板，2026-10-21 补，`DESIGN.md` D131）
 
 判断类焦点归 §10.4 三问，但**每个域「失败长什么样」只有该域的作者知道**。为让审查者在读 diff 前对齐焦点，提供轻量指引：
 
 - **模板**：`.atlas/templates/reviews/README.md`（≤10 行：本域失败形态 / 重点检查 / 跳过路径 / 证据要求 `file:line` + `Major` 触发条件与上游守卫（不可达即丢弃、不降级；设计/性能类给可复跑 `probe`）/ 总结以数字开头、无事可修直说）；
-- **落点（可选）**：`product/reviews/REVIEW-<域>.md`，随 §10.1 的 background **按指针注入**（给路径，不复制正文）；
+- **落点（可选）**：`product/reviews/REVIEW-<域>.md`，随 §10.1 的 background **按指针注入**（给路径，不复制正文）；**注入规则（2026-12-27，`RFC-20261227-01` 落刀同批接线）**：资产根 `reviews/` 下全部 `REVIEW-*.md` 按文件名排序列出（`<域>` 只作命名约定，不做路径匹配；只进自动生成的 background，显式 `--background` 原样收编不注入）；无文件显式写「无（缺文件 = 合法降级）」；
 - **不造第二真相源**：只写「这个域什么算坏」，**不得**复述 AC、状态词表或门清单——那些各有唯一真相源（`single-source.md` §1）；与 AC / 契约冲突时**以契约为准**，冲突本身按 finding 报出；
 - **缺文件 = 合法降级**：没有该域指引 ⇒ 按 §10.4 三问审即可，不因此报红（新增内容面不设永久红门，同 `DESIGN.md` D130 口径）。
 

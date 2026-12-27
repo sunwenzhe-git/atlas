@@ -73,8 +73,11 @@ SCOPE_TREE_OID_RE = re.compile(r"^[0-9a-f]{40}$")
 SCOPE_TREE_ROOT_RE = re.compile(r"^(?:\.|[^/\\]+(?:/[^/\\]+)*)$")
 SCOPE_TREE_KEYS = ("root", "hash_source", "base", "base_ref", "head", "head_ref")
 SCOPE_FILE_KEYS = {"path", "tree", "status", "sha256", "size", "hash_mode",
-                   "base_sha256", "review_round"}
+                   "base_sha256", "review_round", "git_mode"}
 SCOPE_HASH_MODES = ("sha256", "size_mtime", "absent")
+# Git 文件模式锚：取自索引或提交树（含已钉住 head 的工作树源），删除侧固定 000000
+SCOPE_GIT_MODE_RE = re.compile(r"^(?:000000|100644|100755|120000|160000)$")
+SCOPE_GIT_MODE_ABSENT = "000000"
 
 
 def _scope_path_under(path: str, tree_root: str) -> bool:
@@ -99,8 +102,9 @@ def manifest_digest(trees: list[dict], files: list[dict]) -> str:
     """scope 契约 v2 的唯一摘要：规范投影的 UTF-8 字节 sha256。
 
     只签内容与树钉：`trees` 取 `hash_source/root/base/head`，`files` 取
-    `path/tree/sha256/hash_mode` + 有则 `base_sha256` + 有则 `review_round`；
-    `status/size/base_ref/head_ref` 是**不签名元数据**（人读/展示，不参与摘要）。
+    `path/tree/sha256/hash_mode` + 有则 `base_sha256` + 有则 `review_round` + 有则
+    `git_mode`；`status/size/base_ref/head_ref` 是**不签名元数据**（人读/展示，不参与摘要）。
+    旧条目没有 `git_mode` 键 ⇒ 摘要仍是原投影（旧 scope 按原摘要读）。
     """
     tree_proj = [
         {"hash_source": t.get("hash_source"), "root": t.get("root"),
@@ -115,6 +119,8 @@ def manifest_digest(trees: list[dict], files: list[dict]) -> str:
             proj["base_sha256"] = item["base_sha256"]
         if item.get("review_round") is not None:
             proj["review_round"] = item["review_round"]
+        if item.get("git_mode") is not None:
+            proj["git_mode"] = item["git_mode"]
         file_proj.append(proj)
     payload = json.dumps({"trees": tree_proj, "files": file_proj},
                          sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -226,6 +232,21 @@ def validate_scope_trees_shape(trees: object, files: object) -> list[str]:
         if "size" in item and (not isinstance(item["size"], int)
                                or isinstance(item["size"], bool) or item["size"] < 0):
             errs.append(f"`files[{i}].size` 必须为非负整数")
+        if "git_mode" in item:
+            git_mode = item["git_mode"]
+            if not isinstance(git_mode, str) or not SCOPE_GIT_MODE_RE.fullmatch(git_mode):
+                errs.append(f"`files[{i}].git_mode` 形状非法"
+                            f"（须为 000000/100644/100755/120000/160000）：{git_mode!r}")
+            elif deletion and git_mode != SCOPE_GIT_MODE_ABSENT:
+                errs.append(f"`files[{i}]` 删除条 git_mode 必须为 000000")
+            elif not deletion and git_mode == SCOPE_GIT_MODE_ABSENT:
+                errs.append(f"`files[{i}]` 非删除条 git_mode 不得为 000000")
+            elif hash_sources and hash_sources == {"worktree"}:
+                tree_obj = next((t for t in trees if isinstance(t, dict) and t.get("root") == tree), None)
+                if not (isinstance(tree_obj, dict)
+                        and SCOPE_TREE_OID_RE.fullmatch(str(tree_obj.get("head") or ""))):
+                    errs.append(f"`files[{i}]` 未钉住提交的 worktree 源不得携带 git_mode"
+                                "（文件模式只取索引 / 提交树，不从工作树推断）")
         rr = item.get("review_round")
         if rr is not None and (not isinstance(rr, int) or isinstance(rr, bool) or rr < 1):
             errs.append(f"`files[{i}].review_round` 必须为正整数")
@@ -233,10 +254,11 @@ def validate_scope_trees_shape(trees: object, files: object) -> list[str]:
 
 
 def anchor_compatible(current: dict, prior: dict) -> bool:
-    """继承判据：内容摘要 + 删除基线锚 + 树归属三对齐。
+    """继承判据：内容摘要 + 删除基线锚 + 树归属 + Git 文件模式四对齐。
 
     v1 prior（无 `tree`/`base_sha256`）只允许非删除条目、且当前条目仍在根树；
-    v1 删除条没有基线锚 ⇒ 不可继承，必须重审。
+    v1 删除条没有基线锚 ⇒ 不可继承，必须重审。文件模式任一侧有锚即须相等：前轮记录
+    没有模式锚（旧版产出）而当前条目带锚 ⇒ 不可继承（无法证明模式经审查，须显式重审）。
     """
     if not isinstance(current, dict) or not isinstance(prior, dict):
         return False
@@ -246,6 +268,9 @@ def anchor_compatible(current: dict, prior: dict) -> bool:
         return False
     if "base_sha256" in prior or "base_sha256" in current:
         if current.get("base_sha256") != prior.get("base_sha256"):
+            return False
+    if "git_mode" in prior or "git_mode" in current:
+        if current.get("git_mode") != prior.get("git_mode"):
             return False
     return current.get("tree", ".") == prior.get("tree", ".")
 
@@ -695,8 +720,8 @@ def validate_v4_report_fields(data: dict) -> list[str]:
                     errs.append(f"`review_scope.files` 出现重复 path：{path}")
                 else:
                     seen.add(path)
-                if "tree" in item or "base_sha256" in item:
-                    errs.append(f"`review_scope.files[{i}]` v1 不得出现 `tree`/`base_sha256`（v2 字段）")
+                if "tree" in item or "base_sha256" in item or "git_mode" in item:
+                    errs.append(f"`review_scope.files[{i}]` v1 不得出现 `tree`/`base_sha256`/`git_mode`（v2 字段）")
                 entry_sha = item.get("sha256")
                 if not isinstance(entry_sha, str) or not SCOPE_ENTRY_HASH_RE.fullmatch(entry_sha):
                     errs.append(f"`review_scope.files[{i}].sha256` 形状非法"

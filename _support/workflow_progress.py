@@ -12,7 +12,9 @@
 - 命中 = 路径级存在性（`hit_path` 同 dispatch 口径），**非内容级证据**——AC 级结论
   只认 verify 与 review.json（Minor-10 盲区注记）；
 - 下一步建议与正式检查同判：报告完整性走 `review_report_state`（逐轮 findings 只是
-  历史，不构成报告），PASS 之后按封口门 `_scope_matches` 的判据比索引内容。
+  历史，不构成报告），PASS 之后按封口门 `_scope_matches` 的判据比索引内容，再按报告
+  记录的工作树文件查审后编辑（与收口共享只读比较）；只读读面覆盖不到的面在建议里
+  标「未证实」，由 finish 终判。
 
 只读 git 白名单：暂存清单、`git show <SPEC>`（读索引 / HEAD blob）及
 `git rev-parse --verify HEAD`，闭包实测见 `tests/test_guarded_continuation.py`。
@@ -31,7 +33,8 @@ from _support import review_scope_core as scope_core
 from _support.layout import review_artifact_prefixes
 from _support.workflow_context import hit_path
 from _support.workflow_finish import (
-    declared_review_extras, review_report_passed, review_report_state,
+    MODE_UNPROVEN_WHY, _scope_mode_unproven, declared_review_extras, read_delivery,
+    reviewed_worktree_edits, review_report_passed, review_report_state,
     scan_review_rounds, staged_files,
 )
 from _support.workflow_plan import load_tasks
@@ -223,7 +226,8 @@ def _tree_of(path: str, trees: list[dict]) -> tuple[dict | None, str]:
 
 
 def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
-                 allowed_extra: set[str], *, staleness: dict | None = None) -> tuple[bool, str]:
+                 allowed_extra: set[str], *, staleness: dict | None = None,
+                 notes: list[str] | None = None) -> tuple[bool, str]:
     """内容封口的只读判断：与封口门 `_scope_matches` 同判据、同结论。
 
     索引 / 指定提交的 blob 走 `git show <SPEC>`，工作树走文件读，不触发白名单外 git
@@ -231,6 +235,10 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
     空转）；其余读不到内容的情况与封口门同样 fail-closed。返回 `(已漂移, 人读原因)`，
     原因文案与封口门逐字一致。工作树源报告在 autocrlf 仓对未暂存实审文件偏保守
     （按字节比 HEAD blob，不走 git 的换行归一），见门册 C-17 盲区列。
+
+    探针读不到的两面写进 `notes`（给调用方标「未证实」，不扩大 git 权限）：索引条目的
+    Git 文件模式（白名单无模式读面；封口门终判）、被包装器拒掉的 `show`。v2 索引 /
+    提交来源的 scope 缺模式锚（旧版产出）⇒ 与封口门同判，要求显式重审。
     """
     if not isinstance(scope, dict) or not scope.get("sha256"):
         if allowed_extra:
@@ -359,6 +367,14 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
         parts.append("实审文件内容已变（" + " ".join(changed)
                      + "）：须重新审查（fresh review）后重跑 verify")
     if not parts:
+        if _scope_mode_unproven(scope):
+            return True, MODE_UNPROVEN_WHY  # 与封口门同判：旧版 scope 的活跃报告须显式重审
+        if notes is not None:
+            if channel_denied:
+                notes.append("暂存内容（只读 git 包装器未放行 show，按路径级判断）")
+            if trees is not None and (hash_source in scope_core.GIT_SOURCES or any(
+                    isinstance(f, dict) and scope_core.GIT_MODE_KEY in f for f in files)):
+                notes.append("Git 文件模式（只读 git 白名单无模式读面）")
         if staged_set != set(recorded) or channel_denied:
             return False, ""  # 差额只有合法产物 / 吸收的实审文件，或包装器未放行的降级
         # 与封口门的整体摘要快速路径同判：路径集与内容逐项一致时，报告自洽即未漂移
@@ -394,7 +410,16 @@ def task_next_action(
     archived = bool(task.get("_archived"))
 
     if status == "completed":
+        task_dir = task.get("_dir")
+        delivery = read_delivery(Path(task_dir)) if task_dir else {}
+        if delivery.get("requirement") == "blocked":
+            return {"stage": "finish",
+                    "command": f"atlas workflow finish --unit {uid}",
+                    "summary": delivery.get("next_step") or "需求写回未完成，处理后重试 finish"}
         if archived:
+            if delivery.get("requirement") in ("pending", "manual"):
+                return {"stage": "manual", "command": "",
+                        "summary": delivery.get("next_step") or "任务已归档；需求仍需人工核对/收口"}
             return {"stage": "archived", "command": "", "summary": "已归档（只读历史记录）"}
         return {
             "stage": "archive",
@@ -451,20 +476,38 @@ def task_next_action(
         passed, reason = review_report_passed(report)
         if passed:
             current_staged = _get_staged()
+            notes: list[str] = []  # 只读探针读不到的面（标「未证实」，由 finish 终判）
             drift, why = _scope_drift(root, report.get("review_scope"), current_staged,
-                                      declared_review_extras(root, task),
+                                      declared_review_extras(root, task), notes=notes,
                                       staleness=report.get("worktree_staleness"))
             if not drift:
+                # 审后编辑（与收口共享的只读比较）：封口门已过 ⇒ 这些编辑不在暂存面。
+                edited, unconfirmed = reviewed_worktree_edits(
+                    root, report.get("worktree_staleness"), trees=report_trees)
+                if edited:
+                    return {**verify,
+                            "summary": "审查已 PASS 但审后工作树有未暂存编辑（" + " ".join(edited)
+                                       + "）：先核对暂存面——需保留的编辑 git add 后重新审查"
+                                       "（重跑 verify）；不保留的 git restore 还原后再 finish"}
+                if unconfirmed:
+                    notes.append("工作树陈旧（" + " ".join(unconfirmed) + "：类型变更条目没有只读读面）")
+                # status 的共享加载器只枚举根树，不能用它排除多树检查候选。
+                advisory_staged = current_staged
+                if staged_loader is not None and len(report_trees or []) > 1:
+                    advisory_staged = None
                 blocker = check_state_blocker(
                     root, task_dir,
                     might_apply=lambda candidate: _check_might_apply(
-                        root, candidate, current_staged, report_trees))
+                        root, candidate, advisory_staged, report_trees))
                 if blocker:
                     return {"stage": "verify", "command": "", "summary": blocker[1]}
+                summary = "最新审查已 PASS，若无新增未审改动可执行 finish 收口"
+                if notes:
+                    summary += "（只读探针未证实、由 finish 终判：" + "；".join(notes) + "）"
                 return {
                     "stage": "finish",
                     "command": f"atlas workflow finish --unit {uid}",
-                    "summary": "最新审查已 PASS，若无新增未审改动可执行 finish 收口",
+                    "summary": summary,
                 }
             return {**verify, "summary": "审查已 PASS 但封口门不放行：" + why}
         return {**verify,
@@ -534,6 +577,9 @@ def progress_snapshot(root: Path, unit: str) -> dict:
 
     snap: dict = {"unit": unit, "status": target.get("status", "unknown"),
                   "title": target.get("title", ""), "archived": bool(target.get("_archived"))}
+    delivery = read_delivery(Path(target["_dir"])) if target.get("_dir") else {}
+    if delivery:
+        snap["delivery"] = delivery
     if snap["status"] in ("todo", "completed", "unknown"):
         snap["next_step"] = task_next_action(root, target, completed_ids=completed_ids)
         return snap  # 终态/未派工/未知态：只报状态，不探四格

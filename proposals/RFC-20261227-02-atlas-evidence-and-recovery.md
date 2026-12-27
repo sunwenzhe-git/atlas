@@ -1,6 +1,6 @@
 # 核验、写回与恢复按当前任务和实际产物判定
 
-> 提案编号 RFC-20261227-01
+> 提案编号 RFC-20261227-02
 >
 > 提案作者 @RicePeng
 >
@@ -10,7 +10,7 @@
 >
 > 决议记录 不适用（沿用现有命令和校验器，修正输入归属、复用条件与失败恢复）。涉及核心规则，须由维护者人工复核。
 >
-> [独立审查与复现记录](REVIEW-20261227-01-atlas-evidence-and-recovery.md)
+> [独立审查与复现记录](REVIEW-20261227-02-atlas-evidence-and-recovery.md)
 
 ## 1. 现象与取证
 
@@ -53,6 +53,15 @@
 
 本批按问题分开提交实现与回归，统一同步门册计数、平台夹具和源包地图。以同一 PR 的文件清单及逐项回归为准。
 
+
+### 3.1 对齐 v0.7.0-beta.7
+
+主干前进到 `38081c3` 后，本提案改用编号 `20261227-02`。原始复现与下文旧版测试记录保留各自的提交范围。整合验证见 [PR #147](https://github.com/sunwenzhe-git/atlas/pull/147)。
+
+- 检查账本读取旧的明文和单项摘要格式，写回时只保留命令摘要。多条失败逐项解除，重新绑定保留历史，归档时单独迁移索引内的旧账本。
+- 事实写回沿用主干的原行校验和字节回滚。重试前核对已应用域、变更摘要、文件和索引，再累积共享总表的候选内容。
+- 安装器按 `MANIFEST.platform` 判断每个文件的归属。写入前检查布局、接线和真实触点，独占创建临时文件，保留未选平台的登记。
+- 四个平台共享 `common.json`，各平台只记录增删差异。测试清单、门册计数与地图锚点由同步脚本生成。
 
 ## 4. 验证与测试结果
 
@@ -126,7 +135,7 @@ python3 -m pytest -q --tb=short -p no:cacheprovider "${cases[@]}" "${controls[@]
 # 11 passed in 10.34s
 ```
 
-四次 pytest 合计约 34 秒。用例设计与独立审查同步完成，未单独计时。评审过程见 [REVIEW-20261227-01](REVIEW-20261227-01-atlas-evidence-and-recovery.md)。
+四次 pytest 合计约 34 秒。用例设计与独立审查同步完成，未单独计时。评审过程见 [REVIEW-20261227-02](REVIEW-20261227-02-atlas-evidence-and-recovery.md)。
 
 <details>
 <summary>路径交叉检查原始记录（第三轮独立复核与最终实现）</summary>
@@ -169,7 +178,7 @@ docs/map/index.md
 extensions/pi.ts
 install.py
 patches/project-wiring/apply-wiring.py
-proposals/RFC-20261227-01-atlas-evidence-and-recovery.md
+proposals/RFC-20261227-02-atlas-evidence-and-recovery.md
 scripts/atlas_apply_seal.py
 scripts/atlas_bug.py
 scripts/atlas_check.py

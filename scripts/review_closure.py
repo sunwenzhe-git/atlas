@@ -132,7 +132,19 @@ def _scope_source(scope: dict, rel: str, *, unstaged: bool) -> dict:
         if source == "commit" and not head:
             source = "index"
     return {"tree": tr, "hash_source": "worktree" if unstaged else source,
-            "head": head, "base": base}
+            "head": None if unstaged else head, "base": base}
+
+
+def _anchors_match(anchor: dict, recorded: dict) -> bool:
+    """当前锚与记录是否同一身份。Git 文件模式只在两侧都有锚时比对：旧版记录没有模式锚
+    （按原摘要读）、工作树读面与无基线的读面不带模式（不从文件系统推断）。"""
+    if scope_core.GIT_MODE_KEY in anchor and scope_core.GIT_MODE_KEY in recorded:
+        return review_policy.anchor_compatible(anchor, recorded)
+
+    def _drop(entry: dict) -> dict:
+        return {k: v for k, v in entry.items() if k != scope_core.GIT_MODE_KEY}
+
+    return review_policy.anchor_compatible(_drop(anchor), _drop(recorded))
 
 
 def fingerprint(check: dict) -> str:
@@ -500,7 +512,7 @@ def run(report_dir: Path) -> tuple[str, dict]:
                 # 最新轮只审了 Git blob 时，需要单独对账真正的未暂存内容。
                 unstaged_after_review = unstaged and latest_git_scope and latest_entry is not None
                 if (current is not None and not unstaged_after_review
-                        and review_policy.anchor_compatible(anchor, item)):
+                        and _anchors_match(anchor, item)):
                     continue
                 legacy_deletion = (current is None and old == scope_core.HASH_ABSENT
                                    and pscope.get("schema_version") != 2)
@@ -509,7 +521,7 @@ def run(report_dir: Path) -> tuple[str, dict]:
                     latest_source = _scope_source(latest_scope, rel, unstaged=unstaged)
                     lanchor = anchor if latest_source == prior_source else current_scope_anchor(
                         root_path, rel, **latest_source)
-                    latest_covers_current = review_policy.anchor_compatible(lanchor, latest_entry)
+                    latest_covers_current = _anchors_match(lanchor, latest_entry)
                     if legacy_deletion:
                         latest_covers_current = latest_covers_current and lanchor["sha256"] == scope_core.HASH_ABSENT
                         if latest_covers_current:
@@ -517,7 +529,7 @@ def run(report_dir: Path) -> tuple[str, dict]:
                             current = scope_core.HASH_ABSENT
                     elif (current == lanchor["sha256"] == scope_core.HASH_ABSENT
                           or (prior_source["hash_source"] != "worktree" and latest_source["hash_source"] != "worktree")):
-                        latest_covers_current = latest_covers_current and review_policy.anchor_compatible(lanchor, anchor)
+                        latest_covers_current = latest_covers_current and _anchors_match(lanchor, anchor)
                 if latest_covers_current and not accepted_drift:
                     continue  # 最新轮审了当前内容 ⇒ 已复审
 
@@ -531,6 +543,11 @@ def run(report_dir: Path) -> tuple[str, dict]:
                     scope_drift.append(drift_item)
                     if current is None:
                         warnings.append(f"r{rnd} 的 `{rel}` 当前内容锚不可用，无法做跨轮内容封口比对：{anchor['error']}")
+                    elif (old == current and scope_core.GIT_MODE_KEY in item
+                          and scope_core.GIT_MODE_KEY in anchor
+                          and item[scope_core.GIT_MODE_KEY] != anchor[scope_core.GIT_MODE_KEY]):
+                        warnings.append(f"r{rnd} 的 `{rel}` 文件模式已变且未纳入最新实审集"
+                                        "（未复审变化；重审或走 --accept-scope-drift）")
                     else:
                         warnings.append(f"r{rnd} 的 `{rel}` 内容已变化且未纳入最新实审集"
                                         "（未复审变化；重审或走 --accept-scope-drift）")

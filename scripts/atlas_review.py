@@ -58,7 +58,7 @@ from _support.guarded_continuation import (  # noqa: E402
 )
 from _support.workflow_causes import exit_code_for  # noqa: E402
 from _support.workflow_verify import (  # noqa: E402
-    ExplicitCheck, range_resume_blocked, run_toolchain_check, worktree_drift,
+    ExplicitCheck, add_rebind_argument, check_command_digest, range_resume_blocked, run_toolchain_check, worktree_drift,
 )
 from _support.workflow_plan import (  # noqa: E402
     load_tasks, requirement_card_gate, resolve_requirement_root,
@@ -210,6 +210,123 @@ def _load_focus_questions_text(root: Path) -> list[str]:
                 if len(items) == 3:
                     return items
     return list(_FALLBACK_FOCUS_QUESTIONS)
+
+
+_CONVENTION_RULES_FALLBACK = [
+    '1. 实现代码偏离某条约定 ⇒ 可写 finding（`category: maintainability`，证据链指到 `conventions/<topic>.md:<行>`）；'
+    '**约定只是证据源、不是判级器**——级别仍按 §10.4 三问与既有 Critical / Major / Minor 口径定，'
+    '仅因偏离约定、无实质影响的应定为 Minor（定为 Minor 时不阻断收口）。',
+    '2. 本次改动让某条约定过时 ⇒ 在 `cli.json.warnings` 追加 '
+    '`{"file": "<约定文件>", "type": "convention_stale", "message": "<一句话>"}`（转换器只收 dict）；'
+    '**不改约定文件**（改已有约定走 `.atlas/shared/layout.md` §4.1 的确认门）。',
+]
+
+
+def _load_convention_rules_text(root: Path) -> list[str]:
+    """运行时从 single-source `shared/independent-review.md` §10.1「约定对照」抽取义务两条（RFC-20261227-01 件 2）。"""
+    candidates = (
+        root / ".atlas" / "shared" / "independent-review.md",
+        root / "shared" / "independent-review.md",
+        HERE.parent / "shared" / "independent-review.md",
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^###\s+10\.1\b.*$", text, re.MULTILINE)
+        if not m:
+            continue
+        m2 = re.search(r"^\s*-\s+\*\*约定对照", text[m.end():], re.MULTILINE)
+        if not m2:
+            continue
+        items: list[str] = []
+        for line in text[m.end() + m2.end():].splitlines():
+            s = line.strip()
+            if re.match(r"^[12]\.\s+", s):
+                items.append(s)
+                if len(items) == 2:
+                    return items
+            elif items and s and not s.startswith("-"):
+                break
+    return list(_CONVENTION_RULES_FALLBACK)
+
+
+def _conventions_pointers(root: Path, scope_candidates: list[str] | None,
+                          task_paths: list[str] | None) -> tuple[list[dict], str]:
+    """件 2：按范围文件列出命中的 `.atlas/spec/conventions/*.md` 指针（至多 3 份）。
+
+    返回 `(specs, state)`；`state ∈ hit | miss | unavailable`（候选不可得与未命中小分开写）。
+    选法复用 `_support.workflow_context`（glob 与具体度排序不另写引擎）；排除派生件 `testid.md`。
+    """
+    if not scope_candidates:
+        return [], "unavailable"
+    files = list(scope_candidates)
+    globs = [str(p).strip() for p in (task_paths or []) if str(p).strip()]
+    if globs:
+        cls = _classify_staged(files, globs)
+        if cls["kind"] != "unavailable":
+            files = list(cls.get("inside") or [])
+    if not files:
+        return [], "miss"
+    from _support.workflow_context import (  # 单源：glob 与排序引擎不另写
+        _is_conventions, _is_wildcard_only, _specificity, hit_path, load_specs,
+    )
+    hits = [s for s in load_specs(root)
+            if _is_conventions(s) and not s["rel"].endswith("/testid.md")
+            and not _is_wildcard_only(s)
+            and any(hit_path(p, g) for p in files for g in s["paths"])]
+    hits.sort(key=lambda s: (-_specificity(s, files), s["rel"]))
+    if not hits:
+        return [], "miss"
+    return hits[:3], "hit"
+
+
+def _convention_section_lines(root: Path, specs: list[dict], state: str) -> list[str]:
+    """派工单 / 自动 background 共用的「本仓约定（对照审查）」节（件 2）。"""
+    lines = ["## 本仓约定（对照审查）"]
+    if state == "unavailable":
+        lines += ["- 候选不可得，未列约定（拿不到待审文件集）。", ""]
+        return lines
+    if state == "miss":
+        lines += ["- 本仓约定：未命中（待审文件路径未匹配任何 `.atlas/spec/conventions/*.md` 的 `paths:`）。", ""]
+        return lines
+    lines.append(f"- 命中 {len(specs)} 份（指针；义务两条单源见 `.atlas/shared/independent-review.md` §10.1）：")
+    for s in specs:
+        ps = "、".join(f"`{g}`" for g in s["paths"])
+        lines.append(f"  - `{s['rel']}`（`paths:` {ps}）")
+    lines.append("- 审查义务（自 §10.1 抽取）：")
+    for rule in _load_convention_rules_text(root):
+        lines.append(f"  - {rule}")
+    lines.append("")
+    return lines
+
+
+def _domain_review_guidance_pointers(root: Path) -> list[str]:
+    """§10.5 按域审查指引（REVIEW 模板）：资产根 `reviews/` 下 `REVIEW-*.md` 的指针（按文件名排序）。
+
+    `<域>` 只作命名约定，不做路径匹配——文件少，全部列出；只给路径，不复制正文。
+    """
+    reviews_prefix, _ = review_artifact_prefixes(root)
+    base = root / reviews_prefix
+    if not base.is_dir():
+        return []
+    return [f"{reviews_prefix}{p.name}" for p in sorted(base.glob("REVIEW-*.md")) if p.is_file()]
+
+
+def _domain_guidance_section_lines(root: Path) -> list[str]:
+    """自动 background 的「按域审查指引」节（§10.5；缺文件 = 合法降级，显式写「无」）。"""
+    pointers = _domain_review_guidance_pointers(root)
+    lines = ["## 按域审查指引（§10.5，可选）"]
+    if pointers:
+        lines.append("- 本仓提供了按域审查指引（业主写「这个域什么算失败」的短指引；**按指针读**，本文不复制正文）：")
+        lines.extend(f"  - `{p}`" for p in pointers)
+    else:
+        lines.append("- 无（缺文件 = 合法降级：按 §10.4 三问审即可）。")
+    lines.append("")
+    return lines
 
 
 def _resolve_req_root_for_background(root: Path, active_task: dict | None,
@@ -366,6 +483,9 @@ def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespa
     lines += ["## 审查焦点三问",
               *_load_focus_questions_text(root),
               "（全文判据见 `.atlas/shared/independent-review.md` §10.4）", ""]
+    lines += _domain_guidance_section_lines(root)
+    conv_specs, conv_state = _conventions_pointers(root, scope_candidates, task_paths)
+    lines += _convention_section_lines(root, conv_specs, conv_state)
     target.write_text("\n".join(lines), encoding="utf-8")
     return target
 
@@ -441,6 +561,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
             "failed": [], "waived": [], "reused": [],
         }},
     }
+    conv_specs, conv_state = _conventions_pointers(root, scope_candidates, task_paths)
+    conv_lines = _convention_section_lines(root, conv_specs, conv_state)
     incremental: list[str] = []
     if getattr(args, "round", 1) >= 2:
         head_ref = "INDEX" if args.staged else args.ref_to
@@ -454,8 +576,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         incremental = [
             "## 增量复审覆盖（round ≥ 2；issue #112）",
             f"- 上轮问题涉及文件（复审焦点，本单已点名，无需翻历史产物）：{focus}",
-            f"- 本轮必审（暂存面较上轮新增/已变化；**须全部列入 coverage.selected[]**）：{must}",
-            f"- 自动继承（上轮已审且当前内容未变化；转换时自动并入本轮内容封口，无需重审）：{inh}",
+            f"- 本轮必审（暂存面较上轮新增或已变化（内容 / Git 文件模式）；**须全部列入 coverage.selected[]**）：{must}",
+            f"- 自动继承（上轮已审且当前内容与 Git 文件模式均未变化；转换时自动并入本轮内容封口，无需重审）：{inh}",
             "",
         ]
     lines = [
@@ -470,9 +592,10 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "- 审查焦点三问（全文见 `.atlas/shared/independent-review.md` §10.4）：",
         *[f"  {ln}" for ln in _load_focus_questions_text(root)],
         "- 越界与原始口径核对：若确认稿相对 `items.md`/原始报告多出接口参数、返回包装或共享层改动，且无需求方依据，须在 `focus_questions` 标 `finding` 并写入 `comments[]`（至少 `high`/`medium`）；确认稿「实现方补充假设」中「待确认」项已进入实现且无需求方确认证据 ⇒ 同判。", "",
+        *conv_lines,
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
-        "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
+        "工具调用上界 **≤ N + 8 + k 次**（N = 实审文件数；k = 「本仓约定」列入的份数（0–3），自行计数）。",
         f"- 禁入 `{reviews_prefix}`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
         "round ≥ 2 的复审只审「增量复审覆盖」点名的上轮问题文件、其直接引用、"
         "以及「本轮必审」清单；上轮已审且未变化的暂存文件自动继承封口，不占本轮实审。",
@@ -589,7 +712,11 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
 
 def range_candidate(root: Path, ref_from: str, ref_to: str,
                     trees: list[dict] | None = None) -> dict:
-    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要。"""
+    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要与 Git 文件模式。
+
+    `mode` 保持内容读取模式（`hash_mode`），`git_mode` / `base_git_mode` 取自
+    `git diff --raw --no-abbrev --no-renames -z`，不从工作树权限位推断。
+    """
     if not trees or len(trees) <= 1:
         def _commit(ref: str) -> str:
             try:
@@ -598,15 +725,31 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
             except CandidateError as exc:
                 raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
         base, head = _commit(ref_from), _commit(ref_to)
-        names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+        raw = _git_bytes(root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
+        records = [item for item in raw.split(b"\0") if item]
         exempt = review_artifact_prefixes(root)
-        paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
-                        for p in names.split(b"\0") if p})
+        diff_modes: dict[str, tuple[str, str]] = {}
+        for i in range(0, len(records) - 1, 2):
+            meta, path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
+            old_mode, new_mode = fields[0], fields[1]
+            rel = path.decode("utf-8", "replace").replace("\\", "/")
+            if rel.startswith(exempt):
+                continue
+            diff_modes[rel] = (old_mode, new_mode)
         entries, _skipped = change_set.digest(
-            root, [p for p in paths if not p.startswith(exempt)],
+            root, sorted(diff_modes),
             status_map={path: xy for xy, path in change_set.status_entries(root)})
-        files = [{"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
-                 for f in entries]
+        files = []
+        for f in entries:
+            item = {"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+            if f["path"] in diff_modes:
+                old_mode, new_mode = diff_modes[f["path"]]
+                item["git_mode"] = new_mode
+                item["base_git_mode"] = old_mode
+            files.append(item)
         return {"mode": "range", "base": base, "head": head, "files": files,
                 "sha256": _candidate_digest(base, head, files)}
     excl = scope_core.tree_excluded_prefixes(trees)
@@ -617,9 +760,9 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
         base, head = str(tree.get("base") or ""), str(tree.get("head") or "")
         if not base or not head:
             continue
-        raw = _git_bytes(tree_root, "diff", "--raw", "--no-renames", "-z", base, head)
+        raw = _git_bytes(tree_root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
         records = [item for item in raw.split(b"\0") if item]
-        rels: list[str] = []
+        diff_modes: dict[str, tuple[str, str]] = {}
         nested = excl.get(tr, [])
         exempt = _tree_artifact_prefixes(root, tr)
         for i in range(0, len(records) - 1, 2):
@@ -635,13 +778,18 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
                 continue
             if rel.startswith(exempt):
                 continue
-            rels.append(rel)
+            diff_modes[rel] = (old_mode, new_mode)
         entries, _skipped = change_set.digest(
-            tree_root, sorted(set(rels)),
+            tree_root, sorted(diff_modes),
             status_map={path: xy for xy, path in change_set.status_entries(tree_root)})
         for f in entries:
-            files.append({"path": f"{tr}/{f['path']}" if tr != "." else f["path"],
-                          "tree": tr, "blob": f.get("sha256"), "mode": f.get("hash_mode")})
+            item = {"path": f"{tr}/{f['path']}" if tr != "." else f["path"],
+                    "tree": tr, "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+            if f["path"] in diff_modes:
+                old_mode, new_mode = diff_modes[f["path"]]
+                item["git_mode"] = new_mode
+                item["base_git_mode"] = old_mode
+            files.append(item)
     files.sort(key=lambda f: f["path"])
     top = trees[0] if trees else {}
     return {"mode": "range", "base": str(top.get("base") or ""),
@@ -685,9 +833,16 @@ def load_dispatch(outdir: Path) -> dict | None:
 def _candidate_drift(bound: dict, current: dict) -> str:
     """候选不同的人读原因（逐路径点名，每类最多 5 个）。"""
     key = lambda f: tuple(sorted((k, v) for k, v in f.items() if k != "path"))  # noqa: E731
-    before = {f["path"]: key(f) for f in bound.get("files") or []}
-    after = {f["path"]: key(f) for f in current.get("files") or []}
-    changed = {p for p in before.keys() & after.keys() if before[p] != after[p]}
+    before = {f["path"]: f for f in bound.get("files") or []}
+    after = {f["path"]: f for f in current.get("files") or []}
+    mode_keys = {"git_mode", "base_git_mode"} if bound.get("mode") == "range" else {"mode", "base_mode"}
+    changed = {p for p in before.keys() & after.keys() if key(before[p]) != key(after[p])}
+    mode_only = {
+        p for p in changed
+        if {k: v for k, v in before[p].items() if k not in mode_keys}
+        == {k: v for k, v in after[p].items() if k not in mode_keys}
+    }
+    content_changed = changed - mode_only
     added, removed = after.keys() - before.keys(), before.keys() - after.keys()
     names = lambda paths: " ".join(sorted(paths)[:5]) + (f" 等 {len(paths)} 个" if len(paths) > 5 else "")  # noqa: E731
     span = lambda c: f"{str(c.get('base'))[:12]}..{str(c.get('head'))[:12]}"  # noqa: E731
@@ -695,8 +850,10 @@ def _candidate_drift(bound: dict, current: dict) -> str:
     parts = []
     if (bound.get("base"), bound.get("head")) != (current.get("base"), current.get("head")):
         parts.append(f"审查范围已变（派工 {span(bound)}，本次 {span(current)}）")
-    if changed:
-        parts.append("内容已变：" + names(changed))
+    if content_changed:
+        parts.append("内容已变：" + names(content_changed))
+    if mode_only:
+        parts.append("文件模式已变：" + names(mode_only))
     if added:
         parts.append(("新暂存：" if staged else "新增：") + names(added))
     if removed:
@@ -812,13 +969,14 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
                          head_ref: str | None,
                          trees: list[dict] | None = None,
                          staged: list[str] | None = None) -> dict[str, int]:
-    """round ≥ 2 继承「前轮已审且当前内容未变化」的暂存条目（issue #112）。
+    """round ≥ 2 继承「前轮已审且当前未变化」的暂存条目（issue #112）。
 
     增量复审只审上轮问题文件 ⇒ 本轮 v4 封口若只记实审集，未变化的暂存文件会在
     verify 的全暂存区封口被当新增范围判 `scope_stale`。继承判据 = 路径当前仍暂存
-    + 不在本轮实审集 + 当前内容摘要 == 前轮记录摘要（同路径取最新轮）；返回
-    `{path: 来源轮}`。已变化 / 未变化但未暂存 / 无前轮记录 ⇒ 不继承，缺口
-    fail-closed 留给封口门点名。
+    + 不在本轮实审集 + 当前条目与前轮记录同一身份（内容摘要 / 删除基线锚 / 树 /
+    Git 文件模式，`review_policy.anchor_compatible`；同路径取最新轮）；返回
+    `{path: 来源轮}`。已变化 / 未变化但未暂存 / 无前轮记录 / 前轮记录缺文件模式锚
+    （旧版产出）⇒ 不继承，缺口 fail-closed 留给封口门点名。
     """
     if round_no < 2:
         return {}
@@ -939,6 +1097,7 @@ def main() -> int:
     ap.add_argument("--staged", action="store_true", help="审暂存区改动（与 --from/--to 互斥）")
     ap.add_argument("--from", dest="ref_from", default=None, help="git 起 ref（preview 用）")
     ap.add_argument("--to", dest="ref_to", default=None, help="git 止 ref")
+    add_rebind_argument(ap)
     ap.add_argument("--check-cmd", help="执行确定性检查命令（如 npm test 或 pytest），并入审查报告")
     ap.add_argument("--check-timeout", type=int, default=1800,
                     help="--check-cmd / --fix-cmd 的超时秒数（缺省 1800）；超时杀整个进程组")
@@ -1116,10 +1275,12 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
             return typed_failure("environment", die(f"无法保存显式检查结果：{exc}"))
         return None
 
+    if args.rebind_check and (not args.check_cmd or (not args.dry_run and check_task_dir is None)):
+        return die("--rebind-check 需要活跃任务和 --check-cmd")
     # 0) toolchain（确定性检查并轨，若指定 --check-cmd）
     if args.check_cmd:
         if args.dry_run:
-            print(f"$ {args.check_cmd}（确定性工具链检查；dry-run 不跑）")
+            print("确定性工具链检查（dry-run 不跑）")
         else:
             if check_task_dir is not None:
                 try:
@@ -1131,7 +1292,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                     task_check = ExplicitCheck(root, check_task_dir, args.unit,
                                                [tree["root"] for tree in pinned_trees],
                                                range_trees=None if args.staged else pinned_trees,
-                                               command=args.check_cmd)
+                                               command=args.check_cmd, rebind=args.rebind_check)
                 except (OSError, ValueError, scope_core.ScopeError) as exc:
                     return typed_failure("environment", die(f"无法开始显式检查：{exc}"))
             step, check_rc = run_toolchain_check(root, args.check_cmd, args.check_timeout)
@@ -1140,7 +1301,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 if task_check is not None:
                     task_check.record("failed")
                 if args.auto_fix and args.fix_cmd:
-                    info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
+                    info(f"toolchain: 尝试自动修复（命令摘要：{check_command_digest(args.fix_cmd)[:12]}）")
                     try:
                         proc_group.run_with_group_kill(
                             args.fix_cmd, shell=True, cwd=str(root),

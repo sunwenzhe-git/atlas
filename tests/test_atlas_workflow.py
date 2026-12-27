@@ -757,6 +757,59 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     assert meta["status"] != "completed"
 
 
+@pytest.mark.parametrize("state,reason", [("green", ""), ("blocked", "BLOCKED_DEP：等待依赖")])
+def test_finish_distinguishes_index_from_current_execution(tmp_path: Path, state, reason) -> None:
+    """M417：索引许可 PASS 不等于当前代码的 E2E 执行证据；未证实不得冒充已通过。"""
+    root = make_clean_project(tmp_path)
+    _write_e2e_index(root, f"| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | OLD | {state} | {reason} | cases/home.md |")
+    _plan_and_dispatch(root, "T-NOW")
+    _write_pass_review(root, "T-NOW")
+    result = run(root, "finish", "--unit", "T-NOW", "--json")
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["status"] == "completed" and data["e2e_precondition"]["status"] == "PASS"
+    assert data.get("delivery", {}).get("e2e_execution") == "unverified"
+    assert data["delivery"]["requirement"] == "manual"
+    assert data["delivery"]["index_permission"] == "PASS"
+    assert data["delivery"]["next_step"]
+
+
+def test_finish_keeps_archive_but_signals_failed_writeback(tmp_path: Path, monkeypatch, capsys) -> None:
+    import argparse
+    from _support import fact_writeback as fw
+
+    root = make_clean_project(tmp_path)
+    unit = "T-WRITE"
+    _plan_and_dispatch(root, unit)
+    _write_pass_review(root, unit)
+    ns = argparse.Namespace(unit=unit, json=True, dry_run=False, force=False)
+    workflow = _wf_mod()
+    for gate, expected in [({"status": "conflict"}, 1),
+                           ({"status": "partial", "domains": {"a": {"status": "failed"}}}, 1),
+                           ({"status": "error"}, 2),
+                           ({"status": "blocked_env", "domains": {"a": {"status": "skipped",
+                            "skipped_reason": "differential_env_unavailable"}}}, 2),
+                           ({"status": "applied", "status_advanced": True}, 0)]:
+        monkeypatch.setattr(fw, "run_closeout_gate", lambda *args: gate)
+        rc = workflow.cmd_finish(ns, root)
+        data = json.loads(capsys.readouterr().out)
+        assert rc == expected, data
+        assert data["status"] == "completed" and data["archived"]["status"] in ("moved", "already")
+        if rc:
+            assert data["delivery"]["requirement"] == "blocked"
+            assert f"finish --unit {unit}" in data["delivery"]["next_step"]
+        else:
+            assert data["delivery"]["requirement"] == "closed"
+        assert not (root / ".atlas/tasks" / unit).exists()
+        archived_dir = root / data["archived"]["path"]
+        assert json.loads((archived_dir / "delivery.json").read_text())["requirement"] == data["delivery"]["requirement"]
+        result = run(root, "progress", "--unit", unit, "--json")
+        if rc:
+            step = json.loads(result.stdout)["next_step"]
+            assert step["stage"] == "finish" and f"finish --unit {unit}" in step["command"]
+            assert json.loads(result.stdout)["delivery"]["requirement"] == "blocked"
+
+
 def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     (root / "product/facts/cross-network-sync-facts.md").write_text(
@@ -1162,12 +1215,17 @@ def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_pat
     active = root / ".atlas/tasks/MOVE"
     active.mkdir(parents=True)
     (active / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
+    state = active / "verify-check.json"
+    check = {"status": "passed", "command": "run --private",
+             "candidate": {"trees": ["."], "bases": [], "sha256": "a" * 64}}
+    state.write_text(json.dumps({"checks": [check]}), encoding="utf-8")
     note = active / "notes.md"
     note.write_bytes(b"base\n")
     _commit_all(root)
     note.write_bytes(b"staged\n")
     subprocess.run(["git", "add", "--", str(note)], cwd=root, check=True)
     note.write_bytes(b"unstaged\n")
+    state.write_text(json.dumps({"checks": []}), encoding="utf-8")
     lock = root / ".git/index.lock"
     lock.touch()
     args = ["archive", "--unit", "MOVE"]
@@ -1183,6 +1241,9 @@ def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_pat
     assert subprocess.check_output(["git", "show", f":{dest}/notes.md"], cwd=root) == b"staged\n"
     assert (root / dest / "notes.md").read_bytes() == b"unstaged\n"
     assert not subprocess.check_output(["git", "ls-files", "--", f"{dest}/private-note.txt"], cwd=root)
+    indexed = subprocess.check_output(["git", "show", f":{dest}/verify-check.json"], cwd=root)
+    assert b"--private" not in indexed and "command_sha256" in json.loads(indexed)["checks"][0]
+    assert json.loads((root / dest / state.name).read_bytes())["checks"] == []
     assert "MOVE" in preview.stdout and "索引" in preview.stdout
 
 
@@ -4261,6 +4322,43 @@ def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: 
     assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
 
 
+def test_digest_ledger_handles_legacy_queue_and_rebinding(tmp_path: Path) -> None:
+    from _support.workflow_verify import ExplicitCheck, check_command_digest, read_check_state
+
+    root = _git_repo(tmp_path)
+    (root / "source").write_bytes(b"base")
+    _commit_all(root)
+    (root / "source").write_bytes(b"staged")
+    subprocess.run(["git", "add", "source"], cwd=root, check=True)
+    task = root / ".atlas/tasks/BIND"
+    task.mkdir(parents=True)
+    state = task / "verify-check.json"
+    old, second, replacement = "one --private", "two --private", "new --private"
+    a, b, c = map(check_command_digest, (old, second, replacement))
+    first = ExplicitCheck(root, task, "BIND", ["."], command=old)
+    first.record("failed")
+    row = {"candidate": first.candidate, "status": "failed", "command_sha256": a,
+           "retry_command_sha256": a}
+    state.write_text(json.dumps({"checks": [row]}), encoding="utf-8")
+    other = ExplicitCheck(root, task, "BIND", ["."], command=second)
+    assert a[:12] in other.record("passed")
+    assert read_check_state(task)[0]["status"] == "failed"
+    row = {"candidate": first.candidate, "status": "failed", "command": second,
+           "retry_command": old, "pending_commands": [old, second]}
+    state.write_text(json.dumps({"checks": [row]}), encoding="utf-8")
+    before = state.read_bytes()
+    assert read_check_state(task)[0]["pending_command_sha256s"] == [a, b]
+    assert state.read_bytes() == before
+    with pytest.raises(ValueError):
+        ExplicitCheck(root, task, "BIND", ["."], command=old, rebind=[b[:12], "typo"])
+    replaced = ExplicitCheck(root, task, "BIND", ["."], command=replacement, rebind=[b[:12], "typo"])
+    assert a[:12] in replaced.record("passed")
+    saved = read_check_state(task)[0]
+    assert saved["rebindings"] == [{"from": b, "to": c, "reason": "typo"}]
+    assert saved["pending_command_sha256s"] == [a] and b"--private" not in state.read_bytes()
+    assert ExplicitCheck(root, task, "BIND", ["."], command=old).record("passed") is None
+
+
 def test_each_failed_check_must_recover_on_the_same_candidate(tmp_path: Path) -> None:
     unit = "T-CHECK-MANY"
     root = _verification_project(tmp_path, unit)
@@ -4283,7 +4381,8 @@ def test_each_failed_check_must_recover_on_the_same_candidate(tmp_path: Path) ->
             assert result.returncode == finish.returncode == 0, result.stderr + finish.stderr
         else:
             assert result.returncode == finish.returncode == EXIT_GATE_FAIL
-            assert commands[1] in finish.stderr
+            assert hashlib.sha256(commands[1].encode()).hexdigest()[:12] in finish.stderr
+            assert all(cmd not in finish.stderr for cmd in commands)
 
 
 def test_invalid_pass_report_cannot_be_reused_or_archived(tmp_path: Path) -> None:
@@ -4324,21 +4423,86 @@ def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -
     swapped = run(root, *verify, "--check-cmd", f'"{sys.executable}" -c "pass"', "--json")
     assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
     assert json.loads(swapped.stdout)["paused_reason"] == "verify_command_failed"
-    assert command in swapped.stderr
+    digest = hashlib.sha256(command.encode()).hexdigest()
+    assert digest[:12] in swapped.stderr and command not in swapped.stderr
     state = root / ".atlas/tasks" / unit / "verify-check.json"
     entry = json.loads(state.read_text(encoding="utf-8"))["checks"][0]
     assert entry["status"] == "failed"
-    assert entry["retry_command"] == command
-
+    assert entry["retry_command_sha256"] == digest
+    assert "explicit-check.py" not in state.read_text(encoding="utf-8")
+    assert command not in failure.stderr
+    # 老记录只读查询不改盘，提示与归档均不带命令原文。
+    del entry["retry_command_sha256"], entry["command_sha256"], entry["pending_command_sha256s"]
+    entry["command"] = command
+    state.write_text(json.dumps({"checks": [entry]}), encoding="utf-8")
+    before = state.read_bytes()
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert digest[:12] in progress.stdout and "explicit-check.py" not in progress.stdout
+    assert state.read_bytes() == before
     blocked = run(root, "finish", "--unit", unit, "--json")
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
-    assert command in blocked.stderr
+    assert digest[:12] in blocked.stderr and command not in blocked.stderr
 
     (root / "check-fixed").touch()
     recovered = run(root, *verify, "--check-cmd", command, "--json")
     assert recovered.returncode == 0, recovered.stdout + recovered.stderr
     assert json.loads(recovered.stdout)["status"] == "ok"
     assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+def test_mode_change_cannot_keep_review_and_drop_check(tmp_path: Path) -> None:
+    unit = "T-MODE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    assert run(root, *verify, "--check-cmd", _counted_check(root)).returncode == EXIT_GATE_FAIL
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    result = run(root, "finish", "--unit", unit, "--json")
+    assert result.returncode == EXIT_GATE_FAIL, result.stdout + result.stderr
+    assert json.loads(result.stdout)["paused_reason"] == "scope_stale"
+
+
+def test_archive_upgrades_legacy_command_without_revealing_it(tmp_path: Path) -> None:
+    unit = "T-OLD-CHECK"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    assert run(root, *verify).returncode == 0
+    state = root / ".atlas/tasks" / unit / "verify-check.json"
+    state.write_text(json.dumps({"checks": [{"status": "passed", "command": "run --token=old-secret",
+                     "candidate": {"trees": ["."], "bases": [], "sha256": "a" * 64}}]}), encoding="utf-8")
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    data = (root / ".atlas/tasks/archive" / _month() / unit / state.name).read_text(encoding="utf-8")
+    assert "old-secret" not in data and "command_sha256" in data
+
+
+def test_check_rebind_is_explicit_audited_and_still_runs(tmp_path: Path) -> None:
+    """M416：命令摘要不可逆时，显式核对旧摘要并留痕重绑，仍必须让新命令通过。"""
+    unit = "T-REBIND"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    old = f'"{sys.executable}" -c "exit(27)"'
+    assert run(root, *verify, "--check-cmd", old).returncode == EXIT_GATE_FAIL
+    new = _counted_check(root)
+    digest = hashlib.sha256(old.encode()).hexdigest()
+    rejected = run(root, *verify, "--check-cmd", new, "--rebind-check", "0" * 12, "typo")
+    assert rejected.returncode != 0 and not (root / "check-invocations").exists()
+    failed = run(root, *verify, "--check-cmd", new, "--rebind-check", digest[:12], "typo")
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"]
+    assert run(root, "finish", "--unit", unit).returncode == EXIT_GATE_FAIL
+    (root / "check-fixed").touch()
+    assert run(root, *verify, "--check-cmd", new).returncode == 0
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    state = root / ".atlas/tasks/archive" / _month() / unit / "verify-check.json"
+    checks = json.loads(state.read_text(encoding="utf-8"))["checks"]
+    assert checks[0]["rebindings"] == [{"from": digest, "to": hashlib.sha256(new.encode()).hexdigest(),
+                                        "reason": "typo"}]
+    assert "explicit-check.py" not in state.read_text(encoding="utf-8")
 
 
 def test_standalone_check_command_swap_keeps_failed_record(tmp_path: Path) -> None:
@@ -4366,7 +4530,7 @@ def test_standalone_check_command_swap_keeps_failed_record(tmp_path: Path) -> No
     report_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
     swapped = review(f'"{sys.executable}" -c "pass"', "--round", "2")
     assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
-    assert command in swapped.stderr
+    assert command not in swapped.stderr and hashlib.sha256(command.encode()).hexdigest()[:12] in swapped.stderr
     assert not (report_dir / "findings" / f"{unit}.r2.json").exists()
     state = json.loads((root / ".atlas/tasks" / unit / "verify-check.json").read_text(encoding="utf-8"))
     assert state["checks"][0]["status"] == "failed"
@@ -4776,9 +4940,11 @@ def test_finish_rejects_review_worktree_stale(tmp_path: Path) -> None:
 
     # 索引不动，只改工作树：内容锚仍一致，陈旧锚必须拦下
     (root / "src" / "a.ts").write_text("export const a = 2\n", encoding="utf-8")
+    step = json.loads(run(root, "progress", "--unit", "T-STALE", "--json").stdout)["next_step"]
+    assert step["stage"] == "verify" and "暂存" in step["summary"], step
     p3 = run(root, "finish", "--unit", "T-STALE")
     assert p3.returncode == 1, p3.stdout + p3.stderr
-    assert "worktree_staleness" in p3.stderr
+    assert "审后未暂存编辑" in p3.stderr and "重新审查" in p3.stderr
 
 
 def test_finish_diagnoses_committed_content(tmp_path: Path) -> None:
@@ -4908,6 +5074,264 @@ def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> Non
     assert "T-77-01" in f.stderr, f.stderr
 
 
+# ── 合并后快检（RFC-20261227-01 件 1；2026-12-27）──────────────────────────────
+
+_CHECK_STUB = (
+    "import json, sys\n"
+    "fail = {fail!r}\n"
+    "rows = [{{\"status\": \"FAIL\", \"name\": \"stub-door\", \"detail\": \"stub red\"}}] if fail else []\n"
+    "print(json.dumps({{\"ok\": not fail, \"rows\": rows}}))\n"
+    "sys.exit(1 if fail else 0)\n"
+)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=str(cwd), check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _bare_repo(path: Path) -> Path:
+    """最小 git 仓（不装配 Atlas）——只验撤销提示的分档判定。"""
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "symbolic-ref", "HEAD", "refs/heads/main")
+    _git(path, "config", "user.email", "t@example.com")
+    _git(path, "config", "user.name", "T")
+    (path / "base.txt").write_text("base\n", encoding="utf-8")
+    _git(path, "add", "base.txt")
+    _git(path, "commit", "-q", "-m", "base")
+    return path
+
+
+def _commit(path: Path, name: str, text: str, msg: str) -> None:
+    (path / name).write_text(text, encoding="utf-8")
+    _git(path, "add", name)
+    _git(path, "commit", "-q", "-m", msg)
+
+
+def _write_check(path: Path, *, fail: bool = False, sleep: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sleep:
+        path.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+        return
+    path.write_text(_CHECK_STUB.format(fail=fail), encoding="utf-8")
+
+
+def _wt_project(tmp_path: Path, *, check_fails: bool) -> Path:
+    """装配态最小仓：`.atlas/scripts/` 下有 refresh 与 atlas_check 两份桩。"""
+    root = make_clean_project(tmp_path / "repo")
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    (root / ".atlas" / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / ".atlas" / "scripts" / "refresh_structure.py").write_text(
+        "import sys\nsys.exit(0)\n", encoding="utf-8")
+    (root / ".atlas" / "config.yaml").write_text("workflow: {}\n", encoding="utf-8")
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=check_fails)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+def test_post_merge_hint_true_merge_uses_minus_m_one(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")                  # 主干与分支各自前进 ⇒ 合并必为真合并
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    head = _git(r, "rev-parse", "HEAD")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "merge", hint
+    assert hint["hint"] == f"git revert -m 1 {head}", hint
+
+
+def test_post_merge_hint_fast_forward_without_merges_uses_range(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s1\n", "s1")
+    _commit(r, "s.txt", "s1\ns2\n", "s2")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    head = _git(r, "rev-parse", "HEAD")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "ff", hint
+    assert hint["hint"] == f"git revert {st['pre']}..{head}", hint
+
+
+def test_post_merge_hint_fast_forward_onto_merge_commit_gives_no_command(tmp_path: Path) -> None:
+    """M422（RFC-20261227-01 件 1）：分支先合过主干再合回：主干快进到一个本身是合并提交的 HEAD——按父数判会撤错方向。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")
+    _git(r, "checkout", "-q", "side")
+    _git(r, "merge", "-q", "--no-edit", "main")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    assert _git(r, "rev-parse", "HEAD") == st["tip"]
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "manual", hint
+    assert hint["hint"] is None, hint
+    assert "合并提交" in hint["message"], hint
+
+
+def test_post_merge_hint_fast_forward_with_merge_in_range_gives_no_command(tmp_path: Path) -> None:
+    """M420（RFC-20261227-01 件 1）：快进到普通提交、但区间里有更早的合并提交：实测 range revert 会先撤一半再报错。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s1\n", "s1")
+    _git(r, "checkout", "-q", "-b", "other")
+    _commit(r, "o.txt", "o\n", "o1")
+    _git(r, "checkout", "-q", "side")
+    _commit(r, "s.txt", "s1\ns1b\n", "s1b")
+    _git(r, "merge", "-q", "--no-edit", "other")
+    _commit(r, "s.txt", "s1\ns1b\ns2\n", "s2")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "manual", hint
+    assert hint["hint"] is None, hint
+
+
+def test_post_merge_hint_rerun_after_merge_is_noop(tmp_path: Path) -> None:
+    """M421（RFC-20261227-01 件 1）：对已并入的分支重跑 merge：git 报 Already up to date 仍退出 0，不得给出指向无关提交的撤销命令。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    _commit(r, "m.txt", "m\n", "m1")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "noop", hint
+    assert hint["hint"] is None, hint
+    assert "主干未变化" in hint["message"], hint
+
+
+def test_post_merge_hint_foreign_merge_head_gives_no_command(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "-b", "other")
+    _commit(r, "o.txt", "o\n", "o1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")
+    from _support import post_merge_check as pmc
+    # 模拟「重跑 merge 把别人的半截合并提交掉」之后的现场：主干已前进，MERGE_HEAD 指向别的分支
+    hint = pmc.revert_hint(r, {"pre": _git(r, "rev-parse", "HEAD~1"),
+                               "tip": _git(r, "rev-parse", "side"),
+                               "merge_head": _git(r, "rev-parse", "other")})
+    assert hint["case"] == "foreign_merge", hint
+    assert hint["hint"] is None, hint
+    assert "先处理" in hint["message"], hint
+
+
+def test_post_merge_state_reports_pending_merge_head(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _commit(r, "idx.txt", "base\n", "idx")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "idx.txt", "side\n", "side-idx")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "idx.txt", "main\n", "main-idx")
+    p = subprocess.run(["git", "merge", "-q", "--no-edit", "side"], cwd=str(r),
+                       capture_output=True, text=True)
+    assert p.returncode != 0, p.stdout + p.stderr
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    assert st["merge_head"] == st["tip"], st
+    assert st["pre"] != st["tip"], st
+
+
+def test_post_merge_check_prefers_assembled_copy(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=True)
+    _write_check(tmp_path / "src" / "atlas_check.py", fail=False)
+    res = pmc.run_check(root, tmp_path / "src")
+    assert res["status"] == "FAIL", res
+    assert [f["name"] for f in res["fails"]] == ["stub-door"], res
+
+
+def test_post_merge_check_falls_back_to_source_and_reports_unavailable(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(tmp_path / "src" / "atlas_check.py", fail=False)
+    assert pmc.run_check(root, tmp_path / "src")["status"] == "ok"
+    assert pmc.run_check(root, tmp_path / "nowhere")["status"] == "unavailable"
+
+
+def test_post_merge_check_timeout_is_fail_and_reaps_process_group(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", sleep=True)
+    res = pmc.run_check(root, tmp_path / "nowhere", timeout=1)
+    assert res["status"] == "FAIL", res
+    assert "timeout" in res["detail"], res
+
+
+def test_worktree_merge_post_check_red_exits_gate_fail_with_revert_hint(tmp_path: Path) -> None:
+    """M419（RFC-20261227-01 件 1）：摘掉合并后快检调用 ⇒ 本用例必红（断言「已合并 wt-a」）。"""
+    root = _wt_project(tmp_path, check_fails=True)
+    wt = tmp_path / "wt-a"
+    p = run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    assert p.returncode == 0, p.stdout + p.stderr
+    _commit(root, "main.txt", "m\n", "main moves")
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p2 = run(root, "worktree", "merge", "--name", "a")
+    assert p2.returncode == 1, p2.stdout + p2.stderr
+    assert "合并后快检：FAIL" in p2.stdout, p2.stdout
+    assert "git revert -m 1" in p2.stdout, p2.stdout
+    assert (root / "new.txt").is_file(), "合并已发生，快检红不回滚"
+
+
+def test_worktree_merge_json_reports_post_check(tmp_path: Path) -> None:
+    root = _wt_project(tmp_path, check_fails=True)
+    wt = tmp_path / "wt-a"
+    run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a", "--json")
+    assert p.returncode == 1, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    assert payload["status"] == "merged", payload
+    assert payload["post_merge_check"]["status"] == "FAIL", payload
+    assert payload["post_merge_check"]["revert_hint"]["case"] == "ff", payload
+    assert payload["post_merge_check"]["revert_hint"]["hint"].startswith("git revert "), payload
+
+
+def test_worktree_merge_post_check_ok_and_no_check_skip(tmp_path: Path) -> None:
+    root = _wt_project(tmp_path, check_fails=False)
+    wt = tmp_path / "wt-a"
+    run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "合并后快检：ok" in p.stdout, p.stdout
+
+    wt_b = tmp_path / "wt-b"
+    run(root, "worktree", "init", "--name", "b", "--path", str(wt_b))
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=True)
+    _commit(wt_b, "new2.txt", "hi2\n", "wt-b change")
+    p3 = run(root, "worktree", "merge", "--name", "b", "--no-check")
+    assert p3.returncode == 0, p3.stdout + p3.stderr
+    assert "已跳过合并后快检" in p3.stdout, p3.stdout
+    assert (root / "new2.txt").is_file()
+
+
 def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     """2026-12-24 并行 worktree 试点 F1/F2/F3：init（建树+拷装配）与 merge 合回。"""
     root = make_clean_project(tmp_path / "repo")
@@ -4918,6 +5342,7 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     (root / ".atlas" / "scripts" / "refresh_structure.py").write_text(
         "import sys\nsys.exit(0)\n", encoding="utf-8")
     (root / ".atlas" / "config.yaml").write_text("workflow: {}\n", encoding="utf-8")
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py")
     subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
     subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True)
     # 未入库装配件（.atlas/* 被 ignore 的那类）→ 只有 init 的拷贝能带过去
@@ -4938,6 +5363,7 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     p2 = run(root, "worktree", "merge", "--name", "a")
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert (root / "new.txt").is_file()
+    assert "合并后快检：ok" in p2.stdout, p2.stdout
 
 
 def test_run_only_dispatches_cards_planned_for_this_requirement(tmp_path: Path) -> None:

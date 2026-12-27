@@ -133,6 +133,25 @@ def _index_content_matches(root: Path, rel: str, indexed: list[_IndexEntry],
     return indexed[0].oid == oid
 
 
+def _domain_artifacts_intact(root: Path, prior: dict) -> bool:
+    """重试沿用已应用域前，逐文件核对工作树字节与索引条目。"""
+    rels = prior.get("written_files") or []
+    hashes = prior.get("written_files_sha256") or {}
+    if not rels or not all(isinstance(r, str) and r in hashes for r in rels):
+        return False
+    indexed = _index_entries(root, rels)
+    for rel in rels:
+        path = root / rel
+        if path.is_symlink() or not path.is_file():
+            return False
+        data = path.read_bytes()
+        if _sha256(data) != hashes[rel]:
+            return False
+        if not _index_content_matches(root, rel, indexed.get(rel, []), data):
+            return False
+    return True
+
+
 def _atomic_replace(path: Path, data: bytes) -> None:
     fd, name = tempfile.mkstemp(prefix=path.name + ".fw-", dir=path.parent)
     tmp = Path(name)
@@ -1326,12 +1345,12 @@ def _apply_deltas(lines: list[str], deltas: list[dict]) -> tuple[list[str], list
             continue
         row = lines[loc[2]]
         current_cells = split_row_cells(row)
+        if current_cells != delta["before_cells"]:
+            conflicts.append(
+                f"{ttype} {tid} 变更前与现行行不一致（冲突摘要：delta 期望 "
+                f"{' | '.join(delta['before_cells']) or '未提供'}；现行 {' | '.join(current_cells)}）")
+            continue
         if op == "modify":
-            if delta["before_cells"] and current_cells != delta["before_cells"]:
-                conflicts.append(
-                    f"{ttype} {tid} 变更前与现行行不一致（冲突摘要：delta 期望 "
-                    f"{' | '.join(delta['before_cells'])}；现行 {' | '.join(current_cells)}）")
-                continue
             if len(delta["after_cells"]) != len(current_cells):
                 conflicts.append(f"{ttype} {tid} 变更后列数 {len(delta['after_cells'])} ≠ 现行 {len(current_cells)}")
                 continue
@@ -1557,41 +1576,6 @@ def _fact_counts(text: str) -> tuple[int, int, int]:
             len(set(AC_ID_RE.findall(text))))
 
 
-def _applied_domain_matches(root: Path, slug: str, record: dict, deltas: list[dict]) -> bool:
-    """部分成功重试时，核实上次写回的文件、索引和本次期望的目标行。"""
-    path = _fact_path(root, slug)
-    rel = path.relative_to(root).as_posix()
-    if not path.is_file() or path.is_symlink() or rel not in record.get("written_files", []):
-        return False
-    content = path.read_bytes()
-    if _sha256(content) != record.get("written_sha256"):
-        return False
-    readme = load_layout(root).facts_readme
-    readme_rel = readme.relative_to(root).as_posix()
-    entries = _index_entries(root, [rel, readme_rel])
-    if not _index_content_matches(root, rel, entries.get(rel, []), content):
-        return False
-    text = content.decode("utf-8")
-    if readme_rel in record["written_files"]:
-        # 总表可被其他成功域继续修改，只对账本域的计数行，并保护索引中独有的修改。
-        if readme.is_symlink() or not readme.is_file():
-            return False
-        data = readme.read_bytes()
-        if not _index_content_matches(root, readme_rel, entries.get(readme_rel, []), data):
-            return False
-        current = data.decode("utf-8").splitlines()
-        expected, err = _sync_readme_counts(readme, current.copy(), slug, _fact_counts(text))
-        if err or current != expected:
-            return False
-    lines = text.splitlines()
-    for delta in deltas:
-        loc = _locate_target(lines, delta)
-        row = split_row_cells(lines[loc[2]]) if loc and loc[2] >= 0 else None
-        if row != (None if delta["op"] == "retire" else delta["after_cells"]):
-            return False
-    return True
-
-
 def run_closeout_gate(root: Path, req_root_rel: str, *,
                       dry_report: bool = False) -> dict:
     """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
@@ -1750,25 +1734,26 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     requirements_meta_writes: list[str] = []
     any_applied = False
     attempt = current_attempt(req_dir)
-    # 上轮已成功的域保留在新台账中。发生漂移时保留原台账，禁止用重复应用来覆盖现场。
-    applied = {slug: rec for slug, rec in ((attempt or {}).get("domains") or {}).items()
-               if rec.get("status") == "applied"}
-    for slug, record in applied.items():
-        try:
-            if slug in deltas and _applied_domain_matches(root, slug, record, deltas[slug]):
-                continue
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            gate["findings"].append(str(exc))
-        gate["status"] = "conflict"
-        gate["findings"].append(f"已应用域 {slug} 与上次写回或本轮变更不一致，请核对事实和索引")
-        return gate
+    # 已写回的域必须仍属于本轮变更，且产物、索引和变更内容都未漂移。
+    for slug, prior in ((attempt or {}).get("domains") or {}).items():
+        if prior.get("status") != "applied":
+            continue
+        if (slug not in affected or slug not in deltas
+                or prior.get("delta_hash") != _sha256(json.dumps(deltas[slug], sort_keys=True).encode())
+                or not _domain_artifacts_intact(root, prior)):
+            gate["status"] = "conflict"
+            message = f"已应用域 {slug} 与上次写回或本轮变更不一致，请核对事实和索引"
+            gate["domains"][slug] = {"status": "conflict", "written_files": [],
+                                     "conflicts": [message]}
+            gate["findings"].append(message)
+            return gate
+        domain_results[slug] = {**prior, "reused": True}
     superseded_attempts = []
     attempt_id = attempt["attempt_id"] if attempt else \
         f"fw-{_sha256((req_dir.name + str(len(attempts_load(req_dir)))).encode())[:8]}"
     req_text_current = None
     for slug in sorted(set(affected) | ({GLOBAL_KEY} if global_flag else set())):
-        if slug in applied:
-            domain_results[slug] = applied[slug]
+        if slug in domain_results:
             continue
         if slug == GLOBAL_KEY:
             domain_results[slug] = {
@@ -1786,31 +1771,20 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             domain_results[slug] = {"status": "skipped",
                                     "skipped_reason": "no_deltas", "written_files": []}
             continue
-        text = path.read_text(encoding="utf-8")
-        work_sha = _file_sha256(path)
+        content = path.read_bytes()
+        text = content.decode("utf-8")
+        work_sha = _sha256(content)
+        delta_hash = _sha256(json.dumps(deltas_dom, sort_keys=True).encode())
         need_rebase = snapshot.get(slug) not in (None, work_sha)
-        conflicts: list[str] = []
+        # 与预览共用原行核对；只有全部匹配的候选才可重锚。
+        new_lines, conflicts = _apply_deltas(text.splitlines(), deltas_dom)
+        new_lines, closure_conf = _apply_retire_netting(new_lines, deltas_dom, conflicts=conflicts)
+        conflicts.extend(closure_conf)
+        if conflicts:
+            domain_results[slug] = {"status": "conflict", "conflicts": conflicts,
+                                    "written_files": []}
+            continue
         if need_rebase:
-            # 逐行 before 匹配（可证明非重叠）
-            lines = text.splitlines()
-            for d in deltas_dom:
-                if d["op"] == "add":
-                    loc = _locate_target(lines, d)
-                    if loc and loc[2] >= 0:
-                        conflicts.append(f"{d['target_type']} {d['target_id']} add 目标已存在")
-                else:
-                    loc = _locate_target(lines, d)
-                    if loc is None or loc[2] < 0:
-                        conflicts.append(
-                            f"{d['target_type']} {d['target_id']} 目标行不存在（漂移或 id 错）")
-                    elif d["before_cells"] and \
-                            split_row_cells(lines[loc[2]]) != d["before_cells"]:
-                        conflicts.append(
-                            f"{d['target_type']} {d['target_id']} 变更前与现行行不一致（漂移重叠）")
-            if conflicts:
-                domain_results[slug] = {"status": "conflict", "conflicts": conflicts,
-                                        "written_files": []}
-                continue
             # 自动 rebase：新 attempt + **单域**快照行重锚（旧 attempt superseded；
             # NF-A 初稿复用 build_snapshot_lines 全量重验把无关域拽进冲突——测试咬出）
             if attempt:
@@ -1820,19 +1794,6 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             if req_text_current is None:
                 req_text_current = (req_dir / "requirement.md").read_text(encoding="utf-8")
             req_text_current = rebase_snapshot_line(req_text_current, slug, path, root)
-        else:
-            req_text_current = req_text_current  # 无 rebase：维持
-        # 行编辑（内存成文）
-        lines = text.splitlines()
-        new_lines, dom_conflicts = _apply_deltas(lines, deltas_dom)
-        # retire 依赖闭包（候选文档基面，NF2）
-        new_lines, closure_conf = _apply_retire_netting(
-            new_lines, deltas_dom, conflicts=dom_conflicts)
-        conflicts.extend(closure_conf)
-        if conflicts:
-            domain_results[slug] = {"status": "conflict", "conflicts": conflicts,
-                                    "written_files": []}
-            continue
         # 四联动
         bumped = bump_version("\n".join(new_lines))
         if not bumped:
@@ -1884,7 +1845,8 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                     "reason": "；".join(env_errs), "written_files": []}
             continue
         written = candidate
-        domain_results[slug] = {"status": "applied", "written_files": [rel_prd] +
+        domain_results[slug] = {"status": "applied", "delta_hash": delta_hash,
+                                "written_files": [rel_prd] +
                                 ([readme_rel] if readme_rel else [])}
         any_applied = True
     # 落盘（applied 域）
@@ -1919,6 +1881,9 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             if r.get("reason"):
                 rec["reason"] = r["reason"]
         elif r["status"] == "applied":
+            rec["delta_hash"] = r["delta_hash"]
+            rec["written_files_sha256"] = {
+                rel: _sha256((root / rel).read_bytes()) for rel in (r.get("written_files") or [])}
             rec["written_sha256"] = _sha256(
                 (root / (r.get("written_files") or [""])[0]).read_bytes()
             ) if r.get("written_files") else ""
@@ -1933,7 +1898,6 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     # 未声明者在上面已提前 skip 返回，故到达此处 domain_results == {} ⇔ 已声明。
     status_advanced = False
     merged_files: list[str] = []
-    merge_failed = False
     manual_duties = [f"域 {slug}：{r.get('reason') or r.get('skipped_reason') or 'skipped'}"
                      for slug, r in domain_results.items() if r["status"] == "skipped"]
     no_fact_delta = zero_expected
@@ -1959,8 +1923,12 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             raise
         except Exception as exc:  # noqa: BLE001
             gate["findings"].append(f"变更并入 base 失败：{exc}")
-            merge_failed = True
-    if all_applied and not merge_failed:
+            # 本次尚未暂存，失败不能把域变更计入下一次重试的已应用集合。
+            rollback_errors = writeback.rollback()
+            gate["findings"].extend(rollback_errors)
+            gate["status"] = "error" if rollback_errors or isinstance(exc, OSError) else "conflict"
+            return gate
+    if all_applied:
         doc = req_dir / "requirement.md"
         text = doc.read_text(encoding="utf-8")
         advanced = _advance_status_line(text)

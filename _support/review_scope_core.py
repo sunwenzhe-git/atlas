@@ -5,6 +5,11 @@
 「这些路径在报告落盘时的内容摘要」。同一套机器同时服务 apply 起始脏工作区基线
 （A4）：只记录、只告警，不阻断执行层的 apply 边界。
 
+逐文件身份 = 内容摘要 + Git 文件模式：scope 契约 v2 的索引 / 提交来源条目（以及已钉住
+提交 `head` 的工作树来源条目）带 `git_mode`（取自索引条目或提交树，删除记 `000000`）；
+未钉住 `head` 的工作树来源不从文件系统权限位推断。旧清单的条目没有该键，按原投影
+读取与复算；文件模式是否有审查锚由收口封口门判。
+
 纯标准库。路径只接受项目根内的相对路径；哈希按 1 MiB 分块流式读取；
 超过 `MAX_HASH_BYTES` 的文件退化为 `size_mtime` 模式并显式标注，不冒充逐字节封口。
 """
@@ -27,6 +32,9 @@ MAX_HASH_BYTES = 10 * 1024 * 1024
 HASH_SHA256 = "sha256"
 HASH_SIZE_MTIME = "size_mtime"
 HASH_ABSENT = "absent"
+GIT_MODE_KEY = "git_mode"
+GIT_MODE_ABSENT = "000000"  # 删除侧的确定标记（与 `git diff --raw` 的缺省侧一致）
+GIT_SOURCES = ("index", "commit")
 UNIT_RE_STR = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 INDEX_HEAD = "INDEX"
 
@@ -361,6 +369,33 @@ def _show_blob(root: Path, spec: str) -> subprocess.CompletedProcess[bytes]:
     return _git(root, "show", spec)
 
 
+def _entry_git_mode(root: Path, hash_source: str, head: str | None, rel: str) -> str:
+    """索引 / 提交树里该路径的 Git 文件模式；只读 Git 对象，不看工作树权限位。"""
+    if hash_source == "index":
+        pr = _git(root, "ls-files", "--stage", "-z", "--", f":(literal){rel}")
+    else:
+        pr = _git(root, "ls-tree", "-z", head or "HEAD", "--", f":(literal){rel}")
+    first = pr.stdout.decode("utf-8", "surrogateescape").split("\0", 1)[0] if pr.returncode == 0 else ""
+    meta = first.split("\t", 1)[0].split(" ") if first else []
+    if len(meta) != 3:
+        raise ScopeError(f"{hash_source} 条目模式不可读：{rel}")
+    return meta[0]
+
+
+def _worktree_head_git_mode(root: Path, head: str, rel: str) -> str | None:
+    """工作树源已钉住提交 `head` 时，只读该提交树的 Git 文件模式；路径不在 `head` 返回 None。"""
+    pr = _git(root, "ls-tree", "-z", head, "--", f":(literal){rel}")
+    if pr.returncode != 0:
+        raise ScopeError(f"提交树 {head[:12]} 模式不可读：{rel}")
+    if not pr.stdout:
+        return None
+    first = pr.stdout.decode("utf-8", "surrogateescape").split("\0", 1)[0]
+    meta = first.split("\t", 1)[0].split(" ") if first else []
+    if len(meta) != 3:
+        raise ScopeError(f"提交树 {head[:12]} 条目模式不可读：{rel}")
+    return meta[0]
+
+
 def _base_blob(root: Path, base: str, rel: str) -> bytes | None:
     """读 `<base>:<rel>`；返回 None = 基线里没有该路径；基线对象不可读 ⇒ ScopeError。"""
     if not base:
@@ -390,7 +425,8 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
     """单个路径的内容条目。删除 ⇒ `absent`；大文件 ⇒ `size_mtime`。
 
     `schema_version=2` 时删除条必须能读到基线 blob 并写 `base_sha256`；v1 分支
-    逐字保留第一块行为（删除条无基线锚）。
+    逐字保留第一块行为（删除条无基线锚）。v2 的索引 / 提交来源另带 `git_mode`
+    （删除记 `000000`）；v1 与工作树来源不带该键。
     """
     rel = normalize_rel(root, rel)
     p = root / rel
@@ -399,6 +435,9 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
         raise ScopeError(f"未知 hash_source：{hash_source}")
     if schema_version not in (1, 2):
         raise ScopeError(f"未知 scope schema_version：{schema_version}")
+    with_git_mode = schema_version == 2 and (
+        hash_source in GIT_SOURCES
+        or (hash_source == "worktree" and bool(head) and head != INDEX_HEAD))
 
     def _deleted() -> dict:
         item = {"path": rel, "status": "D", "sha256": HASH_ABSENT,
@@ -408,6 +447,8 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
             if base_sha256 is None:
                 raise ScopePathError(f"基线中不存在删除路径：{rel}（base={base or '<empty>'}）")
             item["base_sha256"] = base_sha256
+        if with_git_mode:
+            item[GIT_MODE_KEY] = GIT_MODE_ABSENT
         return item
 
     if hash_source == "worktree":
@@ -425,11 +466,20 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
             raise ScopePathError(f"不接受目录：{rel}")
         st = p.stat()
         if st.st_size > MAX_HASH_BYTES:
-            return {"path": rel, "status": status,
+            item = {"path": rel, "status": status,
                     "sha256": f"{HASH_SIZE_MTIME}:{st.st_size}:{st.st_mtime_ns}",
                     "size": st.st_size, "hash_mode": HASH_SIZE_MTIME}
-        return {"path": rel, "status": status, "sha256": sha256_file(p),
-                "size": st.st_size, "hash_mode": HASH_SHA256}
+        else:
+            item = {"path": rel, "status": status, "sha256": sha256_file(p),
+                    "size": st.st_size, "hash_mode": HASH_SHA256}
+        if with_git_mode:
+            try:
+                git_mode = _worktree_head_git_mode(root, head or "", rel)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ScopeError(f"读取提交树条目模式失败：{rel}（{exc}）") from exc
+            if git_mode is not None:
+                item[GIT_MODE_KEY] = git_mode
+        return item
     if hash_source == "index":
         spec = f":{rel}"
     else:
@@ -462,9 +512,15 @@ def entry_for(root: Path, rel: str, status_map: dict[str, str] | None = None, *,
                 return _deleted()
             raise ScopeError(f"{hash_source} 中文件不存在：{rel}")
         raise ScopeError(f"{hash_source} 中文件不存在：{rel}")
-    return {"path": rel, "status": status,
+    item = {"path": rel, "status": status,
             "sha256": hashlib.sha256(result.stdout).hexdigest(),
             "size": len(result.stdout), "hash_mode": HASH_SHA256}
+    if with_git_mode:
+        try:
+            item[GIT_MODE_KEY] = _entry_git_mode(root, hash_source, head, rel)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ScopeError(f"读取 {hash_source} 条目模式失败：{rel}（{exc}）") from exc
+    return item
 
 
 def scope_digest(files: list[dict]) -> str:
@@ -651,6 +707,18 @@ def verify_manifest(root: Path, manifest: dict) -> tuple[bool, dict, list[str]]:
     current = build_manifest(root, paths, trees=trees, pin_refs=False,
                              hash_source=manifest.get("hash_source", "worktree"),
                              review_rounds=rounds, round_no=None)
+    recorded_items = {item["path"]: item for item in manifest["files"]}
+    if any(GIT_MODE_KEY not in b for b in recorded_items.values()):
+        # 旧清单按原投影读：记录条目没锚文件模式 ⇒ 当前条目去掉该键再比、再取摘要
+        # （不把当前模式补成旧记录的证明；是否有模式审查锚归收口封口门判）。
+        aligned = [
+            {k: v for k, v in a.items() if k != GIT_MODE_KEY}
+            if isinstance(recorded_items.get(a["path"]), dict)
+            and GIT_MODE_KEY not in recorded_items[a["path"]] else a
+            for a in current["files"]]
+        current["files"] = aligned
+        from _support import review_policy
+        current["scope_sha256"] = review_policy.manifest_digest(trees, aligned)
     diffs = []
     before = {item["path"]: item for item in manifest["files"]}
     after = {item["path"]: item for item in current["files"]}
@@ -661,7 +729,11 @@ def verify_manifest(root: Path, manifest: dict) -> tuple[bool, dict, list[str]]:
             diffs.append(f"{path}：不在原清单")
         else:
             b, a = before[path], after[path]
-            changed = [k for k in ("sha256", "hash_mode", "tree", "base_sha256")
+            if (b.get("sha256") == a.get("sha256") and b.get(GIT_MODE_KEY) is not None
+                    and b.get(GIT_MODE_KEY) != a.get(GIT_MODE_KEY)):
+                diffs.append(f"{path}：文件模式已变（{b[GIT_MODE_KEY]} → {a.get(GIT_MODE_KEY)}）")
+                continue
+            changed = [k for k in ("sha256", "hash_mode", "tree", "base_sha256", GIT_MODE_KEY)
                        if b.get(k) != a.get(k)]
             if changed:
                 diffs.append(f"{path}：内容或锚已变化（{','.join(changed)}）")
@@ -674,7 +746,8 @@ def verify_manifest(root: Path, manifest: dict) -> tuple[bool, dict, list[str]]:
 def prior_round_scopes(report_dir: Path, unit: str, below_round: int) -> dict[int, dict[str, dict]]:
     """round < below_round 各轮 findings 的 review_scope 锚（issue #112 继承读面）。
 
-    每项返回 `{"sha256", "base_sha256", "tree"}`；v1 条目 `base_sha256=None, tree="."`。
+    每项返回 `{"sha256", "base_sha256", "tree"}`，条目带文件模式时另含 `git_mode`；
+    v1 条目 `base_sha256=None, tree="."`。
     """
     findings = Path(report_dir) / "findings"
     if not findings.is_dir():
@@ -709,6 +782,7 @@ def prior_round_scopes(report_dir: Path, unit: str, below_round: int) -> dict[in
                 "sha256": item["sha256"],
                 "base_sha256": item.get("base_sha256"),
                 "tree": item.get("tree", "."),
+                **({GIT_MODE_KEY: item[GIT_MODE_KEY]} if GIT_MODE_KEY in item else {}),
             }
         if entries:
             result[rnd] = entries

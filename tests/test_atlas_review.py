@@ -605,6 +605,17 @@ def test_closeout_step10_has_no_reuse_bypass() -> None:
     assert "步骤10复用" not in text
 
 
+def test_closeout_step3_reversibility_clause_pinned() -> None:
+    """步骤 3 风险表：中 / 高风险两格必须带可逆性确认与撤销步骤落盘（RFC-20261227-01 件 3）。"""
+    text = CLOSEOUT.read_text(encoding="utf-8")
+    mid = next(ln for ln in text.splitlines() if ln.startswith("| **中风险** |"))
+    high = next(ln for ln in text.splitlines() if ln.startswith("| **高风险** |"))
+    assert "负责人确认可一步 revert" in mid, mid
+    assert "负责人确认可逆性" in high, high
+    assert "由实现方起草撤销步骤、负责人确认" in high, high
+    assert "随落主干那笔提交的说明落盘" in high, high
+
+
 def test_cli_missing_clean_error(tmp_path: Path) -> None:
     root = make_project(tmp_path, cli="/nonexistent/ocr")
     p = run(root, *BASE)
@@ -915,3 +926,335 @@ def test_session_review_notes_when_task_has_no_paths(tmp_path: Path) -> None:
     assert p.returncode == 2
     req_text = (report_dir(root) / "review-request.md").read_text(encoding="utf-8")
     assert "未声明 `paths`" in req_text
+
+
+def _must_review_line(packet: str) -> str:
+    return packet.split("- 本轮必审", 1)[1].splitlines()[0]
+
+
+def _inherited_line(packet: str) -> str:
+    return packet.split("- 自动继承", 1)[1].splitlines()[0]
+
+
+def test_round2_does_not_inherit_file_whose_mode_changed(tmp_path: Path) -> None:
+    """增量继承按文件模式同判（M414 组）——前轮已审的暂存文件 blob 不变但索引模式变了 ⇒ 不继承，
+    进本轮必审；模式未变的文件照常继承（正常继承不受影响）。撤掉继承判据里的模式 ⇒ 本钉红。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 1\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/b.ts"], cwd=root, check=True)
+    assert run(root, "--unit", "U", "--staged", "--round", "2").returncode == 2
+    req = (d / "review-request.md").read_text(encoding="utf-8")
+    assert "src/b.ts" in _must_review_line(req) and "src/a.ts" not in _must_review_line(req), req
+    assert "src/a.ts" in _inherited_line(req) and "src/b.ts" not in _inherited_line(req), req
+
+    only_b = json.loads(json.dumps(SESSION_REVIEW))  # 本轮只把 b.ts 重审一遍
+    only_b["manifest"]["coverage"]["selected"] = only_b["manifest"]["coverage"]["completed"] = [{"path": "src/b.ts"}]
+    (d / "cli.json").write_text(json.dumps(only_b), encoding="utf-8")
+    p = run(root, "--unit", "U", "--staged", "--round", "2")
+    assert p.returncode == 0, p.stdout + p.stderr
+    files = {f["path"]: f for f in json.loads((d / "review.json").read_text(encoding="utf-8"))["review_scope"]["files"]}
+    assert files["src/b.ts"]["git_mode"] == "100755" and files["src/b.ts"]["review_round"] == 2
+    assert files["src/a.ts"]["review_round"] == 1  # 未变（内容与模式）⇒ 正常继承
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, ""), why
+
+
+def test_session_mode_change_after_dispatch_is_candidate_drift(tmp_path: Path) -> None:
+    """派工与检查复用现有候选：候选含文件模式，blob 不变只改模式同样算候选变化 ⇒ 旧产物不消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
+    assert not (d / "review.json").exists()
+
+
+def test_range_candidate_records_git_mode_separately_from_hash_mode(tmp_path: Path) -> None:
+    """范围候选：mode 保留内容读取模式（hash_mode），git_mode/base_git_mode 取自 git diff --raw；
+    提交只改可执行位时候选摘要变化，正常内容变化与多树成员模式变化同样入锚。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "atlas_review_mod", Path(__file__).resolve().parents[1] / "scripts" / "atlas_review.py")
+    assert spec and spec.loader
+    ar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ar)
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "chmod only")
+    mode_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+    cand_mode = ar.range_candidate(root, base, mode_head)
+    entry = cand_mode["files"][0]
+    assert entry["path"] == "src/a.ts"
+    assert entry["mode"] == "sha256"  # hash_mode 与 git_mode 分开
+    assert entry["base_git_mode"] == "100644" and entry["git_mode"] == "100755"
+
+    # 正常内容变化（保持可执行位）
+    stage(root, "src/a.ts", "export const a = 42\n")
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "content change")
+    content_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    cand_content = ar.range_candidate(root, base, content_head)
+    entry2 = cand_content["files"][0]
+    assert entry2["mode"] == "sha256" and entry2["git_mode"] == "100755"
+    assert entry2["blob"] != entry["blob"] and cand_content["sha256"] != cand_mode["sha256"]
+
+    # 多树：成员仓提交只改可执行位
+    web = root / "web"
+    web.mkdir()
+    (web / "x.ts").write_text("export const x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=web, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=web, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=web, check=True)
+    subprocess.run(["git", "add", "x.ts"], cwd=web, check=True)
+    subprocess.run(["git", "commit", "-qm", "init web"], cwd=web, check=True)
+    web_base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip()
+    subprocess.run(["git", "update-index", "--chmod=+x", "x.ts"], cwd=web, check=True)
+    subprocess.run(["git", "commit", "-qm", "chmod web"], cwd=web, check=True)
+    web_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip()
+    trees = [
+        {"root": ".", "hash_source": "worktree", "base": base, "base_ref": "main",
+         "head": mode_head, "head_ref": "feature"},
+        {"root": "web", "hash_source": "worktree", "base": web_base, "base_ref": web_base,
+         "head": web_head, "head_ref": web_head},
+    ]
+    multi = ar.range_candidate(root, base, mode_head, trees=trees)
+    by_path = {f["path"]: f for f in multi["files"]}
+    assert by_path["web/x.ts"]["tree"] == "web"
+    assert by_path["web/x.ts"]["mode"] == "sha256"
+    assert by_path["web/x.ts"]["base_git_mode"] == "100644"
+    assert by_path["web/x.ts"]["git_mode"] == "100755"
+
+
+def test_session_range_mode_only_commit_changes_candidate_and_scope(tmp_path: Path) -> None:
+    """范围模式会话审查：派工后提交只改可执行位 ⇒ 旧产物不消费并提示文件模式已变；
+    新审查的 scope 记录 commit tree 的 git_mode；收口前篡改索引模式 ⇒ 封口门拒绝。"""
+    from _support.workflow_finish import _scope_matches
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    commit(root, "v2")
+    rng = ("--unit", "U", "--from", "main", "--to", "feature")
+    assert run(root, *rng, "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    # 仅改可执行位并提交，blob 不变
+    blob_before = subprocess.check_output(["git", "rev-parse", "HEAD:src/a.ts"], cwd=root, text=True).strip()
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "chmod only")
+    assert subprocess.check_output(["git", "rev-parse", "HEAD:src/a.ts"], cwd=root, text=True).strip() == blob_before
+
+    p = run(root, *rng, "--round", "1")
+    assert p.returncode == 2 and "PENDING" in p.stdout and "文件模式已变：src/a.ts" in p.stdout, p.stdout + p.stderr
+    assert not (d / "review.json").exists()
+
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    p2 = run(root, *rng, "--round", "1")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    scope = review["review_scope"]
+    assert scope["hash_source"] == "worktree"
+    assert scope["files"][0]["git_mode"] == "100755" and scope["files"][0]["hash_mode"] == "sha256"
+    # 切到独立暂存分支（保留 feature 指向 100755 提交）验证收口封口门正负两向
+    subprocess.run(["git", "checkout", "-q", "-b", "stage_check"], cwd=root, check=True)
+    subprocess.run(["git", "reset", "-q", "--soft", "main"], cwd=root, check=True)
+    assert _scope_matches(root.resolve(), review) == (True, "")
+
+    # 审后只改索引模式（内容不变）⇒ 封口门拒绝
+    subprocess.run(["git", "update-index", "--chmod=-x", "src/a.ts"], cwd=root, check=True)
+    ok, why = _scope_matches(root.resolve(), review)
+    assert not ok and "文件模式" in why and "src/a.ts" in why, (ok, why)
+
+
+# ── 本仓约定指针（RFC-20261227-01 件 2；2026-12-27）─────────────────────────────
+
+def _write_convention(root: Path, name: str, paths: list[str], body: str = "") -> None:
+    conv = root / ".atlas" / "spec" / "conventions"
+    conv.mkdir(parents=True, exist_ok=True)
+    lines = ["---", "paths:"] + [f"  - {g}" for g in paths] + ["---", f"# {name}"]
+    if body:
+        lines.append(body)
+    (conv / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _load_review_module():
+    spec = importlib.util.spec_from_file_location("atlas_review_mod", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    if str(PKG_ROOT) not in sys.path:
+        sys.path.insert(0, str(PKG_ROOT))
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _review_request_text(root: Path) -> str:
+    return (report_dir(root) / "review-request.md").read_text(encoding="utf-8")
+
+
+def test_session_dispatch_lists_matching_conventions(tmp_path: Path) -> None:
+    """M423（RFC-20261227-01 件 2）：摘掉派工单「本仓约定」节 ⇒ 本用例必红。"""
+    root = make_project(tmp_path, executor="session")
+    _write_convention(root, "errors.md", ["src/*.ts"], "错误处理约定")
+    _write_convention(root, "ui.md", ["web/*.tsx"], "界面约定")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "## 本仓约定（对照审查）" in req, req
+    assert ".atlas/spec/conventions/errors.md" in req, req
+    assert "conventions/ui.md" not in req, req
+    assert "约定只是证据源" in req, req
+    assert "convention_stale" in req, req
+    assert "≤ N + 8 + k" in req, req
+
+
+def test_session_dispatch_conventions_miss(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "本仓约定：未命中" in req, req
+
+
+def test_session_dispatch_conventions_cap_at_three_and_skip_testid(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    for n in ("a", "b", "c", "d"):
+        _write_convention(root, f"{n}.md", ["src/*.ts"], "x")
+    (root / ".atlas/spec/conventions/testid.md").write_text(
+        "---\npaths:\n  - src/*.ts\n---\n# 派生件\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "命中 3 份" in req, req
+    assert "conventions/a.md" in req and "conventions/c.md" in req, req
+    assert "conventions/d.md" not in req, req
+    assert "conventions/testid.md" not in req, req
+
+
+def test_session_dispatch_derived_testid_is_never_listed(tmp_path: Path) -> None:
+    """M424（RFC-20261227-01 件 2）：去掉 testid.md 排除 ⇒ 本用例必红。"""
+    root = make_project(tmp_path, executor="session")
+    conv = root / ".atlas" / "spec" / "conventions"
+    conv.mkdir(parents=True, exist_ok=True)
+    (conv / "testid.md").write_text(
+        "---\npaths:\n  - src/*.ts\n---\n# 派生件\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "本仓约定：未命中" in req, req
+    assert "testid.md" not in req, req
+
+
+def test_conventions_pointers_unavailable_vs_miss(tmp_path: Path) -> None:
+    mod = _load_review_module()
+    root = make_project(tmp_path, executor="session")
+    _write_convention(root, "errors.md", ["src/*.ts"], "x")
+    specs, state = mod._conventions_pointers(root, None, None)
+    assert specs == [] and state == "unavailable"
+    specs, state = mod._conventions_pointers(root, [], None)
+    assert specs == [] and state == "unavailable"
+    specs, state = mod._conventions_pointers(root, ["web/x.tsx"], None)
+    assert specs == [] and state == "miss"
+    specs, state = mod._conventions_pointers(root, ["src/a.ts"], None)
+    assert state == "hit" and [s["rel"] for s in specs] == [".atlas/spec/conventions/errors.md"]
+    specs, state = mod._conventions_pointers(root, ["src/a.ts", "docs/x.md"], ["src/*.ts"])
+    assert state == "hit"
+    specs, state = mod._conventions_pointers(root, ["docs/x.md"], ["src/*.ts"])
+    assert state == "miss" and specs == []
+
+
+def test_background_includes_domain_review_guidance_pointers(tmp_path: Path) -> None:
+    """M425（RFC-20261227-01 §10.5 接线）：§10.5 按域审查指引：自动 background 按指针列出 REVIEW-*.md，不复制正文（落刀同批接线）。"""
+    root = make_project(tmp_path)
+    rd = root / "product" / "reviews"
+    rd.mkdir(parents=True, exist_ok=True)
+    (rd / "REVIEW-billing.md").write_text("# 计费域审查指引\nSENTINEL-BODY-不应复制\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 按域审查指引（§10.5，可选）" in bg, bg
+    assert "product/reviews/REVIEW-billing.md" in bg, bg
+    assert "SENTINEL-BODY-不应复制" not in bg, "只给指针，不复制正文"
+
+
+def test_background_without_domain_review_guidance_declares_none(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 按域审查指引（§10.5，可选）" in bg and "缺文件 = 合法降级" in bg, bg
+
+
+def test_auto_background_includes_conventions(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write_convention(root, "errors.md", ["src/*.ts"], "错误处理约定")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 本仓约定（对照审查）" in bg, bg
+    assert "conventions/errors.md" in bg, bg
+    assert "convention_stale" in bg, bg
+
+
+def test_explicit_background_is_verbatim_without_conventions(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write_convention(root, "errors.md", ["src/*.ts"], "x")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    (root / "custom-bg.md").write_text("# 自定义背景\n", encoding="utf-8")
+    p = run(root, "--unit", "U", "--staged", "--background", "custom-bg.md", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert bg.strip() == "# 自定义背景"
+    assert "本仓约定" not in bg
+
+
+def test_session_convention_stale_warning_survives_convert(tmp_path: Path) -> None:
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    p1 = run(root, *BASE)
+    assert p1.returncode == 2, p1.stdout + p1.stderr
+    d = report_dir(root)
+    payload = dict(SESSION_REVIEW)
+    payload["warnings"] = [{"file": ".atlas/spec/conventions/errors.md",
+                            "type": "convention_stale", "message": "约定第 3 行说法已被本次改动改掉"}]
+    (d / "cli.json").write_text(json.dumps(payload), encoding="utf-8")
+    p2 = run(root, *BASE)
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert any("convention_stale" in w for w in review.get("cli_warnings", [])), review.get("cli_warnings")

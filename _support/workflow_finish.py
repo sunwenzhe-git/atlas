@@ -43,7 +43,9 @@ from _support.workflow_plan import (
     read_requirement_fields, _parse_domain_list, requirement_card_gate,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
-from _support.workflow_verify import SOURCE_REF_RE, check_state_blocker, first_table
+from _support.workflow_verify import (
+    SOURCE_REF_RE, VERIFY_CHECK_FILE, check_state_blocker, first_table, normalize_check_state, read_check_state,
+)
 from _support.win_compat import join_command
 
 
@@ -149,6 +151,46 @@ def _scope_trees(scope: dict) -> list[dict] | None:
     return scope.get("trees") if _scope_is_v2(scope) else None
 
 
+MODE_UNPROVEN_WHY = ("review_scope 缺 Git 文件模式锚（旧版审查产出），无法证明暂存候选的文件模式经审查："
+                     "须显式重审（fresh review）后重跑 verify")
+
+
+def _scope_mode_unproven(scope: object) -> bool:
+    """v2 索引 / 提交来源（或已钉住提交 `head` 的工作树来源）的 scope 未逐文件带 `git_mode`
+    ⇒ 文件模式没有审查锚。
+
+    新审查的逐文件身份含 Git 文件模式；旧版产出的 scope 缺该键，按原摘要读得进来，
+    但不能当作当前候选的模式证明——活跃报告要求显式重审。v1 与未钉住 `head` 的工作树
+    来源不带模式，不在本判据内。"""
+    if not _scope_is_v2(scope):
+        return False
+    trees = scope["trees"]
+    first = trees[0] if trees and isinstance(trees[0], dict) else {}
+    source = scope.get("hash_source") or first.get("hash_source")
+    if source in scope_core.GIT_SOURCES:
+        return any(not isinstance(f, dict) or scope_core.GIT_MODE_KEY not in f
+                   for f in (scope.get("files") or []))
+    if source == "worktree":
+        tree_map = {t.get("root"): t for t in trees if isinstance(t, dict)}
+        for f in (scope.get("files") or []):
+            if not isinstance(f, dict) or scope_core.GIT_MODE_KEY in f:
+                continue
+            tr = tree_map.get(f.get("tree"))
+            if isinstance(tr, dict) and tr.get("head"):
+                return True
+    return False
+
+
+def _entry_drift(entry: dict, recorded: dict) -> str:
+    """重建条目相对实审记录的差异：`''` 一致 / `'content'` 内容已变 / `'mode'` 文件模式已变。"""
+    if entry.get("sha256") != recorded.get("sha256"):
+        return "content"
+    if (scope_core.GIT_MODE_KEY in recorded
+            and entry.get(scope_core.GIT_MODE_KEY) != recorded[scope_core.GIT_MODE_KEY]):
+        return "mode"
+    return ""
+
+
 def _scope_rebuild(root: Path, paths: list[str], scope: dict) -> dict:
     """按报告 scope 重建清单（v2 携带 trees 与 review_round；v1 旧路径）。"""
     if _scope_is_v2(scope):
@@ -212,7 +254,9 @@ def _scope_matches(root: Path, data: dict, *,
 
     三分类诊断（2026-11-21，自进化 campaign T3 三撞实测）：extra（暂存面多出实审集
     之外的路径——典型 = 审查产物误入暂存）/ missing（实审文件未暂存）/ changed
-    （实审文件内容已变）。v2 走 `trees` 逐树重建；v1 分支保持旧路径。
+    （实审文件内容已变）。v2 走 `trees` 逐树重建；v1 分支保持旧路径。逐文件身份含
+    Git 文件模式：快速路径靠摘要覆盖，回退路径单列「文件模式已变」；v2 索引 / 提交
+    来源的 scope 缺模式锚（旧版产出）⇒ 不能证明当前候选经审查，要求显式重审。
     """
     scope = data.get("review_scope")
     if not isinstance(scope, dict) or not scope.get("sha256"):
@@ -226,8 +270,9 @@ def _scope_matches(root: Path, data: dict, *,
     if staged is None:
         return False, "无法读取暂存区，不能确认审查内容未被替换（请在 git 仓库内重跑 verify）"
     files = scope.get("files") or []
-    recorded = {f.get("path"): f.get("sha256", "") for f in files
-                if isinstance(f, dict) and f.get("path")}
+    recorded_items = {f.get("path"): f for f in files
+                      if isinstance(f, dict) and f.get("path")}
+    recorded = {path: item.get("sha256", "") for path, item in recorded_items.items()}
     if recorded and not staged:
         return False, _empty_staged_reason(root, recorded, trees)
     # 重建会固定原审查的 base，不能区分同路径上针对不同 HEAD 内容的两次删除。
@@ -240,7 +285,30 @@ def _scope_matches(root: Path, data: dict, *,
         manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
         return False, f"暂存区内容无法重算摘要：{exc}"
+    def _index_mode_drift(p: str, recorded_item: dict, entry: dict) -> bool:
+        if (scope.get("hash_source") != "worktree"
+                or scope_core.GIT_MODE_KEY not in recorded_item
+                or entry.get("sha256") == scope_core.HASH_ABSENT):
+            return False
+        tree_root, tree_rel = (scope_core.split_tree_path(p, trees) if trees else (".", p))
+        try:
+            idx_mode = scope_core._entry_git_mode(
+                scope_core.tree_abs(root, tree_root), "index", None, tree_rel)
+        except (OSError, scope_core.ScopeError, subprocess.SubprocessError):
+            return True
+        return idx_mode != recorded_item[scope_core.GIT_MODE_KEY]
+
     if manifest.get("scope_sha256") == scope.get("sha256"):
+        if scope.get("hash_source") == "worktree":
+            rebuilt_map = {f.get("path"): f for f in (manifest.get("files") or [])
+                           if isinstance(f, dict) and f.get("path")}
+            mode_changed = [
+                p for p in sorted(set(recorded) & set(staged))
+                if _index_mode_drift(p, recorded_items[p], rebuilt_map.get(p, {}))
+            ]
+            if mode_changed:
+                return False, ("实审文件模式已变（" + " ".join(mode_changed)
+                               + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
         return True, ""
     if not files:
         return False, ("审查后暂存区内容已变化（review_scope 摘要不一致；旧报告无逐文件锚，"
@@ -249,6 +317,7 @@ def _scope_matches(root: Path, data: dict, *,
     extra = sorted(set(staged) - set(recorded))
     missing = sorted(set(recorded) - set(staged))
     changed = []
+    mode_changed = []
     for p in sorted(set(recorded) & set(staged)):
         try:
             m = _scope_rebuild(root, [p], scope)
@@ -256,8 +325,11 @@ def _scope_matches(root: Path, data: dict, *,
             changed.append(p)
             continue
         entry = (m.get("files") or [{}])[0]
-        if entry.get("sha256") != recorded.get(p):
+        kind = _entry_drift(entry, recorded_items[p])
+        if kind == "content":
             changed.append(p)
+        elif kind == "mode" or _index_mode_drift(p, recorded_items[p], entry):
+            mode_changed.append(p)
     prefixes = review_artifact_prefixes(root)
     extra_review = [q for q in extra if q.startswith(prefixes)]
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
@@ -275,8 +347,11 @@ def _scope_matches(root: Path, data: dict, *,
             still_missing.append(p)
             continue
         entry = (m.get("files") or [{}])[0]
-        if entry.get("sha256") != recorded.get(p):
+        kind = _entry_drift(entry, recorded_items[p])
+        if kind == "content":
             changed.append(p)
+        elif kind == "mode" or _index_mode_drift(p, recorded_items[p], entry):
+            mode_changed.append(p)
     missing = still_missing
     absorbed = bool(set(recorded) - set(staged)) and not missing
     parts = []
@@ -292,6 +367,11 @@ def _scope_matches(root: Path, data: dict, *,
     if changed:
         parts.append("实审文件内容已变（" + " ".join(changed)
                      + "）：须重新审查（fresh review）后重跑 verify")
+    if mode_changed:
+        parts.append("实审文件模式已变（" + " ".join(mode_changed)
+                     + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
+    if _scope_mode_unproven(scope):
+        parts.append(MODE_UNPROVEN_WHY)
     if not parts and extra_bug:
         return True, ""
     if not parts and absorbed:
@@ -419,6 +499,45 @@ def declared_review_extras(root: Path, task: dict) -> set[str]:
     return declared_artifacts(Path(root), task) | _attempt_written_extras(root, task)
 
 
+def reviewed_worktree_edits(root: Path, stale: object, *,
+                            trees: list[dict] | None = None) -> tuple[list[str], list[str]]:
+    """审查后工作树编辑的只读比较（进度探针与收口共用同一读面；零 git 子进程）。
+
+    按报告 `worktree_staleness.files[]` 记录的路径与内容摘要重读工作树文件，返回
+    `(edited, unconfirmed)`：`edited` = 当前摘要与记录不同（审查后被编辑）；`unconfirmed` =
+    读不到、路径越界，或记录的是类型哨兵而无 Git 状态读面不能复算（未证实，不当作已变）。
+    不枚举记录之外的路径：新增未跟踪文件归收口的完整陈旧锚判。
+    """
+    root = root.resolve()
+    if not isinstance(stale, dict) or not isinstance(stale.get("files"), list):
+        return [], []
+    specs = [t for t in (trees or []) if isinstance(t, dict) and isinstance(t.get("root"), str)]
+    if not specs and isinstance(stale.get("trees"), list):
+        specs = [t for t in stale["trees"] if isinstance(t, dict) and isinstance(t.get("root"), str)]
+    if not specs:
+        specs = [{"root": "."}]
+    edited: list[str] = []
+    unconfirmed: list[str] = []
+    for item in stale["files"]:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+            continue
+        path = item["path"]
+        try:
+            tree_root, rel = scope_core.split_tree_path(path, specs)
+            tree_abs = scope_core.tree_abs(root, tree_root)
+            current, _skipped = change_set.digest(tree_abs, [scope_core.normalize_rel(tree_abs, rel)])
+        except (scope_core.ScopeError, OSError):
+            unconfirmed.append(path)
+            continue
+        if not current or current[0].get("sha256") == item.get("sha256"):
+            continue
+        if item.get("hash_mode") == change_set.SENTINEL_TYPE:
+            unconfirmed.append(path)  # 类型哨兵含 Git 状态位，只读比较无状态读面
+            continue
+        edited.append(path)
+    return edited, unconfirmed
+
+
 def check_task_review_passed(root: Path, unit: str, *,
                              bug_artifacts: set[str] | None = None) -> tuple[bool, str, str]:
     """检查指定任务是否已产出合规的 review.json 且未被拦截；返回 `(passed, reason, cause)`。
@@ -441,11 +560,18 @@ def check_task_review_passed(root: Path, unit: str, *,
 
     # 陈旧锚（B）：审查后工作树是否又变过。verify 收尾也调用本函数，但此时 review
     # 刚落盘、作用域未变 ⇒ 天然一致；实际只有 finish 消费旧审查，故 verify 不会因
-    # 陈旧锚转红（提案 M-3）。旧报告无该字段 ⇒ 兼容跳过。
+    # 陈旧锚转红（提案 M-3）。旧报告无该字段 ⇒ 兼容跳过。先走与进度探针共享的只读比较
+    # 点名审后编辑（封口门已过 ⇒ 这些编辑不在暂存面），再按完整陈旧锚终判。
     stale = data.get("worktree_staleness")
     if isinstance(stale, dict) and stale.get("sha256"):
         scope = data.get("review_scope")
         trees = _scope_trees(scope) if isinstance(scope, dict) else None
+        edited, _unconfirmed = reviewed_worktree_edits(root, stale, trees=trees)
+        if edited:
+            return False, ("审查后工作树又发生变化（审后未暂存编辑：" + " ".join(edited)
+                           + "）：先核对暂存面——需保留的编辑 git add 后重新审查（fresh review）"
+                           "并重跑 verify；不保留的 git restore 还原后再 finish"), \
+                "review_worktree_stale"
         current = change_set.worktree_staleness(root, unit, trees=trees)
         if current.get("sha256") != stale.get("sha256"):
             reason, cause = _staleness_diagnosis(stale, current)
@@ -886,6 +1012,13 @@ def archive_month(t_dir: Path, tasks_root: Path, task_id: str | None = None) -> 
     return t_dir.parent.name
 
 
+def prepare_archive_checks(task_dir: Path) -> None:
+    try:
+        read_check_state(task_dir, migrate=True)
+    except (OSError, ValueError) as exc:
+        raise FinishError(f"归档前检查记录无法迁移：{exc}", cause="environment") from exc
+
+
 def _archive_pointer(root: Path, source: Path, dest: Path) -> str | None:
     if not (source / "solution.md").is_file():
         return None
@@ -954,11 +1087,16 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
     for mode, oid, rel, target in entries:
         name = target[len(new) + 1:]
         update = None
-        if name in ("implement.jsonl", "check.jsonl", "task.json") and mode not in (b"100644", b"100755"):
+        if name in ("implement.jsonl", "check.jsonl", "task.json", VERIFY_CHECK_FILE) and mode not in (b"100644", b"100755"):
             raise ValueError(f"任务元数据不是普通文件：{rel}")
         if pointer and name in ("implement.jsonl", "check.jsonl"):
             before = git("show", ":" + rel)
             update = load_module("solution_task").updated_context_bytes(before, pointer)
+        elif name == VERIFY_CHECK_FILE:
+            # 不把工作树中的新结果带入暂存稿，也不能把旧版命令原文迁入归档。
+            staged = json.loads(git("show", ":" + rel))
+            if normalize_check_state(staged, root / rel):
+                update = (json.dumps(staged, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         elif moving and name == "task.json":
             # finish 在移动前写入这三个字段；其余内容沿用原暂存版本。
             before = json.loads(git("show", ":" + rel))
@@ -977,7 +1115,7 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
         if update is not None:
             write = [] if dry_run else ["-w"]
             oid = git("hash-object", *write, f"--path={target}", "--stdin", data=update).strip()
-            if name != "task.json" and oid != git("hash-object", f"--path={target}", "--", target).strip():
+            if name in ("implement.jsonl", "check.jsonl") and oid != git("hash-object", f"--path={target}", "--", target).strip():
                 raise ValueError(f"{target} 另有未暂存改动，保留索引，请核对上下文")
         edits.append(mode + b" " + oid + b"\t" + os.fsencode(target) + b"\0")
     return b"".join(edits)
@@ -1016,6 +1154,7 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
             if not already and (dest.exists() or dest.is_symlink()):
                 raise FinishError(f"归档目标已存在：{dest}（源目录仍在 {t_dir}；请人工核对后处理）",
                                   cause="state_transition")
+            prepare_archive_checks(t_dir)
             updates = archive_context(root, t_dir, dest)
             src_parent = t_dir.parent
             try:
@@ -1059,6 +1198,51 @@ def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
                    f"处理后重跑 atlas workflow archive --unit {dest.name} 补登")
         archived["index_warning"] = warning
         print(f"WARN: {warning}", file=sys.stderr)
+
+
+def record_delivery(task_dir: Path, delivery: dict) -> None:
+    """结论放旁路文件，不改变任务状态机或历史 task.json 哈希。"""
+    atomic_write_json(task_dir / "delivery.json", {"version": 1, **delivery})
+
+
+def read_delivery(task_dir: Path) -> dict:
+    path = task_dir / "delivery.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return {}
+    if data.get("requirement") not in ("closed", "pending", "manual", "blocked", "not_applicable"):
+        return {}
+    return data
+
+
+def delivery_summary(unit: str, e2e: dict, closeout: dict, gate: dict) -> dict:
+    """归档、索引许可均不能证明本次用例实际跑过。只在输出层合成，不改历史卡。"""
+    skipped = gate.get("skipped_reason")
+    domains = (gate.get("domains") or {}).values()
+    cause = None
+    if (gate.get("status") == "error" or skipped in ("facts_layout_conflict", "requirement_root_unresolvable")
+            or any(d.get("skipped_reason") == "differential_env_unavailable" for d in domains)):
+        cause = "environment"
+    elif (gate.get("status") == "conflict" or skipped in ("change_merge_precheck_failed", "delta_parse_failed")
+          or any(d.get("status") in ("failed", "conflict") for d in domains)):
+        cause = "fact_writeback_conflict"
+    if cause:
+        requirement, step = "blocked", f"核对写回失败原因，处理后重跑 atlas workflow finish --unit {unit}"
+    elif gate.get("status_advanced") or skipped == "already_closed":
+        requirement, step = "closed", ""
+    elif not closeout:
+        requirement, step = "not_applicable", ""
+    elif closeout.get("product_fact_writeback") == "pending" or skipped in (
+            "children_pending", "increments_pending"):
+        requirement, step = "pending", "核对关联任务、子需求和在途增量，完成后重试收口"
+    else:
+        requirement, step = "manual", "核对需求状态与人工回写义务，确认事实同步后再关闭需求"
+    return {"requirement": requirement, "writeback": gate.get("status", "not_requested"),
+            "index_permission": e2e.get("status", "SKIP"), "e2e_execution": "unverified",
+            "next_step": step, "cause": cause}
 
 
 def requirement_closeout(root: Path, req_root_rel: str) -> dict:

@@ -260,7 +260,7 @@ def render_tour(root: Path, meta: dict) -> tuple[str, str]:
         out.append(f"| `{d['id']}` | {d.get('name', '')} | {'、'.join(d.get('apps') or []) or '—'} | {d.get('status', '')} |")
     out += ["", "> 碰某域代码时，对应 `.atlas/spec/structure/domains/<domain>.md` 会自动注入，含该域结构文档链接。", "",
             "## 维护约定", "",
-            "- **事实区**：标记内由 `refresh_structure.py`（`after_finish` hook）刷新。",
+            "- **事实区**：标记内由 `refresh_structure.py`（显式 `--chain`）刷新。",
             "- **语义区**：标记外内容由结构环语义维护（AI / 人工）。",
             "- 技术栈 / 启动、测试 / 运行见 `_meta.json` 的 `truth_carriers`（缺省为项目根 `README.md`）。"]
     return fm, "".join(l + "\n" for l in out)
@@ -510,7 +510,7 @@ def render_table(header: list[str], rows: list[list[str]], *, where: str = "") -
 def _selfcheck_round_trip(header: list[str], want: list[list[str]], lines: list[str], where: str) -> None:
     """渲染即自校（D85 条 3）：对**渲染出的字符串**逐单元格比对，与是否写盘解耦
 
-    （dry-run 同样出品）。取 WARN 不取硬错：本脚本是 `after_finish` hook，契约规定
+    （dry-run 同样出品）。取 WARN 不取硬错：本脚本是显式命令，契约规定
     hook 失败只告警、不阻塞任务（`rings/structure/reference.md` §8）。真正会咬的门是
     同名单测——`tests/test_refresh_facts.py` 的往返用例。
     """

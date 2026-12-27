@@ -80,7 +80,7 @@ atlas 的目标：**把项目级与需求级彻底分成两层，各自单一真
 | 治理 / 补账 | 台账条目处置、用例基线清零、审查 finding 清理（独立写面） |
 | 上游回流 | `apply backfill`（下游发现的上游缺口，攒批 ≤ 10 条/批） |
 | 无需求卡修订 | `apply` §3.2 第 4 形态（应然资产修订，不经需求卡） |
-| 事实刷新 | `after_finish` hook 自动跑 `refresh_structure.py`（不经人） |
+| 事实刷新 | 显式执行 `refresh_structure.py --chain`；收口门校验基线新鲜度，不挂隐式 hook |
 | 纪元 / 退役 | 生命周期三件套（先例：E1 原型环移除 + 迁移与失义清单） |
 
 ### 3.1 职责边界：atlas = 约束层
@@ -244,7 +244,7 @@ red ──(真实应用单段通过)──> green
 > canonical 执行契约：`.atlas/apply/reference.md`（本节为设计摘要，冲突时以契约与 `shared/*`、各环契约为准）。
 
 - **定位**：atlas 唯一编排件，跨三环（E1）。四模式——`apply <需求ID>`（需求式跨环增量）、`apply adopt`（旧项目一次性开户）、`all`（按序跑三环全量）与 `backfill`（回流原语，`3509 §99`）。另有**不经本环的第 4 种形态** = 无需求卡的应然资产修订（见 §5.4 末与 `apply/reference.md` §3.2）。
-- **参与环与顺序（D60）**：`apply <需求ID>` = `prd → e2e`（E1）；`structure` **不参与**（实然，实现后由 `after_finish` hook / `update-spec` 维护），唯一例外 = 本次 PRD 定稿改了域清单 ⇒ 末尾追一次 structure **re-key**。`all` = `structure → prd → e2e`。
+- **参与环与顺序（D60）**：`apply <需求ID>` = `prd → e2e`（E1）；`structure` **不参与**（实然，实现后显式运行 `refresh_structure.py --chain` 维护），唯一例外 = 本次 PRD 定稿改了域清单 ⇒ 末尾追一次 structure **re-key**。`all` = `structure → prd → e2e`。
 - **参与判据（D51/E14）**：不以需求大小，按「是否改变应然 UI」——改 UI ⇒ PRD 文案 / 流程面落细 + 用例分片写明新元素的 testid **应然**（E1）；不改 UI ⇒ 复用既有 testid、只补用例；纯后端不可见 ⇒ 不产 E2E 用例；`prd` 恒参与。
 - **影响面识别（D61）**：agent 语义判断 + 结构证据（`routes.md` / `_meta.json.domains` / 索引页面表），产出结构化清单（受影响域 / 页 / 变更性质 / 证据）；低置信、歧义、映射不到 ⇒ 一次性 ≤3 问，不猜；禁 regex 判语义。
 - **增量边界与覆盖（D62）**：各环只落受影响增量（PRD 受影响域章节 + 追溯总表行 / E2E 受影响分片 + 索引行 + 页面表行）；单页单域增量常规，整页重建 / 删页 / 全量重生成 / 删既有产物 / 改 profile ⇒ 过确认门。
@@ -341,13 +341,13 @@ atlas/
 │   └── atlas-design-review/SKILL.md #   独立审查第 3 类实例（设计主张复核）
 ├── rings/                           # 各环执行契约：<ring>/reference.md（structure / prd / e2e）
 ├── apply/                           # 跨环增量契约：reference.md（apply + adopt + all）
-├── scripts/                         # refresh_structure.py（结构事实区刷新；after_finish hook）+ gen_e2e_scripts.py + gen_testid_stub.py + make_review_inputs.py + atlas_check.py + e2e_console.py + mutation_proof.py + backflow.py（回灌助手，2026-10-12）
+├── scripts/                         # refresh_structure.py（结构事实区显式刷新）+ gen_e2e_scripts.py + gen_testid_stub.py + make_review_inputs.py + atlas_check.py + e2e_console.py + mutation_proof.py + backflow.py（回灌助手，2026-10-12）
 ├── _support/                        # 共享内核（2026-10-12 单源批）：siblings.py（随包模块加载器）/ stack_profile.py（profile 单源解析）/ case_block.py（用例块单源解析）——scripts 与 validators 共同消费
 ├── patches/workflow-plan-apply/     # 锚点补丁：往 workflow.md 插 1.6 + 面包屑 enforcement
 │   ├── spec.json                    #   补丁载荷
 │   ├── apply-patches.py             #   锚点式幂等应用器（复用现有模式）
 │   └── *.insert.md                  #   插入片段
-├── patches/project-wiring/          # 四触点接线（幂等）：AGENTS.md 指针段 + after_finish hook + pytest marker 兜底 + pi 宿主扩展
+├── patches/project-wiring/          # 接线（幂等）：AGENTS.md 指针段 + pytest marker 兜底 + pi 宿主扩展
 ├── extensions/                      # 宿主扩展（2026-10-15 纳入装配）：pi.ts（`/atlas` 控制台 + 开户态判定 + 提示注入）
 ├── templates/                       # stack-profile / prd / 结构 / e2e 用例 / 评审控制台模板
 ├── adapters/                        # 各栈事实抽取器（见 §9.3）
@@ -510,7 +510,7 @@ adapters:
 | D57 | 原型生成流程 / 增量 / 门控态 | 全量 = 读 §七 → 出设计方向 → 建页清单（README）→ 逐页生成 → 评审壳 → 校验报告；增量判据 = **是否改变应然 UI**，仅改受影响页/区域，影响面归 `apply`；单页增量常规、整页重建 / 删页 / 全量重生成过确认门；**门控态 = 只落空骨架（README 表头 + 空态评审壳），零业务页面、不杜撰，校验器记 N/A** |
 | D58 | 原型应然 token 与设计方向 | 应然 token 唯一源 = `product/prototype/tokens.css`（生成器**内联**进各页、与源**字节一致**防漂移）；`.atlas/spec/structure/global/design-tokens.md` 只作**参考基线**（实然）；逐页开画前先出一句**框架无关**的「设计方向」并确认，不点名任何框架 / 字库 |
 | D59 | 原型环本轮范围（**E1 已作废**，`3508 §92`） | 先落**设计**（`rings/prototype/reference.md` + `skills/atlas-prototype/SKILL.md` + `shared/{single-source,layout}.md` + E2E §3.1 指针）；`scripts/serve_prototype.py`、`validators/validate_prototype.py`、`install.sh` 自检、`stack-profile` 两字段写回**延后**到真跑 |
-| D60 | apply 参与环与顺序（**E1 已修订**；原值含 `prototype`） | `apply <需求ID>` = **`prd → e2e`**；`structure` **不参与**（实然，实现后由 `after_finish` hook / `update-spec` 维护）；唯一例外 = 本次 PRD 定稿改了域清单 ⇒ 末尾追一次 structure **re-key**（structure 契约 §2.2）。`all` = **`structure → prd → e2e`**（`apply/reference.md` §3/§6） |
+| D60 | apply 参与环与顺序（**E1 已修订**；原值含 `prototype`） | `apply <需求ID>` = **`prd → e2e`**；`structure` **不参与**（实然，实现后显式运行 `refresh_structure.py --chain` 维护）；唯一例外 = 本次 PRD 定稿改了域清单 ⇒ 末尾追一次 structure **re-key**（structure 契约 §2.2）。`all` = **`structure → prd → e2e`**（`apply/reference.md` §3/§6） |
 | D61 | 影响面识别 | **agent 语义判断 + 结构证据约束**（需求卡 / `routes.md` / `_meta.json.domains` / 原型页表）；产结构化清单（受影响域 / 页 / 变更性质 / 证据）；低置信、歧义、映射不到 ⇒ 一次性 ≤3 问，不猜；**禁** regex 判语义（D53/E16 反例） |
 | D62 | apply 增量边界与覆盖门 | 各环只落受影响增量（PRD 受影响域章节 + 追溯总表行 / 原型受影响页区 + testid / E2E 受影响分片 + 索引行）；单页单域增量常规；整页重建 / 删页 / 全量重生成 / 删既有产物 / 改 profile ⇒ 过确认门 |
 | D63 | apply `all` 模式 | 顺序固定；幂等；断点续跑（失败 / 门控停在该环，下游不静默跳过；重跑按产物存在跳过，对齐 执行层 `[once]`）；门控态不判失败 |
@@ -704,6 +704,7 @@ adapters:
 | D236 | **零产品事实 delta 的变更收口：delta 节显式声明「无」= 全部事实面已应用（issue #120；`RFC-20261224-01`）**（2026-12-24；`_support/fact_writeback.py`、`_support/workflow_verify.py`、`scripts/atlas_workflow.py`、`rings/facts/reference.md`、`shared/gates.md`、`skills/atlas-change/SKILL.md`、`tests/test_fact_writeback.py`、`docs/map/*`） | ① **病灶**：`all_applied` 的 `bool(domain_results)` 守卫把「期望事实面为空」（评估过为无）与「机器什么都没见证」压成一态 ⇒ 零域需求变更收口返回无原因的 conflict、不推进、不并入 base，人工收口又被 verify 误报假收口（#119 让「并入 base」挂同一条件后从「不推进」升级为「合不回 base」）。② **定案**：零受影响事实面须在 delta 节体内显式声明（整行 `无`/`不适用`，可带括号理由；围栏外计数；节内不得有表格行/域小节，raw 基面围栏盲）；已声明 ⇒ 空集 vacuous applied（照常并入 base、推进已收口、刷索引、gate 回传 `no_fact_delta`）；未声明/缺节/解析失败 ⇒ skip + 写法 finding；verify 假收口 WARN 对已声明节点豁免（与门同源 `no_fact_delta_declared`）；新增 `atlas workflow sync-changes`（存量补并：只读预览三态 / `--apply` 持写锁 + base 台账记账）；连带修 `_advance_status_line` 不容忍冒号后空白（半收口）。③ **被否**：issue 方案 A 原形（无声明直接 vacuous）/ 方案 B（确认门硬拦零域）/ attempt 行标记承载 verify 豁免 / `strip_fences` 基面判残留 / 放宽声明文法。④ **钉**：**M396、M397、M398、M399、M400**；留出验证 = 单案修复（无留出集），观察室一行。 | 见 `proposals/RFC-20261224-01-zero-fact-delta-closeout.md` §2–§4、`REVIEW-20261224-01-{a,b}*` |
 | D237 | **联动税一键同步 + 发版闸对队列取消容错（维护者 2026-12-24 拍板「做3和4」；`RFC-20261224-03`）**（2026-12-24；`scripts/sync_artifacts.py`、`tests/test_map_anchors.py`、`scripts/release.py`、`tests/test_release_gate.py`、`tests/test_sync_artifacts.py`、`AGENTS.md`、`shared/gates.md`、`docs/map/*`） | ① **病灶**：每改一处要人工连锁对齐四类机械面（四轨夹具/派生占位/地图行锚/行数计数声明），一次半小时且易漏；发版闸 dispatch 全量 run 被 GitHub 托管 macOS runner 排队 15 分钟自动取消（cancelled∧无 runner∧零 step）即中止在 tag 前。② **定案**：`scripts/sync_artifacts.py`（源仓自用，一条命令幂等，`--check` 只报告）复用 `pytest_dispatch.count_collected` / `ledger_snapshot.derive·rewrite` / `test_map_anchors.fix_drifts` + 新增 `fix_linecounts`；`release.py` 仅对排队取消形态重 dispatch（默认 2 次，env 可调），真失败不重试。③ **被否**：为队列取消放宽 `ci_gate_verdict` 的 cancelled=bad 语义 / 为其它失败重试 / 把同步做进发布脚本 / 另建门或 WARN。④ **钉**：无新 M 钉（非门判据改动；单测 6 条覆盖谓词与重试策略）。 | 见 `proposals/RFC-20261224-03-mechanical-sync-and-release-queue-retry.md` |
 | D238 | **CI 去 macOS 轨：发版闸/定时/push 三轨，macOS 轨由本地全量覆盖（维护者 2026-12-24「我们本地就是mac，我不需要啊」）**（2026-12-24；`.github/workflows/tests.yml`、`scripts/release.py`、`tests/test_release_gate.py`、`shared/gates.md`、`AGENTS.md`） | ① **病灶**：GitHub 托管 `macos-15` runner 池小、排队 15 分钟常被自动取消（当日 3 次），发版闸需等它全量 9–14 分钟；维护者本机即 macOS，本地 `ATLAS_TEST_ENV=macos` 全量每次已跑。② **定案**：tests.yml 删 `macos` job 与 `macos_pytest` 输入/env；`release.py` REQUIRED_CI_JOBS / EXPECTED_FULL_ARTIFACTS 四→三（POSIX + Windows ×2），`_build_dispatch_inputs` 去 `macos_pytest`；平台夹具四轨不变（本地 macOS 轨仍用 `macos.json`）；门册/AGENTS/test_release_gate 同步。③ **被否**：为 macOS 换 runner 标签保留四轨 / 发版闸只降级 macOS（复杂缓存）/ 自托管 runner。④ **代价如实**：CI 不再有 macOS 覆盖——非 macOS 维护者的 macOS 回归保护归零（当前单一 macOS 维护者自担）；重开条件 = 出现 non-mac 维护者提交 macOS 相关改动。 | 见 `shared/gates.md :144` 与 `CHANGELOG.md` `[Unreleased]` |
+| D239 | **交付证据一致性与安全写回（`RFC-20261226-01`，2026-12-26；双评 r2 通过）**（`install.py`、`scripts/pkg_digest.py`、`_support/fact_writeback.py`、`_support/review_scope_core.py`、`_support/review_policy.py`、`_support/workflow_{verify,finish,progress,causes}.py`、`scripts/atlas_{workflow,review,continue,cli_review_convert}.py`、`scripts/sync_artifacts.py`、`tests/*`、`shared/gates.md`、`shared/closeout.md`、`shared/independent-review.md`、`rings/facts/reference.md`） | ① **病灶**：平台按前缀删/覆盖无主文件，空变更前值覆盖并行事实；审查与检查对候选身份口径不同且账本保存命令明文；归档、需求写回、索引许可与当前执行证据混成一态；四轨节点集合重复维护。② **定案**：`MANIFEST.platform` 记录实际安装文件归属，写前/写中复核、无主冲突停止且 `--force` 不越权；写回必填原行、合入失败回滚本轮、已应用域三方核对后重试；索引/提交来源 Git 文件模式入身份并跨旧报告/继承/多树共享判据，显式检查只存摘要并按 `--rebind-check` 留痕重绑，进度与收口共用审后工作树比较；`finish` 追加 `delivery` 分列任务归档、需求写回、索引许可与 `e2e_execution=unverified`，真实写回失败非零退出且保留归档和恢复指令；四轨夹具收敛公共 `common.json` + 各轨 add/remove，读写共享展开规则。③ **明确不做**：不改两层三环、不强制所有项目跑 E2E、不自动执行项目命令、不新增全局门或数据库。④ **取证**：M407–M418、隔离旧安装/并行回写/模式与旧报告/历史索引/续跑测试。 |
 
 ---
 

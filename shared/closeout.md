@@ -57,6 +57,7 @@ python3 .atlas/scripts/atlas_check.py            # 一门一行；--fast 只跑�
 - **逐行读**，不只看退出码。
 - `SKIP` 是**一等结论**（未走到这一步 / 前置未声明），**不是通过**，必须带原因；`FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。
 - 判据来源：`shared/gates.md` §2 —— 一行一门，查什么 / **不查什么**都在表里。
+- **完成结论分列（2026-12-26）**：`finish` 的 `status=completed` 仅表示任务归档；`delivery.json`/`delivery` 另报 `requirement`（closed/pending/manual/blocked/not_applicable）、`writeback`、`index_permission` 与 `e2e_execution=unverified`。索引 `PASS`、历史 `green`、`blocked` 或普通检查命令均不能推出当前候选已跑 E2E。真实写回冲突 exit 1、环境故障 exit 2，任务归档仍保留并给重跑指令；合法人工旁路/等待其他卡不误作故障。
 
 ### 步骤 2 — 装配面核对（改了包内件时）
 
@@ -66,6 +67,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
 ```
 
 - 副本侧：`ATLAS_ALLOW_OVERWRITE=1 bash install.sh --target <项目根>` ⇒ 再逐目录 `diff -rq`，**期望逐字一致**。
+- 平台副本（各平台 skills 与 agent 配置）升级先凭旧清单逐文件核归属，无主同名 / 已登记后本地改 / 链接与类型冲突默认零写入停止，`--force` 不越过无主资产；新 `MANIFEST.platform` 记录目标路径与摘要，按文件同步并保留自建与未选平台。旧版无 `MANIFEST.platform` 的安装：未改 skill 凭旧 `files["skills/…"]` 校验升级，修改过的 skill 与内容不同的旧 agent 按无主同名停止，旧 skill 被删文件不自动清理；核对后备份移走冲突或废弃文件再重跑。
 - **为什么必须跑空目录探针**：`install.sh` 有些分支只在「目标已有旧桩」时才走到（实例：退役 skill 清理分支，`3509 §112` 的 `set -u` 事故只在副本重装时暴露）。
 
 ### 步骤 3 — 变更风险定档与人工审批（2026-10-21，D131）
@@ -75,8 +77,8 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
 | 风险档位 | 判定口径（改动面） | 审批要求 |
 |---|---|---|
 | **低风险** | 纯文档（README / DESIGN / RUNBOOK / 注释）、功能开关背后的纯增量、单点文案调整 | 机器门自动化自检通过（步骤 1）即可放行 |
-| **中风险** | 局部 UI 交互、展示样式、错误处理分支补齐、非核心组件改动 | 必须经 ≥1 位人工（负责人）亲测复核 |
-| **高风险** | 核心数据流流转、数据模型持久化变更、外部契约/依赖升级、流水线核心规则变更 | 必须经 ≥2 位人工复核（单人维护团队降级为：1 位人工 + 独立 fresh-context 审查者复核） |
+| **中风险** | 局部 UI 交互、展示样式、错误处理分支补齐、非核心组件改动 | 必须经 ≥1 位人工（负责人）亲测复核；**+ 负责人确认可一步 revert** |
+| **高风险** | 核心数据流流转、数据模型持久化变更、外部契约/依赖升级、流水线核心规则变更 | 必须经 ≥2 位人工复核（单人维护团队降级为：1 位人工 + 独立 fresh-context 审查者复核）；**+ 负责人确认可逆性——不能一步 revert 的（如数据迁移、对外契约变更等），由实现方起草撤销步骤、负责人确认，随落主干那笔提交的说明落盘**（RFC-20261227-01 件 3） |
 
 - **永远人工路径（Always-Human Paths，硬纪律）**：
   改动触及以下任一路径，**无论任务类型为何，严禁 Agent 自动代勾放行**，必须由人工在有头真实浏览器或真实终端亲测复核：
@@ -154,7 +156,7 @@ rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe 
   4. 先生成实审集内容清单（v4，`RFC-20261103-01`）：`python3 .atlas/scripts/review_scope.py manifest --root . --tree . --tree <成员树> --reviewed-files <实审集> --out <报告目录>/scope-manifest.json`（实审集 = CLI `manifest.coverage.completed` 或显式 `--reviewed-files`，与 step 2 的 preview N 同集；**不收全工作区**；`--tree` 可重复，树集合 = `[.] ∪ 显式树`，缺省从 `atlas.solution.yaml` 声明或最近报告回退；普通清单仓首跑须显式 `--tree <成员树>`）。再跑转换器：`python3 .atlas/scripts/cli_review_convert.py --input <报告目录>/cli.json --out <报告目录> --unit <需求ID> --round <N> --expected-files <preview 的 Will review 数> --scope-manifest <报告目录>/scope-manifest.json`；差量复审（r2+）追加 `--delta-only --base-sha <r1-head> --head-sha <修复后 head>`；`reviewed_files` 默认取 CLI `manifest.coverage.completed`，无 coverage 时用 `--reviewed-files a,b,c`（v3 delta 缺 `head_sha`/`reviewed_files` 拒绝产出）。评审后内容变化且用户**显式确认放行**时，追加 `--accept-scope-drift <当前 scope_sha256> --accept-by <name> --accept-reason <text> --user-confirmed`（报告标记 `reviewed=false`，不伪装成已复审）；
   5. `python3 .atlas/scripts/validate_review_report.py --dir <报告目录> --scope-manifest <报告目录>/scope-manifest.json`（报告形态 + 应审/实审对账 + v4 内容复算门（v2 多树自检 `manifest_digest` 与逐树现场校验），2026-10-06 起 / v4 2026-11-03；**只对本轮新产出报告带该参数**，旧轮复验不带 ⇒ WARN 不追溯判红；FAIL ⇒ 修复产出侧后重出，不得带病收口）。
   6. `python3 .atlas/scripts/review_closure.py --dir <报告目录> [--emit-skeleton <file>]`（D5 跨轮闭环 observer：prior open Critical/Major 未 carried/resolves ⇒ WARN；关闭按该指纹最后一次证据判，中间轮关过不必重贴；跨轮必须同 `--unit`，否则孤儿文件 WARN；v4 跨轮内容漂移（prior 实审文件变了且未纳入最新实审集）⇒ `scope_drift` WARN，`review_scope_drift` 签字齐全 ⇒ `scope_drift_accepted` 不告警；<2 轮 SKIP；不阻断；不替代步骤 5。待填声明用 `--emit-skeleton` 出骨架，填完经转换器 `--resolves` 落盘）。
-- **会话执行器替补（2026-11-20，issue #68）**：无 CLI 时第 2/3 步由派工包替代——`review-request.md` 给 fresh-context 子代理指针清单与 `cli.json` 骨架（含 `manifest.coverage.selected[]`，缺失须显式 `--expected-files`）；子代理只审不改，产物落 `<报告目录>/cli.json` 后复跑 `atlas review`/`atlas workflow verify`，第 4–6 步照旧。复跑只消费与本次 (需求 ID, round, 候选内容) 一致的派工产物（派工登记 `<报告目录>/review-dispatch.json`）：不符或没有登记 ⇒ 旧 `cli.json` 归档 `cli.stale/` 并按当前候选重新派工（判据 `shared/independent-review.md` §10.1）。**待审 ≠ 通过**，`finish` 仍只认 `review.json` PASS；显式检查（`--check-cmd`）未通过的候选同样拒绝收口（`verify_command_failed`），须用同一条命令重跑检查并通过（判据 `shared/independent-review.md` §10.4）。外部 `cli` 执行器每轮须产出本轮新回执，否则 `review_executor_error`（同文件 §10.1）。
+- **会话执行器替补（2026-11-20，issue #68）**：无 CLI 时第 2/3 步由派工包替代——`review-request.md` 给 fresh-context 子代理指针清单与 `cli.json` 骨架（含 `manifest.coverage.selected[]`，缺失须显式 `--expected-files`）；子代理只审不改，产物落 `<报告目录>/cli.json` 后复跑 `atlas review`/`atlas workflow verify`，第 4–6 步照旧。复跑只消费与本次 (需求 ID, round, 候选内容) 一致的派工产物（派工登记 `<报告目录>/review-dispatch.json`）：不符或没有登记 ⇒ 旧 `cli.json` 归档 `cli.stale/` 并按当前候选重新派工（判据 `shared/independent-review.md` §10.1）。**待审 ≠ 通过**，`finish` 仍只认 `review.json` PASS；显式检查（`--check-cmd`）未通过的候选同样拒绝收口（`verify_command_failed`），须用同一条检查命令重新执行并通过；记录与显示只保有命令摘要，回执丢失时可对照旧摘要通过 `--rebind-check` 显式重绑并留痕（判据 `shared/independent-review.md` §10.4）。外部 `cli` 执行器每轮须产出本轮新回执，否则 `review_executor_error`（同文件 §10.1）。
 - **报告落点**：`<资产根>/reviews/<日期>-impl-review-<范围>/`（默认 `product/reviews/`，自定义资产根见 `shared/layout.md` §1.1；`cli.json` 留档为输入侧证据；过期的会话派工产物在 `cli.stale/`）。
 - **门禁**：有 `Critical` ⇒ 域不收口，修复回流 执行层 Execute、改完重跑（round +1）；`M < N` ⇒ 查静默跳过；finding 判明「AC / 断言本身错」⇒ 回退环改判 `facts` / `e2e` 入 backfill 队列。
 

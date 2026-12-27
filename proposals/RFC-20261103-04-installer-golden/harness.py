@@ -123,6 +123,8 @@ class Ctx:
 
 
 def normalize_text(text: str, ctx: Ctx) -> str:
+    # 干跑输出含启动安装器的解释器绝对路径，临时虚拟环境每次都会变化。
+    text = text.replace(sys.executable, "<PYTHON>")
     # 先长路径后短路径：root 在 tmp 内，pkg 可能是 tmp 下的副本。
     # macOS 的 TMPDIR 带 /private 前缀（bash `pwd -P` 会解析出来），两种形态都要替换。
     # 先替换最长形态（/private 前缀的 realpath），再替换短形态，避免部分替换留尾巴。
@@ -303,7 +305,7 @@ def run_scenario(name: str, fn, installer: list[str]) -> dict:
         fn(ctx)
         return {
             "scenario": name,
-            "installer": [Path(installer[0]).name, normalize_text(" ".join(installer[1:]), ctx)],
+            "installer": [Path(installer[0]).name, normalize_text(" ".join(ctx.installer[1:]), ctx)],
             "runs": ctx.runs,
             "tree": snapshot(ctx),
         }
