@@ -49,7 +49,6 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support import evidence_archive as evidence  # noqa: E402
 from _support import e2e_external, pw_runner  # noqa: E402
-from _support import e2e_external, pw_runner  # noqa: E402
 from _support.e2e_index_core import main_case_rows  # noqa: E402
 PRE_TIMEOUT_S = 180
 BATCH_CASE_ID = "verify-batch"  # RFC-20261025-02 批级语义:显式批标识,非用例 ID(D121)

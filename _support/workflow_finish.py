@@ -1052,6 +1052,15 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
 
     tasks = root / ".atlas" / "tasks"
     candidates = [source] if source else [tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
+    if source is None:
+        # 首次移动后旧目录可能已不存在。只从索引找同名、错月份的旧卡，
+        # 不把其它合法月份的归档当成需要迁移的来源。
+        pattern = f":(glob).atlas/tasks/{ARCHIVE_DIR}/*/*/task.json"
+        for raw in git("ls-files", "-z", "--", pattern).split(b"\0"):
+            if raw:
+                old = (root / os.fsdecode(raw)).parent
+                if old.name == dest.name and not is_archived_task_dir(tasks, old):
+                    candidates.append(old)
     new = dest.relative_to(root).as_posix()
     prefixes = [p.relative_to(root).as_posix() for p in candidates if not p.exists() and not p.is_symlink()]
     entries = []

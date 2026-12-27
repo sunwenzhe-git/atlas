@@ -1210,9 +1210,10 @@ def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path,
         assert not subprocess.check_output(["git", "diff", "--name-only"], cwd=root)
 
 
-def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source", ["MOVE", "archive/2026-13/MOVE"], ids=["active", "bad-month"])
+def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_path: Path, source: str) -> None:
     root = _git_repo(tmp_path)
-    active = root / ".atlas/tasks/MOVE"
+    active = root / ".atlas/tasks" / source
     active.mkdir(parents=True)
     (active / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
     state = active / "verify-check.json"
@@ -1245,6 +1246,7 @@ def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_pat
     assert b"--private" not in indexed and "command_sha256" in json.loads(indexed)["checks"][0]
     assert json.loads((root / dest / state.name).read_bytes())["checks"] == []
     assert "MOVE" in preview.stdout and "索引" in preview.stdout
+    assert not subprocess.check_output(["git", "ls-files", "--", active.relative_to(root).as_posix()], cwd=root)
 
 
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:

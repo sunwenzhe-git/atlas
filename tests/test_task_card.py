@@ -95,6 +95,11 @@ def test_card_fences_and_comments_follow_the_outer_block() -> None:
     assert card.accepted_acs(example)[0] is None
     real = "<!--\n~~~text\n-->\natlas-acceptance: AC-SOLUTION-002"
     assert card.accepted_acs(real)[1:] == (["AC-SOLUTION-002"], {}, 4)
+    for marker in ("- ", "1. ", "2) ", "* ", "+ "):
+        indent = " " * len(marker)
+        listed = (f"{marker}```md\n{indent}atlas-acceptance: AC-SOLUTION-999\n{indent}```\n"
+                  "atlas-acceptance: AC-SOLUTION-002")
+        assert card.accepted_acs(listed)[1:] == (["AC-SOLUTION-002"], {}, 4)
 
 
 def test_k_notes_do_not_change_projection(tmp_path: Path) -> None:

@@ -616,9 +616,18 @@ def strip_fences(text: str, *, require_closed: bool = False, card: bool = False)
     fence_char: str | None = None
     fence_len = 0
     in_comment = False
+
+    def fence_line(line: str) -> str:
+        if not card:
+            return line
+        if fence_char is not None:
+            return line.lstrip()
+        # 列表项可直接以围栏开头。只在识别起始围栏时跳过列表标记。
+        return re.sub(r"^(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)+", "", line.lstrip())
+
     for line in text.splitlines():
         # 卡片可在列表里嵌套围栏。注释和代码块互不解析对方的开闭符。
-        if card and fence_char is None and (in_comment or not line.lstrip().startswith(("```", "~~~"))):
+        if card and fence_char is None and (in_comment or not fence_line(line).startswith(("```", "~~~"))):
             if in_comment:
                 _, end, line = line.partition("-->")
                 in_comment = not end
@@ -626,7 +635,7 @@ def strip_fences(text: str, *, require_closed: bool = False, card: bool = False)
                 line = re.sub(r"<!--.*?-->", "", line)
                 line, start, _ = line.partition("<!--")
                 in_comment = bool(start)
-        match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line.lstrip() if card else line)
+        match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", fence_line(line))
         if fence_char is None:
             if match:
                 fence_char = match.group(1)[0]
