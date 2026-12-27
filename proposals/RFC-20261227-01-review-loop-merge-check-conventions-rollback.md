@@ -381,6 +381,10 @@
   `test_background_without_domain_review_guidance_declares_none`）；`bugs.md` 曾记开放条、同批修复后撤条（未提交即删）。
   §5-Q5、`ANALYSIS-20261227-02` 与观察室行同步更正。
 - **提交与核销**：实现 `9e6ff12`（19 文件，+813/−34）→ golden 重录 `5714957`（基于 `9e6ff12` 干净树；
-  `harness.py --record/--check --installer install.py` 8/8 PASS；`installer` 标签保持 `python3.12`）→ 回填提交 = 本批
-  proposals + QUEUE 核销行（`RFC-20261227-01｜落刀状态：已落｜落刀提交 9e6ff12 / 5714957`）；发版随维护者 2026-12-27
-  「提交推送并发布」走 `scripts/release.py --auto`（下一版 = npm 上一版 `0.7.0-beta.6` 之后 main 上全部提交）。
+  `harness.py --record/--check --installer install.py` 8/8 PASS；`installer` 标签保持 `python3.12`）→ 回填提交
+  `d9e6a2d`（proposals + QUEUE 核销行 `RFC-20261227-01｜落刀状态：已落｜落刀提交 9e6ff12 / 5714957`）→ 计数补正 `eb63ee6`。
+- **发布（2026-12-27，维护者「提交推送并发布」）**：`release.py --auto` 升版 `60d1bdf chore(release): v0.7.0-beta.7` 并推 main；
+  派发全量闸（`workflow_dispatch`）时**两个 Windows job 挂 2 条 `tests/test_copy_drift.py`** —— 并行会话 `d376660` 遗留的
+  **Windows CRLF 夹具**（`write_text("...\n")` 写成 `\r\n`，期望值却是 `sha256(b"...\n")`；与本批无关，POSIX 一次过、Windows 其余 1095 条全过）
+  → `23406c3` 改 `write_bytes`（落盘 LF）修 → 推 main → `release.py --publish-only 0.7.0-beta.7` → 三轨全绿 →
+  tag `v0.7.0-beta.7`（→ `23406c3`）→ npm `beta`/`latest` 均为 `0.7.0-beta.7` → GitHub Release 已建。
