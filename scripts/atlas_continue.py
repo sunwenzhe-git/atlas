@@ -75,10 +75,11 @@ from _support.workflow_finish import (  # noqa: E402
     _git_out,
     archive_task,
     extract_deferred_findings,
-    preflight_finish,
+    preflight_finish, delivery_summary, prepare_archive_checks, record_delivery,
     staged_files as wf_staged_files,
 )
 from _support.workflow_plan import ARCHIVE_DIR, load_tasks  # noqa: E402
+from _support.workflow_causes import exit_code_for  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FAIL = 2
@@ -634,9 +635,14 @@ def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
         gate = run_closeout_gate(root, req_rel)
     except Exception as exc:  # noqa: BLE001
         return _abort_unknown(str(exc))
+    delivery = delivery_summary(args.unit, task.get("e2e_precondition") or {},
+                                {"product_fact_writeback": "required"}, gate)
+    record_delivery(root / ".atlas" / "tasks" / args.unit, delivery)
+    delivery_rel = f".atlas/tasks/{args.unit}/delivery.json"
     meta = {
-        "fact_writeback_files": sorted(gate.get("written_files") or []),
+        "fact_writeback_files": sorted(set(gate.get("written_files") or []) | {delivery_rel}),
         "fact_writeback_status": gate.get("status"),
+        "delivery": delivery,
         "fact_writeback_skipped": gate.get("skipped_reason"),
     }
     if gate.get("status") == "blocked_env":
@@ -649,16 +655,18 @@ def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
         "action_id": args.action_id,
         "tool": "atlas_workflow_fact_writeback",
         "head_after": head_before,
-        "target_paths": sorted(gate.get("written_files") or []),
+        "target_paths": sorted(set(gate.get("written_files") or []) | {delivery_rel}),
         "meta": meta,
     })
-    print(json.dumps({"ok": True, "status": "ok", "unit": args.unit,
-                      "wal_commit_payload": {"meta": meta},
+    cause = delivery.get("cause")
+    print(json.dumps({"ok": cause is None, "status": "ok" if cause is None else "paused",
+                      "known_failure": cause is not None, "paused_reason": cause, "unit": args.unit,
+                      "wal_commit_payload": {"meta": meta}, "delivery": delivery,
                       "gate": {"status": gate.get("status"),
                                "domains": gate.get("domains"),
                                "status_advanced": gate.get("status_advanced")}},
                      ensure_ascii=False))
-    return EXIT_OK
+    return exit_code_for(cause) if cause else EXIT_OK
 
 
 def cmd_write_archive(args: argparse.Namespace) -> int:
@@ -684,6 +692,11 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
     tasks_root = (root / ".atlas" / "tasks").resolve()
     t_dir = tasks_root / args.unit
     assert_no_symlink_components(root, t_dir)
+    # 迁移属于归档前置；守恒账必须捕获脱敏后的原像。
+    try:
+        prepare_archive_checks(t_dir)
+    except FinishError as exc:
+        return _fail_json(exc.cause, str(exc))
     pre_files = _dir_snapshot_hashes(t_dir)
     expected_task_sha256 = pre_files.get("task.json")
     expected_plan_sha256 = pre_files.get("continuation.json")

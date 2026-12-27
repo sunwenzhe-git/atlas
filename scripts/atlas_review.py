@@ -58,7 +58,7 @@ from _support.guarded_continuation import (  # noqa: E402
 )
 from _support.workflow_causes import exit_code_for  # noqa: E402
 from _support.workflow_verify import (  # noqa: E402
-    ExplicitCheck, range_resume_blocked, run_toolchain_check, worktree_drift,
+    ExplicitCheck, add_rebind_argument, check_command_digest, range_resume_blocked, run_toolchain_check, worktree_drift,
 )
 from _support.workflow_plan import (  # noqa: E402
     load_tasks, requirement_card_gate, resolve_requirement_root,
@@ -454,8 +454,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         incremental = [
             "## 增量复审覆盖（round ≥ 2；issue #112）",
             f"- 上轮问题涉及文件（复审焦点，本单已点名，无需翻历史产物）：{focus}",
-            f"- 本轮必审（暂存面较上轮新增/已变化；**须全部列入 coverage.selected[]**）：{must}",
-            f"- 自动继承（上轮已审且当前内容未变化；转换时自动并入本轮内容封口，无需重审）：{inh}",
+            f"- 本轮必审（暂存面较上轮新增或已变化（内容 / Git 文件模式）；**须全部列入 coverage.selected[]**）：{must}",
+            f"- 自动继承（上轮已审且当前内容与 Git 文件模式均未变化；转换时自动并入本轮内容封口，无需重审）：{inh}",
             "",
         ]
     lines = [
@@ -589,7 +589,11 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
 
 def range_candidate(root: Path, ref_from: str, ref_to: str,
                     trees: list[dict] | None = None) -> dict:
-    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要。"""
+    """范围候选 = `from..to` 解析后的提交对 + 范围内各文件的工作树内容摘要与 Git 文件模式。
+
+    `mode` 保持内容读取模式（`hash_mode`），`git_mode` / `base_git_mode` 取自
+    `git diff --raw --no-abbrev --no-renames -z`，不从工作树权限位推断。
+    """
     if not trees or len(trees) <= 1:
         def _commit(ref: str) -> str:
             try:
@@ -598,15 +602,31 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
             except CandidateError as exc:
                 raise CandidateError(f"审查范围 {ref} 无法解析为提交：{exc}") from exc
         base, head = _commit(ref_from), _commit(ref_to)
-        names = _git_bytes(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+        raw = _git_bytes(root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
+        records = [item for item in raw.split(b"\0") if item]
         exempt = review_artifact_prefixes(root)
-        paths = sorted({p.decode("utf-8", "replace").replace("\\", "/")
-                        for p in names.split(b"\0") if p})
+        diff_modes: dict[str, tuple[str, str]] = {}
+        for i in range(0, len(records) - 1, 2):
+            meta, path = records[i], records[i + 1]
+            fields = meta[1:].decode("ascii", "replace").split(" ")
+            if len(fields) != 5:
+                raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
+            old_mode, new_mode = fields[0], fields[1]
+            rel = path.decode("utf-8", "replace").replace("\\", "/")
+            if rel.startswith(exempt):
+                continue
+            diff_modes[rel] = (old_mode, new_mode)
         entries, _skipped = change_set.digest(
-            root, [p for p in paths if not p.startswith(exempt)],
+            root, sorted(diff_modes),
             status_map={path: xy for xy, path in change_set.status_entries(root)})
-        files = [{"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
-                 for f in entries]
+        files = []
+        for f in entries:
+            item = {"path": f["path"], "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+            if f["path"] in diff_modes:
+                old_mode, new_mode = diff_modes[f["path"]]
+                item["git_mode"] = new_mode
+                item["base_git_mode"] = old_mode
+            files.append(item)
         return {"mode": "range", "base": base, "head": head, "files": files,
                 "sha256": _candidate_digest(base, head, files)}
     excl = scope_core.tree_excluded_prefixes(trees)
@@ -617,9 +637,9 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
         base, head = str(tree.get("base") or ""), str(tree.get("head") or "")
         if not base or not head:
             continue
-        raw = _git_bytes(tree_root, "diff", "--raw", "--no-renames", "-z", base, head)
+        raw = _git_bytes(tree_root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
         records = [item for item in raw.split(b"\0") if item]
-        rels: list[str] = []
+        diff_modes: dict[str, tuple[str, str]] = {}
         nested = excl.get(tr, [])
         exempt = _tree_artifact_prefixes(root, tr)
         for i in range(0, len(records) - 1, 2):
@@ -635,13 +655,18 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
                 continue
             if rel.startswith(exempt):
                 continue
-            rels.append(rel)
+            diff_modes[rel] = (old_mode, new_mode)
         entries, _skipped = change_set.digest(
-            tree_root, sorted(set(rels)),
+            tree_root, sorted(diff_modes),
             status_map={path: xy for xy, path in change_set.status_entries(tree_root)})
         for f in entries:
-            files.append({"path": f"{tr}/{f['path']}" if tr != "." else f["path"],
-                          "tree": tr, "blob": f.get("sha256"), "mode": f.get("hash_mode")})
+            item = {"path": f"{tr}/{f['path']}" if tr != "." else f["path"],
+                    "tree": tr, "blob": f.get("sha256"), "mode": f.get("hash_mode")}
+            if f["path"] in diff_modes:
+                old_mode, new_mode = diff_modes[f["path"]]
+                item["git_mode"] = new_mode
+                item["base_git_mode"] = old_mode
+            files.append(item)
     files.sort(key=lambda f: f["path"])
     top = trees[0] if trees else {}
     return {"mode": "range", "base": str(top.get("base") or ""),
@@ -685,9 +710,16 @@ def load_dispatch(outdir: Path) -> dict | None:
 def _candidate_drift(bound: dict, current: dict) -> str:
     """候选不同的人读原因（逐路径点名，每类最多 5 个）。"""
     key = lambda f: tuple(sorted((k, v) for k, v in f.items() if k != "path"))  # noqa: E731
-    before = {f["path"]: key(f) for f in bound.get("files") or []}
-    after = {f["path"]: key(f) for f in current.get("files") or []}
-    changed = {p for p in before.keys() & after.keys() if before[p] != after[p]}
+    before = {f["path"]: f for f in bound.get("files") or []}
+    after = {f["path"]: f for f in current.get("files") or []}
+    mode_keys = {"git_mode", "base_git_mode"} if bound.get("mode") == "range" else {"mode", "base_mode"}
+    changed = {p for p in before.keys() & after.keys() if key(before[p]) != key(after[p])}
+    mode_only = {
+        p for p in changed
+        if {k: v for k, v in before[p].items() if k not in mode_keys}
+        == {k: v for k, v in after[p].items() if k not in mode_keys}
+    }
+    content_changed = changed - mode_only
     added, removed = after.keys() - before.keys(), before.keys() - after.keys()
     names = lambda paths: " ".join(sorted(paths)[:5]) + (f" 等 {len(paths)} 个" if len(paths) > 5 else "")  # noqa: E731
     span = lambda c: f"{str(c.get('base'))[:12]}..{str(c.get('head'))[:12]}"  # noqa: E731
@@ -695,8 +727,10 @@ def _candidate_drift(bound: dict, current: dict) -> str:
     parts = []
     if (bound.get("base"), bound.get("head")) != (current.get("base"), current.get("head")):
         parts.append(f"审查范围已变（派工 {span(bound)}，本次 {span(current)}）")
-    if changed:
-        parts.append("内容已变：" + names(changed))
+    if content_changed:
+        parts.append("内容已变：" + names(content_changed))
+    if mode_only:
+        parts.append("文件模式已变：" + names(mode_only))
     if added:
         parts.append(("新暂存：" if staged else "新增：") + names(added))
     if removed:
@@ -812,13 +846,14 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
                          head_ref: str | None,
                          trees: list[dict] | None = None,
                          staged: list[str] | None = None) -> dict[str, int]:
-    """round ≥ 2 继承「前轮已审且当前内容未变化」的暂存条目（issue #112）。
+    """round ≥ 2 继承「前轮已审且当前未变化」的暂存条目（issue #112）。
 
     增量复审只审上轮问题文件 ⇒ 本轮 v4 封口若只记实审集，未变化的暂存文件会在
     verify 的全暂存区封口被当新增范围判 `scope_stale`。继承判据 = 路径当前仍暂存
-    + 不在本轮实审集 + 当前内容摘要 == 前轮记录摘要（同路径取最新轮）；返回
-    `{path: 来源轮}`。已变化 / 未变化但未暂存 / 无前轮记录 ⇒ 不继承，缺口
-    fail-closed 留给封口门点名。
+    + 不在本轮实审集 + 当前条目与前轮记录同一身份（内容摘要 / 删除基线锚 / 树 /
+    Git 文件模式，`review_policy.anchor_compatible`；同路径取最新轮）；返回
+    `{path: 来源轮}`。已变化 / 未变化但未暂存 / 无前轮记录 / 前轮记录缺文件模式锚
+    （旧版产出）⇒ 不继承，缺口 fail-closed 留给封口门点名。
     """
     if round_no < 2:
         return {}
@@ -939,6 +974,7 @@ def main() -> int:
     ap.add_argument("--staged", action="store_true", help="审暂存区改动（与 --from/--to 互斥）")
     ap.add_argument("--from", dest="ref_from", default=None, help="git 起 ref（preview 用）")
     ap.add_argument("--to", dest="ref_to", default=None, help="git 止 ref")
+    add_rebind_argument(ap)
     ap.add_argument("--check-cmd", help="执行确定性检查命令（如 npm test 或 pytest），并入审查报告")
     ap.add_argument("--check-timeout", type=int, default=1800,
                     help="--check-cmd / --fix-cmd 的超时秒数（缺省 1800）；超时杀整个进程组")
@@ -1116,10 +1152,12 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
             return typed_failure("environment", die(f"无法保存显式检查结果：{exc}"))
         return None
 
+    if args.rebind_check and (not args.check_cmd or (not args.dry_run and check_task_dir is None)):
+        return die("--rebind-check 需要活跃任务和 --check-cmd")
     # 0) toolchain（确定性检查并轨，若指定 --check-cmd）
     if args.check_cmd:
         if args.dry_run:
-            print(f"$ {args.check_cmd}（确定性工具链检查；dry-run 不跑）")
+            print("确定性工具链检查（dry-run 不跑）")
         else:
             if check_task_dir is not None:
                 try:
@@ -1131,7 +1169,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                     task_check = ExplicitCheck(root, check_task_dir, args.unit,
                                                [tree["root"] for tree in pinned_trees],
                                                range_trees=None if args.staged else pinned_trees,
-                                               command=args.check_cmd)
+                                               command=args.check_cmd, rebind=args.rebind_check)
                 except (OSError, ValueError, scope_core.ScopeError) as exc:
                     return typed_failure("environment", die(f"无法开始显式检查：{exc}"))
             step, check_rc = run_toolchain_check(root, args.check_cmd, args.check_timeout)
@@ -1140,7 +1178,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 if task_check is not None:
                     task_check.record("failed")
                 if args.auto_fix and args.fix_cmd:
-                    info(f"toolchain: 尝试自动修复 {args.fix_cmd}")
+                    info(f"toolchain: 尝试自动修复（命令摘要：{check_command_digest(args.fix_cmd)[:12]}）")
                     try:
                         proc_group.run_with_group_kill(
                             args.fix_cmd, shell=True, cwd=str(root),

@@ -334,16 +334,17 @@ def main() -> int:
                 return die("scope manifest 本轮文件集与实审集不一致："
                            f"manifest={sorted(current_set)} / reviewed={sorted(set(scope_paths))}")
             if inherited_files:
-                # 继承来源核验（反洗钱）：标记条目必须在该来源轮 findings 里有同内容记录，
-                # 未审过的路径不得借「继承」混进封口。
+                # 继承来源核验（反洗钱）：标记条目必须在该来源轮 findings 里有同一身份的记录
+                # （内容摘要 / 删除基线锚 / 树 / Git 文件模式，判据单源 `anchor_compatible`），
+                # 未审过的路径或已变化的候选不得借「继承」混进封口。
                 prior = scope_core.prior_round_scopes(root / args.out, args.unit, args.round)
                 for path, rr in sorted(inherited_files.items()):
-                    recorded = prior.get(rr) or {}
-                    sha = next((str(e.get("sha256")) for e in scope_manifest["files"]
-                                if str(e.get("path")) == path), None)
-                    if (recorded.get(path) or {}).get("sha256") != sha:
+                    recorded = (prior.get(rr) or {}).get(path)
+                    entry = next((e for e in scope_manifest["files"]
+                                  if str(e.get("path")) == path), {})
+                    if not isinstance(recorded, dict) or not review_policy.anchor_compatible(entry, recorded):
                         return die(f"继承条目 `{path}` 在 r{rr} findings 无同内容记录"
-                                   "（前轮未审该路径或内容已变 ⇒ 须列入本轮实审集）")
+                                   "（前轮未审该路径，或内容 / 文件模式已变 ⇒ 须列入本轮实审集）")
             scope_version = scope_manifest.get("schema_version", 1)
             if scope_version == 2:
                 digest = review_policy.manifest_digest(scope_manifest["trees"], scope_manifest["files"])

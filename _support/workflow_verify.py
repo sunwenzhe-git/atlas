@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -90,12 +91,13 @@ def _refresh_candidate(root: Path, candidate: dict) -> dict:
     return check_candidate(root, trees, range_trees=specs)
 
 
-def read_check_state(task_dir: Path) -> list[dict]:
+def read_check_state(task_dir: Path, *, migrate: bool = False) -> list[dict]:
     path = task_dir / VERIFY_CHECK_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
+    migrated = False
     checks = data.get("checks") if isinstance(data, dict) else None
     if not isinstance(checks, list):
         raise ValueError(f"检查状态无效：{path}")
@@ -118,21 +120,45 @@ def read_check_state(task_dir: Path) -> list[dict]:
         scopes = check.get("report_scopes", [])
         if not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes):
             raise ValueError(f"检查状态的审查范围无效：{path}")
+        history = check.get("rebindings", [])
+        if not isinstance(history, list) or any(
+                not isinstance(item, dict) or set(item) != {"from", "to", "reason"}
+                or item["reason"] not in ("typo", "tool-change", "lost")
+                or any(not isinstance(item[k], str) or not re.fullmatch(r"[0-9a-f]{64}", item[k])
+                       for k in ("from", "to")) for item in history):
+            raise ValueError(f"检查重绑记录无效：{path}")
         for key in ("command", "retry_command"):
-            if key in check and not isinstance(check[key], str):
-                raise ValueError(f"检查状态的命令无效：{path}")
+            field = key + "_sha256"
+            if key in check:  # 只读探针只做内存迁移，写入时不再携带原文。
+                if not isinstance(check[key], str) or field in check:
+                    raise ValueError(f"检查状态的命令无效：{path}")
+                check[field] = check_command_digest(check.pop(key))
+                migrated = True
+            if field in check and (not isinstance(check[field], str)
+                                   or not re.fullmatch(r"[0-9a-f]{64}", check[field])):
+                raise ValueError(f"检查状态的命令摘要无效：{path}")
+    if migrate and migrated:
+        scope_core.atomic_write_json(path, data)
     return checks
 
 
+def check_command_digest(command: str) -> str:
+    return hashlib.sha256(command.strip().encode("utf-8")).hexdigest()
+
+
+def add_rebind_argument(parser) -> None:
+    parser.add_argument("--rebind-check", nargs=2, metavar=("DIGEST", "REASON"),
+                        help="经维护者确认更正检查命令：旧摘要前 12 位及原因 typo/tool-change/lost；须带 --check-cmd 实跑")
+
+
 def _bound_command(check: dict) -> str | None:
-    """该候选须重跑通过的命令：优先取绑定的原命令，旧记录退回本次命令。"""
-    return check.get("retry_command") or check.get("command")
+    return check.get("retry_command_sha256") or check.get("command_sha256")
 
 
 def _command_hint(check: dict) -> str:
-    """阻断说明里带上须重跑的命令（记录里有才带）。"""
     required = _bound_command(check)
-    return f"（命令：{required}）" if required else ""
+    return (f"（命令摘要：{required[:12]}，请核对原调用记录）" if required else
+            "（旧记录无命令摘要，请核对原调用记录后显式重跑以建立绑定）")
 
 
 def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
@@ -141,9 +167,11 @@ def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
     remaining = []
     report_scopes = {report_scope} if report_scope else set()
     retry_command = None
+    rebindings = []
     for check in checks:
         if _same_candidate(check["candidate"], candidate):
             report_scopes.update(check.get("report_scopes", []))
+            rebindings.extend(check.get("rebindings", []))
             if status != "passed" and check["status"] != "passed":
                 # 上一次未通过（失败 / 未完成）的命令继续绑定本候选，直到它自己通过。
                 retry_command = _bound_command(check)
@@ -151,9 +179,11 @@ def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
             remaining.append(check)
     entry = {"candidate": candidate, "status": status}
     if command is not None:
-        entry["command"] = command
+        entry["command_sha256"] = command
     if retry_command is not None:
-        entry["retry_command"] = retry_command
+        entry["retry_command_sha256"] = retry_command
+    if rebindings:
+        entry["rebindings"] = rebindings
     if report_scopes:
         entry["report_scopes"] = sorted(report_scopes)
     remaining.append(entry)
@@ -177,13 +207,24 @@ class ExplicitCheck:
     """同一审查候选的检查事务。调用方负责持有工作流写锁。"""
 
     def __init__(self, root: Path, task_dir: Path, unit: str, trees: list[str], *,
-                 range_trees: list[dict] | None = None, command: str | None = None):
+                 range_trees: list[dict] | None = None, command: str | None = None,
+                 rebind: list[str] | None = None):
         self.root = root
         self.task_dir = task_dir
         self.unit = unit
-        self.command = command.strip() if isinstance(command, str) else None
+        self.command = check_command_digest(command) if isinstance(command, str) else None
         self.checks = read_check_state(task_dir)
         self.candidate = check_candidate(root, trees, range_trees=range_trees)
+        if rebind:
+            old = self._required_command()
+            prefix, reason = rebind
+            if (not old or prefix not in (old, old[:12]) or not self.command or self.command == old
+                    or reason not in ("typo", "tool-change", "lost")):
+                raise ValueError("重绑须匹配未通过的旧命令摘要，指定不同命令及原因 typo/tool-change/lost")
+            for row in self.checks:
+                if _same_candidate(row["candidate"], self.candidate):
+                    row.setdefault("rebindings", []).append({"from": old, "to": self.command, "reason": reason})
+                    row["retry_command_sha256"] = self.command
         self.record("pending")
 
     def _required_command(self) -> str | None:
@@ -199,7 +240,7 @@ class ExplicitCheck:
         if self.command is None or required is None or required == self.command:
             return None
         return (f"本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
-                f"上次命令：{required}；本次命令：{self.command}。"
+                f"上次命令摘要：{required[:12]}；本次命令摘要：{self.command[:12]}。"
                 f"请用上次那条命令重跑并通过（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
 
     def reject(self) -> None:
@@ -314,7 +355,7 @@ def check_state_blocker(root: Path, task_dir: Path, *, include_report: bool = Tr
 
 def run_toolchain_check(root: Path, command: str, timeout: int, *,
                         output: TextIO | None = None) -> tuple[dict, int]:
-    print(f"toolchain: 运行检查 {command}", file=output)
+    print(f"toolchain: 运行检查（命令摘要：{check_command_digest(command)[:12]}）", file=output)
     try:
         result = proc_group.run_with_group_kill(
             command, shell=True, cwd=str(root), timeout=timeout)

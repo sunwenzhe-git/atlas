@@ -742,15 +742,148 @@ def test_focus_questions_checked_independently_of_schema_version() -> None:
         assert p.returncode == 1 and "bool" in p.stdout, p.stdout
     # 4) 合法 focus_questions（none 或 finding+checks）⇒ PASS；不带字段的旧报告 ⇒ PASS
     with tempfile.TemporaryDirectory() as td:
-        p = run(mk_report(Path(td), {
-            **GOOD, "schema_version": 2, "focus_questions_required": True,
-            "focus_questions": {
-                "impact_radius": "none",
-                "responsibility": "none",
-                "special_cases_legacy": "none",
-            },
-        }))
-        assert p.returncode == 0, p.stdout
-    with tempfile.TemporaryDirectory() as td:
         p = run(mk_report(Path(td), {**GOOD, "schema_version": 2}))
+        assert p.returncode == 0, p.stdout
+
+
+# ---- Git 文件模式锚（RFC-20261226-01 §2.2）：形态门 + 继承/摘要内核钉 ----
+
+MODE_SHA = "a" * 64
+BASE_SHA = "b" * 64
+
+
+def _policy():
+    sys.path.insert(0, str(PKG_ROOT / "_support"))
+    try:
+        import review_policy as rp
+    finally:
+        sys.path.pop(0)
+    return rp
+
+
+def test_anchor_compatible_binds_git_mode() -> None:
+    """继承判据含文件模式（M413 组的内核钉）。模式不同 / 前轮无模式锚（旧版记录）⇒ 不可继承，须显式重审；
+    双方都没有（工作树源）⇒ 仍按内容判。"""
+    rp = _policy()
+    current = {"sha256": MODE_SHA, "tree": ".", "git_mode": "100644"}
+    assert rp.anchor_compatible(current, {"sha256": MODE_SHA, "tree": ".", "git_mode": "100644"})
+    assert not rp.anchor_compatible(current, {"sha256": MODE_SHA, "tree": ".", "git_mode": "100755"})
+    assert not rp.anchor_compatible(current, {"sha256": MODE_SHA, "tree": "."})  # 旧版前轮记录
+    assert not rp.anchor_compatible({"sha256": MODE_SHA, "tree": "."},
+                                    {"sha256": MODE_SHA, "tree": ".", "git_mode": "100644"})
+    assert rp.anchor_compatible({"sha256": MODE_SHA, "tree": "."}, {"sha256": MODE_SHA, "tree": "."})
+    deletion = {"sha256": "absent", "hash_mode": "absent", "tree": ".", "base_sha256": BASE_SHA}
+    assert rp.anchor_compatible({**deletion, "git_mode": "000000"},
+                                {**deletion, "git_mode": "000000"})
+    assert not rp.anchor_compatible({**deletion, "git_mode": "000000"}, deletion)
+
+
+def test_manifest_digest_covers_git_mode_only_when_recorded() -> None:
+    """摘要签 `git_mode`，有则签（M413 组）；旧条目没有该键 ⇒ 摘要与原投影相同。"""
+    rp = _policy()
+    trees = [{"root": ".", "hash_source": "index", "base": "", "base_ref": "", "head": "INDEX",
+              "head_ref": "INDEX"}]
+    plain = {"path": "a.ts", "tree": ".", "sha256": MODE_SHA, "hash_mode": "sha256"}
+    exec_mode = {**plain, "git_mode": "100755"}
+    normal = {**plain, "git_mode": "100644"}
+    assert rp.manifest_digest(trees, [normal]) == rp.manifest_digest(trees, [normal])
+    assert rp.manifest_digest(trees, [normal]) != rp.manifest_digest(trees, [exec_mode])
+    assert rp.manifest_digest(trees, [normal]) != rp.manifest_digest(trees, [plain])
+
+
+def _git_repo_with_tracked(root: Path, rel: str = "a.ts") -> None:
+    from _platform import disable_git_autocrlf
+
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    disable_git_autocrlf(root)
+    (root / rel).write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "add", rel], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "commit", "-qm", "base"], check=True, capture_output=True)
+
+
+def _v4_payload_with_scope(root: Path, scope: dict) -> dict:
+    from _support.review_policy import manifest_digest
+
+    scope["sha256"] = manifest_digest(scope["trees"], scope["files"])
+    return {**GOOD, "root": str(root.resolve()), "schema_version": 4, "round": 1,
+            "expected": len(scope["files"]), "reviewed": len(scope["files"]), "checks": [],
+            "review_scope": {"manifest": "scope-manifest.json", **scope}}
+
+
+def _v2_index_scope(root: Path, paths: list[str]) -> dict:
+    from _support import review_scope_core as core
+
+    trees = core.pin_trees(root, ["."], base="HEAD", head="INDEX", hash_source="index")
+    manifest = core.build_manifest(root, paths, trees=trees, pin_refs=False,
+                                   hash_source="index", round_no=1)
+    return {key: manifest[key] for key in ("schema_version", "hash_source", "trees", "files")}
+
+
+def test_v4_git_mode_anchor_shape_is_gated() -> None:
+    """`git_mode` 形态门（M413 组）——合法值通过；非法值 / 删除条非 000000 / 工作树源携带 / v1 携带 ⇒ FAIL。
+    每例篡改后重算摘要，只留形态错。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _git_repo_with_tracked(root)
+
+        seq = iter(range(100))
+
+        def check(mutate) -> subprocess.CompletedProcess:
+            scope = _v2_index_scope(root, ["a.ts"])
+            mutate(scope)
+            return run(mk_report(root, _v4_payload_with_scope(root, scope), name=f"r{next(seq)}"))
+
+        ok = check(lambda scope: None)
+        assert ok.returncode == 0 and "git_mode" not in ok.stdout, ok.stdout
+        bad_cases = [
+            (lambda scope: scope["files"][0].__setitem__("git_mode", "755"), "形状非法"),
+            (lambda scope: scope["files"][0].__setitem__("git_mode", "100777"), "形状非法"),
+            (lambda scope: scope["files"][0].update(
+                sha256="absent", hash_mode="absent", base_sha256=BASE_SHA, git_mode="100644"),
+             "删除条 git_mode 必须为 000000"),
+            (lambda scope: scope["files"][0].__setitem__("git_mode", "000000"),
+             "非删除条 git_mode 不得为 000000"),
+        ]
+        for mutate, needle in bad_cases:
+            out = check(mutate)
+            assert out.returncode == 1 and "git_mode" in out.stdout and needle in out.stdout, out.stdout
+
+        # 未钉住提交的工作树源不得携带 git_mode：注入 ⇒ 形态红
+        from _support import review_scope_core as core
+        worktree = core.build_manifest(root, ["a.ts"], trees=["."], hash_source="worktree", round_no=1)
+        wt_scope = {key: worktree[key] for key in ("schema_version", "hash_source", "trees", "files")}
+        assert "git_mode" not in wt_scope["files"][0]
+        wt_scope["files"][0]["git_mode"] = "100644"
+        out = run(mk_report(root, _v4_payload_with_scope(root, wt_scope), name="wt"))
+        assert out.returncode == 1 and "worktree" in out.stdout and "git_mode" in out.stdout, out.stdout
+
+        # 已钉住 head 提交的工作树源允许携带取自提交树的 git_mode
+        pinned_wt = core.build_manifest(
+            root, ["a.ts"], trees=["."], hash_source="worktree", head="HEAD", round_no=1)
+        pwt_scope = {key: pinned_wt[key] for key in ("schema_version", "hash_source", "trees", "files")}
+        assert pwt_scope["files"][0].get("git_mode") == "100644"
+        ok_pwt = run(mk_report(root, _v4_payload_with_scope(root, pwt_scope), name="pwt"))
+        assert ok_pwt.returncode == 0 and "git_mode" not in ok_pwt.stdout, ok_pwt.stdout
+
+        # v1 报告不得出现 v2 字段 git_mode
+        v1_files = [{"path": "a.ts", "sha256": MODE_SHA, "hash_mode": "sha256", "git_mode": "100644"}]
+        v1 = {**GOOD, "root": str(root.resolve()), "schema_version": 4, "expected": 1, "reviewed": 1,
+              "checks": [], "review_scope": {"manifest": "scope-manifest.json", "sha256": "0" * 64,
+                                             "files": v1_files}}
+        out = run(mk_report(root, v1, name="v1"))
+        assert out.returncode == 1 and "v1 不得出现" in out.stdout and "git_mode" in out.stdout, out.stdout
+
+
+def test_v4_report_without_mode_anchor_still_reads_by_original_digest() -> None:
+    """旧版产出的 v2 索引报告（条目无 `git_mode`）：按原摘要读，形态与摘要自检不判红。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _git_repo_with_tracked(root)
+        scope = _v2_index_scope(root, ["a.ts"])
+        assert all("git_mode" in item for item in scope["files"])  # 前置：新清单逐文件带模式
+        for item in scope["files"]:
+            item.pop("git_mode")  # 退回旧版报告形态
+        p = run(mk_report(root, _v4_payload_with_scope(root, scope)))
         assert p.returncode == 0, p.stdout

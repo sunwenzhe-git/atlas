@@ -917,6 +917,38 @@ def test_v2_commit_scope_reads_pinned_blob(tmp_path: Path) -> None:
          "current_sha256": sha("changed worktree\n")}]
 
 
+def test_v2_index_scope_binds_git_mode_and_reads_old_scope_by_content(tmp_path: Path) -> None:
+    """跨轮内容封口含 Git 文件模式（M413 组）——blob 不变、模式 100644→100755 且最新轮未审 ⇒
+    `scope_drift` WARN 点名「文件模式」；最新轮重审当前模式 ⇒ 不告警。前轮记录无模式锚
+    （旧版产出）且内容未变 ⇒ 按原摘要读，不误报。"""
+    from _support.review_policy import manifest_digest
+
+    init_scope_repo(tmp_path, "file.txt")
+    (tmp_path / "file.txt").write_bytes(b"staged\n")
+    (tmp_path / "other.txt").write_bytes(b"other\n")
+    git(tmp_path, "add", "file.txt", "other.txt")
+    source = {"trees": ["."], "hash_source": "index"}
+    prior = v2_scope(tmp_path, ["file.txt"], **source)
+    assert prior["files"][0].get("git_mode") == "100644"
+    latest_other = v2_scope(tmp_path, ["other.txt"], **source)
+    assert scope_drifts(tmp_path, prior, latest_other) == []  # 内容与模式都未变
+
+    git(tmp_path, "config", "core.fileMode", "false")  # 工作树与索引一致，只看索引候选的模式变化
+    git(tmp_path, "update-index", "--chmod=+x", "file.txt")
+    d = write_report(tmp_path, {1: [], 2: []}, scopes={1: prior, 2: latest_other})
+    assert run(d).returncode == 0
+    result = closure(d)
+    assert [(e["path"], e["current_sha256"]) for e in result["scope_drift"]] == [
+        ("file.txt", sha("staged\n"))]
+    assert any("file.txt" in w and "文件模式" in w for w in result["warnings"]), result["warnings"]
+    assert scope_drifts(tmp_path, prior, v2_scope(tmp_path, ["file.txt", "other.txt"], **source)) == []
+
+    for item in prior["files"]:
+        item.pop("git_mode")
+    prior["sha256"] = manifest_digest(prior["trees"], prior["files"])
+    assert scope_drifts(tmp_path, prior, latest_other) == []
+
+
 @pytest.mark.parametrize("hash_source", ["index", "commit"])
 def test_git_scope_distinguishes_crlf_from_unstaged_content(tmp_path: Path, hash_source: str) -> None:
     def git(*args: str) -> bytes:

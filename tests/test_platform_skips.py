@@ -274,7 +274,11 @@ def inspect_test_file_ast(path: Path, root: Path) -> tuple[list[SkipDecl], list[
 
 def load_collected_fixtures(root: Path) -> dict[str, tuple[set[str], set[str]]]:
     """Load and schema-validate tests/fixtures/platform_collected/<env>.json for all 4 envs."""
+    from scripts.sync_artifacts import platform_nodes
+
     col_dir = root / "tests" / "fixtures" / "platform_collected"
+    common = json.loads((col_dir / "common.json").read_text(encoding="utf-8"))["nodes"]
+    assert isinstance(common, list) and len(common) == len(set(common))
     out: dict[str, tuple[set[str], set[str]]] = {}
     for env in VALID_ENV_LABELS:
         f = col_dir / f"{env}.json"
@@ -283,10 +287,10 @@ def load_collected_fixtures(root: Path) -> dict[str, tuple[set[str], set[str]]]:
         data = json.loads(f.read_text(encoding="utf-8"))
         if data.get("env") != env:
             raise AssertionError(f"{f} env 字段={data.get('env')!r} != {env!r}")
-        nodes = data.get("nodes")
+        nodes = platform_nodes(set(common), data, env)
         col_skips = data.get("collection_skipped_modules")
-        if not isinstance(nodes, list) or not isinstance(col_skips, list):
-            raise AssertionError(f"{f} 缺少列表字段 nodes/collection_skipped_modules")
+        if not isinstance(col_skips, list):
+            raise AssertionError(f"{f} 缺少列表字段 collection_skipped_modules")
         node_set = {_norm_nodeid(n) for n in nodes}
         if not node_set and not col_skips:
             raise AssertionError(f"{f} nodes 与 collection_skipped_modules 同时为空")

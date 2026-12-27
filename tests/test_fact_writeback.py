@@ -317,18 +317,27 @@ def test_apply_retire_with_narrow_exception_and_closure() -> None:
     lines = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
     # retire AC ⇒ 结构类清单行窄例外顺带删
     deltas = [{"op": "retire", "target_type": "AC", "target_id": "AC-DEMO-001",
-               "before_cells": [], "after_cells": []}]
+               "before_cells": ["AC-DEMO-001", "DEMO-R-01", "MANUAL-01"], "after_cells": []}]
     new_lines, conflicts = _apply_deltas(lines.copy(), deltas)
     assert conflicts == []
     text = "\n".join(new_lines)
     assert "AC-DEMO-001" not in text  # §五行 + 清单行都删了
     # retire RULE 而 AC 仍回指 ⇒ 闭包冲突（候选文档基面）
     deltas2 = [{"op": "retire", "target_type": "RULE", "target_id": "DEMO-R-01",
-                "before_cells": [], "after_cells": []}]
+                "before_cells": ["DEMO-R-01", "规则一", "FN-DEMO-001"], "after_cells": []}]
     lines3 = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
     new3, _ = _apply_deltas(lines3.copy(), deltas2)
     closure = _retire_closure_conflicts(new3, deltas2)
     assert closure and "DEMO-R-01" in closure[0]
+
+
+def test_retire_without_original_cells_is_refused_and_doc_unchanged() -> None:
+    """M410：modify/retire 没有变更前原值不得覆盖或删行；预览共用判据。"""
+    lines = _make_domain(Path("/tmp")).read_text(encoding="utf-8").splitlines()
+    delta = {"op": "retire", "target_type": "AC", "target_id": "AC-DEMO-001",
+             "before_cells": [], "after_cells": []}
+    changed, conflicts = _apply_deltas(lines.copy(), [delta])
+    assert changed == lines and "变更前" in conflicts[0]
 
 
 def test_retire_netting_candidate_base_nf2() -> None:
@@ -339,7 +348,7 @@ def test_retire_netting_candidate_base_nf2() -> None:
          "before_cells": ["AC-DEMO-001", "DEMO-R-01", "MANUAL-01"],
          "after_cells": ["AC-DEMO-001", "DEMO-R-99", "MANUAL-01"]},
         {"op": "retire", "target_type": "RULE", "target_id": "DEMO-R-01",
-         "before_cells": [], "after_cells": []},
+         "before_cells": ["DEMO-R-01", "规则一", "FN-DEMO-001"], "after_cells": []},
     ]
     new_lines, conflicts = _apply_deltas(lines.copy(), deltas)
     assert conflicts == []
@@ -445,7 +454,7 @@ def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> No
 
 
 def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatch) -> None:
-    """M395：变更收口 delta 与条目并入 base，外层始终是唯一最新需求事实（可重跑幂等）。
+    """M395 / M411：变更收口 delta 与条目并入 base，外层始终是唯一最新需求事实（可重跑幂等）。
 
     禁用 `merge_change_into_base`（置空返回）⇒ 本用例必红（M395）。
     """
@@ -483,6 +492,19 @@ def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatc
         node / REQUIREMENT_DOC_FILE, base / REQUIREMENT_DOC_FILE, base / "items.md",
         root / "product" / "facts" / "demo-facts.md",
     )}
+    # 域已写入、尚未暂存时并入 base 失败：恢复本轮，不能将失败写成已应用。
+    def fail_merge(*args, **kwargs):
+        assert "演示功能丙" in (root / "product/facts/demo-facts.md").read_text(encoding="utf-8")
+        raise OSError("模拟并入失败")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fw, "merge_change_into_base", fail_merge)
+        index = subprocess.check_output(["git", "write-tree"], cwd=root)
+        broken = run_closeout_gate(root, rel)
+        assert not broken["status_advanced"] and broken["status"] == "error", broken
+        assert "模拟并入失败" in str(broken["findings"])
+        assert all(p.read_bytes() == data for p, data in before.items())
+        assert current_attempt(node) is None and subprocess.check_output(["git", "write-tree"], cwd=root) == index
     lock = root / ".git" / "index.lock"
     lock.touch()
     try:
@@ -800,6 +822,24 @@ def test_closeout_gate_blocks_base_with_pending_increment(tmp_path: Path, monkey
     assert read_requirement_fields(req)["状态"] == "已拆"
 
 
+def test_empty_before_never_overwrites_parallel_edit(tmp_path: Path) -> None:
+    """M410：空 before 遇并行修订必须冲突，不能覆盖事实。"""
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir()
+    req = _prepare_gate_fixture(root)
+    doc = req / REQUIREMENT_DOC_FILE
+    doc.write_text(doc.read_text(encoding="utf-8").replace(r"FN-DEMO-001 \| 演示功能甲", ""), encoding="utf-8")
+    fact = root / "product/facts/demo-facts.md"
+    fact.write_text(fact.read_text(encoding="utf-8").replace("演示功能甲", "并行修订"), encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "parallel"], cwd=root, check=True)
+    original = fact.read_bytes()
+    gate = run_closeout_gate(root, "product/requirements/demo-req")
+    assert not gate["status_advanced"] and fact.read_bytes() == original, gate
+    assert "变更前" in str(gate)
+    preview, findings = render_preview(root, "product/requirements/demo-req")
+    assert "变更前" in str(findings) + preview
+
+
 def test_gate_conflict_keeps_split(tmp_path: Path, monkeypatch) -> None:
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
@@ -1006,7 +1046,7 @@ def test_fake_closeout_warn_M275(tmp_path: Path) -> None:
 
 
 def test_skipped_domain_blocks_advance_and_warn_exempt_NFA(tmp_path: Path, monkeypatch) -> None:
-    """NF-A：skipped 域（global_writeback_manual）⇒ 不推进已收口 + 人工义务清单；
+    """M412 / NF-A：skipped 域（global_writeback_manual）⇒ 不推进已收口 + 人工义务清单；
     attempt 记 skipped 一等态；假收口 WARN 豁免基 = 非 skipped 域全 applied。"""
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
@@ -1043,6 +1083,15 @@ def test_skipped_domain_blocks_advance_and_warn_exempt_NFA(tmp_path: Path, monke
                 if (d or {}).get("status") != "skipped")
         for r in rows)
     assert machine_seen is True
+    fact = root / "product/facts/demo-facts.md"
+    original = fact.read_bytes()
+    retry = run_closeout_gate(root, "product/requirements/demo-req")
+    assert retry["domains"]["demo"]["status"] == "applied", retry
+    assert fact.read_bytes() == original and retry["written_files"] == []
+    fact.write_bytes(original + b"\nmanual edit\n")
+    changed = run_closeout_gate(root, "product/requirements/demo-req")
+    assert changed["domains"]["demo"]["status"] == "conflict"
+    assert fact.read_bytes().endswith(b"manual edit\n")
 
 
 def test_second_delta_table_failclosed_NFD() -> None:

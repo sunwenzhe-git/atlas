@@ -31,5 +31,5 @@ paths:
 
 ## 维护约定
 
-- **事实区**：标记内由 `refresh_structure.py`（`after_finish` hook）刷新。
+- **事实区**：标记内由 `refresh_structure.py --chain`刷新。
 - **语义区**：标记外内容由 AI / 结构环语义区（AI） 维护。

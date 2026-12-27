@@ -16,8 +16,17 @@
      `.atlas/runs/`（运行态：E2E 汇总 / check 事件 / write-claims）保留不删；
      历史装配残留的 .atlas/tests 经 MANIFEST 基线闸后清理。
   2. 每个 skills/atlas-*/ 以整目录副本装到各平台 skill 目录（SKILL.md 为自包含
-     正本，非瘦桩；副本随 --update 整体刷新，正本/副本漂移以源仓为准回写）。
-  3. 清理源包已退役的 skill 残留（<平台>/skills/atlas-*）。
+     正本，非瘦桩；副本随 --update 逐文件刷新，正本/副本漂移以源仓为准回写）。
+  3. 平台文件先证归属再落盘（RFC-20261226-01 §2.1）：实际落点与逐文件摘要登记在
+     `.atlas/MANIFEST.json` 的 `platform` 段；按文件同步，不按前缀删目录。
+       - 可写：登记旧值与盘上一致，或内容已等于来包（幂等恢复）；
+       - 指名停止、零写入（干跑同判）：无主同名（与来包不同且无匹配旧值）、
+         已登记但本地改过（`--force` 可覆盖，仅限这一类）、路径含链接 / 类型不符、
+         平台清单形态或路径非法；
+       - 自动清退只限「已登记且仍匹配旧值」的文件，额外文件、自建目录、未选平台保留；
+       - 旧安装凭旧清单 `files["skills/…"]` 的旧值升级；agent 没有旧值：与来包逐字节
+         相同即无需操作，不同则同样是无主同名冲突，由维护者自行备份移走后重跑；
+       - `--no-skill` 与未选平台不丢此前平台基线；中途失败按实况重落基线，重跑续装。
   4. 建资产根骨架（默认 product/；已有内容永不覆盖）与执行层骨架
      （`.atlas/tasks`、`.atlas/spec/structure`、`.atlas/spec/conventions`）。
   5. 项目接线：AGENTS.md 的 atlas 指针段、extractor 测试配置、`.gitignore`、
@@ -36,6 +45,8 @@
   未提交改动。已跟踪触点脏 ⇒ 拒（--force 越过）；触点整目录未跟踪（如 .atlas/
   不入库）⇒ WARN 放行、不消费 --force（覆盖自负，先回灌更稳）。守卫在 --dry-run
   下同样执行：预览报同样的阻塞原因、零落盘（只保证零落盘，不保证零拒绝）。
+  平台文件面的归属判定不参考 git 状态：工作树干净不等于已获授权，`--force` 也只覆盖
+  已登记（路径归属可证）的普通文件，不覆盖无主同名文件、链接与类型不符项。
 
 幂等：.atlas/ 与 skill 副本默认刷新（属包下发物，用 --no-skill 跳过 skill）；
       资产根下的既有内容永不覆盖；AGENTS.md 指针段与接线触点就地更新、重跑即恢复。
@@ -48,11 +59,13 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -95,6 +108,8 @@ pkg_dirs = ["shared", "rings", "apply", "scripts", "templates",
 ASSEMBLY_ROOT_FILES = ("LICENSE", "NOTICE", "package.json", "VERSION", "MANIFEST.json")
 # 历史装配残留目录（RFC-20261114-01：--update 会在基线闸后清理）。
 ASSEMBLY_CLEANUP_DIRS = ("tests",)
+# 平台副本不装的运行态 / 缓存名（与 cp_r 的忽略集同口径）。
+PLATFORM_SKIP_NAMES = frozenset({".DS_Store", "__pycache__", ".pytest_cache"})
 
 
 def is_assembly_touchpoint(rel_path: str) -> bool:
@@ -347,6 +362,227 @@ def check(label: str, path: str) -> None:
         FAIL = 1
 
 
+# ---------------------------------------------------------------- 平台写回（RFC-20261226-01 §2.1）
+
+class PlatformChanged(OSError):
+    """替换前复核未过：目标文件的盘上状态与计划时不一致，未覆盖。"""
+
+
+def _file_sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _is_link(st: os.stat_result) -> bool:
+    """符号链接，以及 Windows 上的重解析点（junction）：写入与删除都不得穿过它们。"""
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0))
+
+
+def _disk_state(path: Path) -> tuple[str, str]:
+    """文件现状：(`absent` | `file` | `link` | `dir` | `other`, 内容摘要)。不跟随链接。"""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return "absent", ""
+    if _is_link(st):
+        return "link", ""
+    if stat.S_ISDIR(st.st_mode):
+        return "dir", ""
+    if not stat.S_ISREG(st.st_mode):
+        return "other", ""
+    return "file", _file_sha(path)
+
+
+def _is_agent_rel(rel: str, agent_bases: list[str]) -> bool:
+    """`rel` 是否是 agent 配置落点：`<agent 目录>/<名>` 恰一级（`.agents/` 与 `.agents/skills/` 前缀重叠，不能只看前缀）。"""
+    return any(rel.startswith(b + "/") and rel.count("/") == b.count("/") + 1 for b in agent_bases)
+
+
+def _chain_problem(root: Path, rel: str) -> tuple[str, str]:
+    """`root` 下 `rel` 的各级父目录不得是链接或非目录。返回 (问题路径, 说明)；无问题 ⇒ ("", "")。"""
+    cur = root
+    for part in rel.split("/")[:-1]:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return "", ""
+        if _is_link(st):
+            return cur.relative_to(root).as_posix(), "是链接"
+        if not stat.S_ISDIR(st.st_mode):
+            return cur.relative_to(root).as_posix(), "不是目录"
+    return "", ""
+
+
+def platform_plan(target: Path, atlas_dest: Path, pkg: Path, pd, skills: list[Path],
+                  platform_dirs: list[str], agent_bases: list[str], *,
+                  install_skill: bool, force: bool) -> dict:
+    """平台写回计划：先证归属，再定每个平台文件是写、换、留还是退。
+
+    归属证据只有清单里的旧值：`MANIFEST.platform` 登记过该路径（路径归属可证），或旧版
+    清单 `files["skills/<名>/…"]` 与盘上内容相同（升级依据，仅 VERSION 配套时成立）。
+    内容等于来包 ⇒ 幂等恢复；此外与来包不同的同名文件都是无主冲突。`atlas-*` 名字前缀、
+    git 是否干净都不算证据。
+
+    返回的 dict：
+      damaged      平台清单形态 / 路径非法说明；非空 ⇒ 调用方零写入停止
+      untrusted    清单可读但不配套（半态）的说明；非空 ⇒ 旧值不作依据、原样携带
+      carry        本次结束后应登记的平台段（未选平台与 --no-skill 的登记原样在内）
+      incoming     {目标相对路径: 来包摘要}
+      writes       [(目标相对路径, 源文件, 计划时盘上摘要)]，摘要 "" = 计划时缺席
+      removes      [目标相对路径]：已登记、仍匹配旧值、来包已无 ⇒ 清退
+      conflicts    [(类别, 目标相对路径, 说明)]：无主同名 / 本地已改 / 链接 / 类型不符
+      overridden   [目标相对路径]：--force 覆盖的「本地已改」文件（已登记）
+      notes        [说明行]：保留下来并退出登记的退役文件
+      unregistered [平台相对目录]：来包已无、平台清单未登记的 atlas-* 目录（不动，只提示）
+    """
+    root = Path(target)
+    plan = {"damaged": [], "untrusted": "", "carry": {}, "incoming": {}, "writes": [],
+            "removes": [], "conflicts": [], "overridden": [], "notes": [], "unregistered": []}
+    data, why = pd.read_manifest(atlas_dest)
+    trusted = data is not None and not why
+    section = data.get("platform", {}) if data is not None else {}
+    plan["damaged"] = pd.platform_section_errors(
+        section, pd.PLATFORM_SKILL_DIRS, pd.PLATFORM_AGENT_BASES)
+    if plan["damaged"]:
+        return plan
+    if data is not None and why and section:
+        plan["untrusted"] = why
+    carry = dict(section)
+    legacy = data["files"] if trusted else {}
+
+    def registered(rel: str) -> str | None:
+        return section.get(rel) if trusted else None
+
+    def legacy_value(rel: str) -> str | None:
+        if not trusted:
+            return None
+        for d in platform_dirs:
+            if rel.startswith(d + "/") and rel.count("/") >= d.count("/") + 2:
+                return legacy.get("skills/" + rel[len(d) + 1:])
+        return None
+
+    incoming: dict[str, Path] = {}
+    if install_skill:
+        for skill in skills:
+            members = [f for f in sorted(skill.rglob("*"))
+                       if f.is_file() and not (set(f.relative_to(skill).parts) & PLATFORM_SKIP_NAMES)]
+            for d in platform_dirs:
+                for f in members:
+                    incoming[f"{d}/{skill.name}/{f.relative_to(skill).as_posix()}"] = f
+        agents_root = pkg / "agents"
+        if agents_root.is_dir():
+            for agent in sorted(agents_root.glob("*.md")):
+                if agent.is_file():
+                    for b in agent_bases:
+                        incoming[f"{b}/{agent.name}"] = agent
+    plan["incoming"] = {rel: _file_sha(src) for rel, src in incoming.items()}
+
+    for rel, src in incoming.items():
+        new = plan["incoming"][rel]
+        reg = registered(rel)
+        old = reg if reg is not None else legacy_value(rel)
+        where, what = _chain_problem(root, rel)
+        if where:
+            plan["conflicts"].append(("链接" if what == "是链接" else "类型不符", where,
+                                      f"路径组件{what}，拒绝经其写入"))
+            continue
+        kind, disk = _disk_state(root / rel)
+        if kind == "link":
+            plan["conflicts"].append(("链接", rel, "是链接，拒绝覆盖"))
+        elif kind not in ("absent", "file"):
+            plan["conflicts"].append(("类型不符", rel, "不是普通文件"))
+        elif kind == "file" and disk == new:
+            carry[rel] = new  # 等于来包内容：幂等恢复并登记
+        elif kind == "file" and reg is not None and disk != reg:
+            if force:
+                plan["overridden"].append(rel)
+                plan["writes"].append((rel, src, disk))
+            else:
+                plan["conflicts"].append(("本地已改", rel, "与登记旧值不同；确认覆盖请加 --force"))
+        elif kind == "file" and old is not None and disk == old:
+            plan["writes"].append((rel, src, disk))  # 旧值匹配：归属可证
+        elif kind == "file":
+            plan["conflicts"].append(("无主同名", rel, "与来包内容不同，且无匹配的旧值"))
+        else:
+            plan["writes"].append((rel, src, ""))
+
+    managed = tuple(f"{d}/" for d in platform_dirs) + tuple(f"{b}/" for b in agent_bases)
+    if trusted and install_skill:
+        for rel, old in sorted(section.items()):
+            if rel in incoming or not rel.startswith(managed):
+                continue  # 未选平台的登记原样携带
+            where, what = _chain_problem(root, rel)
+            kind, disk = _disk_state(root / rel) if not where else ("link", "")
+            if kind == "absent":
+                carry.pop(rel, None)
+            elif kind == "file" and disk == old:
+                plan["removes"].append(rel)
+            else:
+                carry.pop(rel, None)
+                why_keep = f"路径组件{what}" if where else "与登记旧值不同或不是普通文件"
+                plan["notes"].append(f"保留 {rel}（来包已无此文件；{why_keep}，未清退，已退出登记）")
+        for d in platform_dirs:
+            base = root / d
+            if not base.is_dir():
+                continue
+            for child in sorted(base.glob("atlas-*")):
+                if not child.is_dir() or _is_link(os.lstat(child)):
+                    continue
+                prefix = f"{d}/{child.name}/"
+                if not any(r.startswith(prefix) for r in incoming) and \
+                        not any(r.startswith(prefix) for r in section):
+                    plan["unregistered"].append(prefix.rstrip("/"))
+    plan["carry"] = carry
+    return plan
+
+
+def _prune_empty_dirs(root: Path, rel: str, depth: int) -> None:
+    """清退后修剪被清空的自有目录：从文件所在目录逐级向上到平台前缀目录为止（平台根不删）。"""
+    stop = root.joinpath(*rel.split("/")[:depth])
+    d = (root / rel).parent
+    while d != stop:
+        try:
+            os.rmdir(d)  # 非空 ⇒ OSError ⇒ 停止上溯
+        except OSError:
+            return
+        d = d.parent
+
+
+def _platform_apply(plan: dict, root: Path, rels: list[str], prefixes: tuple[str, ...]) -> None:
+    """按计划写入 / 清退给定平台文件，并同步 `plan["carry"]`（中途失败时 carry 即实况）。"""
+    writes = {rel: (src, disk) for rel, src, disk in plan["writes"]}
+    for rel in rels:
+        if rel in writes:
+            src, disk = writes[rel]
+            where, what = _chain_problem(root, rel)
+            if where:
+                raise PlatformChanged(f"{where}：路径组件{what}，未写入")
+            dst = root / rel
+            # 替换前复核：先落临时件，再核盘上状态仍与计划时一致，最后原子换入。
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".atlas-tmp")
+            try:
+                shutil.copy2(src, tmp)
+                kind, now = _disk_state(dst)
+                if not ((kind == "absent" and not disk) or (kind == "file" and now == disk)):
+                    raise PlatformChanged(f"{rel}：计划后盘上状态已变（{kind}），未覆盖")
+                os.replace(tmp, dst)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            plan["carry"][rel] = plan["incoming"][rel]
+        elif rel in plan["removes"]:
+            # 清退前同判：仍是计划时那个「已登记且匹配旧值」的普通文件，且路径链无链接。
+            kind, now = _disk_state(root / rel)
+            where, what = _chain_problem(root, rel)
+            if where or kind != "file" or now != plan["carry"].get(rel):
+                raise PlatformChanged(f"{rel}：计划后盘上状态已变（{kind}），未清退")
+            (root / rel).unlink()
+            plan["carry"].pop(rel, None)
+            depth = next(len(p.split("/")) for p in prefixes if rel.startswith(p + "/"))
+            _prune_empty_dirs(root, rel, depth)
+
+
 def main() -> None:
     global TARGET, IS_UPDATE, FORCE, DRY_RUN, INSTALL_SKILL, INSTALL_WIRING
     global ASSETS_ROOT_ARG, ADR_DIR_ARG, FAIL
@@ -506,16 +742,70 @@ def main() -> None:
                 say("         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌")
                 say("         （比对副本与源包目录）再刷新更稳。")
 
+    # 摘要 / 清单单源（装配基线、平台归属判据都依赖它）：不可用 ⇒ 在任何写入之前停止。
+    try:
+        pd = _load_pkg_digest_module()
+    except Exception as _exc:  # noqa: BLE001
+        say(f"错误：无法加载 scripts/pkg_digest.py（{_exc}）：装配基线与平台归属判据不可用，未写入任何文件。")
+        die(1)
+
     # 探测目标项目实际使用的平台目录
-    platform_dirs: list[str] = []
-    for probe, rel in ((".agents/skills", ".agents/skills"),
-                       (".claude/skills", ".claude/skills"),
-                       (".codex/skills", ".codex/skills")):
-        if os.path.isdir(os.path.join(TARGET, probe)):
-            platform_dirs.append(rel)
+    platform_dirs: list[str] = [rel for rel in pd.PLATFORM_SKILL_DIRS
+                                if os.path.isdir(os.path.join(TARGET, rel))]
     if not platform_dirs:
         say("警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。")
         platform_dirs = [".agents/skills"]
+    # agent 配置落点：`.agents` 恒装；另两处只在该平台目录已存在时装。
+    agent_bases: list[str] = [
+        b for b in pd.PLATFORM_AGENT_BASES
+        if b == ".agents" or os.path.isdir(os.path.join(TARGET, os.path.dirname(b)))]
+    skill_srcs = (sorted(p for p in (PKG / "skills").iterdir() if p.is_dir())
+                  if (PKG / "skills").is_dir() else [])
+
+    # 平台写回计划：先校验清单形态、路径与目标归属，再进入任何写入（干跑同判、零写入）。
+    plan = platform_plan(Path(TARGET), Path(TARGET, ".atlas"), PKG, pd, skill_srcs, platform_dirs,
+                         agent_bases, install_skill=INSTALL_SKILL, force=FORCE)
+    if plan["damaged"]:
+        say(f"错误：.atlas/MANIFEST.json 的平台清单形态或路径非法（{len(plan['damaged'])} 项），"
+            "未写入任何文件：")
+        for item in plan["damaged"][:10]:
+            say(f"       - {item}")
+        say("人工处理：platform 段的键须是平台落点相对路径（.agents、.claude、.codex 之下），"
+            "值须是 sha256；")
+        say("          核对并移除非法条目后重跑，或删除 .atlas/MANIFEST.json 与 .atlas/VERSION 后重装")
+        say("          （平台文件按无旧值处理：等于来包的幂等恢复，不同的指名停止）。")
+        die(2)
+    if plan["conflicts"]:
+        kinds: list[str] = []
+        for kind, _, _ in plan["conflicts"]:
+            if kind not in kinds:
+                kinds.append(kind)
+        say(f"错误：平台文件归属无法证明（{'、'.join(kinds)}，共 {len(plan['conflicts'])} 项），"
+            "未写入任何文件：")
+        for kind, rel, detail in plan["conflicts"][:30]:
+            say(f"       - {kind}：{rel}（{detail}）")
+        if len(plan["conflicts"]) > 30:
+            say(f"       - …共 {len(plan['conflicts'])} 项")
+        guidance = {
+            "无主同名": "与来包逐文件比对（skills/<名>/…、agents/<名>），确认取舍后自行备份移走或删除，再重跑",
+            "本地已改": "先回灌或备份；确认覆盖则加 --force（只覆盖已登记的普通文件）",
+            "链接": "移除链接或改回普通文件、普通目录后重跑",
+            "类型不符": "移除链接或改回普通文件、普通目录后重跑",
+        }
+        say("人工处理：")
+        shown: list[str] = []
+        for kind in kinds:
+            if guidance[kind] not in shown:
+                shown.append(guidance[kind])
+                say(f"       - {kind}：{guidance[kind]}")
+        die(2)
+    if plan["untrusted"]:
+        say(f"  [WARN] 平台清单不作归属依据（{plan['untrusted']}）："
+            "只按来包内容幂等比对、不清退，清单原样保留。")
+    if plan["overridden"]:
+        say(f"  [WARN] --force：覆盖本地已改的平台文件 {len(plan['overridden'])} 项（覆盖自负）：")
+        for rel in plan["overridden"][:20]:
+            say(f"         - 本地已改 {rel}")
 
     # ---------------------------------------------------------------- 布局配置
 
@@ -720,50 +1010,80 @@ def main() -> None:
 
     # ---------------------------------------------------------------- 2/3. skill 副本与清理
 
+    root = Path(TARGET)
+
+    def _pnote(text: str) -> None:
+        say("      " + ("[dry-run] " if DRY_RUN else "") + text)
+
+    def _dry_summary(prefix: str) -> None:
+        """干跑预览：一个落点前缀下将新增 / 替换 / 已一致的文件数。"""
+        writes = [disk for rel, _, disk in plan["writes"] if rel.startswith(prefix)]
+        adds = sum(1 for disk in writes if not disk)
+        total = sum(1 for rel in plan["incoming"] if rel.startswith(prefix))
+        say(f"      [dry-run] {prefix.rstrip('/')}：新增 {adds} / 替换 {len(writes) - adds}"
+            f" / 一致 {total - len(writes)}")
+
+    def _apply(rels: list[str]) -> None:
+        """真跑才执行；中途失败 ⇒ 基线按实况重落 + 人工处理指引 + exit 1。"""
+        if DRY_RUN:
+            return
+        try:
+            _platform_apply(plan, root, rels, tuple(platform_dirs) + tuple(agent_bases))
+        except OSError as exc:
+            left = [rel for rel, _, _ in plan["writes"]
+                    if plan["carry"].get(rel) != plan["incoming"][rel]]
+            left += [rel for rel in plan["removes"] if rel in plan["carry"]]
+            pd.stamp_file(Path(SCRIPT_DIR), Path(atlas_dest, "VERSION"), platform=plan["carry"])
+            say(f"错误：平台文件写入中断（{exc}）；未完成 {len(left)} 项，已完成的已按实况登记：")
+            for rel in left[:20]:
+                say(f"       - {rel}")
+            say("       .atlas 已刷新；重跑同一命令即可续装未完成项，若仍失败请人工处理上述文件。")
+            die(1)
+
     if INSTALL_SKILL:
         say("[2/4] 装配 skill 副本")
-        skill_srcs = sorted((PKG / "skills").iterdir()) if (PKG / "skills").is_dir() else []
+        skill_writes: list[str] = []
         if not skill_srcs:
             say("      未发现 skills/*，跳过。")
         else:
             for skill_src in skill_srcs:
-                if not skill_src.is_dir():
-                    continue
                 name = skill_src.name
-                for rel in platform_dirs:
-                    dest = os.path.join(TARGET, rel, name)
-                    run(f"rm -rf {dest}", action=lambda dest=dest: rm_rf(Path(dest)))
-                    run(f"mkdir -p {TARGET}/{rel}",
-                        action=lambda rel=rel: mkdir_p(Path(TARGET) / rel))
-                    run(f"cp -R {skill_src} {dest}",
-                        action=lambda s=skill_src, d=dest: cp_r(s, Path(d)))
+                if DRY_RUN:
+                    for rel in platform_dirs:
+                        _dry_summary(f"{rel}/{name}/")
                 say(f"      -> {name}（{len(platform_dirs)} 个平台）")
+            for rel, _, disk in plan["writes"]:
+                if not _is_agent_rel(rel, agent_bases):
+                    skill_writes.append(rel)
+                    if disk:
+                        _pnote(f"~ {rel}（已证归属，替换）")
+        _apply(skill_writes)
 
         say("[2/4] 清理历史与退役 skill")
-        for rel in platform_dirs:
-            for stale in sorted((Path(TARGET) / rel).glob("atlas-*")):
-                if not stale.is_dir():
-                    continue
-                stale_name = stale.name
-                if not os.path.isdir(os.path.join(SCRIPT_DIR, "skills", stale_name)):
-                    run(f"rm -rf {stale}", action=lambda s=stale: rm_rf(s))
-                    say(f"      - 移除 {rel}/{stale_name}（源包已无此 skill）")
+        for rel in plan["removes"]:
+            _pnote(f"- 移除 {rel}（来包已无此文件，旧值匹配）")
+        _apply(list(plan["removes"]))
+        for note in plan["notes"]:
+            say(f"      {note}")
+        for d in plan["unregistered"]:
+            say(f"      = 保留 {d}/（来包已无此 skill，平台清单未登记，未清退；确认弃用请手动删除）")
 
         # agent 配置（如 atlas-reviewer）
         if os.path.isdir(os.path.join(SCRIPT_DIR, "agents")):
+            agent_writes: list[str] = []
             for agent_src in sorted((PKG / "agents").glob("*.md")):
                 if not agent_src.is_file():
                     continue
-                agent_name = agent_src.name
-                for agent_base in (".agents", ".claude/agents", ".codex/agents"):
-                    if agent_base == ".agents" or os.path.isdir(
-                            os.path.join(TARGET, os.path.dirname(agent_base))):
-                        run(f"mkdir -p {TARGET}/{agent_base}",
-                            action=lambda b=agent_base: mkdir_p(Path(TARGET) / b))
-                        run(f"cp {agent_src} {TARGET}/{agent_base}/{agent_name}",
-                            action=lambda s=agent_src, b=agent_base, n=agent_name:
-                            cp_f(s, Path(TARGET) / b / n))
-                say(f"      -> agent {agent_name}")
+                if DRY_RUN:
+                    for agent_base in agent_bases:
+                        _dry_summary(f"{agent_base}/{agent_src.name}")
+                say(f"      -> agent {agent_src.name}")
+            for rel, _, disk in plan["writes"]:
+                if _is_agent_rel(rel, agent_bases):
+                    agent_writes.append(rel)
+                    if disk:
+                        _pnote(f"~ {rel}（已证归属，替换）")
+            _apply(agent_writes)
     else:
         say("[2/4] 跳过 skill（--no-skill）")
         say("[2/4] 跳过 skill 清理（--no-skill）")
@@ -989,10 +1309,9 @@ def main() -> None:
     if DRY_RUN:
         say("  [dry-run] 装配版本戳（未落盘：干跑不产生装配态变更）")
     else:
-        sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
         try:
-            from pkg_digest import stamp_file  # noqa: E402
-            digest = stamp_file(Path(SCRIPT_DIR), Path(atlas_dest, "VERSION"))
+            digest = pd.stamp_file(Path(SCRIPT_DIR), Path(atlas_dest, "VERSION"),
+                                   platform=plan["carry"])
         except Exception:  # noqa: BLE001 —— 硬错而非 WARN（F37）：装配 0 文件不是合法装配
             say("  [FAIL] 版本戳落盘失败：装配集为空或 pkg_digest 不可用 ⇒ 装配态无法对账。")
             diag = join_command([sys.executable, os.path.join(SCRIPT_DIR, "scripts", "pkg_digest.py"), SCRIPT_DIR])
