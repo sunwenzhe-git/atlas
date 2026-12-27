@@ -4897,7 +4897,7 @@ def test_post_merge_hint_fast_forward_without_merges_uses_range(tmp_path: Path) 
 
 
 def test_post_merge_hint_fast_forward_onto_merge_commit_gives_no_command(tmp_path: Path) -> None:
-    """分支先合过主干再合回：主干快进到一个本身是合并提交的 HEAD——按父数判会撤错方向。"""
+    """M422（RFC-20261227-01 件 1）：分支先合过主干再合回：主干快进到一个本身是合并提交的 HEAD——按父数判会撤错方向。"""
     r = _bare_repo(tmp_path / "r")
     _git(r, "checkout", "-q", "-b", "side")
     _commit(r, "s.txt", "s\n", "s1")
@@ -4917,7 +4917,7 @@ def test_post_merge_hint_fast_forward_onto_merge_commit_gives_no_command(tmp_pat
 
 
 def test_post_merge_hint_fast_forward_with_merge_in_range_gives_no_command(tmp_path: Path) -> None:
-    """快进到普通提交、但区间里有更早的合并提交：实测 range revert 会先撤一半再报错。"""
+    """M420（RFC-20261227-01 件 1）：快进到普通提交、但区间里有更早的合并提交：实测 range revert 会先撤一半再报错。"""
     r = _bare_repo(tmp_path / "r")
     _git(r, "checkout", "-q", "-b", "side")
     _commit(r, "s.txt", "s1\n", "s1")
@@ -4937,7 +4937,7 @@ def test_post_merge_hint_fast_forward_with_merge_in_range_gives_no_command(tmp_p
 
 
 def test_post_merge_hint_rerun_after_merge_is_noop(tmp_path: Path) -> None:
-    """对已并入的分支重跑 merge：git 报 Already up to date 仍退出 0，不得给出指向无关提交的撤销命令。"""
+    """M421（RFC-20261227-01 件 1）：对已并入的分支重跑 merge：git 报 Already up to date 仍退出 0，不得给出指向无关提交的撤销命令。"""
     r = _bare_repo(tmp_path / "r")
     _git(r, "checkout", "-q", "-b", "side")
     _commit(r, "s.txt", "s\n", "s1")
@@ -5018,6 +5018,7 @@ def test_post_merge_check_timeout_is_fail_and_reaps_process_group(tmp_path: Path
 
 
 def test_worktree_merge_post_check_red_exits_gate_fail_with_revert_hint(tmp_path: Path) -> None:
+    """M419（RFC-20261227-01 件 1）：摘掉合并后快检调用 ⇒ 本用例必红（断言「已合并 wt-a」）。"""
     root = _wt_project(tmp_path, check_fails=True)
     wt = tmp_path / "wt-a"
     p = run(root, "worktree", "init", "--name", "a", "--path", str(wt))

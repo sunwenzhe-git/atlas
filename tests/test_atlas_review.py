@@ -1114,6 +1114,7 @@ def _review_request_text(root: Path) -> str:
 
 
 def test_session_dispatch_lists_matching_conventions(tmp_path: Path) -> None:
+    """M423（RFC-20261227-01 件 2）：摘掉派工单「本仓约定」节 ⇒ 本用例必红。"""
     root = make_project(tmp_path, executor="session")
     _write_convention(root, "errors.md", ["src/*.ts"], "错误处理约定")
     _write_convention(root, "ui.md", ["web/*.tsx"], "界面约定")
@@ -1158,6 +1159,7 @@ def test_session_dispatch_conventions_cap_at_three_and_skip_testid(tmp_path: Pat
 
 
 def test_session_dispatch_derived_testid_is_never_listed(tmp_path: Path) -> None:
+    """M424（RFC-20261227-01 件 2）：去掉 testid.md 排除 ⇒ 本用例必红。"""
     root = make_project(tmp_path, executor="session")
     conv = root / ".atlas" / "spec" / "conventions"
     conv.mkdir(parents=True, exist_ok=True)
@@ -1191,7 +1193,7 @@ def test_conventions_pointers_unavailable_vs_miss(tmp_path: Path) -> None:
 
 
 def test_background_includes_domain_review_guidance_pointers(tmp_path: Path) -> None:
-    """§10.5 按域审查指引：自动 background 按指针列出 REVIEW-*.md，不复制正文（RFC-20261227-01 落刀同批接线）。"""
+    """M425（RFC-20261227-01 §10.5 接线）：§10.5 按域审查指引：自动 background 按指针列出 REVIEW-*.md，不复制正文（落刀同批接线）。"""
     root = make_project(tmp_path)
     rd = root / "product" / "reviews"
     rd.mkdir(parents=True, exist_ok=True)
