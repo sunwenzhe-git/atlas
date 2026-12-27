@@ -605,6 +605,17 @@ def test_closeout_step10_has_no_reuse_bypass() -> None:
     assert "步骤10复用" not in text
 
 
+def test_closeout_step3_reversibility_clause_pinned() -> None:
+    """步骤 3 风险表：中 / 高风险两格必须带可逆性确认与撤销步骤落盘（RFC-20261227-01 件 3）。"""
+    text = CLOSEOUT.read_text(encoding="utf-8")
+    mid = next(ln for ln in text.splitlines() if ln.startswith("| **中风险** |"))
+    high = next(ln for ln in text.splitlines() if ln.startswith("| **高风险** |"))
+    assert "负责人确认可一步 revert" in mid, mid
+    assert "负责人确认可逆性" in high, high
+    assert "由实现方起草撤销步骤、负责人确认" in high, high
+    assert "随落主干那笔提交的说明落盘" in high, high
+
+
 def test_cli_missing_clean_error(tmp_path: Path) -> None:
     root = make_project(tmp_path, cli="/nonexistent/ocr")
     p = run(root, *BASE)
@@ -1076,3 +1087,172 @@ def test_session_range_mode_only_commit_changes_candidate_and_scope(tmp_path: Pa
     subprocess.run(["git", "update-index", "--chmod=-x", "src/a.ts"], cwd=root, check=True)
     ok, why = _scope_matches(root.resolve(), review)
     assert not ok and "文件模式" in why and "src/a.ts" in why, (ok, why)
+
+
+# ── 本仓约定指针（RFC-20261227-01 件 2；2026-12-27）─────────────────────────────
+
+def _write_convention(root: Path, name: str, paths: list[str], body: str = "") -> None:
+    conv = root / ".atlas" / "spec" / "conventions"
+    conv.mkdir(parents=True, exist_ok=True)
+    lines = ["---", "paths:"] + [f"  - {g}" for g in paths] + ["---", f"# {name}"]
+    if body:
+        lines.append(body)
+    (conv / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _load_review_module():
+    spec = importlib.util.spec_from_file_location("atlas_review_mod", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    if str(PKG_ROOT) not in sys.path:
+        sys.path.insert(0, str(PKG_ROOT))
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _review_request_text(root: Path) -> str:
+    return (report_dir(root) / "review-request.md").read_text(encoding="utf-8")
+
+
+def test_session_dispatch_lists_matching_conventions(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    _write_convention(root, "errors.md", ["src/*.ts"], "错误处理约定")
+    _write_convention(root, "ui.md", ["web/*.tsx"], "界面约定")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "## 本仓约定（对照审查）" in req, req
+    assert ".atlas/spec/conventions/errors.md" in req, req
+    assert "conventions/ui.md" not in req, req
+    assert "约定只是证据源" in req, req
+    assert "convention_stale" in req, req
+    assert "≤ N + 8 + k" in req, req
+
+
+def test_session_dispatch_conventions_miss(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "本仓约定：未命中" in req, req
+
+
+def test_session_dispatch_conventions_cap_at_three_and_skip_testid(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    for n in ("a", "b", "c", "d"):
+        _write_convention(root, f"{n}.md", ["src/*.ts"], "x")
+    (root / ".atlas/spec/conventions/testid.md").write_text(
+        "---\npaths:\n  - src/*.ts\n---\n# 派生件\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "命中 3 份" in req, req
+    assert "conventions/a.md" in req and "conventions/c.md" in req, req
+    assert "conventions/d.md" not in req, req
+    assert "conventions/testid.md" not in req, req
+
+
+def test_session_dispatch_derived_testid_is_never_listed(tmp_path: Path) -> None:
+    root = make_project(tmp_path, executor="session")
+    conv = root / ".atlas" / "spec" / "conventions"
+    conv.mkdir(parents=True, exist_ok=True)
+    (conv / "testid.md").write_text(
+        "---\npaths:\n  - src/*.ts\n---\n# 派生件\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    req = _review_request_text(root)
+    assert "本仓约定：未命中" in req, req
+    assert "testid.md" not in req, req
+
+
+def test_conventions_pointers_unavailable_vs_miss(tmp_path: Path) -> None:
+    mod = _load_review_module()
+    root = make_project(tmp_path, executor="session")
+    _write_convention(root, "errors.md", ["src/*.ts"], "x")
+    specs, state = mod._conventions_pointers(root, None, None)
+    assert specs == [] and state == "unavailable"
+    specs, state = mod._conventions_pointers(root, [], None)
+    assert specs == [] and state == "unavailable"
+    specs, state = mod._conventions_pointers(root, ["web/x.tsx"], None)
+    assert specs == [] and state == "miss"
+    specs, state = mod._conventions_pointers(root, ["src/a.ts"], None)
+    assert state == "hit" and [s["rel"] for s in specs] == [".atlas/spec/conventions/errors.md"]
+    specs, state = mod._conventions_pointers(root, ["src/a.ts", "docs/x.md"], ["src/*.ts"])
+    assert state == "hit"
+    specs, state = mod._conventions_pointers(root, ["docs/x.md"], ["src/*.ts"])
+    assert state == "miss" and specs == []
+
+
+def test_background_includes_domain_review_guidance_pointers(tmp_path: Path) -> None:
+    """§10.5 按域审查指引：自动 background 按指针列出 REVIEW-*.md，不复制正文（RFC-20261227-01 落刀同批接线）。"""
+    root = make_project(tmp_path)
+    rd = root / "product" / "reviews"
+    rd.mkdir(parents=True, exist_ok=True)
+    (rd / "REVIEW-billing.md").write_text("# 计费域审查指引\nSENTINEL-BODY-不应复制\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 按域审查指引（§10.5，可选）" in bg, bg
+    assert "product/reviews/REVIEW-billing.md" in bg, bg
+    assert "SENTINEL-BODY-不应复制" not in bg, "只给指针，不复制正文"
+
+
+def test_background_without_domain_review_guidance_declares_none(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 按域审查指引（§10.5，可选）" in bg and "缺文件 = 合法降级" in bg, bg
+
+
+def test_auto_background_includes_conventions(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write_convention(root, "errors.md", ["src/*.ts"], "错误处理约定")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    p = run(root, "--unit", "U", "--staged", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert "## 本仓约定（对照审查）" in bg, bg
+    assert "conventions/errors.md" in bg, bg
+    assert "convention_stale" in bg, bg
+
+
+def test_explicit_background_is_verbatim_without_conventions(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write_convention(root, "errors.md", ["src/*.ts"], "x")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    (root / "custom-bg.md").write_text("# 自定义背景\n", encoding="utf-8")
+    p = run(root, "--unit", "U", "--staged", "--background", "custom-bg.md", "--scope", "demo")
+    assert p.returncode == 0, p.stdout + p.stderr
+    bg = (report_dir(root) / "background.md").read_text(encoding="utf-8")
+    assert bg.strip() == "# 自定义背景"
+    assert "本仓约定" not in bg
+
+
+def test_session_convention_stale_warning_survives_convert(tmp_path: Path) -> None:
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    p1 = run(root, *BASE)
+    assert p1.returncode == 2, p1.stdout + p1.stderr
+    d = report_dir(root)
+    payload = dict(SESSION_REVIEW)
+    payload["warnings"] = [{"file": ".atlas/spec/conventions/errors.md",
+                            "type": "convention_stale", "message": "约定第 3 行说法已被本次改动改掉"}]
+    (d / "cli.json").write_text(json.dumps(payload), encoding="utf-8")
+    p2 = run(root, *BASE)
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert any("convention_stale" in w for w in review.get("cli_warnings", [])), review.get("cli_warnings")

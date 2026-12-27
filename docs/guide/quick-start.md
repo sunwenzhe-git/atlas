@@ -146,7 +146,7 @@ atlas check --fast
 ::: details 一条需求要拆成多张任务卡怎么办？
 在同一需求目录的 `split.md` 中写表 `| 组 | 条目 | 依赖 | 标题 |`。条目引用本节点 `items.md` 的 ID，依赖写组 ID，空或 `—` 表示独立。再运行 `plan`：两组及以上生成 `PROFILE-01-01`、`PROFILE-01-02` 等卡；只有一组仍用原卡 ID。检查未分组条目的警告。
 
-共用暂存区时，先完成所有改动并统一暂存，再按 `verify A → finish A → verify B → finish B` 交错收口。前一张卡的写回可能改变暂存区，使提前生成的审查结果过期。需要隔离改动时，在主工作树用 `atlas workflow worktree init --name profile` 创建独立工作树；分支完成并提交后，回主树用 `atlas workflow worktree merge --name profile` 合并，再跑 `atlas check --fast`。
+共用暂存区时，先完成所有改动并统一暂存，再按 `verify A → finish A → verify B → finish B` 交错收口。前一张卡的写回可能改变暂存区，使提前生成的审查结果过期。需要隔离改动时，在主工作树用 `atlas workflow worktree init --name profile` 创建独立工作树；分支完成并提交后，回主树用 `atlas workflow worktree merge --name profile` 合并——`merge` 合完自动跑 `atlas check --fast`，红时当场出声并给出撤销提示（`--no-check` 可跳过）。
 :::
 
 ## 升级与更新 {#update}

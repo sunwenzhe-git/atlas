@@ -114,6 +114,7 @@ layout:
 4. **时机与覆盖确认**（本条为单源；`shared/closeout.md` 步骤 12 与 `rings/structure/reference.md` 只引本条，不复述）：
    - **必须在核验（`atlas workflow verify` 内含的独立审查）之前**完成落盘并随代码一并 `git add` 送审，禁止审查后、收口前补写暂存（审查后、`finish` 前补写会触发 `_scope_matches` `extra_other` 阻断收口）；
    - 新增 `<topic>.md` 可直接随本轮代码送审；**修改/覆盖已有 `<topic>.md`** 时须在会话中展示 diff 并获用户确认后落盘（`global-rules.md` §7）。
+   - **约定同时是独立审查的输入**：`atlas review` 的派工单 / 自动 background 按范围文件路径列出命中的 `conventions/*.md` **指针**（`shared/independent-review.md` §10.1「约定对照」：审查者发现偏离约定可写 finding，但约定只是证据源、不是判级器；约定被改动弄过时 ⇒ 写 `warnings` 点名、不改约定文件）。
 
 ## 5. solution 根（多仓方案层，Phase 1）
 

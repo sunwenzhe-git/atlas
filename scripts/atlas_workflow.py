@@ -20,7 +20,8 @@
   atlas workflow progress --unit <ID>   # 只读进度探针（RFC-20261122-02，不写盘不改状态）
   atlas workflow archive [--unit <ID>]
   atlas workflow run --unit <ID> --requirement <需求落点> [--check-cmd <CMD>]
-  atlas workflow worktree init|merge --name <name> [--path DIR]  # 并行 worktree 辅助（2026-12-24）
+  atlas workflow worktree init|merge --name <name> [--path DIR] [--no-check]  # 并行 worktree 辅助（2026-12-24）
+    merge 合完自动跑 atlas_check --fast（RFC-20261227-01）：红 ⇒ 退出 1 并给撤销命令；JSON 模式输出为对象即「已合上」
 
 退出码（封闭分配，RFC-20261122-07，单源 `_support/workflow_causes.py`）：
   0 成功；1 判定失败·门红（charged 类）；2 用法错误/前置不满足/环境异常/流程顺序；
@@ -83,8 +84,9 @@ from _support.workflow_finish import (  # noqa: E402
     _reindex_archived_card, latest_review_dir, review_report_state
 )
 from _support import review_scope_core  # noqa: E402
+from _support import post_merge_check  # noqa: E402
 from _support.workflow_causes import (  # noqa: E402
-    CAUSES, EXIT_USAGE, FALLBACK_CAUSE, exit_code_for, load_attempts, record_attempt
+    CAUSES, EXIT_GATE_FAIL, EXIT_USAGE, FALLBACK_CAUSE, exit_code_for, load_attempts, record_attempt
 )
 from _support.workflow_context import select_specs, render_specs  # noqa: E402
 from _support.workflow_progress import progress_snapshot, render_progress, task_next_action  # noqa: E402
@@ -2324,14 +2326,36 @@ def cmd_worktree(args: argparse.Namespace, root: Path) -> int:
         if bool(getattr(args, "dry_run", False)):
             print(f"[dry-run] 将合并 {branch}（仅冲突在 {REQUIREMENTS_INDEX_REL} 时自动并集）")
             return 0
+        state = post_merge_check.pre_merge_state(root, branch)
+
+        def _merged(auto_resolved: list[str] | None = None) -> int:
+            """合并成功后的收尾：合并后快检 + 出声 + 退出码（RFC-20261227-01 件 1）。"""
+            payload = {"action": "merge", "branch": branch, "status": "merged"}
+            if auto_resolved:
+                payload["auto_resolved"] = auto_resolved
+            if getattr(args, "no_check", False):
+                pmc = {"status": "skipped", "fails": [], "duration_ms": 0, "detail": "--no-check"}
+            else:
+                pmc = post_merge_check.run_check(root, HERE)
+            pmc["revert_hint"] = post_merge_check.revert_hint(root, state)
+            payload["post_merge_check"] = pmc
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False))
+            else:
+                said = f"已合并 {branch}"
+                if auto_resolved:
+                    said += f"；自动并集了 {REQUIREMENTS_INDEX_REL}（重生成）"
+                if pmc["status"] == "skipped":
+                    print(f"{said}（--no-check：已跳过合并后快检）")
+                else:
+                    print(said)
+                    for ln in post_merge_check.render_text(pmc):
+                        print(ln)
+            return EXIT_GATE_FAIL if pmc["status"] == "FAIL" else 0
+
         g = _run_git(root, "merge", branch, "--no-edit")
         if g.returncode == 0:
-            if args.json:
-                print(json.dumps({"action": "merge", "branch": branch,
-                                  "status": "merged"}, ensure_ascii=False))
-            else:
-                print(f"已合并 {branch}（合并后请跑 atlas_check --fast）")
-            return 0
+            return _merged()
         u = _run_git(root, "diff", "--name-only", "--diff-filter=U")
         conflicted = [ln.strip() for ln in (u.stdout or "").splitlines() if ln.strip()]
         if conflicted and set(conflicted) <= {REQUIREMENTS_INDEX_REL}:
@@ -2347,14 +2371,7 @@ def cmd_worktree(args: argparse.Namespace, root: Path) -> int:
             c = _run_git(root, "commit", "--no-edit")
             if c.returncode != 0:
                 return die(f"merge 提交失败：{(c.stderr or c.stdout).strip()}")
-            if args.json:
-                print(json.dumps({"action": "merge", "branch": branch, "status": "merged",
-                                  "auto_resolved": [REQUIREMENTS_INDEX_REL]},
-                                 ensure_ascii=False))
-            else:
-                print(f"已合并 {branch}；自动并集了 {REQUIREMENTS_INDEX_REL}（重生成）。"
-                      "请跑 atlas_check --fast。")
-            return 0
+            return _merged([REQUIREMENTS_INDEX_REL])
         if not args.json:
             if conflicted:
                 print(f"合并 {branch} 有冲突未自动解：{conflicted}；解决后 git add + "
@@ -2496,6 +2513,8 @@ def main() -> int:
     p_wt.add_argument("action", choices=("init", "merge"))
     p_wt.add_argument("--name", required=True, help="worktree 短名（分支 = wt-<name>）")
     p_wt.add_argument("--path", help="init 目标路径（缺省 ../<仓名>-wt-<name>）")
+    p_wt.add_argument("--no-check", action="store_true", default=argparse.SUPPRESS,
+                      help="merge：跳过合并后快检（缺省合完自动跑 atlas_check --fast，红则退出 1 并给撤销命令）")
 
     # sync-changes（RFC-20261224-01：存量已收口未并入 base 的变更节点预览 / 补并）
     p_sync = sub.add_parser("sync-changes",

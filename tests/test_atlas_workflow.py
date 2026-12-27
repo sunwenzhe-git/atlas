@@ -4807,6 +4807,263 @@ def test_verify_and_finish_point_group_id_at_member_cards(tmp_path: Path) -> Non
     assert "T-77-01" in f.stderr, f.stderr
 
 
+# ── 合并后快检（RFC-20261227-01 件 1；2026-12-27）──────────────────────────────
+
+_CHECK_STUB = (
+    "import json, sys\n"
+    "fail = {fail!r}\n"
+    "rows = [{{\"status\": \"FAIL\", \"name\": \"stub-door\", \"detail\": \"stub red\"}}] if fail else []\n"
+    "print(json.dumps({{\"ok\": not fail, \"rows\": rows}}))\n"
+    "sys.exit(1 if fail else 0)\n"
+)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=str(cwd), check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _bare_repo(path: Path) -> Path:
+    """最小 git 仓（不装配 Atlas）——只验撤销提示的分档判定。"""
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "symbolic-ref", "HEAD", "refs/heads/main")
+    _git(path, "config", "user.email", "t@example.com")
+    _git(path, "config", "user.name", "T")
+    (path / "base.txt").write_text("base\n", encoding="utf-8")
+    _git(path, "add", "base.txt")
+    _git(path, "commit", "-q", "-m", "base")
+    return path
+
+
+def _commit(path: Path, name: str, text: str, msg: str) -> None:
+    (path / name).write_text(text, encoding="utf-8")
+    _git(path, "add", name)
+    _git(path, "commit", "-q", "-m", msg)
+
+
+def _write_check(path: Path, *, fail: bool = False, sleep: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if sleep:
+        path.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+        return
+    path.write_text(_CHECK_STUB.format(fail=fail), encoding="utf-8")
+
+
+def _wt_project(tmp_path: Path, *, check_fails: bool) -> Path:
+    """装配态最小仓：`.atlas/scripts/` 下有 refresh 与 atlas_check 两份桩。"""
+    root = make_clean_project(tmp_path / "repo")
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    (root / ".atlas" / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / ".atlas" / "scripts" / "refresh_structure.py").write_text(
+        "import sys\nsys.exit(0)\n", encoding="utf-8")
+    (root / ".atlas" / "config.yaml").write_text("workflow: {}\n", encoding="utf-8")
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=check_fails)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    return root
+
+
+def test_post_merge_hint_true_merge_uses_minus_m_one(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")                  # 主干与分支各自前进 ⇒ 合并必为真合并
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    head = _git(r, "rev-parse", "HEAD")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "merge", hint
+    assert hint["hint"] == f"git revert -m 1 {head}", hint
+
+
+def test_post_merge_hint_fast_forward_without_merges_uses_range(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s1\n", "s1")
+    _commit(r, "s.txt", "s1\ns2\n", "s2")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    head = _git(r, "rev-parse", "HEAD")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "ff", hint
+    assert hint["hint"] == f"git revert {st['pre']}..{head}", hint
+
+
+def test_post_merge_hint_fast_forward_onto_merge_commit_gives_no_command(tmp_path: Path) -> None:
+    """分支先合过主干再合回：主干快进到一个本身是合并提交的 HEAD——按父数判会撤错方向。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")
+    _git(r, "checkout", "-q", "side")
+    _git(r, "merge", "-q", "--no-edit", "main")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    assert _git(r, "rev-parse", "HEAD") == st["tip"]
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "manual", hint
+    assert hint["hint"] is None, hint
+    assert "合并提交" in hint["message"], hint
+
+
+def test_post_merge_hint_fast_forward_with_merge_in_range_gives_no_command(tmp_path: Path) -> None:
+    """快进到普通提交、但区间里有更早的合并提交：实测 range revert 会先撤一半再报错。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s1\n", "s1")
+    _git(r, "checkout", "-q", "-b", "other")
+    _commit(r, "o.txt", "o\n", "o1")
+    _git(r, "checkout", "-q", "side")
+    _commit(r, "s.txt", "s1\ns1b\n", "s1b")
+    _git(r, "merge", "-q", "--no-edit", "other")
+    _commit(r, "s.txt", "s1\ns1b\ns2\n", "s2")
+    _git(r, "checkout", "-q", "main")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "manual", hint
+    assert hint["hint"] is None, hint
+
+
+def test_post_merge_hint_rerun_after_merge_is_noop(tmp_path: Path) -> None:
+    """对已并入的分支重跑 merge：git 报 Already up to date 仍退出 0，不得给出指向无关提交的撤销命令。"""
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "main")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    _commit(r, "m.txt", "m\n", "m1")
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    _git(r, "merge", "-q", "--no-edit", "side")
+    hint = pmc.revert_hint(r, st)
+    assert hint["case"] == "noop", hint
+    assert hint["hint"] is None, hint
+    assert "主干未变化" in hint["message"], hint
+
+
+def test_post_merge_hint_foreign_merge_head_gives_no_command(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "s.txt", "s\n", "s1")
+    _git(r, "checkout", "-q", "-b", "other")
+    _commit(r, "o.txt", "o\n", "o1")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "m.txt", "m\n", "m1")
+    from _support import post_merge_check as pmc
+    # 模拟「重跑 merge 把别人的半截合并提交掉」之后的现场：主干已前进，MERGE_HEAD 指向别的分支
+    hint = pmc.revert_hint(r, {"pre": _git(r, "rev-parse", "HEAD~1"),
+                               "tip": _git(r, "rev-parse", "side"),
+                               "merge_head": _git(r, "rev-parse", "other")})
+    assert hint["case"] == "foreign_merge", hint
+    assert hint["hint"] is None, hint
+    assert "先处理" in hint["message"], hint
+
+
+def test_post_merge_state_reports_pending_merge_head(tmp_path: Path) -> None:
+    r = _bare_repo(tmp_path / "r")
+    _commit(r, "idx.txt", "base\n", "idx")
+    _git(r, "checkout", "-q", "-b", "side")
+    _commit(r, "idx.txt", "side\n", "side-idx")
+    _git(r, "checkout", "-q", "main")
+    _commit(r, "idx.txt", "main\n", "main-idx")
+    p = subprocess.run(["git", "merge", "-q", "--no-edit", "side"], cwd=str(r),
+                       capture_output=True, text=True)
+    assert p.returncode != 0, p.stdout + p.stderr
+    from _support import post_merge_check as pmc
+    st = pmc.pre_merge_state(r, "side")
+    assert st["merge_head"] == st["tip"], st
+    assert st["pre"] != st["tip"], st
+
+
+def test_post_merge_check_prefers_assembled_copy(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=True)
+    _write_check(tmp_path / "src" / "atlas_check.py", fail=False)
+    res = pmc.run_check(root, tmp_path / "src")
+    assert res["status"] == "FAIL", res
+    assert [f["name"] for f in res["fails"]] == ["stub-door"], res
+
+
+def test_post_merge_check_falls_back_to_source_and_reports_unavailable(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(tmp_path / "src" / "atlas_check.py", fail=False)
+    assert pmc.run_check(root, tmp_path / "src")["status"] == "ok"
+    assert pmc.run_check(root, tmp_path / "nowhere")["status"] == "unavailable"
+
+
+def test_post_merge_check_timeout_is_fail_and_reaps_process_group(tmp_path: Path) -> None:
+    from _support import post_merge_check as pmc
+    root = tmp_path / "proj"
+    root.mkdir()
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", sleep=True)
+    res = pmc.run_check(root, tmp_path / "nowhere", timeout=1)
+    assert res["status"] == "FAIL", res
+    assert "timeout" in res["detail"], res
+
+
+def test_worktree_merge_post_check_red_exits_gate_fail_with_revert_hint(tmp_path: Path) -> None:
+    root = _wt_project(tmp_path, check_fails=True)
+    wt = tmp_path / "wt-a"
+    p = run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    assert p.returncode == 0, p.stdout + p.stderr
+    _commit(root, "main.txt", "m\n", "main moves")
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p2 = run(root, "worktree", "merge", "--name", "a")
+    assert p2.returncode == 1, p2.stdout + p2.stderr
+    assert "合并后快检：FAIL" in p2.stdout, p2.stdout
+    assert "git revert -m 1" in p2.stdout, p2.stdout
+    assert (root / "new.txt").is_file(), "合并已发生，快检红不回滚"
+
+
+def test_worktree_merge_json_reports_post_check(tmp_path: Path) -> None:
+    root = _wt_project(tmp_path, check_fails=True)
+    wt = tmp_path / "wt-a"
+    run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a", "--json")
+    assert p.returncode == 1, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    assert payload["status"] == "merged", payload
+    assert payload["post_merge_check"]["status"] == "FAIL", payload
+    assert payload["post_merge_check"]["revert_hint"]["case"] == "ff", payload
+    assert payload["post_merge_check"]["revert_hint"]["hint"].startswith("git revert "), payload
+
+
+def test_worktree_merge_post_check_ok_and_no_check_skip(tmp_path: Path) -> None:
+    root = _wt_project(tmp_path, check_fails=False)
+    wt = tmp_path / "wt-a"
+    run(root, "worktree", "init", "--name", "a", "--path", str(wt))
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "合并后快检：ok" in p.stdout, p.stdout
+
+    wt_b = tmp_path / "wt-b"
+    run(root, "worktree", "init", "--name", "b", "--path", str(wt_b))
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py", fail=True)
+    _commit(wt_b, "new2.txt", "hi2\n", "wt-b change")
+    p3 = run(root, "worktree", "merge", "--name", "b", "--no-check")
+    assert p3.returncode == 0, p3.stdout + p3.stderr
+    assert "已跳过合并后快检" in p3.stdout, p3.stdout
+    assert (root / "new2.txt").is_file()
+
+
 def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     """2026-12-24 并行 worktree 试点 F1/F2/F3：init（建树+拷装配）与 merge 合回。"""
     root = make_clean_project(tmp_path / "repo")
@@ -4817,6 +5074,7 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     (root / ".atlas" / "scripts" / "refresh_structure.py").write_text(
         "import sys\nsys.exit(0)\n", encoding="utf-8")
     (root / ".atlas" / "config.yaml").write_text("workflow: {}\n", encoding="utf-8")
+    _write_check(root / ".atlas" / "scripts" / "atlas_check.py")
     subprocess.run(["git", "add", "-A"], cwd=str(root), check=True)
     subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(root), check=True)
     # 未入库装配件（.atlas/* 被 ignore 的那类）→ 只有 init 的拷贝能带过去
@@ -4837,5 +5095,6 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     p2 = run(root, "worktree", "merge", "--name", "a")
     assert p2.returncode == 0, p2.stdout + p2.stderr
     assert (root / "new.txt").is_file()
+    assert "合并后快检：ok" in p2.stdout, p2.stdout
 
 

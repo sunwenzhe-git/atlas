@@ -212,6 +212,123 @@ def _load_focus_questions_text(root: Path) -> list[str]:
     return list(_FALLBACK_FOCUS_QUESTIONS)
 
 
+_CONVENTION_RULES_FALLBACK = [
+    '1. 实现代码偏离某条约定 ⇒ 可写 finding（`category: maintainability`，证据链指到 `conventions/<topic>.md:<行>`）；'
+    '**约定只是证据源、不是判级器**——级别仍按 §10.4 三问与既有 Critical / Major / Minor 口径定，'
+    '仅因偏离约定、无实质影响的应定为 Minor（定为 Minor 时不阻断收口）。',
+    '2. 本次改动让某条约定过时 ⇒ 在 `cli.json.warnings` 追加 '
+    '`{"file": "<约定文件>", "type": "convention_stale", "message": "<一句话>"}`（转换器只收 dict）；'
+    '**不改约定文件**（改已有约定走 `.atlas/shared/layout.md` §4.1 的确认门）。',
+]
+
+
+def _load_convention_rules_text(root: Path) -> list[str]:
+    """运行时从 single-source `shared/independent-review.md` §10.1「约定对照」抽取义务两条（RFC-20261227-01 件 2）。"""
+    candidates = (
+        root / ".atlas" / "shared" / "independent-review.md",
+        root / "shared" / "independent-review.md",
+        HERE.parent / "shared" / "independent-review.md",
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^###\s+10\.1\b.*$", text, re.MULTILINE)
+        if not m:
+            continue
+        m2 = re.search(r"^\s*-\s+\*\*约定对照", text[m.end():], re.MULTILINE)
+        if not m2:
+            continue
+        items: list[str] = []
+        for line in text[m.end() + m2.end():].splitlines():
+            s = line.strip()
+            if re.match(r"^[12]\.\s+", s):
+                items.append(s)
+                if len(items) == 2:
+                    return items
+            elif items and s and not s.startswith("-"):
+                break
+    return list(_CONVENTION_RULES_FALLBACK)
+
+
+def _conventions_pointers(root: Path, scope_candidates: list[str] | None,
+                          task_paths: list[str] | None) -> tuple[list[dict], str]:
+    """件 2：按范围文件列出命中的 `.atlas/spec/conventions/*.md` 指针（至多 3 份）。
+
+    返回 `(specs, state)`；`state ∈ hit | miss | unavailable`（候选不可得与未命中小分开写）。
+    选法复用 `_support.workflow_context`（glob 与具体度排序不另写引擎）；排除派生件 `testid.md`。
+    """
+    if not scope_candidates:
+        return [], "unavailable"
+    files = list(scope_candidates)
+    globs = [str(p).strip() for p in (task_paths or []) if str(p).strip()]
+    if globs:
+        cls = _classify_staged(files, globs)
+        if cls["kind"] != "unavailable":
+            files = list(cls.get("inside") or [])
+    if not files:
+        return [], "miss"
+    from _support.workflow_context import (  # 单源：glob 与排序引擎不另写
+        _is_conventions, _is_wildcard_only, _specificity, hit_path, load_specs,
+    )
+    hits = [s for s in load_specs(root)
+            if _is_conventions(s) and not s["rel"].endswith("/testid.md")
+            and not _is_wildcard_only(s)
+            and any(hit_path(p, g) for p in files for g in s["paths"])]
+    hits.sort(key=lambda s: (-_specificity(s, files), s["rel"]))
+    if not hits:
+        return [], "miss"
+    return hits[:3], "hit"
+
+
+def _convention_section_lines(root: Path, specs: list[dict], state: str) -> list[str]:
+    """派工单 / 自动 background 共用的「本仓约定（对照审查）」节（件 2）。"""
+    lines = ["## 本仓约定（对照审查）"]
+    if state == "unavailable":
+        lines += ["- 候选不可得，未列约定（拿不到待审文件集）。", ""]
+        return lines
+    if state == "miss":
+        lines += ["- 本仓约定：未命中（待审文件路径未匹配任何 `.atlas/spec/conventions/*.md` 的 `paths:`）。", ""]
+        return lines
+    lines.append(f"- 命中 {len(specs)} 份（指针；义务两条单源见 `.atlas/shared/independent-review.md` §10.1）：")
+    for s in specs:
+        ps = "、".join(f"`{g}`" for g in s["paths"])
+        lines.append(f"  - `{s['rel']}`（`paths:` {ps}）")
+    lines.append("- 审查义务（自 §10.1 抽取）：")
+    for rule in _load_convention_rules_text(root):
+        lines.append(f"  - {rule}")
+    lines.append("")
+    return lines
+
+
+def _domain_review_guidance_pointers(root: Path) -> list[str]:
+    """§10.5 按域审查指引（REVIEW 模板）：资产根 `reviews/` 下 `REVIEW-*.md` 的指针（按文件名排序）。
+
+    `<域>` 只作命名约定，不做路径匹配——文件少，全部列出；只给路径，不复制正文。
+    """
+    reviews_prefix, _ = review_artifact_prefixes(root)
+    base = root / reviews_prefix
+    if not base.is_dir():
+        return []
+    return [f"{reviews_prefix}{p.name}" for p in sorted(base.glob("REVIEW-*.md")) if p.is_file()]
+
+
+def _domain_guidance_section_lines(root: Path) -> list[str]:
+    """自动 background 的「按域审查指引」节（§10.5；缺文件 = 合法降级，显式写「无」）。"""
+    pointers = _domain_review_guidance_pointers(root)
+    lines = ["## 按域审查指引（§10.5，可选）"]
+    if pointers:
+        lines.append("- 本仓提供了按域审查指引（业主写「这个域什么算失败」的短指引；**按指针读**，本文不复制正文）：")
+        lines.extend(f"  - `{p}`" for p in pointers)
+    else:
+        lines.append("- 无（缺文件 = 合法降级：按 §10.4 三问审即可）。")
+    lines.append("")
+    return lines
+
+
 def _resolve_req_root_for_background(root: Path, active_task: dict | None,
                                      req_arg: str | None) -> Path | None:
     """解析真实需求落点目录（优先 task.json.requirement_root，兼容显式 --requirement）。"""
@@ -366,6 +483,9 @@ def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespa
     lines += ["## 审查焦点三问",
               *_load_focus_questions_text(root),
               "（全文判据见 `.atlas/shared/independent-review.md` §10.4）", ""]
+    lines += _domain_guidance_section_lines(root)
+    conv_specs, conv_state = _conventions_pointers(root, scope_candidates, task_paths)
+    lines += _convention_section_lines(root, conv_specs, conv_state)
     target.write_text("\n".join(lines), encoding="utf-8")
     return target
 
@@ -441,6 +561,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
             "failed": [], "waived": [], "reused": [],
         }},
     }
+    conv_specs, conv_state = _conventions_pointers(root, scope_candidates, task_paths)
+    conv_lines = _convention_section_lines(root, conv_specs, conv_state)
     incremental: list[str] = []
     if getattr(args, "round", 1) >= 2:
         head_ref = "INDEX" if args.staged else args.ref_to
@@ -470,9 +592,10 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "- 审查焦点三问（全文见 `.atlas/shared/independent-review.md` §10.4）：",
         *[f"  {ln}" for ln in _load_focus_questions_text(root)],
         "- 越界与原始口径核对：若确认稿相对 `items.md`/原始报告多出接口参数、返回包装或共享层改动，且无需求方依据，须在 `focus_questions` 标 `finding` 并写入 `comments[]`（至少 `high`/`medium`）；确认稿「实现方补充假设」中「待确认」项已进入实现且无需求方确认证据 ⇒ 同判。", "",
+        *conv_lines,
         "## 探索预算（硬）",
         "- 只读本单指针与实审集（你产物 `manifest.coverage.selected[]` 的 N 个文件）；"
-        "工具调用上界 **≤ N + 8 次**（N = 实审文件数，自行计数）。",
+        "工具调用上界 **≤ N + 8 + k 次**（N = 实审文件数；k = 「本仓约定」列入的份数（0–3），自行计数）。",
         f"- 禁入 `{reviews_prefix}`（含 findings/）与 `.atlas/tasks/` 的历史轮产物；"
         "round ≥ 2 的复审只审「增量复审覆盖」点名的上轮问题文件、其直接引用、"
         "以及「本轮必审」清单；上轮已审且未变化的暂存文件自动继承封口，不占本轮实审。",
