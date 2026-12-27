@@ -97,6 +97,14 @@ def read_check_state(task_dir: Path, *, migrate: bool = False) -> list[dict]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
+    migrated = normalize_check_state(data, path)
+    if migrate and migrated:
+        scope_core.atomic_write_json(path, data)
+    return data["checks"]
+
+
+def normalize_check_state(data: dict, path: Path) -> bool:
+    """校验台账、就地迁移旧命令，供工作树与独立暂存稿分别使用。"""
     migrated = False
     checks = data.get("checks") if isinstance(data, dict) else None
     if not isinstance(checks, list):
@@ -137,9 +145,21 @@ def read_check_state(task_dir: Path, *, migrate: bool = False) -> list[dict]:
             if field in check and (not isinstance(check[field], str)
                                    or not re.fullmatch(r"[0-9a-f]{64}", check[field])):
                 raise ValueError(f"检查状态的命令摘要无效：{path}")
-    if migrate and migrated:
-        scope_core.atomic_write_json(path, data)
-    return checks
+        if "pending_commands" in check:
+            raw = check.pop("pending_commands")
+            if ("pending_command_sha256s" in check or not isinstance(raw, list)
+                    or not all(isinstance(c, str) and c.strip() for c in raw)):
+                raise ValueError(f"检查状态的待重跑命令无效：{path}")
+            check["pending_command_sha256s"] = [check_command_digest(c) for c in raw]
+            migrated = True
+        if "pending_command_sha256s" in check:
+            pending = check["pending_command_sha256s"]
+            if (not isinstance(pending, list) or not pending or check["status"] == "passed"
+                    or not all(isinstance(c, str) and re.fullmatch(r"[0-9a-f]{64}", c)
+                               for c in pending)
+                    or check.get("retry_command_sha256", pending[0]) != pending[0]):
+                raise ValueError(f"检查状态的待重跑摘要无效：{path}")
+    return migrated
 
 
 def check_command_digest(command: str) -> str:
@@ -151,13 +171,19 @@ def add_rebind_argument(parser) -> None:
                         help="经维护者确认更正检查命令：旧摘要前 12 位及原因 typo/tool-change/lost；须带 --check-cmd 实跑")
 
 
-def _bound_command(check: dict) -> str | None:
-    return check.get("retry_command_sha256") or check.get("command_sha256")
+def _pending_digests(check: dict) -> list[str]:
+    """旧台账的首个绑定与最后一次失败均须保留。新队列仅含尚未通过的摘要。"""
+    if check["status"] == "passed":
+        return []
+    if "pending_command_sha256s" in check:
+        return check["pending_command_sha256s"]
+    return list(dict.fromkeys(c for c in (check.get("retry_command_sha256"),
+                                          check.get("command_sha256")) if c))
 
 
 def _command_hint(check: dict) -> str:
-    required = _bound_command(check)
-    return (f"（命令摘要：{required[:12]}，请核对原调用记录）" if required else
+    required = _pending_digests(check)
+    return (f"（命令摘要：{'、'.join(c[:12] for c in required)}，请核对原调用记录）" if required else
             "（旧记录无命令摘要，请核对原调用记录后显式重跑以建立绑定）")
 
 
@@ -166,22 +192,27 @@ def write_check_state(task_dir: Path, checks: list[dict], candidate: dict,
                       command: str | None = None) -> list[dict]:
     remaining = []
     report_scopes = {report_scope} if report_scope else set()
-    retry_command = None
+    pending: dict[str, None] = {}
     rebindings = []
     for check in checks:
         if _same_candidate(check["candidate"], candidate):
             report_scopes.update(check.get("report_scopes", []))
             rebindings.extend(check.get("rebindings", []))
-            if status != "passed" and check["status"] != "passed":
-                # 上一次未通过（失败 / 未完成）的命令继续绑定本候选，直到它自己通过。
-                retry_command = _bound_command(check)
+            pending.update(dict.fromkeys(_pending_digests(check)))
         else:
             remaining.append(check)
+    if status == "passed":
+        pending.pop(command, None)
+        if pending:
+            status = "failed"
+    elif command:
+        pending[command] = None
     entry = {"candidate": candidate, "status": status}
     if command is not None:
         entry["command_sha256"] = command
-    if retry_command is not None:
-        entry["retry_command_sha256"] = retry_command
+    if pending:
+        entry["pending_command_sha256s"] = list(pending)
+        entry["retry_command_sha256"] = next(iter(pending))
     if rebindings:
         entry["rebindings"] = rebindings
     if report_scopes:
@@ -216,37 +247,37 @@ class ExplicitCheck:
         self.checks = read_check_state(task_dir)
         self.candidate = check_candidate(root, trees, range_trees=range_trees)
         if rebind:
-            old = self._required_command()
             prefix, reason = rebind
-            if (not old or prefix not in (old, old[:12]) or not self.command or self.command == old
+            pending = self._required_commands()
+            matches = [c for c in pending if prefix in (c, c[:12])]
+            if (len(matches) != 1 or not self.command or self.command in pending
                     or reason not in ("typo", "tool-change", "lost")):
-                raise ValueError("重绑须匹配未通过的旧命令摘要，指定不同命令及原因 typo/tool-change/lost")
+                raise ValueError("重绑须匹配唯一未通过的旧命令摘要，指定新命令及原因 typo/tool-change/lost")
+            old = matches[0]
             for row in self.checks:
-                if _same_candidate(row["candidate"], self.candidate):
+                if _same_candidate(row["candidate"], self.candidate) and old in _pending_digests(row):
                     row.setdefault("rebindings", []).append({"from": old, "to": self.command, "reason": reason})
-                    row["retry_command_sha256"] = self.command
+                    row["pending_command_sha256s"] = [
+                        self.command if c == old else c for c in _pending_digests(row)]
         self.record("pending")
 
-    def _required_command(self) -> str | None:
-        """本候选上一次未通过（失败 / 未完成）的检查命令；无 ⇒ None。"""
-        for check in self.checks:
-            if _same_candidate(check["candidate"], self.candidate) and check["status"] != "passed":
-                return _bound_command(check)
-        return None
+    def _required_commands(self) -> list[str]:
+        return list(dict.fromkeys(c for row in self.checks
+                                  if _same_candidate(row["candidate"], self.candidate)
+                                  for c in _pending_digests(row)))
 
     def binding_conflict(self) -> str | None:
-        """检查已通过，但本候选绑定的命令与本次不同 ⇒ 返回说明；可清除 ⇒ None。"""
-        required = self._required_command()
-        if self.command is None or required is None or required == self.command:
+        remaining = [c[:12] for c in self._required_commands() if c != self.command]
+        if not remaining:
             return None
-        return (f"本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
-                f"上次命令摘要：{required[:12]}；本次命令摘要：{self.command[:12]}。"
-                f"请用上次那条命令重跑并通过（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
+        return ("本次检查命令与上次未通过（或未完成）的命令不同，失败记录保留。"
+                f"请逐条重跑并通过，命令摘要：{'、'.join(remaining)}"
+                f"（记录：{self.task_dir / VERIFY_CHECK_FILE}）。")
 
     def reject(self) -> None:
-        """换命令的通过不予采纳：记录恢复为原命令的失败态。"""
-        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, "failed",
-                                        command=self._required_command())
+        """仅移除刚通过的命令，其余检查继续阻断。"""
+        self.checks = write_check_state(self.task_dir, self.checks, self.candidate, "passed",
+                                        command=self.command)
 
     def record(self, status: str, *, report: tuple[Path, str] | None = None) -> str | None:
         """落盘检查结果；`passed` 因命令不符被拒时返回说明，其余返回 None。"""

@@ -102,9 +102,17 @@ def save_offline(root: Path, title: str, body: str) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^\w\-]+", "-", title.lower()).strip("-")[:40] or "report"
     date_str = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    file_path = out_dir / f"RFC-{date_str}-{slug}.md"
-    file_path.write_text(body, encoding="utf-8")
-    return file_path
+    stem = f"RFC-{date_str}-{slug}"
+    index = 1
+    while True:
+        suffix = "" if index == 1 else f"-{index}"
+        file_path = out_dir / f"{stem}{suffix}.md"
+        try:
+            with file_path.open("x", encoding="utf-8") as stream:
+                stream.write(body)
+            return file_path
+        except FileExistsError:
+            index += 1
 
 
 def send_github_issue(repo: str, token: str, title: str, kind: str, body: str) -> str:

@@ -97,7 +97,7 @@ atlas solution task status [--requirement <REQ>]                     # 只读对
 - `--lenient` 只放宽「成员工作区缺席」一项（记 `SKIP`，`member_workspace_absent`）；仓内存在任一封条（`<assets_root>/reviews/apply/**/*.seal.json`）即**拒绝执行**（exit 2，首行 `[FAIL] --lenient 仅限无封条`）。只有锁、没有封条时（fresh clone）允许执行。
 - `migrate --to 2` 只补缺（`definition` / `acceptance_cutover` / `min_atlas`，以及产品事实 front matter 的 `prd_version` / `prd_schema`），已有字段一律不动，**不自动 `lock`**；B-0 的 `definition.path` 白名单只接受 `<assets_root>/facts/solution-facts.md`，非默认名 ⇒ 拒绝且不写任何文件。`--check-members` 只读打印逐成员卡片的 `git add -f` 命令（含 archive 实际路径）。
 - `requirement create` 默认 dry-run、`--apply` 才写：宽松读清单（`parse_manifest_text`，跳过 `validate_manifest`）定位该 `id` 全部成员行；写父完整需求落点（初始需求/候选）与成员 `跨仓子需求` 落点（候选、`跨仓来源: <solution>#<REQ-id>`）；`atlas.solution.yaml` 按 `(id, member)` 行级保字节回填 `requirement_root`（`scope:` 恰 1 条原位替换；无 scope 则唯一 `task_slug:` 后插入）；落点已存在且合法但清单缺 root ⇒ `action=backfill` 不覆写落点；输出提交顺序：成员提交落点 → 父提交完整需求/清单 → `solution check`（非 strict）→ `lock --update` 并提交锁 → `check --strict`。
-- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：父/成员落点状态须 ∈ {已确认, 已拆}（门 A）；成员卡 `acs` 从成员需求 content（需在成员正文/条目点名成员仓已知域级 AC，≥1 fail-closed；父 AC-SOLUTION-* 不进卡）；新卡走 requirement 模式（`requirement_root` + `meta.solution/requirement/member` + `assignee` 原子写）；旧活跃成员卡（`meta.solution`、无 `requirement_root`）`--apply` 原地 `action=migrate`（task.json merge 只增 root/更新 acs/affected_domains、prd 仅 §1 局部替换 + ATLAS/Confirmed AC 行定向同步、不删卡；父仓已有封条时拒迁并指引 `atlas solution seal reanchor --review ... --from-a ...`）；不写代码/资产/产品事实，不自动 commit；提交前按 `card_tracking_commands` 口径 `git add -f`。
+- `task create` 默认 dry-run，`--apply` 才写成员 `.atlas/tasks`：父/成员落点状态须 ∈ {已确认, 已拆}（门 A）；成员卡 `acs` 从成员需求 content（需在成员正文/条目点名成员仓已知域级 AC，≥1 fail-closed；父 AC-SOLUTION-* 不进卡）；新卡走 requirement 模式（`requirement_root` + `meta.solution/requirement/member` + `assignee` 原子写）；旧活跃成员卡（`meta.solution`、无 `requirement_root`）`--apply` 原地 `action=migrate`（task.json merge 只增 root/更新 acs/affected_domains、prd 仅 §1 局部替换 + ATLAS/Confirmed AC 行定向同步、不删卡；父仓已有封条时预览和写入均拒绝自动迁移，保留原卡与封条供维护者审查，重锚不能解除限制）；不写代码/资产/产品事实，不自动 commit；提交前按 `card_tracking_commands` 口径 `git add -f`。
 - `commit` 入口保留给 Phase 2；Phase 1 调用时显式报「未交付」。
 - **`adopt` / `init` 交尾**（2026-12-14，`RFC-20261214-02` R6a）：成功后在 stdout 打印固定摘要——父仓持有什么、成员持有什么、两类预期提醒（`未装线束` / `已装线束·未开户`）、三条下一步命令。文案单源在本节，`scripts/atlas_solution.py` 只渲染（`render_adopt_epilogue`）；`--json` 形态不打印。
 
@@ -167,7 +167,7 @@ for (const m of lock.members) {
 atlas solution check --strict
 ```
 
-- 该 checkout 是 detached HEAD，仅用于 CI / 回滚；日常开发在成员仓自己的分支上进行。
+- 该 checkout 是 detached HEAD，仅用于 CI / 回滚。`check --strict` 只在成员工作区干净且 HEAD 等于锁定提交时允许这种检出方式，其他命名分支仍按分支漂移处理。日常开发和刷新锁时使用成员仓自己的分支。
 - 锁必须随父仓提交；`check --strict` 会校验锁与父仓 `HEAD` 一致。
 - 锁中 commit 不在本地时，先对相应成员 `fetch`。
 

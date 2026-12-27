@@ -54,3 +54,23 @@ def test_cli_exposes_shape_and_no_business_context_field() -> None:
     assert res.returncode == 0, res.stdout + res.stderr
     assert "--shape" in res.stdout, "缺少 --shape（抽象触发形态）"
     assert "--context" not in res.stdout, "不得再有 --context（会邀人上传业务背景）"
+
+
+def test_offline_reports_keep_distinct_bodies_on_same_second(tmp_path, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    mod = load_mod()
+
+    class Clock(mod.datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 3, 0, 0, tzinfo=tz)
+
+    monkeypatch.setattr(mod.datetime, "datetime", Clock)
+    titles = ["重复", "重复", "a" * 40 + " first", "a" * 40 + " second"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        files = list(pool.map(lambda pair: mod.save_offline(tmp_path, pair[1], str(pair[0])),
+                              enumerate(titles)))
+    assert len(set(files)) == len(titles)
+    for i, path in enumerate(files):
+        assert path.read_text(encoding="utf-8") == str(i)

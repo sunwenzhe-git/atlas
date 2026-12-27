@@ -28,10 +28,12 @@ from _support import review_scope_core as scope_core
 from _support.ac_coverage import iter_md_tables, split_acs, strip_md_cell
 from _support.bug_backflow import declared_artifacts, validate_backflow
 from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues
+from _support.governance_io import atomic_write_bytes
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
 from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
 from _support.prd_tables import section_text
-from _support.review_policy import validate_v4_report_fields
+from _support.review_policy import validate_report_data, validate_v2_report_fields
+from _support.siblings import load_module
 from _support.workflow_plan import (
     ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_TYPES, PlanError, is_archived_task_dir,
     load_tasks,
@@ -41,7 +43,9 @@ from _support.workflow_plan import (
     read_requirement_fields, _parse_domain_list, requirement_card_gate,
 )
 from _support.workflow_causes import FALLBACK_CAUSE
-from _support.workflow_verify import SOURCE_REF_RE, check_state_blocker, first_table, read_check_state
+from _support.workflow_verify import (
+    SOURCE_REF_RE, VERIFY_CHECK_FILE, check_state_blocker, first_table, normalize_check_state, read_check_state,
+)
 from _support.win_compat import join_command
 
 
@@ -202,16 +206,19 @@ def _scope_rebuild(root: Path, paths: list[str], scope: dict) -> dict:
     return scope_core.build_manifest(root, paths, head=head_ref, hash_source=hash_source)
 
 
-def _head_blob_sha256(root: Path, rel: str) -> str | None:
+def _head_blob_sha256(root: Path, rel: str, trees: list[dict] | None) -> str | None:
     try:
-        return scope_core.base_blob_sha256(root, "HEAD", rel)
+        if trees:
+            tree, rel = scope_core.split_tree_path(rel, trees)
+            root = scope_core.tree_abs(root, tree)
+        return scope_core.base_blob_sha256(root, "HEAD", rel) or scope_core.HASH_ABSENT
     except (OSError, scope_core.ScopeError, ValueError):
         return None
 
 
-def _empty_staged_reason(root: Path, recorded: dict[str, str]) -> str:
-    """暂存区为空时的可区分诊断：受审内容已提交到 HEAD vs 只是不在暂存区。"""
-    committed = sorted(p for p, sha in recorded.items() if _head_blob_sha256(root, p) == sha)
+def _empty_staged_reason(root: Path, recorded: dict[str, str], trees: list[dict] | None) -> str:
+    """暂存区为空时，按文件所属仓区分已提交和取消暂存。"""
+    committed = sorted(p for p, sha in recorded.items() if _head_blob_sha256(root, p, trees) == sha)
     if len(committed) == len(recorded):
         return ("受审内容已提交到 HEAD（暂存区为空）：`workflow finish` 要求受审实现留在暂存区——"
                 "请在提交前收口；或恢复暂存（如 `git reset --soft HEAD~1`）后重跑 finish")
@@ -267,7 +274,13 @@ def _scope_matches(root: Path, data: dict, *,
                       if isinstance(f, dict) and f.get("path")}
     recorded = {path: item.get("sha256", "") for path, item in recorded_items.items()}
     if recorded and not staged:
-        return False, _empty_staged_reason(root, recorded)
+        return False, _empty_staged_reason(root, recorded, trees)
+    # 重建会固定原审查的 base，不能区分同路径上针对不同 HEAD 内容的两次删除。
+    if trees and scope.get("hash_source") == "index":
+        for item in files:
+            if (item.get("sha256") == scope_core.HASH_ABSENT and item["path"] in staged
+                    and _head_blob_sha256(root, item["path"], trees) != item.get("base_sha256")):
+                return False, f"暂存删除的原文已变（{item['path']}）：须重新审查后重跑 verify"
     try:
         manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
@@ -423,9 +436,7 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} 顶层不是 JSON 对象"), \
             "review_artifact_incomplete"
 
-    # 检查 review.json 是否合规且无阻塞项。字段口径以 cli_review_convert 的实际产出为准：
-    # `status ∈ {PASS, WARN, FAIL}` + `ok` —— PASS 已由 `review_policy.calculate_status` 保证
-    # 「无阻断 Critical、无 Major、无 M≠N 等下限」，此处不重复实现严重度判定（判据单源）。
+    # 先保留旧报告的状态诊断；正式 v4 报告与转换时共用完整的静态校验。
     status_raw = data.get("status")
     status = str(status_raw or "").strip().upper()
     if status not in {"PASS", "WARN", "FAIL"}:
@@ -435,11 +446,15 @@ def read_review_report(review_file: Path) -> tuple[dict | None, str, str]:
     if type(version) is not int or version < 1:
         return None, (f"评审产物不完整（需重跑审查）：{review_file} "
                       "schema_version 必须为正整数"), "review_artifact_incomplete"
+    errors = []
     if version >= 4:
-        errors = validate_v4_report_fields(data)
-        if errors:
-            return None, (f"评审产物不完整（需重跑审查）：{review_file} "
-                          + "；".join(errors)), "review_artifact_incomplete"
+        result = validate_report_data(review_file.parent, data)
+        errors = [c["detail"] for c in result.checks if c["level"] == "FAIL"]
+    elif version >= 2:
+        errors = validate_v2_report_fields(data)
+    if errors:
+        return None, (f"评审产物不完整（需重跑审查）：{review_file} "
+                      + "；".join(errors)), "review_artifact_incomplete"
     return data, "", ""
 
 
@@ -893,24 +908,14 @@ def _load_refresh_helpers() -> tuple | None:
 def _worktree_dirty_paths(root: Path, prefixes: tuple[str, ...],
                           trees: list[dict] | None = None) -> list[str] | None:
     """非豁免的**未暂存（工作树≠索引）∪ 未跟踪**路径（门脏面，RFC-20261122-05）。"""
-    if trees:
-        member = tuple(str(t.get("root")) + "/" for t in trees
-                       if isinstance(t, dict) and str(t.get("root") or ".") != ".")
-        try:
-            paths = change_set.unstaged_content_paths(root, trees)
-        except Exception:  # noqa: BLE001
-            return None
-        return sorted(p for p in paths
-                      if not p.startswith(prefixes) and not p.startswith(member))
-    ok, diff = _git_out(root, "-c", "core.quotePath=false", "diff", "--name-only")
-    if not ok:
+    member = tuple(str(t.get("root")) + "/" for t in trees or []
+                   if isinstance(t, dict) and str(t.get("root") or ".") != ".")
+    try:
+        paths = change_set.unstaged_content_paths(root, trees)
+    except Exception:  # noqa: BLE001
         return None
-    ok2, others = _git_out(root, "-c", "core.quotePath=false",
-                           "ls-files", "--others", "--exclude-standard")
-    if not ok2:
-        return None
-    paths = [ln.strip() for ln in (diff + "\n" + others).splitlines() if ln.strip()]
-    return sorted(p for p in paths if not p.startswith(prefixes))
+    return sorted(p for p in paths
+                  if not p.startswith(prefixes) and not p.startswith(member))
 
 
 def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> dict:
@@ -1014,6 +1019,137 @@ def prepare_archive_checks(task_dir: Path) -> None:
         raise FinishError(f"归档前检查记录无法迁移：{exc}", cause="environment") from exc
 
 
+def _archive_pointer(root: Path, source: Path, dest: Path) -> str | None:
+    if not (source / "solution.md").is_file():
+        return None
+    task = json.loads((source / "task.json").read_text(encoding="utf-8"))
+    meta = task.get("meta") if isinstance(task, dict) else None
+    if isinstance(meta, dict) and meta.get("solution") and meta.get("member"):
+        return (dest / "solution.md").relative_to(root).as_posix()
+    return None
+
+
+def archive_context(root: Path, source: Path, dest: Path) -> dict[str, bytes]:
+    """提前算出成员卡两条托管路径的精确变化，普通同名笔记不参与。"""
+    try:
+        expected = _archive_pointer(root, source, dest)
+        if not expected:
+            return {}
+        return load_module("solution_task").context_updates(source, expected)
+    except (OSError, ValueError) as exc:
+        raise FinishError(f"归档前无法核对成员任务上下文：{exc}", cause="environment") from exc
+
+
+def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
+                         *, dry_run: bool = False) -> bytes:
+    """按已暂存对象迁移路径，只改写任务状态与托管指针。绝不扫入目录中新文件。"""
+    if not (root / ".git").exists():
+        return b""
+
+    def git(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(["git", *args], cwd=root, input=data, capture_output=True,
+                              check=True, timeout=15).stdout
+
+    tasks = root / ".atlas" / "tasks"
+    candidates = [source] if source else [tasks / dest.name, tasks / ARCHIVE_DIR / dest.name]
+    if source is None:
+        # 落盘后重试时，旧目录名未必是卡号。只看已从工作树移走的索引卡，
+        # 以暂存的 id 认领来源；同名异卡和多个来源均不改动索引。
+        deleted = git("ls-files", "--deleted", "-z", "--", ":(glob).atlas/tasks/**/task.json")
+        for raw in deleted.split(b"\0"):
+            if not raw:
+                continue
+            rel = os.fsdecode(raw)
+            old = (root / rel).parent
+            if old.exists() or old.is_symlink() or archive_month(old, tasks, dest.name):
+                continue
+            card = json.loads(git("show", ":" + rel))
+            if isinstance(card, dict) and card.get("id") == dest.name:
+                if old not in candidates:
+                    candidates.append(old)
+            elif old.name == dest.name:
+                raise ValueError(f"旧索引任务卡与归档 ID 不一致：{rel}，保留索引，请核对")
+    new = dest.relative_to(root).as_posix()
+    prefixes = [p.relative_to(root).as_posix() for p in candidates if not p.exists() and not p.is_symlink()]
+    entries = []
+    origins = set()
+    for row in git("--literal-pathspecs", "ls-files", "--stage", "-z", "--", *prefixes, new).split(b"\0"):
+        if not row:
+            continue
+        fields, raw = row.split(b"\t", 1)
+        mode, oid, stage = fields.split()
+        rel = os.fsdecode(raw)
+        if stage != b"0":
+            raise ValueError(f"{rel} 存在未解决的索引冲突")
+        prefix = next((p for p in [*prefixes, new] if rel.startswith(p + "/")), None)
+        if prefix is None:
+            raise ValueError(f"索引记录不是任务目录：{rel}")
+        origins.add(prefix)
+        entries.append((mode, oid, rel, new + rel[len(prefix):]))
+    if not entries:
+        return b""
+    if len(origins) != 1:
+        raise ValueError("源卡和目标归档存在多份已跟踪记录，保留索引，请核对")
+    moving = new not in origins
+    if moving:
+        names = b"".join(os.fsencode(target) + b"\0" for _, _, _, target in entries)
+        ignored = subprocess.run(["git", "check-ignore", "-z", "--stdin"], cwd=root,
+                                 input=names, capture_output=True, timeout=15)
+        if ignored.returncode == 0:
+            raise ValueError("目标被 Git 忽略：" + os.fsdecode(ignored.stdout.split(b"\0")[0]))
+        if ignored.returncode != 1:
+            ignored.check_returncode()
+    pointer = _archive_pointer(root, dest, dest)
+    edits = []
+    for mode, oid, rel, target in entries:
+        name = target[len(new) + 1:]
+        update = None
+        if name in ("implement.jsonl", "check.jsonl", "task.json", VERIFY_CHECK_FILE) and mode not in (b"100644", b"100755"):
+            raise ValueError(f"任务元数据不是普通文件：{rel}")
+        if pointer and name in ("implement.jsonl", "check.jsonl"):
+            before = git("show", ":" + rel)
+            update = load_module("solution_task").updated_context_bytes(before, pointer)
+        elif name == VERIFY_CHECK_FILE:
+            # 不把工作树中的新结果带入暂存稿，也不能把旧版命令原文迁入归档。
+            staged = json.loads(git("show", ":" + rel))
+            if normalize_check_state(staged, root / rel):
+                update = (json.dumps(staged, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+        elif moving and name == "task.json":
+            # finish 在移动前写入这三个字段；其余内容沿用原暂存版本。
+            raw_current = (root / target).read_bytes()
+            before = json.loads(git("show", ":" + rel))
+            current = json.loads(raw_current)
+            if not isinstance(before, dict) or not isinstance(current, dict):
+                raise ValueError(f"任务元数据格式无效：{rel}")
+            if before.get("id") and before["id"] != dest.name:
+                raise ValueError(f"暂存任务卡与归档 ID 不一致：{rel}，保留索引，请核对")
+            if current.get("status") == "completed":
+                keys = ("status", "e2e_precondition", "structure_freshness")
+                merged = before | {k: current[k] for k in keys if k in current}
+                # 按 JSON 值比较，区分 true 与 1；仅机器字段变化时复用工作树的原始排版。
+                canonical = json.dumps(merged, sort_keys=True)
+                if canonical != json.dumps(before, sort_keys=True):
+                    if canonical == json.dumps(current, sort_keys=True):
+                        update = raw_current
+                    else:
+                        update = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+                        if raw_current.endswith(b"\n"):
+                            update += b"\n"
+                        if b"\r\n" in raw_current:
+                            update = update.replace(b"\n", b"\r\n")
+        if update is None and not moving:
+            continue
+        if moving:
+            edits.append(b"0 " + oid + b"\t" + os.fsencode(rel) + b"\0")
+        if update is not None:
+            write = [] if dry_run else ["-w"]
+            oid = git("hash-object", *write, f"--path={target}", "--stdin", data=update).strip()
+            if name in ("implement.jsonl", "check.jsonl") and oid != git("hash-object", f"--path={target}", "--", target).strip():
+                raise ValueError(f"{target} 另有未暂存改动，保留索引，请核对上下文")
+        edits.append(mode + b" " + oid + b"\t" + os.fsencode(target) + b"\0")
+    return b"".join(edits)
+
+
 def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
                  *, _lock_held: bool = False) -> dict:
     """把已收口任务移到 `.atlas/tasks/archive/<YYYY-MM>/<id>/`（幂等；issue #70）。
@@ -1026,14 +1162,13 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
     if t_dir.is_symlink():
         raise FinishError(f"源任务目录为 symlink，拒绝归档：{t_dir}", cause="environment")
     root = root.resolve()
-    if archive_month(t_dir, tasks_root, t_id) is not None:
-        return {"status": "already", "path": str(t_dir.resolve().relative_to(root))}
+    already = archive_month(t_dir, tasks_root, t_id) is not None
     from contextlib import nullcontext
     try:
         lock_ctx = nullcontext() if _lock_held else WriteLock(root, holder="cli-archive", unit=t_id)
         with lock_ctx:
             archive_root = tasks_root / ARCHIVE_DIR
-            month_dir = archive_root / date.today().strftime("%Y-%m")
+            month_dir = t_dir.parent if already else archive_root / date.today().strftime("%Y-%m")
             if archive_root.is_symlink() or month_dir.is_symlink():
                 raise FinishError("归档链含 symlink，拒绝移出任务账本", cause="environment")
             try:
@@ -1045,54 +1180,53 @@ def archive_task(root: Path, tasks_root: Path, t_dir: Path, t_id: str,
                     or tasks_root not in dest_resolved.parents or root not in dest_resolved.parents):
                 raise FinishError("归档目标越界，拒绝移动", cause="environment")
             dest = month_dir / t_id
-            if dest.exists():
+            if not already and (dest.exists() or dest.is_symlink()):
                 raise FinishError(f"归档目标已存在：{dest}（源目录仍在 {t_dir}；请人工核对后处理）",
                                   cause="state_transition")
             prepare_archive_checks(t_dir)
+            updates = archive_context(root, t_dir, dest)
             src_parent = t_dir.parent
             try:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(t_dir), str(dest))
+                if not already:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(t_dir), str(dest))
+                for name, content in updates.items():
+                    atomic_write_bytes(dest / name, content)
                 fsync_dir(dest)
                 fsync_dir(dest.parent)
                 fsync_dir(archive_root)
                 if src_parent.exists():
                     fsync_dir(src_parent)
             except OSError as exc:
-                raise FinishError(f"归档失败：{t_dir} → {dest}（{exc}）", cause="environment") from exc
-            return {"status": "moved", "path": str(dest.relative_to(root))}
+                raise FinishError(f"归档未完成：{t_dir} → {dest}（{exc}）；"
+                                  f"处理后重跑 atlas workflow archive --unit {t_id}",
+                                  cause="environment") from exc
+            info = {"status": "already" if already else "moved", "path": str(dest.relative_to(root))}
+            if updates:
+                info["context_updated"] = True
+            return info
     except WriteLockError as exc:
         raise FinishError(f"写链互斥锁冲突：{exc}", cause="environment") from exc
 
 
 def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
-    """归档后让暂存索引跟随迁移：旧活跃卡路径移出索引、归档路径补登。
-
-    缺陷（T7 dogfood 实测）：归档只动工作树；若活跃卡曾被暂存，随后 commit 会把
-    活跃 + 归档两份同 ID 卡同时写进树（eval host 报「任务 ID 重复」）。仅当旧路径
-    本来就在索引里才迁移（从未 tracked 的账本保持原样）；best-effort，不阻断收口。
-    """
-    if archived.get("status") != "moved":
+    """一次 Git 索引事务迁移已跟踪的卡；失败不撤销落盘的归档，可按卡号重试。"""
+    if not (root / ".git").exists() or not archived.get("path"):
         return
+    dest = root / archived["path"]
+    source = t_dir if archived.get("status") == "moved" else None
     try:
-        old_rel = t_dir.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return
-    new_rel = str(archived.get("path") or "").strip().rstrip("/")
-    if not new_rel:
-        return
-    try:
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", old_rel],
-                                 cwd=str(root), capture_output=True, text=True, timeout=15)
-        if tracked.returncode != 0:
-            return
-        subprocess.run(["git", "rm", "-r", "--cached", "-f", "--quiet",
-                        "--ignore-unmatch", "--", old_rel],
-                       cwd=str(root), capture_output=True, text=True, timeout=30)
-        subprocess.run(["git", "add", "-A", "--", new_rel],
-                       cwd=str(root), capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return
+        edits = _archive_index_edits(root, dest, source)
+        if edits:
+            subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=root,
+                           input=edits, capture_output=True, check=True, timeout=30)
+            archived["index_updated"] = True
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = os.fsdecode(exc.stderr).strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        warning = (f"任务已归档但 Git 索引迁移未完成：{detail}。"
+                   f"处理后重跑 atlas workflow archive --unit {dest.name} 补登")
+        archived["index_warning"] = warning
+        print(f"WARN: {warning}", file=sys.stderr)
 
 
 def record_delivery(task_dir: Path, delivery: dict) -> None:

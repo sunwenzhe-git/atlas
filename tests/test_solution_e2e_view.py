@@ -241,6 +241,27 @@ def test_missing_member_blocks_dependent_parent_case(tmp_path: Path) -> None:
     assert result["exit"] == 3
 
 
+def test_bad_member_inputs_isolated_by_case_dependency(tmp_path: Path) -> None:
+    make_parent(tmp_path, [req("REQ-001", "web", case_ids="E2E-SOLUTION-001"),
+                           req("REQ-002", "api", case_ids="E2E-SOLUTION-002")])
+    parent_index(tmp_path, ["E2E-SOLUTION-001", "E2E-SOLUTION-002"])
+    config = tmp_path / "api" / "atlas.config.yaml"
+    index = e2e.index_path(tmp_path / "api")
+    for path, content, state in (
+        (config, b"version: 1\nlayout:\n  assets_root: .\n", "layout_error"),
+        (index, b"\xff", "index_invalid"),
+    ):
+        path.write_bytes(content)
+        result = view(tmp_path, "REQ-001")
+        members = {m["name"]: m for m in result["members"]}
+        assert members["api"]["state"] == state and members["api"]["reason"]
+        assert members["web"]["state"] == "ok" and result["exit"] == 0
+        blocked = view(tmp_path, "REQ-002")
+        assert blocked["exit"] == 3
+        assert blocked["parent"]["cases"][0]["blocked_by_members"] == ["api"]
+        path.unlink()
+
+
 def test_snapshot_writes_only_parent_aggregate(tmp_path: Path) -> None:
     make_parent(tmp_path, [req("REQ-001", "web", case_ids="E2E-SOLUTION-001")])
     parent_index(tmp_path, ["E2E-SOLUTION-001"])

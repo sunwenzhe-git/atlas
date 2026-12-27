@@ -526,10 +526,18 @@ def test_check_e2e_runs_with_scripts_dir_as_cwd(monkeypatch) -> None:
         def fake_run(cmd, cwd, timeout=1800, shell=False, env=None):
             captured["cmd"] = cmd
             captured["cwd"] = Path(cwd)
-            return 1, "1 passed"
+            report = Path(env["ATLAS_RUN_DIR"]) / "results.json"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text('{"stats":{"expected":1}}', encoding="utf-8")
+            return 0, "1 passed"
 
         monkeypatch.setattr(mod, "run", fake_run)
-        mod.check_e2e(root, mod.Row(), "login")
+        with tempfile.TemporaryDirectory(dir=root.parent) as out_dir:
+            monkeypatch.setenv("ATLAS_RUN_DIR", out_dir)
+            mod.check_e2e(root, mod.Row(), "login")
+            summary = json.loads((root / ".atlas/runs/e2e-summary.json").read_text(encoding="utf-8"))
+            assert summary["stats"]["expected"] == 1, summary
+            assert Path(summary["results_path"]) == Path(out_dir) / "results.json"
     assert captured["cwd"] == scripts, f"执行 cwd 必须是生成物目录，实际 {captured['cwd']}"
     assert "playwright.config.ts" in captured["cmd"], captured["cmd"]
     assert "product/e2e/scripts" not in captured["cmd"], f"不应带相对配置路径：{captured['cmd']}"
@@ -2172,6 +2180,27 @@ e2e:
 |---|---|---|---|
 | svc | external:svc-a | demo | 已实现 |
 """, encoding="utf-8")
+        shard = root / "product/e2e/cases/svc.md"
+        current = """## E2E-SVC-001 一
+```atlas-case
+id: E2E-SVC-001
+exec_ref: pkg#TestOne
+```
+
+## E2E-SVC-002 二
+```atlas-case
+id: E2E-SVC-002
+exec_ref: pkg#TestTwo
+```
+"""
+        shard.write_text(current.replace("pkg#TestOne", "pkg#Changed"), encoding="utf-8")
+        for page in ("svc", None):
+            drift = ck.Row()
+            ck.check_e2e(root, drift, page)
+            row = next(r for r in drift.rows if r["name"].startswith("E2E 真跑"))
+            assert row["status"] == "FAIL" and "E2E-SVC-001" in row["detail"] and "exec_ref" in row["detail"], row
+            assert not stale_res.exists()
+        shard.write_text(current, encoding="utf-8")
         (root / "scripts" / "noop.py").write_text("pass\n", encoding="utf-8")
         (root / "scripts" / "read_a.py").write_text(
             "from pathlib import Path\nprint(Path('.adapter-out/a.json').read_text(encoding='utf-8'))\n",
@@ -2250,3 +2279,18 @@ e2e:
         assert "passed" in hyb_row["detail"] and "svc-a" in hyb_row["detail"], (
             f"外部轨应自身通过才构成该场景：{hyb_row}")
         assert not stale_res.is_file(), "UI 轨失败后不得留下外部回填快照"
+
+        # 外部轨失败时仅撤掉可回填快照，本批诊断仍可供验收报告引用。
+        result_file = root / ".adapter-out/a.json"
+        payload = json.loads(result_file.read_text(encoding="utf-8"))
+        payload["executions"][0].update(outcome="failed", reason="current assertion")
+        result_file.write_text(json.dumps(payload), encoding="utf-8")
+        ck._run_playwright_e2e = _ui_fail
+        try:
+            ck.check_e2e(root, ck.Row(), None)
+        finally:
+            ck._run_playwright_e2e = _orig_pw
+        assert not stale_res.is_file()
+        diagnosis = ck.e2e_external.load_external_failures(root)
+        assert diagnosis and not diagnosis["backfillable"] and not diagnosis["draft"]
+        assert "E2E-SVC-001" in str(diagnosis["targets"]["svc-a"]["failed_details"])

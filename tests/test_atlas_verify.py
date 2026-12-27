@@ -159,27 +159,111 @@ def test_run_failure_report_keeps_gate_rows_and_evidence() -> None:
         assert data["archive"] is None
 
 
-def test_existing_archive_short_circuits_whole_batch() -> None:
-    """钉④:留档在 ⇒ 整批短路——pre 与 atlas_check 都不执行。
-    变异 **MB19**:摘掉留档短路 ⇒ 本钉红。"""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        make(root)
-        d = root / "product/e2e/reviews"
-        (d / "2026-01-01-verify").mkdir(parents=True)  # 任意既有 -verify 留档形态(当日由脚本判定,此处经 --json 验证语义)
-        (d / "2026-01-01-verify/README.md").write_text("# old", encoding="utf-8")
-        mod = load_verify()
-        # 直接验证短路判据:archive_dir 存在 ⇒ main 短路(用 monkeypatch 日期不可行 ⇒ 以目录形态构造当日)
-        import datetime as _dt
-        today_dir = d / f"{_dt.date.today().isoformat()}-verify"
-        today_dir.mkdir(parents=True, exist_ok=True)
-        (today_dir / "README.md").write_text("# old", encoding="utf-8")
-        r = run(root, "--json")
-        assert r.returncode == 0, (r.stdout, r.stderr)
-        data = json.loads(r.stdout)
-        assert data["short_circuit"] is True and data["real_run_count"] == 0, data
-        assert not (root / ".verify-prep-count").exists()   # pre 未执行
-        assert _invocations(root) == 0
+def _init_app(root: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / ".gitignore").write_text(".verify-prep-count\n.atlas-run-invocations\n", encoding="utf-8")
+
+
+def test_missing_app_identity_cannot_reuse_success(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    assert run(tmp_path, "--json").returncode == 0
+    (tmp_path / ".verify-check-mode").write_text("fail", encoding="utf-8")
+    failed = run(tmp_path, "--json")
+    assert failed.returncode == 1 and _invocations(tmp_path) == 2
+
+
+@pytest.mark.parametrize("changed", ["script", "same-stat-app"])
+def test_verify_rejects_input_drift_during_a_run(tmp_path: Path, changed: str) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    _init_app(tmp_path)
+    check = tmp_path / ".atlas/scripts/atlas_check.py"
+    with check.open("a", encoding="utf-8") as f:
+        if changed == "script":
+            f.write("\n(root / 'product/e2e/scripts/changed.spec.ts').write_text('changed')\n")
+        else:
+            (tmp_path / "app.js").write_bytes(b"old")
+            f.write("\nimport os\napp = root / 'app.js'\ns = app.stat()\n"
+                    "app.write_bytes(b'new')\nos.utime(app, ns=(s.st_atime_ns, s.st_mtime_ns))\n")
+    index = tmp_path / "product/e2e/e2e-index.md"
+    before = index.read_bytes()
+    p = run(tmp_path, "--json")
+    assert p.returncode == 1 and "变" in p.stdout
+    assert index.read_bytes() == before and not load_verify().archive_dir(tmp_path).exists()
+
+
+def test_failed_preparation_does_not_inherit_old_trace(tmp_path: Path) -> None:
+    make(tmp_path)
+    old = tmp_path / "product/e2e/scripts/.atlas-run"
+    old.mkdir()
+    (old / "trace.zip").write_bytes(b"previous")
+    (old / "results.json").write_text('{"suites":[]}', encoding="utf-8")
+    (tmp_path / ".verify-prep-mode").write_text("fail", encoding="utf-8")
+    report = json.loads(run(tmp_path, "--json").stdout)
+    assert report["failed_step"] == "pre" and report["evidence_archive"]["pre_run"]["files"]
+    assert not report["evidence"] and not report["evidence_archive"]["fail"]["files"]
+
+
+def test_existing_archive_short_circuits_whole_batch(tmp_path: Path) -> None:
+    """只复用同一验收对象的完整成功批。"""
+    root = tmp_path
+    make(root)
+    make_index(root)
+    _init_app(root)
+    archive = load_verify().archive_dir(root)
+    archive.mkdir(parents=True)
+    (archive / "report.json").write_text('{"ok":', encoding="utf-8")
+    first = json.loads(run(root, "--json").stdout)
+    assert first["ok"] and not first["short_circuit"] and _invocations(root) == 1
+    prep = (root / ".verify-prep-count").read_bytes()
+    second = json.loads(run(root, "--json").stdout)
+    assert second["short_circuit"] and second["real_run_count"] == 0
+    assert _invocations(root) == 1 and (root / ".verify-prep-count").read_bytes() == prep
+    (archive / "README.md").unlink()
+    assert not json.loads(run(root, "--json").stdout)["short_circuit"]
+    assert _invocations(root) == 2
+    (root / "product/e2e/scripts/changed.spec.ts").write_text("test('changed')", encoding="utf-8")
+    (root / ".verify-check-mode").write_text("fail", encoding="utf-8")
+    failed = json.loads(run(root, "--json").stdout)
+    assert not failed["ok"] and _invocations(root) == 3
+
+
+def test_archive_requires_current_check_helpers(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    _init_app(tmp_path)
+    helper = tmp_path / ".atlas/_support/outcome.py"
+    helper.parent.mkdir()
+    helper.write_bytes(b"ok = True\n")
+    check = tmp_path / ".atlas/scripts/atlas_check.py"
+    check.write_text(FAKE_CHECK.replace('if mode == "fail":',
+                     'import runpy\nif not runpy.run_path(str(root / ".atlas/_support/outcome.py"))["ok"]:'),
+                     encoding="utf-8")
+    assert run(tmp_path, "--json").returncode == 0
+    (tmp_path / ".atlas/runs").mkdir(exist_ok=True)
+    (tmp_path / ".atlas/runs/log").write_bytes(b"runtime")
+    assert json.loads(run(tmp_path, "--json").stdout)["short_circuit"]
+    helper.write_bytes(b"ok = False\n")
+    rerun = run(tmp_path, "--json")
+    assert rerun.returncode == 1 and _invocations(tmp_path) == 2, rerun.stdout
+
+
+def test_generated_results_are_read_only_when_fresh(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "app"
+    make(root)
+    make_index(root)
+    output = tmp_path / "outside"
+    output.mkdir()
+    monkeypatch.setenv("ATLAS_RUN_DIR", str(output))
+    check = root / ".atlas/scripts/atlas_check.py"
+    report = output / "results.json"
+    report.write_text(json.dumps({"suites": [{"specs": [
+        {"title": "E2E-A-001 stale", "tests": [{"status": "expected"}]}]}]}), encoding="utf-8")
+    check.write_text("print('  ok   e2e_real_run  success')", encoding="utf-8")
+    result = json.loads(run(root, "--json").stdout)
+    assert result["steps"][-1]["status"] == "SKIP"
+    assert "| red |" in (root / "product/e2e/e2e-index.md").read_text(encoding="utf-8")
 
 
 def test_resume_semantics_run_always_reruns() -> None:
@@ -206,6 +290,7 @@ def test_exactly_one_real_run_per_green_batch() -> None:
     变异 **MB20**:run 跳过判据摘除/恒重跑 ⇒ 语义破 ⇒ 本钉(与钉⑤)红。"""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
+        _init_app(root)
         make(root)
         assert run(root).returncode == 0
         assert _invocations(root) == 1, _invocations(root)
@@ -278,6 +363,7 @@ def test_backfill_never_touches_review_ledger() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         make(root)
+        _init_app(root)
         make_index(root)
         make_ledger(root)
         before = _ledger_bytes(root)
@@ -362,14 +448,18 @@ def test_failed_batch_archives_evidence() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         make(root)
+        old = root / "product/e2e/scripts/.atlas-run"
+        old.mkdir()
+        (old / "test-failed-old.png").write_bytes(b"previous")
         (root / ".verify-check-mode").write_text("fail", encoding="utf-8")
         proc = run(root, "--json")
         assert proc.returncode == 1, proc.stdout + proc.stderr
         ms = _manifests(root)
         assert ms, "失败批未归档"
-        d = json.loads(ms[0].read_text(encoding="utf-8"))
+        d = next(m for p in ms if (m := json.loads(p.read_text(encoding="utf-8")))["phase"] == "fail")
         names = {Path(f["path"]).name for f in d["files"]}
         assert {"trace.zip", "test-failed-1.png"} <= names, names
+        assert "test-failed-old.png" not in names
         assert d.get("verdict") == "fail", d
 
 
@@ -426,7 +516,7 @@ def test_trace_off_is_na_but_archive_still_passes() -> None:
 def test_unknown_trace_policy_is_warn_never_na() -> None:
     """B4：策略未知 ⇒ WARN，不得 N/A（假绿来源）。"""
     ev = _evidence_mod()
-    out = ev.trace_axis(None, ["E2E-X"], trace_present=False)
+    out = ev.trace_axis(None, ["E2E-X"], traced_cases=set())
     assert out["status"] == "WARN", out
 
 
@@ -607,6 +697,10 @@ print(json.dumps({
         make(root, prep=False, check=False)
         (root / ".atlas/scripts/atlas_check.py").write_text(ok_ext_check, encoding="utf-8")
         (root / "product/e2e/e2e-index.md").write_text(ext_index, encoding="utf-8")
+        legacy = root / "product/e2e/scripts/.atlas-run"
+        legacy.mkdir()
+        (legacy / "results.json").write_text(json.dumps({"suites": [{"specs": [
+            {"title": "E2E-EXT-002 遗留通过", "tests": [{"status": "expected"}]}]}]}), encoding="utf-8")
         proc = run(root, "--json")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         data = json.loads(proc.stdout)
@@ -619,3 +713,48 @@ print(json.dumps({
             ln for ln in idx_after.splitlines() if "E2E-EXT-002" in ln
         ][0] + "|", idx_after
         assert not (root / "product/e2e/reviews/console/events.jsonl").exists()
+
+
+def test_index_spacing_and_unmatched_draft_are_consistent(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    mod = load_verify()
+    console, _ = mod._import_console()
+    index = tmp_path / "product/e2e/e2e-index.md"
+    text = FAKE_INDEX.replace("| E2E-A-001 |", "|  E2E-A-001 |")
+    index.write_text(text, encoding="utf-8")
+    draft = {"E2E-A-001": {"ok": True}}
+    assert mod._index_state_of(tmp_path, "E2E-A-001") == "red"
+    assert console.writeback(tmp_path, draft, False)["changed"] == 1
+    with pytest.raises(console.SnapshotError, match="E2E-A-999"):
+        console.writeback(tmp_path, {**draft, "E2E-A-999": {"ok": True}}, True)
+    assert index.read_text(encoding="utf-8") == text
+    report = json.loads(run(tmp_path, "--json").stdout)
+    assert report["ok"] and report["steps"][-1]["backfill"]["changed"] == 1
+    assert mod._index_state_of(tmp_path, "E2E-A-001") == "green"
+
+
+def test_trace_is_required_per_failed_case(tmp_path: Path) -> None:
+    make(tmp_path)
+    ev = _evidence_mod()
+    run_dir = tmp_path / "product/e2e/scripts/.atlas-run"
+    cids = ["E2E-A-001", "E2E-A-002"]
+    policy = {cid: {"request_assertion": False} for cid in cids}
+    specs = []
+    for cid in cids:
+        trace = run_dir / cid / "trace.zip"
+        trace.parent.mkdir(parents=True)
+        with zipfile.ZipFile(trace, "w") as zf:
+            zf.writestr("case.txt", cid)
+        attachments = [{"name": "trace", "path": str(trace)}]
+        specs.append({"title": f"{cid} sample", "tests": [{"status": "unexpected",
+                      "results": [{"status": "failed", "attachments": attachments}]}]})
+    (run_dir / "results.json").write_text(json.dumps({"suites": [{"specs": specs}]}), encoding="utf-8")
+    full = ev.archive_run_artifacts(tmp_path, source="test", phase="fail", trace_policy=policy)
+    assert full["trace"]["status"] == "PASS" and not full["partial"]
+    (run_dir / cids[1] / "trace.zip").unlink()
+    partial = ev.archive_run_artifacts(tmp_path, source="test", phase="fail", trace_policy=policy)
+    assert partial["trace"]["cases"] == {cids[0]: "pass", cids[1]: "missing"}
+    assert partial["status"] == "WARN" and partial["partial"]
+    saved = json.loads((tmp_path / partial["dir"] / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["trace"] == partial["trace"] and saved["verdict"] == "fail"

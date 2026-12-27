@@ -495,8 +495,7 @@ def write_config(root: Path, assets_root: str, adr: str | None = None,
     if config.exists() and not overwrite:
         raise LayoutError(f"布局配置已存在，拒绝覆盖：{config}")
     _validate_rel_path(root, "assets_root", assets_root)
-    if adr is not None:
-        _validate_rel_path(root, "adr", adr)
+    _validate_rel_path(root, "adr", adr if adr is not None else f"{assets_root.strip()}/adr")
     lines = ["version: 1", "layout:", f"  assets_root: {assets_root.strip()}"]
     if adr is not None:
         lines.append(f"  adr: {adr.strip()}")

@@ -73,6 +73,7 @@ from _support.guarded_continuation import (  # noqa: E402
 from _support.workflow_finish import (  # noqa: E402
     FinishError,
     _git_out,
+    archive_context,
     archive_task,
     extract_deferred_findings,
     preflight_finish, delivery_summary, prepare_archive_checks, record_delivery,
@@ -703,6 +704,11 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
 
     from datetime import date as _date
     expected_archive_dir = f".atlas/tasks/{ARCHIVE_DIR}/{_date.today().strftime('%Y-%m')}/{args.unit}"
+    try:
+        updates = archive_context(root, t_dir, root / expected_archive_dir)
+    except FinishError as exc:
+        return _fail_json("archive_precheck_failed", str(exc))
+    context_hashes = {name: sha256_hex(content) for name, content in updates.items()}
     ok_h, h_out = _git_out(root, "rev-parse", "HEAD")
     head_before = h_out.strip().splitlines()[0] if ok_h and h_out else ""
 
@@ -716,6 +722,7 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
         "expected_task_sha256": expected_task_sha256,
         "expected_plan_sha256": expected_plan_sha256,
         "pre_archive_files": pre_files,
+        "expected_archive_context": context_hashes,
         "target_paths": [f".atlas/tasks/{args.unit}", expected_archive_dir],
     })
 
@@ -740,6 +747,7 @@ def cmd_write_archive(args: argparse.Namespace) -> int:
 
     ok_cons, why_cons = verify_archive_conservation(
         root, args.unit, archived_rel, pre_files, expected_task_sha256, expected_plan_sha256,
+        expected_context=context_hashes,
     )
     if not ok_cons:
         return _abort_unknown(f"归档守恒复核失败：{why_cons}")
@@ -791,13 +799,16 @@ def cmd_wal_commit(args: argparse.Namespace) -> int:
 def cmd_wal_mark_unknown(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     run = run_dir(root, args.run_dir)
-    rec = append_wal(run, {
-        "phase": "UNKNOWN",
-        "action_index": args.action_index,
-        "action_id": args.action_id,
-        "tool": args.tool,
-        "reason": args.reason,
-    })
+    try:
+        rec = append_wal(run, {
+            "phase": "UNKNOWN",
+            "action_index": args.action_index,
+            "action_id": args.action_id,
+            "tool": args.tool,
+            "reason": args.reason,
+        })
+    except PlanError as exc:
+        return _fail_json("wal_unknown", str(exc))
     print(json.dumps({"status": "ok", "verdict": "UNKNOWN", "seq": rec["seq"]}, ensure_ascii=False))
     return EXIT_OK
 
@@ -932,6 +943,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             ok_cons, why_cons = verify_archive_conservation(
                 root, receipt["unit"], archived_dir, wal["pre_archive_files"],
                 wal.get("expected_task_sha256"), wal.get("expected_plan_sha256"),
+                expected_context=wal.get("expected_archive_context"),
             )
             if not ok_cons:
                 return _audit_fail(run, "archive_conservation_failed", {"detail": why_cons})

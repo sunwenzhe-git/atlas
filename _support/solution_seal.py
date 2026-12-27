@@ -212,7 +212,9 @@ def parse_seal(data: bytes) -> dict:
 
 
 def is_seal_path(path: str) -> bool:
-    return bool(SEAL_RE.match(path))
+    return bool(SEAL_RE.fullmatch(path) and not Path(path).is_absolute()
+                and not Path(path).drive and "\\" not in path
+                and not {"", ".", ".."}.intersection(path.split("/")))
 
 
 # ---------------------------------------------------------------- 角色解析
@@ -897,23 +899,48 @@ def _schema_findings(root: Path, data: dict, seal: dict, seal_path: str,
     return out
 
 
-def _resolve_card_file(member_dir: Path, card_path: str) -> Path | None:
-    """卡路径双解析（§1.3.6 / 重要 2）：先 active，未命中再 `archive/*/<ID>/<tail>`。
+def seal_member(data: dict, seal_path: str) -> dict | None:
+    """封条以清单成员名为键。目录名和其他成员里的同名卡都不能替代。"""
+    match = SEAL_RE.fullmatch(seal_path)
+    return next((m for m in data.get("members") or []
+                 if match and m["name"] == match.group("member")), None)
 
-    封条 `card.path` 不随归档改写（§2.4 决策 6），卡归档后仍须能定位；
-    归档命中不判新鲜度（只在调用方读字节 / 判跟踪）。
-    """
-    direct = member_dir / card_path
-    if direct.is_file():
+
+def _resolve_card_file(member_dir: Path, card_path: str) -> Path | None:
+    """按成员根先查 active，再查唯一的归档卡。归档不改写封条里的逻辑路径。"""
+    rel = Path(card_path)
+    if rel.is_absolute() or rel.drive or ".." in rel.parts or "\\" in card_path:
+        return None
+    direct = member_dir / rel
+    if not direct.is_file() and len(rel.parts) >= 4 and rel.parts[:2] == (".atlas", "tasks"):
+        tail = Path(*rel.parts[2:])
+        hits = [month / tail for month in (member_dir / ".atlas/tasks/archive").glob("*")
+                if (month / tail).is_file()]
+        if len(hits) != 1:
+            return None
+        direct = hits[0]
+    if direct.is_file() and direct.resolve().is_relative_to(member_dir.resolve()):
         return direct
-    parts = Path(card_path).parts
-    if len(parts) >= 4 and parts[0] == ".atlas" and parts[1] == "tasks":
-        task_id, tail = parts[2], Path(*parts[3:]).as_posix()
-        hits = sorted(member_dir.glob(
-            f".atlas/tasks/archive/*/{task_id}/{tail}"))
-        if hits:
-            return hits[-1]
     return None
+
+
+def card_acs(data: dict, member: dict, card: Path) -> list[str]:
+    """与成员卡校验器复用验收行解析。旧卡没有 task.json 时仍按所属成员仓定位。"""
+    from _support.workflow_plan import accepted_acs
+
+    task = card.with_name("task.json")
+    if task.is_file():
+        try:
+            record = json.loads(task.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SealError(f"任务身份不可读：{task}（{exc}）") from exc
+        meta = record.get("meta", {}) if isinstance(record, dict) else None
+        if (not isinstance(meta, dict)
+                or meta.get("member", member["name"]) != member["name"]
+                or meta.get("solution", data["solution"]) != data["solution"]):
+            raise SealError(f"任务卡归属与封条成员 {member['name']} 不一致：{card}")
+    text = card.read_text(encoding="utf-8")
+    return accepted_acs(text)[1]
 
 
 def _apply_record_findings(root: Path, data: dict, seal: dict,
@@ -926,16 +953,14 @@ def _apply_record_findings(root: Path, data: dict, seal: dict,
     """
     if seal.get("kind") not in ("binding", "backfill"):
         return []
-    match = SEAL_RE.match(seal_path)
-    group = match.group("member") if match else ""
-    member = next((m for m in data.get("members") or []
-                   if m.get("name") == group
-                   or Path(str(m.get("path"))).name == group), None)
+    member = seal_member(data, seal_path)
     card = seal.get("card") if isinstance(seal.get("card"), dict) else {}
     card_path = card.get("path")
-    if member is None or not card_path:
+    if member is None:
+        return [_f("card_member_mismatch", "error", "封条成员不在清单中", seal_path)]
+    if not card_path:
         return [_f("apply_record_missing", "warn",
-                   "无法定位成员 / 封条未写 card.path；本项不可验证", seal_path,
+                   "封条未写 card.path；本项不可验证", seal_path,
                    {"kind": "unverifiable"})]
     member_dir = Path(root) / str(member["path"])
     if not member_dir.is_dir():
@@ -969,6 +994,15 @@ def _apply_record_findings(root: Path, data: dict, seal: dict,
         return [_f("card_untracked", "error",
                    f"任务卡未被 git 跟踪: {rel_card}", seal_path,
                    {"kind": "card_untracked", "card": rel_card})]
+    try:
+        actual = card_acs(data, member, card_file)
+    except (SealError, OSError, UnicodeError) as exc:
+        return [_f("card_member_mismatch", "error", str(exc), seal_path)]
+    projection = card.get("projection")
+    signed = projection.get("acceptance_acs") if isinstance(projection, dict) else None
+    if signed != sorted(set(actual)):
+        return [_f("card_acceptance_mismatch", "error",
+                   f"封条验收编号与成员卡 {rel_card} 不一致：{signed} / {actual}", seal_path)]
     apply_md = card_file.parent / "atlas-apply.md"
     if not apply_md.is_file():
         return [_f("apply_record_missing", "error",

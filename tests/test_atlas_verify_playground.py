@@ -153,6 +153,8 @@ def playground():
         assert not list((root / "product" / "e2e" / "reviews").glob("*-baseline")), \
             "playground 的审查夹具未被接受（inputs/MANIFEST.json 缺失或过期）"
 
+        # 复用成功档需要可枚举的应用身份；非 Git 项目的重跑另有反例。
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler,
                                     directory=str(root / "site"))
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)

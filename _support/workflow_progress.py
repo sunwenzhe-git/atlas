@@ -226,7 +226,7 @@ def _tree_of(path: str, trees: list[dict]) -> tuple[dict | None, str]:
 
 
 def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
-                 allowed_extra: set[str], *,
+                 allowed_extra: set[str], *, staleness: dict | None = None,
                  notes: list[str] | None = None) -> tuple[bool, str]:
     """内容封口的只读判断：与封口门 `_scope_matches` 同判据、同结论。
 
@@ -290,6 +290,25 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
     recorded = {f.get("path"): f.get("sha256", "") for f in files
                 if isinstance(f, dict) and f.get("path")}
     staged_set = set(staged)
+    if recorded and not staged_set:
+        return True, "暂存区为空：请在提交前收口，或恢复暂存后重跑 finish"
+    if hash_source == "index":
+        previous = {f["path"] for f in (staleness or {}).get("files", []) if isinstance(f, dict) and f.get("path")}
+        dropped = sorted((previous & set(recorded)) - staged_set)
+        if dropped:
+            return True, "受审文件已不在暂存面：" + " ".join(dropped) + "；恢复暂存后重跑 finish"
+        for item in files:
+            if not trees or item.get("sha256") != scope_core.HASH_ABSENT or item["path"] not in staged_set:
+                continue
+            tree, rel = _tree_of(item["path"], trees)
+            if not tree:
+                return True, f"无法确定删除文件所属仓：{item['path']}"
+            try:
+                current = _blob_digest(root, f"HEAD:{rel}", cwd=scope_core.tree_abs(root, tree["root"]))
+            except _GitChannelDenied:
+                return True, f"无法确认删除文件原文：{item['path']}"
+            if current != item.get("base_sha256"):
+                return True, f"暂存删除的原文已变（{item['path']}）：须重新审查后重跑 verify"
     extra = sorted(staged_set - set(recorded))
     missing = sorted(set(recorded) - staged_set)
     changed: list[str] = []
@@ -408,16 +427,17 @@ def task_next_action(
             "summary": "任务已完成，可归档至 .atlas/tasks/archive/",
         }
 
-    if status == "todo":
+    if status in ("todo", "in_progress") and completed_ids is not None:
         deps = [str(d).strip() for d in (task.get("depends_on") or []) if str(d).strip()]
-        if completed_ids is not None:
-            missing_deps = [d for d in deps if d not in completed_ids]
-            if missing_deps:
-                return {
-                    "stage": "blocked",
-                    "command": "",
-                    "summary": f"等待前置依赖完成：{', '.join(missing_deps)}",
-                }
+        missing_deps = [d for d in deps if d not in completed_ids]
+        if missing_deps:
+            return {
+                "stage": "blocked",
+                "command": "",
+                "summary": f"等待前置依赖完成：{', '.join(missing_deps)}",
+            }
+
+    if status == "todo":
         return {
             "stage": "dispatch",
             "command": f"atlas workflow dispatch --unit {uid}",
@@ -443,6 +463,9 @@ def task_next_action(
     report_trees = _scope_trees(report.get("review_scope")) if isinstance(report, dict) else None
 
     def _get_staged() -> list[str] | None:
+        # status 的共享加载器仅枚举根仓，成员仓报告须按实际树集读取。
+        if report_trees and [t["root"] for t in report_trees] != ["."]:
+            return staged_files(root, report_trees)
         if staged_loader is not None:
             return staged_loader()
         if staged is not None:
@@ -455,7 +478,8 @@ def task_next_action(
             current_staged = _get_staged()
             notes: list[str] = []  # 只读探针读不到的面（标「未证实」，由 finish 终判）
             drift, why = _scope_drift(root, report.get("review_scope"), current_staged,
-                                      declared_review_extras(root, task), notes=notes)
+                                      declared_review_extras(root, task), notes=notes,
+                                      staleness=report.get("worktree_staleness"))
             if not drift:
                 # 审后编辑（与收口共享的只读比较）：封口门已过 ⇒ 这些编辑不在暂存面。
                 edited, unconfirmed = reviewed_worktree_edits(
@@ -467,14 +491,10 @@ def task_next_action(
                                        "（重跑 verify）；不保留的 git restore 还原后再 finish"}
                 if unconfirmed:
                     notes.append("工作树陈旧（" + " ".join(unconfirmed) + "：类型变更条目没有只读读面）")
-                # status 的共享加载器只枚举根树，不能用它排除多树检查候选。
-                advisory_staged = current_staged
-                if staged_loader is not None and len(report_trees or []) > 1:
-                    advisory_staged = None
                 blocker = check_state_blocker(
                     root, task_dir,
                     might_apply=lambda candidate: _check_might_apply(
-                        root, candidate, advisory_staged, report_trees))
+                        root, candidate, current_staged, report_trees))
                 if blocker:
                     return {"stage": "verify", "command": "", "summary": blocker[1]}
                 summary = "最新审查已 PASS，若无新增未审改动可执行 finish 收口"

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,12 +23,12 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.workflow_plan import defined_acs  # noqa: E402
 from _support.siblings import load_module  # noqa: E402
 from _support import backend_abi_v2 as abi  # noqa: E402
 from _support import backend_exec_v2 as exec_v2  # noqa: E402
 
 _sp = load_module("stack_profile")
-AC_ID_RE = re.compile(r"\b(AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3})\b")
 
 try:
     import adapters.ac as ac_adapters
@@ -60,7 +59,7 @@ def collect_prd_acs(lay) -> set[str]:
         files.insert(0, lay.facts_global)
     found: set[str] = set()
     for path in files:
-        found |= set(AC_ID_RE.findall(path.read_text(encoding="utf-8")))
+        found.update(defined_acs(path.read_text(encoding="utf-8")))
     return found
 
 

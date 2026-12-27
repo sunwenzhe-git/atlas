@@ -698,3 +698,211 @@ def test_layout_config_first_install_docs_and_update_readonly() -> None:
         assert rc == 2, out
         assert not (double / "atlas.config.yaml").exists()
         assert not (double / ".atlas").exists()
+
+
+def _install(root: Path, *args: str):
+    import subprocess
+
+    return subprocess.run([sys.executable, str(INSTALL_PY), "--target", str(root), *args],
+                          capture_output=True, text=True, encoding="utf-8", env=_test_env())
+
+
+def test_tracked_host_and_quoted_edits_block_only_planned_updates(tmp_path) -> None:
+    import subprocess
+
+    paths = [f"{host}/skills/atlas-apply/SKILL.md" for host in (".agents", ".claude", ".codex")]
+    paths += [".agents/atlas-reviewer.md", ".claude/agents/atlas-reviewer.md",
+              ".codex/agents/atlas-reviewer.md", ".pi/extensions/atlas/index.ts"]
+    for rel in [*paths, ".atlas/shared/中文.md"]:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("tracked\n", encoding="utf-8")
+    for args in (["init", "-q"], ["config", "core.quotePath", "true"], ["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "host"]):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, env=_test_env())
+    for rel in paths:
+        (tmp_path / rel).write_text("local edit\n", encoding="utf-8")
+    for flags in (["--dry-run"], []):
+        r = _install(tmp_path, "--update", *flags)
+        assert r.returncode == 1 and all(p in r.stdout for p in paths), r.stdout + r.stderr
+        assert all((tmp_path / p).read_bytes().strip() == b"local edit" for p in paths)
+    disabled = ["--update", "--no-skill", "--no-wiring"]
+    assert _install(tmp_path, *disabled, "--dry-run").returncode == 0
+    legacy = tmp_path / ".atlas/shared/中文.md"
+    legacy.write_text("local edit\n", encoding="utf-8")
+    refused = _install(tmp_path, *disabled)
+    assert refused.returncode == 1 and ".atlas/shared/中文.md" in refused.stdout
+    assert legacy.read_bytes().strip() == b"local edit"
+
+
+def test_factory_tests_preflight_preserves_old_assembly_on_refusal(tmp_path) -> None:
+    old = tmp_path / ".atlas"
+    for rel in ("scripts/legacy.py", "tests/keep.py", "LICENSE", "VERSION"):
+        path = old / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"old")
+    before = {p: p.read_bytes() for p in old.rglob("*") if p.is_file()}
+    flags = ["--update", "--no-skill", "--no-wiring"]
+    refused = _install(tmp_path, *flags)
+    assert refused.returncode == 2 and "出厂基线之外" in refused.stdout
+    assert {p: p.read_bytes() for p in old.rglob("*") if p.is_file()} == before
+    (old / "tests/keep.py").rename(tmp_path / "keep.py")
+    assert _install(tmp_path, *flags).returncode == 0
+
+
+def test_invalid_default_adr_and_reversed_wiring_fail_before_init(tmp_path) -> None:
+    adr = tmp_path / "product/adr"
+    adr.parent.mkdir()
+    adr.write_bytes(b"keep")
+    for flags in (["--dry-run"], []):
+        invalid = _install(tmp_path, "--no-skill", "--no-wiring", *flags)
+        assert invalid.returncode == 2 and "layout.adr" in invalid.stderr
+        assert not (tmp_path / "atlas.config.yaml").exists()
+    agents = tmp_path / "AGENTS.md"
+    original = b"<!-- ATLAS:END -->\nkeep\n<!-- ATLAS:START -->\n"
+    agents.write_bytes(original)
+    for flags in (["--dry-run"], []):
+        blocked = _install(tmp_path, "--no-skill", "--adr-dir", "decisions", *flags)
+        assert blocked.returncode != 0 and "标记" in blocked.stdout + blocked.stderr
+        assert agents.read_bytes() == original and not (tmp_path / ".atlas").exists()
+        assert not (tmp_path / "atlas.config.yaml").exists()
+    assert _install(tmp_path, "--no-skill", "--no-wiring", "--adr-dir", "decisions").returncode == 0
+    assert adr.read_bytes() == b"keep" and agents.read_bytes() == original
+
+
+def test_update_stops_before_replacing_a_file_at_a_host_directory(tmp_path) -> None:
+    import subprocess
+
+    for rel, flags in ((".agents/skills/atlas-apply", ["--no-wiring"]),
+                       (".pi/extensions", ["--no-skill"])):
+        root = tmp_path / rel.split("/")[0]
+        conflict = root / rel
+        conflict.parent.mkdir(parents=True)
+        conflict.write_bytes(b"original")
+        old = root / ".atlas/scripts/old.py"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"old")
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "old"]):
+            subprocess.run(["git", *args], cwd=root, check=True, env=_test_env())
+        conflict.write_bytes(b"edited")
+        for extra in (["--dry-run"], []):
+            r = _install(root, "--update", *flags, *extra)
+            assert r.returncode != 0 and rel in (r.stdout + r.stderr).replace("\\", "/")
+            assert conflict.read_bytes() == b"edited" and old.read_bytes() == b"old"
+        assert _install(root, "--update", "--no-skill", "--no-wiring", "--dry-run").returncode == 0
+
+
+def _snapshot_tree(root: Path) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for path in root.rglob("*"):
+        rel = path.relative_to(root).as_posix()
+        out[rel] = "dir" if path.is_dir() else path.read_bytes()
+    return out
+
+
+def _refuse_then_retry(root: Path, conflicts: tuple[str, ...], *flags: str) -> None:
+    before = _snapshot_tree(root)
+    for extra in (["--dry-run"], []):
+        r = _install(root, *flags, *extra)
+        text = (r.stdout + r.stderr).replace("\\", "/")
+        assert r.returncode == 2, text
+        for rel in conflicts:
+            assert rel in text, text
+        assert _snapshot_tree(root) == before, f"拒绝前已落盘（{extra}）"
+    for rel in conflicts:
+        path = root / rel
+        if path.is_dir():
+            path.rmdir()
+        else:
+            path.unlink()
+    retry = _install(root, *flags)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+
+
+def test_preflight_rejects_occupied_install_targets_before_any_write(tmp_path) -> None:
+    """首装在写布局配置前拒绝路径冲突，移除占用即可普通重试。"""
+    root = tmp_path / "occupied"
+    (root / "product/e2e").mkdir(parents=True)
+    (root / "product/e2e/cases").write_bytes(b"file-at-dir\n")
+    (root / "product/stack-profile.yaml").mkdir()
+    (root / ".atlas/config.yaml").mkdir(parents=True)
+    (root / ".atlas/tasks").write_bytes(b"file-at-dir\n")
+    _refuse_then_retry(root, ("product/e2e/cases", "product/stack-profile.yaml",
+                              ".atlas/tasks", ".atlas/config.yaml"), "--no-skill", "--no-wiring")
+    assert (root / "product/e2e/cases").is_dir()
+    assert (root / "product/stack-profile.yaml").is_file()
+    assert (root / ".atlas/tasks").is_dir()
+    assert (root / ".atlas/config.yaml").is_file()
+    assert (root / "atlas.config.yaml").is_file()
+    assert (root / ".atlas/VERSION").is_file()
+    assert (root / ".atlas/MANIFEST.json").is_file()
+
+    parent = tmp_path / "parent"
+    (parent / "product").mkdir(parents=True)
+    (parent / "product/e2e").write_bytes(b"parent-is-file\n")
+    _refuse_then_retry(parent, ("product/e2e",), "--no-skill", "--no-wiring")
+    assert (parent / "product/e2e/cases").is_dir()
+
+    # 即将写入的配置文件也不能充当资产根的父目录。
+    planned = tmp_path / "planned"
+    planned.mkdir()
+    for name in ("atlas.config.yaml", "ATLAS.CONFIG.YAML", "AGENTS.md", ".agents/atlas-reviewer.md"):
+        for extra in (["--dry-run"], []):
+            r = _install(planned, "--assets-root", f"{name}/docs", *extra)
+            assert r.returncode == 2 and name.lower() in r.stdout.lower(), r.stdout + r.stderr
+            assert not list(planned.iterdir())
+    assert _install(planned, "--no-skill", "--no-wiring").returncode == 0
+
+    custom = tmp_path / "custom"
+    (custom / "docs/e2e").mkdir(parents=True)
+    (custom / "docs/e2e/cases").write_bytes(b"file-at-dir\n")
+    (custom / "docs/stack-profile.yaml").mkdir()
+    _refuse_then_retry(custom, ("docs/e2e/cases", "docs/stack-profile.yaml"),
+                       "--no-skill", "--no-wiring", "--assets-root", " docs ", "--adr-dir", "decisions")
+    config_text = (custom / "atlas.config.yaml").read_text(encoding="utf-8")
+    assert "assets_root: docs" in config_text and "adr: decisions" in config_text
+    assert (custom / "docs/stack-profile.yaml").is_file()
+    assert (custom / "docs/e2e/cases").is_dir()
+    assert not (custom / "product").exists()
+
+
+def test_preflight_rejects_occupied_targets_on_update_before_overwriting(tmp_path) -> None:
+    """升级复用已配置的布局；冲突不得改动旧副本、版本戳或平台登记。"""
+    import shutil
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    first = _install(root, "--no-wiring", "--assets-root", "docs/specs")
+    assert first.returncode == 0, first.stdout + first.stderr
+    manifest = root / ".atlas/MANIFEST.json"
+    platform = json.loads(manifest.read_bytes())["platform"]
+    assert platform
+    (root / ".atlas/VERSION").write_bytes(b"old\n")
+    dirs = ("docs/specs/e2e/cases", ".atlas/tasks", ".atlas/spec/structure")
+    files = ("docs/specs/stack-profile.yaml", ".atlas/config.yaml", ".atlas/spec/conventions/.gitkeep")
+    for rel in dirs:
+        shutil.rmtree(root / rel)
+        (root / rel).write_bytes(b"occupied")
+    for rel in files:
+        (root / rel).unlink()
+        (root / rel).mkdir()
+
+    _refuse_then_retry(root, dirs + files, "--update", "--no-skill", "--no-wiring")
+    assert all((root / rel).is_dir() for rel in dirs)
+    assert all((root / rel).is_file() for rel in files)
+    assert not (root / "product").exists()
+    assert (root / ".atlas/VERSION").read_bytes() != b"old\n"
+    assert json.loads(manifest.read_bytes())["platform"] == platform
+
+    # 缺旧清单的副本也须在刷新前拒绝根级文件目标上的目录。
+    legacy = tmp_path / "legacy"
+    old = legacy / ".atlas/scripts/old.py"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    occupied = (".atlas/LICENSE", ".atlas/NOTICE", ".atlas/package.json")
+    for rel in occupied:
+        (legacy / rel).mkdir()
+    _refuse_then_retry(legacy, occupied, "--update", "--no-skill", "--no-wiring")
+    assert all((legacy / rel).is_file() for rel in occupied)
+    assert not (legacy / "atlas.config.yaml").exists()

@@ -163,7 +163,7 @@ atlas solution check --strict
 atlas solution task create --requirement REQ-001 --apply
 # → [create] web: <成员仓>/.atlas/tasks/<slug>
 # → [create] api: <成员仓>/.atlas/tasks/<slug>
-# → 旧跨仓卡原地 action=migrate（封条存在先 seal reanchor）
+# → 无封条的旧跨仓卡原地 action=migrate。已有封条时不支持自动迁移，重锚不会解除限制。
 ```
 
 成员仓接卡后：`atlas workflow dispatch` 领取 → 实现 → `verify` → `finish`。

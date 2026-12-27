@@ -96,6 +96,7 @@ if str(HERE.parent) not in sys.path:
 from _support.siblings import load_module  # noqa: E402
 from _support.manual_block import parse_manual  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.e2e_index_core import main_case_rows  # noqa: E402
 from _support.solution import load_manifest  # noqa: E402
 from _support.win_compat import join_command, pid_exists  # noqa: E402
 
@@ -447,7 +448,7 @@ _APP_FILE_CACHE: dict[str, tuple[int, int, str]] = {}
 def _is_app_path(rel: str, e2e_rel: str) -> bool:
     if rel == e2e_rel or rel.startswith(e2e_rel + "/"):
         return False
-    if rel == ".atlas" or rel.startswith(".atlas/"):
+    if rel == ".atlas" or rel.startswith((".atlas/", ".adapter-out/", ".atlas-evidence/")):
         return False
     if rel == "node_modules" or rel.startswith("node_modules/") or "/node_modules/" in rel:
         return False
@@ -483,7 +484,9 @@ def _member_app_entries(root: Path, member: Path) -> list[str] | None:
     tracked = _git_paths(member, "ls-files", "-z")
     if tracked is None:
         return None
-    untracked = _git_paths(member, "ls-files", "-o", "--exclude-standard", "-z") or []
+    untracked = _git_paths(member, "ls-files", "-o", "--exclude-standard", "-z")
+    if untracked is None:
+        return None
     try:
         e2e_rel = load_layout(member).e2e_dir.resolve().relative_to(member).as_posix()
     except (LayoutError, ValueError):
@@ -501,7 +504,7 @@ def app_fingerprint(root: Path) -> str | None:
 
     评审绑定的应是「当时被测应用的内容」，不是 `HEAD`：commit 本身、提交账本
     都不该让全部用例失效。范围 = 工作区里 git 已跟踪 + 未忽略的新文件，
-    排除 E2E 环（脚本/索引/账本）、`.atlas/`、`node_modules/` 与 `*.md`
+    排除 E2E 环、Atlas 自有记录与适配器产出、`node_modules/` 与 `*.md`
     （文档不是运行时证据）；未提交改动天然计入（读的是工作区内容）。
 
     solution 根（`atlas.solution.yaml`）下，成员代码在各自仓库内：按成员仓
@@ -522,7 +525,9 @@ def app_fingerprint(root: Path) -> str | None:
     tracked = _git_paths(root, "ls-files", "-z")
     if tracked is None:
         return None
-    untracked = _git_paths(root, "ls-files", "-o", "--exclude-standard", "-z") or []
+    untracked = _git_paths(root, "ls-files", "-o", "--exclude-standard", "-z")
+    if untracked is None:
+        return None
     lay = load_layout(root)
     try:
         e2e_rel = lay.e2e_dir.resolve().relative_to(root).as_posix()
@@ -2181,13 +2186,14 @@ def writeback(root: Path, draft: dict, apply: bool, source: str = "app") -> dict
     index = load_layout(root).e2e_index
     lines = index.read_text(encoding="utf-8").splitlines()
     changes: list[dict] = []
-    out: list[str] = []
-    for line in lines:
-        if not line.startswith("| E2E-"):
-            out.append(line)
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+    matched: set[str] = set()
+    for i, cells in main_case_rows(lines):
         cid = cells[0]
+        if cid not in draft:
+            continue
+        if cid in matched:
+            raise SnapshotError(f"索引主表重复用例：{cid}")
+        matched.add(cid)
         before = list(cells)
         note = ""
         snap = draft.get(cid)
@@ -2203,9 +2209,12 @@ def writeback(root: Path, draft: dict, apply: bool, source: str = "app") -> dict
         if cells != before:
             changes.append({"id": cid, "from": {"状态": before[6]},
                             "to": {"状态": cells[6]}, "note": note})
-        out.append("| " + " | ".join(cells) + " |")
+            lines[i] = "| " + " | ".join(cells) + " |"
+    unknown = sorted(set(draft) - matched)
+    if unknown:
+        raise SnapshotError(f"索引主表不存在用例：{unknown[:5]}")
     if apply and changes:
-        index.write_text("\n".join(out) + "\n", encoding="utf-8")
+        index.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {"apply": apply, "changed": len(changes), "changes": changes}
 
 
@@ -2495,7 +2504,11 @@ class Handler(BaseHTTPRequestHandler):
         prov = repo_provenance(self.app.root)
         current = dict(prov, **review_fingerprint(self.app.root))
         current["solution_root"] = _is_solution_root(self.app.root)
-        res = writeback(self.app.root, draft, apply, source)
+        try:
+            res = writeback(self.app.root, draft, apply, source)
+        except SnapshotError as exc:
+            self._json({"ok": False, "error": str(exc)}, 409)
+            return
         if apply:
             snap = {cid: _compact(v, current, cid) for cid, v in draft.items()}
             reviewed_scope = [cid for cid, v in draft.items() if (v.get("reviewed") or {}).get("pass")]

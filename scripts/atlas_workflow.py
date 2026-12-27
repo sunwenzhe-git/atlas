@@ -44,6 +44,7 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
@@ -65,7 +66,7 @@ from _support.workflow_plan import (  # noqa: E402
     requirement_change_package_findings, requirement_change_package_summary,
     format_requirement_change_package_summary, write_requirements_index,
     create_requirement_root, requirement_card_gate, write_requirement_root_files,
-    render_requirement_doc, render_requirement_items_md, update_prd_markdown,
+    render_requirement_doc, render_requirement_items_md, strip_fences, update_prd_markdown,
     render_prd_markdown, write_coverage_matrix, atomic_write_json,
     CLAIM_NONE_MARKER, _valid_requirement_dir, _archived_slug_collisions,
     read_requirement_fields, _requirements_base, UNIT_RE, COVERAGE_MATRIX_FILE,
@@ -76,10 +77,11 @@ from _support.workflow_verify import (  # noqa: E402
     run_toolchain_check, VERIFY_CHECK_FILE, worktree_drift as _worktree_drift,
 )
 from _support.workflow_dispatch import (  # noqa: E402
-    get_next_runnable_task, dispatch_task, DispatchError
+    first_runnable, get_next_runnable_task, dispatch_task, DispatchError
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month, delivery_summary, record_delivery,
+    archive_context, _archive_index_edits,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _reindex_archived_card, latest_review_dir, review_report_state
 )
@@ -368,6 +370,12 @@ def _resolve_plan_requirement(root: Path, raw_req: str) -> tuple[Path | None, st
 
 
 def cmd_plan(args: argparse.Namespace, root: Path) -> int:
+    result = _plan(args, root)
+    return result if isinstance(result, int) else 0
+
+
+def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
+    """仅返回本轮实际生成或更新的卡，不把保留的孤儿卡交给 run。"""
     sol_rc = _solution_root_reject(root, "plan")
     if sol_rc is not None:
         return sol_rc
@@ -458,6 +466,19 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
     except PlanError as exc:
         return die(str(exc))
 
+    # 按整批预检，在首次写卡之前拒绝跨需求复用（包括跳过的归档组卡）。
+    norm_req = normalize_requirement_ref(root, req_rel)
+    new_ids = {t["id"] for t in tasks}
+    for existing in existing_tasks:
+        if existing["id"] not in new_ids:
+            continue
+        if existing["id"] in reserved_archive_ids and (split is None or not existing.get("split_group")):
+            continue  # 下方给出更具体的归档命名空间 / 旧卡诊断
+        owner = normalize_requirement_ref(root, existing.get("requirement_root"))
+        if owner != norm_req:
+            return die(f"任务 {existing['id']} 的 requirement_root 与本次需求不一致"
+                       f"（原为 {owner or '空'}，本次 {norm_req}），请更换 --unit")
+
     if split is None:
         markers = count_layout_markers(req_text)
         if markers:
@@ -471,8 +492,6 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
             print(f"WARN（拆分声明）: 本轮只生成单卡 {args.unit}，既有子卡 "
                   f"{'、'.join(active_children)} 将列为孤儿（默认保留）", file=sys.stderr)
     else:
-        norm_req = normalize_requirement_ref(root, req_rel)
-        new_ids = {t["id"] for t in tasks}
         others: list[str] = []
         for t in existing_tasks:
             if t.get("_archived"):
@@ -585,7 +604,7 @@ def cmd_plan(args: argparse.Namespace, root: Path) -> int:
                   "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
                   "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
-    return 0
+    return {item["id"] for item in created}
 
 
 _REQ_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -594,106 +613,138 @@ _RESERVED_REQ_SLUGS = {"archive", "changes", "bugs"}
 
 def _prd_section1_body(text: str) -> tuple[str | None, str | None]:
     lines = text.splitlines()
-    hits = [i for i, line in enumerate(lines)
-            if re.match(r"^##\s+1\.\s*任务背景与目标\s*$", line.strip())]
+    try:
+        prose = strip_fences(text, require_closed=True).split("\n")
+    except ValueError as exc:
+        return None, str(exc)
+    hits = [i for i, line in enumerate(prose)
+            if re.match(r"^ {0,3}##\s+1\.\s*任务背景与目标\s*$", line)]
     if len(hits) != 1:
         return None, f"prd.md §1 定位失败（`## 1. 任务背景与目标` 命中 {len(hits)} 次）"
     start = hits[0] + 1
     end = len(lines)
     for i in range(start, len(lines)):
-        if re.match(r"^##\s", lines[i].strip()):
+        if re.match(r"^ {0,3}##\s", prose[i]):
             end = i
             break
-    return "\n".join(lines[start:end]).strip(), None
+    return "\n".join(lines[start:end]), None
 
 
 _LINK_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-_MD_LINK_RE = re.compile(r"(!?)\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(\s+\"[^\"]*\")?\s*\)")
-_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+_LINK_START_RE = re.compile(
+    r"(?P<ref>^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*)|(?<!\\)\[(?:\\.|[^\]\\])*\]\([ \t]*")
+_INLINE_CODE_RE = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 
 
-def _migration_link_transform(card_dir: Path, target_dir: Path, root: Path, report: dict):
-    """迁移正文单个相对链接的处理：旧卡 work/ 下目标随正文复制（链接不变）；仓内其它目标改写为
-    从新落点出发的等价相对路径；外部 URL / 锚点 / 解析不到的引用原样返回（后两类记告警）。"""
-    card_res = card_dir.resolve()
-    target_res = target_dir.resolve()
-    root_res = root.resolve()
+def _migration_prose(body: str) -> list[str]:
+    """按段落遮蔽配对的行内代码；保留行号与列偏移，实际改写仍切原文。"""
+    lines = strip_fences(body).split("\n")
+    prose = "\n".join(line if line.strip() else "" for line in lines)
+
+    def mask(match: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", "`", match[0])
+
+    masked = "\n\n".join(_INLINE_CODE_RE.sub(mask, p) for p in prose.split("\n\n"))
+    return ["" if line.startswith(("    ", "\t")) else line for line in masked.split("\n")]
+
+
+def _link_destination(line: str, start: int, reference: bool) -> tuple[int, int] | None:
+    """只定位目的地址，保留尖括号、标题和原有空白。裸地址允许成对或转义括号。"""
+    angle = line.startswith("<", start)
+    start += int(angle)
+    pos, depth = start, 0
+    while pos < len(line):
+        ch = line[pos]
+        if ch == "\\":
+            pos += 2
+            continue
+        if angle:
+            if ch == ">":
+                break
+        elif ch.isspace() or (ch == ")" and not depth):
+            break
+        elif ch in "()":
+            depth += 1 if ch == "(" else -1
+        pos += 1
+    if depth or (angle and not line.startswith(">", pos)):
+        return None
+    rest = line[pos + int(angle):].lstrip()
+    if not reference and not rest.startswith((")", '"', "'", "(")):
+        return None
+    return start, pos
+
+
+def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path, root: Path,
+                            work_files: dict[str, bytes], report: dict,
+                            document: str = "prd.md") -> str:
+    """按每份文档各自的旧、新目录重定位仓内链接，复制的 work/ 文件优先指向副本。"""
+    source = (card_dir / document).parent
+    dest = (target_dir / document).parent
+    card_res, target_res, root_res = card_dir.resolve(), target_dir.resolve(), root.resolve()
+
+    def warn(link: str, reason: str) -> None:
+        report["warn"].append({"link": link, "reason": reason, "source": document, "line": line_no})
 
     def transform(raw: str) -> str:
-        if raw.startswith("#") or raw.startswith("/") or _LINK_SCHEME_RE.match(raw):
+        if not raw or raw.startswith(("#", "?", "/")) or _LINK_SCHEME_RE.match(raw):
             return raw
-        path_part, sep, anchor = raw.partition("#")
-        if not path_part:
-            return raw
-        candidate = (card_dir / path_part).resolve()
-        if not candidate.exists():
-            report["warn"].append({"link": raw, "reason": "目标不存在"})
-            return raw
+        path_part = re.split(r"(?<!\\)[?#]", raw, maxsplit=1)[0]
         try:
-            candidate.relative_to(root_res)
-        except ValueError:
-            report["warn"].append({"link": raw, "reason": "指向项目根外"})
-            return raw
-        if candidate == card_res or card_res in candidate.parents:
-            rel = candidate.relative_to(card_res).as_posix()
-            if rel == "work" or rel.startswith("work/"):
-                report["copied"].append(rel)
+            decoded = unquote(re.sub(r"\\([\\() #?<>])", r"\1", path_part), errors="strict")
+            candidate = (source / decoded).resolve()
+            if not candidate.is_relative_to(root_res):
+                warn(raw, "指向项目根外")
                 return raw
-            report["warn"].append({"link": raw,
-                                   "reason": f"指向旧卡内非 work/ 路径（{rel}）；迁移后仍指向旧卡"})
+            if not candidate.exists():
+                warn(raw, "目标不存在")
+                return raw
+            if candidate.is_relative_to(card_res):
+                rel = candidate.relative_to(card_res).as_posix()
+                if rel in work_files or (candidate.is_dir() and any(k.startswith(rel + "/") for k in work_files)):
+                    report["copied"].append(rel)
+                    candidate = target_res / rel
+                else:
+                    warn(raw, "目标未复制，仍依赖旧卡文件，归档后请复核")
+            if (dest / decoded).resolve() == candidate:
+                return raw
+            path = Path(os.path.relpath(candidate, dest.resolve())).as_posix()
+        except (OSError, RuntimeError, ValueError) as exc:
+            warn(raw, f"目标无法解析：{exc}")
             return raw
-        new_rel = Path(os.path.relpath(candidate, target_res)).as_posix()
-        if new_rel == path_part:
-            return raw
-        report["rewritten"].append({"from": raw, "to": new_rel + sep + anchor})
-        return new_rel + sep + anchor
+        rewritten = quote(path, safe="/-._~") + raw[len(path_part):]
+        report["rewritten"].append({"source": document, "line": line_no, "from": raw, "to": rewritten})
+        return rewritten
 
-    return transform
-
-
-def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path,
-                            root: Path) -> tuple[str, dict]:
-    """迁移正文的相对链接处理：围栏代码与行内代码内原样保留，只处理正文里的内联链接。"""
-    report: dict = {"rewritten": [], "copied": [], "warn": []}
-    transform = _migration_link_transform(card_dir, target_dir, root, report)
-
-    def rewrite_plain(seg: str) -> str:
-        def repl(match: re.Match) -> str:
-            bang, text, target, title = (match.group(1), match.group(2),
-                                         match.group(3), match.group(4) or "")
-            new_target = transform(target)
-            if new_target == target:
-                return match.group(0)
-            return f"{bang}[{text}]({new_target}{title})"
-
-        return _MD_LINK_RE.sub(repl, seg)
-
-    out: list[str] = []
-    fence: str | None = None
-    for line in body.splitlines(keepends=True):
-        stripped = line.lstrip()
-        marker = stripped[:3]
-        if fence is None and marker in ("```", "~~~"):
-            fence = marker
-            out.append(line)
-            continue
-        if fence is not None:
-            if stripped.startswith(fence):
-                fence = None
-            out.append(line)
-            continue
-        content = line.rstrip("\n")
-        suffix = line[len(content):]
-        pos = 0
-        pieces: list[str] = []
-        for m in _INLINE_CODE_RE.finditer(content):
-            pieces.append(rewrite_plain(content[pos:m.start()]))
-            pieces.append(m.group(0))
-            pos = m.end()
-        pieces.append(rewrite_plain(content[pos:]))
-        out.append("".join(pieces) + suffix)
-    report["copied"] = sorted(set(report["copied"]))
-    return "".join(out), report
+    out = []
+    visible = _migration_prose(body)
+    continuation = False
+    for line_no, line in enumerate(body.splitlines(keepends=True), 1):
+        if continuation:
+            continuation = False
+            start = len(line) - len(line.lstrip(" \t"))
+            if visible[line_no - 1].strip():
+                span = _link_destination(line, start, True)
+                if span and span[0] < span[1]:
+                    lo, hi = span
+                    out.append(line[:lo] + transform(line[lo:hi]) + line[hi:])
+                    continue
+            warn(line.strip(), "无法安全识别引用式链接的续行，请人工核对")
+        cursor = 0
+        for match in _LINK_START_RE.finditer(visible[line_no - 1]):
+            if match.start() < cursor:
+                continue
+            if match.group("ref") and not line[match.end():].strip():
+                continuation = True
+                continue
+            span = _link_destination(line, match.end(), match.group("ref") is not None)
+            if span is None:
+                warn(line[match.start():].strip(), "无法安全识别链接目标，请人工核对")
+                continue
+            start, end = span
+            out.extend((line[cursor:start], transform(line[start:end])))
+            cursor = end
+        out.append(line[cursor:])
+    return "".join(out)
 
 
 def _migration_work_files(card_dir: Path) -> tuple[dict[str, bytes], list[dict]]:
@@ -844,8 +895,8 @@ def _write_migrated_card_files(card_dir: Path, meta: dict, req_rel: str,
             "details": requirement_pointer_text(req_rel),
         }
         if prd_path.is_file():
-            existing_prd = prd_path.read_text(encoding="utf-8")
-            prd_path.write_text(update_prd_markdown(existing_prd, task_view), encoding="utf-8")
+            existing_prd = prd_path.read_bytes().decode("utf-8")
+            prd_path.write_bytes(update_prd_markdown(existing_prd, task_view).encode("utf-8"))
         else:
             prd_path.write_text(render_prd_markdown(task_view), encoding="utf-8")
         old_items_text = None
@@ -920,12 +971,18 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
     if _REQ_SLUG_RE.fullmatch(slug) is None or slug in _RESERVED_REQ_SLUGS:
         return result("error", f"落点 slug 非法或为保留名：{slug!r}")
     title = str(meta.get("title") or unit).strip() or unit
-    body = ""
+    prd_path = card_dir / "prd.md"
+    if prd_path.is_symlink():
+        return result("error", "prd.md 为符号链接，拒绝改写")
     if override_text is not None:
-        body = override_text.strip()
+        if prd_path.is_file():
+            try:
+                strip_fences(prd_path.read_text(encoding="utf-8"), require_closed=True)
+            except (OSError, ValueError) as exc:
+                return result("error", f"无法安全更新 prd.md：{exc}")
+        body = override_text
     else:
-        prd_path = card_dir / "prd.md"
-        if not prd_path.is_file() or prd_path.is_symlink():
+        if not prd_path.is_file():
             return result("error", "缺 prd.md，无法取 §1 正文（可用 --text/--from-file 覆盖）")
         try:
             prd_text = prd_path.read_text(encoding="utf-8")
@@ -933,9 +990,11 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
             return result("error", f"prd.md 不可读：{exc}")
         section, err = _prd_section1_body(prd_text)
         if err:
-            return result("error", err + "（可用 --text/--from-file 覆盖）")
-        body = (section or "").strip() or title
-    if not body:
+            return result("error", err if "围栏" in err else err + "（可用 --text/--from-file 覆盖）")
+        body = section or ""
+    # 首行缩进决定 Markdown 代码块语义，只移除正文外围空行。
+    body = body.strip("\r\n")
+    if not body.strip():
         body = title
     if not body:
         return result("error", "正文为空且 title 为空")
@@ -953,10 +1012,23 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
     work_files: dict[str, bytes] = {}
     body_for_doc = body
     if override_text is None:
-        body_for_doc, link_report = _rewrite_migration_body(
-            body, card_dir=card_dir, target_dir=target, root=root)
         work_files, work_warn = _migration_work_files(card_dir)
         link_report["warn"].extend(work_warn)
+        body_for_doc = _rewrite_migration_body(
+            body, card_dir=card_dir, target_dir=target, root=root,
+            work_files=work_files, report=link_report)
+        for rel, raw in work_files.items():
+            if Path(rel).suffix.lower() not in (".md", ".markdown"):
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                link_report["warn"].append({"link": rel, "reason": "非 UTF-8 文档，原样复制，链接需人工复核"})
+                continue
+            work_files[rel] = _rewrite_migration_body(
+                text, card_dir=card_dir, target_dir=target, root=root,
+                work_files=work_files, report=link_report, document=rel).encode("utf-8")
+        link_report["copied"] = sorted(set(link_report["copied"]))
     doc_text = render_requirement_doc(kind="初始需求", status="候选", title=title, body=body_for_doc)
     items_text = render_requirement_items_md(items)
     root_action = "create"
@@ -1136,6 +1208,13 @@ def cmd_migrate_legacy(args: argparse.Namespace, root: Path) -> int:
 
 
 def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
+    result = _dispatch(args, root)
+    return 0 if isinstance(result, str) else result
+
+
+def _dispatch(args: argparse.Namespace, root: Path, *,
+              planned_ids: set[str] | None = None) -> str | int:
+    """派工成功时返回实际卡号；没有派工时返回 CLI 退出码。"""
     tasks_dir = _read_tasks_root(root)
     # 显式 --unit 时连归档一起查：已 completed 的任务要给出「已完成」而不是「未找到」。
     all_tasks = load_tasks(tasks_dir, include_archived=bool(args.unit))
@@ -1144,32 +1223,27 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
 
     target_task = None
     if args.unit:
-        base_task = next((t for t in all_tasks if t["id"] == args.unit), None)
+        candidates = [t for t in all_tasks if planned_ids is None or t["id"] in planned_ids]
+        base_task = next((t for t in candidates if t["id"] == args.unit), None)
         group = sorted(
-            (t for t in all_tasks
+            (t for t in candidates
              if not t.get("_archived")
              and re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"])),
             key=lambda t: t["id"])
         if group:
+            group_roots = {normalize_requirement_ref(root, t.get("requirement_root") or "")
+                           for t in group}
+            if len(group_roots) > 1:
+                return die(f"unit {args.unit} 的活跃组卡属于不同 requirement_root，请指定具体卡号")
             if base_task is not None and not base_task.get("_archived"):
                 base_root = normalize_requirement_ref(
                     root, base_task.get("requirement_root") or "")
-                group_roots = {
-                    normalize_requirement_ref(root, t.get("requirement_root") or "")
-                    for t in group
-                }
                 if len(group_roots | {base_root}) > 1:
                     return die(
                         f"unit {args.unit} 同时存在活跃组卡与 base 卡且 requirement_root 不同"
                         f"（base={base_root or '空'}；组={'、'.join(sorted(r or '空' for r in group_roots))}）")
             completed_ids = {t["id"] for t in all_tasks if t.get("status") == "completed"}
-            target_task = next((t for t in group if t.get("status") == "in_progress"), None)
-            if not target_task:
-                target_task = next(
-                    (t for t in group
-                     if t.get("status") == "todo"
-                     and all(d in completed_ids for d in (t.get("depends_on") or []))),
-                    None)
+            target_task = first_runnable(group, completed_ids)
         else:
             target_task = base_task
         if not target_task:
@@ -1234,7 +1308,7 @@ def cmd_dispatch(args: argparse.Namespace, root: Path) -> int:
                 print("  开工前：本卡缺 requirement_root（旧直填卡）——先运行 "
                       f"`atlas workflow migrate-legacy --unit {target_task['id']} --apply` 迁移，"
                       "再按 requirement 模式领取条目并补 coverage-matrix.md 四列覆盖")
-    return 0
+    return target_task["id"]
 
 
 def cmd_context(args: argparse.Namespace, root: Path) -> int:
@@ -1316,7 +1390,7 @@ def _change_kind(root: Path, task: dict | None) -> str | None:
 
 def _run_change_backflow(root: Path, task: dict) -> tuple[int, dict, str]:
     cmd = [sys.executable, str(HERE / "atlas_change.py"), "--root", str(root),
-           "run", "--unit", task["id"], "--from", "staged", "--auto-stage", "--json"]
+           "run", "--unit", str(task["requirement_root"]), "--from", "staged", "--auto-stage", "--json"]
     try:
         result = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
                                 errors="replace", timeout=180)
@@ -1608,7 +1682,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
                 check_step.update(status="FAIL", detail="candidate_changed")
                 return pause("verify_command_failed", "检查期间候选发生变化，请核对改动后重跑 verify --check-cmd")
             if not check_rc:
-                # 命令换了：通过不予采纳，也不必再跑独立审查。
+                # 还欠其他命令，不新开审查轮。
                 conflict = explicit_check.binding_conflict()
                 if conflict:
                     explicit_check.reject()
@@ -2037,15 +2111,22 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
     if args.dry_run:
         print(f"$ # 归档 {len(pending)} 项到 {tasks_dir / 'archive'}/{date.today():%Y-%m}"
               "（dry-run 不移动）")
+        if args.unit and not pending:
+            for t in targets:
+                dest = Path(t["_dir"])
+                try:
+                    if archive_context(root, dest, dest):
+                        print(f"  - [{t['id']}] 修复归档上下文并核对 Git 索引")
+                    elif _archive_index_edits(root, dest, dry_run=True):
+                        print(f"  - [{t['id']}] 补登归档 Git 索引")
+                except (FinishError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                    return die(f"无法预览归档上下文：{exc}", code=2)
         return 0
     if args.unit and pending and pending[0].get("status") != "completed":
         # 顺序错归「前置不满足」（RFC-20261122-07 退出码语义修正：非门红）
         return die(f"任务 {args.unit} 尚未 completed，不能归档", code=2)
-    if not pending:
-        print("无待归档项（目标任务已归档或无可归档任务）")
-        return 0
     moved: list[dict] = []
-    for t in pending:
+    for t in (targets if args.unit else pending):
         if t.get("status") != "completed":
             print(f"跳过 {t['id']}：status={t.get('status')}（只归档 completed）")
             continue
@@ -2057,7 +2138,11 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
             return die(str(exc),
                        code=exit_code_for(getattr(exc, "cause", None) or FALLBACK_CAUSE))
         _reindex_archived_card(root, Path(t["_dir"]), info)
-        moved.append({"id": t["id"], **info})
+        if info["status"] == "moved" or any(info.get(k) for k in ("context_updated", "index_updated", "index_warning")):
+            moved.append({"id": t["id"], **info})
+    if not moved:
+        print("无待归档项（目标任务已归档或无可归档任务）")
+        return 0
     if args.json:
         print(json.dumps({"archived": moved}, ensure_ascii=False, indent=2))
     else:
@@ -2204,25 +2289,14 @@ def cmd_run(args: argparse.Namespace, root: Path) -> int:
         return 0
     sub_args = _with_unit(args, args.unit, lock_held=True)
     print(f"=== [1/4] 执行 Plan 规划阶段 ===")
-    rc = cmd_plan(sub_args, root)
-    if rc != 0:
-        return rc
+    planned = _plan(sub_args, root)
+    if isinstance(planned, int):
+        return planned
 
     print(f"\n=== [2/4] 执行 Dispatch 分发派单 ===")
-    rc = cmd_dispatch(sub_args, root)
-    if rc != 0:
-        return rc
-
-    # plan 可能把大任务拆成 <unit>-NN：Verify/Finish 必须落到实际被派发的那个任务卡上
-    tasks_dir = _read_tasks_root(root)
-    group = [t for t in load_tasks(tasks_dir)
-             if t["id"] == args.unit or t["id"].startswith(f"{args.unit}-")]
-    children = [t for t in group
-                if re.fullmatch(rf"{re.escape(args.unit)}-\d+", t["id"])]
-    active = next((t for t in children if t.get("status") == "in_progress"), None)
-    if active is None:
-        active = next((t for t in group if t.get("status") == "in_progress"), None)
-    run_unit = active["id"] if active else args.unit
+    run_unit = _dispatch(sub_args, root, planned_ids=planned)
+    if isinstance(run_unit, int):
+        return run_unit
 
     if not _has_staged_changes(root):
         rerun = f"--unit {args.unit}"

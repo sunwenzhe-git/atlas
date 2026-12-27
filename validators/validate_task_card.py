@@ -21,19 +21,17 @@ from pathlib import Path
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.workflow_plan import (  # noqa: E402
+    CARD_KV_RE, accepted_acs, defined_acs, strip_card_ignored,
+)
 
-AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
 ACS_POINTER_RE = re.compile(r"^[ \t]*[-*]?[ \t]*acs:[ \t]*(.+?)\s*$", re.M)
-NONE_RE = re.compile(
-    r"^none(?:[（(](.*?)[）)])?$", re.S)
-KV_RE = re.compile(r"(\w+)\s*=\s*([^；;]+)")
 AC_TOKEN_RE = re.compile(r"^AC-(?:SOLUTION|CONTRACT)-\d{3}$")
 # 域级 AC 词形（2026-11-21 自进化 campaign T5 实测：workflow plan 产物为域级 AC，
 # 与本器词表冲突致 plan 产物必然 FAIL；维护者拍板「门收域级编号」——D206 系；
 # 方案层两词保留专属投影语义，不并入本词形）
 DOMAIN_AC_TOKEN_RE = re.compile(r"^AC-(?!SOLUTION-|CONTRACT-)[A-Z][A-Z0-9_]*-\d{3}$")
 REVIEW_RE = re.compile(r"^REVIEW-\d{8}-\d{2}$")
-FENCE_RE = re.compile(r"^(```|~~~)")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ARCHIVE_SKIP_FRESH = {"status": "archived"}
 ARCHIVE_MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -57,54 +55,6 @@ def _tracked_files(root: Path) -> set[str]:
     return {item for item in proc.stdout.split("\0") if item}
 
 
-def _strip_ignored(text: str) -> str:
-    """去围栏代码块与 HTML 注释块（I5）；保留行结构以便报行号。"""
-    out: list[str] = []
-    in_fence = False
-    in_comment = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if in_comment:
-            if "-->" in line:
-                in_comment = False
-                line = line.split("-->", 1)[1]
-                stripped = line.strip()
-            else:
-                out.append("")
-                continue
-        if not in_fence and "<!--" in line:
-            head, _, tail = line.partition("<!--")
-            if "-->" in tail:
-                line = head + tail.split("-->", 1)[1]
-                stripped = line.strip()
-            else:
-                in_comment = True
-                line = head
-                stripped = line.strip()
-        if FENCE_RE.match(stripped):
-            in_fence = not in_fence
-            out.append("")
-            continue
-        out.append("" if in_fence else line)
-    return "\n".join(out)
-
-
-def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
-    """返回 `(raw, acs, none_fields, line_no)`；`raw is None` = 无专用行。"""
-    cleaned = _strip_ignored(text)
-    for index, line in enumerate(cleaned.splitlines(), 1):
-        m = AC_LINE_RE.match(line)
-        if not m:
-            continue
-        raw = m.group(1).strip()
-        none = NONE_RE.match(raw)
-        if none:
-            fields = {k: v.strip() for k, v in KV_RE.findall(none.group(1) or "")}
-            return raw, [], fields, index
-        tokens = [t.strip() for t in re.split(r"[,，、]", raw) if t.strip()]
-        return raw, tokens, {}, index
-    return None, [], {}, 0
-
 
 def pointer_acs(card_dir: Path) -> list[str]:
     pointer = card_dir / "solution.md"
@@ -118,11 +68,7 @@ def pointer_acs(card_dir: Path) -> list[str]:
 
 
 def _prd_ac_tokens(root: Path) -> set[str]:
-    """采纳仓域级 PRD 中出现过的 AC 编号全集（存在性校验数据源）。
-
-    单源 = `load_layout(root).facts_dir` rglob（与 `workflow_plan.scan_known_acs` 同源，
-    支持自定义 assets_root 与任意子目录 AC 定义）；全文词匹配（\b 边界），防杜撰编号。
-    """
+    """扫描域级 AC 定义，与计划入口共用判据。"""
     tokens: set[str] = set()
     root = Path(root)
     try:
@@ -143,8 +89,7 @@ def _prd_ac_tokens(root: Path) -> set[str]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for m in re.finditer(r"\bAC-[A-Z][A-Z0-9_]*-\d{3}\b", text):
-            tokens.add(m.group(0))
+        tokens.update(defined_acs(text))
     return tokens
 
 
@@ -212,7 +157,7 @@ def _review_markers(section: str | None) -> list[str]:
     if not section:
         return []
     return [m.group(1) for m in re.finditer(
-        r"confirmed_review:\s*(REVIEW-\d{8}-\d{2})", _strip_ignored(section))]
+        r"confirmed_review:\s*(REVIEW-\d{8}-\d{2})", strip_card_ignored(section))]
 
 
 def confirmed_findings(text: str) -> tuple[list[dict], list[dict]]:
@@ -279,7 +224,7 @@ def confirmed_findings(text: str) -> tuple[list[dict], list[dict]]:
 def _parse_none_fields(raw: str) -> dict:
     inner = re.sub(r"^none", "", raw).strip()
     inner = inner.strip("（）() ")
-    return {k: v.strip() for k, v in KV_RE.findall(inner)}
+    return {k: v.strip() for k, v in CARD_KV_RE.findall(inner)}
 
 
 def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[dict]]:

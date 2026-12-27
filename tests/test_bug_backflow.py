@@ -670,6 +670,99 @@ class BugBackflowTests(unittest.TestCase):
         )
         self.assertTrue(all(item["returncode"] == 0 for item in output["validators"]))
 
+    def test_preview_and_show_preserve_worktree_and_index(self) -> None:
+        report = Path(self.temp.name) / "report.md"
+        report.write_text("# 报告\n\n**根因**：规则分支错误\n", encoding="utf-8")
+        unit = "BUG-20261202-01"
+        args = ("run", "--unit", unit, "--requirement", RELATED,
+                "--report", str(report), "--stage", "test", "--auto-stage")
+        before = file_state(self.root), git(self.root, "ls-files", "--stage")
+        result, preview = self._run_bug(*args, "--dry-run")
+        self.assertEqual(result.returncode, 0, preview)
+        self.assertEqual((file_state(self.root), git(self.root, "ls-files", "--stage")), before)
+        req = self.root / preview["requirement_root"]
+        self.assertFalse(req.exists())
+        result, created = self._run_bug(*args)
+        self.assertEqual(result.returncode, 0, created)
+        self.assertEqual(created["requirement_root"], preview["requirement_root"])
+        before = file_state(self.root), git(self.root, "ls-files", "--stage")
+        self._run_bug("run", "--unit", unit, "--from", "staged", "--dry-run")
+        self.assertEqual((file_state(self.root), git(self.root, "ls-files", "--stage")), before)
+        record = records.read_record(req)
+        (req / record["report"]["path"]).write_text("报告补充内容\n", encoding="utf-8")
+        before = file_state(self.root), git(self.root, "ls-files", "--stage")
+        result, shown = self._run_bug("show", unit)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(shown["record"], record)
+        self.assertIn("report.sha256", str(shown["findings"]))
+        self.assertEqual((file_state(self.root), git(self.root, "ls-files", "--stage")), before)
+
+    def test_locked_index_rolls_back_and_same_decision_can_retry(self) -> None:
+        req, payload, path = self._decision_fixture()
+        args = ("run", "--unit", BUG_ID, "--from", "staged", "--auto-stage",
+                "--decision-file", str(path), "--pr", "42")
+        before = file_state(self.root), git(self.root, "ls-files", "--stage")
+        lock = self.root / ".git/index.lock"
+        lock.touch()
+        try:
+            result, output = self._run_bug(*args)
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn("index.lock", str(output))
+        finally:
+            lock.unlink()
+        self.assertEqual((file_state(self.root), git(self.root, "ls-files", "--stage")), before)
+        result, output = self._run_bug(*args)
+        self.assertEqual(result.returncode, 0, output)
+        record = records.read_record(req)
+        self.assertEqual(record["documents"][0]["version"]["after"], "1.2.4")
+        self.assertEqual(record["decisions"], payload["decisions"])
+        self.assertEqual(record["links"]["pull_requests"], ["42"])
+        self.assertFalse(git(self.root, "diff", "--name-only"))
+
+    def test_applied_replay_rejects_wrong_identity_source_or_signature(self) -> None:
+        req, payload, path = self._decision_fixture()
+        args = ("run", "--unit", BUG_ID, "--from", "staged", "--auto-stage",
+                "--decision-file", str(path))
+        result, output = self._run_bug(*args)
+        self.assertEqual(result.returncode, 0, output)
+        before = file_state(self.root)
+        signed = payload["decisions"]
+        for patch in ({"bug": "other"}, {"source_sha256": "0" * 64},
+                      {"decisions": [{**signed[0], "by": "other"}, *signed[1:]]},
+                      {"decisions": signed[:1]}):
+            path.write_text(json.dumps({**payload, **patch}), encoding="utf-8")
+            result, output = self._run_bug(*args)
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertEqual(file_state(self.root), before)
+
+    def test_reopened_candidate_requires_new_decision_id(self) -> None:
+        req, payload, path = self._decision_fixture()
+        run = ("run", "--unit", BUG_ID, "--from", "staged")
+        args = (*run, "--decision-file", str(path), "--auto-stage")
+        result, output = self._run_bug(*args)
+        self.assertEqual(result.returncode, 0, output)
+        self._write("src/service.py", 'VALUE_0 = "another-candidate"\n')
+        self._stage_full_oids("src/service.py")
+        result, output = self._run_bug(*run)
+        self.assertEqual(result.returncode, 2, output)
+        pending = records.read_record(req)
+        conflict = next(c for c in pending["conflicts"] if c["status"] == "open")
+        old = next(d for d in payload["decisions"] if d["conflict_id"] == conflict["id"])
+        decision = {**old, "by": "second-reviewer", "conclusion": "新候选已确认",
+                    "old_sha256": hashlib.sha256((self.root / old["path"]).read_bytes()).hexdigest()}
+        next_payload = {"bug": BUG_ID, "source_sha256": pending["source"]["sha256"],
+                        "decisions": [decision]}
+        path.write_text(json.dumps(next_payload), encoding="utf-8")
+        before = file_state(self.root)
+        result, output = self._run_bug(*args)
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertEqual(file_state(self.root), before)
+        decision["id"] = "decision-next"
+        path.write_text(json.dumps(next_payload), encoding="utf-8")
+        result, output = self._run_bug(*args)
+        self.assertEqual(result.returncode, 0, output)
+        self.assertEqual(records.read_record(req)["decisions"], [*payload["decisions"], decision])
+
     def test_successful_decision_is_idempotent(self) -> None:
         req_root, _payload, decision_path = self._decision_fixture()
         args = (

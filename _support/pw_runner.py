@@ -77,6 +77,32 @@ BROWSER_SNIPPET = (
 CHANNEL_ENV = "ATLAS_PLAYWRIGHT_CHANNEL"
 
 
+def result_paths(root: Path, scripts: Path) -> tuple[Path, Path]:
+    """D194：生成配置以 scripts 为 cwd 解析覆盖路径；老配置写 .atlas-run。"""
+    override = os.environ.get("ATLAS_RUN_DIR")
+    run_dir = (scripts / override).resolve() if override else None
+    if run_dir is None or run_dir.is_relative_to(root.resolve()):
+        run_dir = Path(root.resolve().anchor) / "tmp" / "atlas-e2e" / root.resolve().name / "current"
+    return run_dir / "results.json", scripts / ".atlas-run" / "results.json"
+
+
+def result_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def fresh_result(before: dict[Path, tuple | None]) -> Path | None:
+    """仅本次调用中新建或改写的结果可供统计与回填。"""
+    for path, prior in before.items():
+        current = result_stamp(path)
+        if current is not None and current != prior:
+            return path
+    return None
+
+
 # ---------------------------------------------------------------- 全局侧探测
 
 def is_node_playwright(p: Path | str) -> bool:

@@ -68,6 +68,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Windows 控制台缺省 GBK/cp936：装配输出是中文，非 UTF-8 locale 下 PIPE 捕获会
@@ -86,6 +87,7 @@ sys.dont_write_bytecode = True
 PKG = Path(__file__).resolve().parent
 if str(PKG) not in sys.path:
     sys.path.insert(0, str(PKG))
+from _support import change_set  # noqa: E402
 from _support.win_compat import join_command  # noqa: E402
 
 TARGET = ""
@@ -413,6 +415,26 @@ def _chain_problem(root: Path, rel: str) -> tuple[str, str]:
     return "", ""
 
 
+def _preflight_target_conflicts(target: Path, file_targets: list[str]) -> list[str]:
+    """文件目标须为普通文件，其父路径须为目录；缺失项按本次写入计划判型。"""
+    files = {Path(rel) for rel in file_targets}
+    # 写入计划跨平台可用：文件不得同时充当目录，含仅大小写不同的拼写。
+    file_keys = {rel.as_posix().casefold() for rel in files}
+    dirs = {parent for rel in files for parent in rel.parents if parent != Path(".")}
+    conflicts = []
+    for rel in sorted(dirs):
+        path = target / rel
+        if rel.as_posix().casefold() in file_keys:
+            conflicts.append(f"{rel.as_posix()}（文件目标与父目录冲突）")
+        elif os.path.lexists(path) and not path.is_dir():
+            conflicts.append(f"{rel.as_posix()}（目录目标或父路径被非目录占用）")
+    for rel in sorted(files - dirs):
+        path = target / rel
+        if os.path.lexists(path) and not path.is_file():
+            conflicts.append(f"{rel.as_posix()}（文件目标被目录或其他非普通文件占用）")
+    return conflicts
+
+
 def platform_plan(target: Path, atlas_dest: Path, pkg: Path, pd, skills: list[Path],
                   platform_dirs: list[str], agent_bases: list[str], *,
                   install_skill: bool, force: bool) -> dict:
@@ -506,10 +528,10 @@ def platform_plan(target: Path, atlas_dest: Path, pkg: Path, pd, skills: list[Pa
         else:
             plan["writes"].append((rel, src, ""))
 
-    managed = tuple(f"{d}/" for d in platform_dirs) + tuple(f"{b}/" for b in agent_bases)
+    skill_prefixes = tuple(f"{d}/" for d in platform_dirs)
     if trusted and install_skill:
         for rel, old in sorted(section.items()):
-            if rel in incoming or not rel.startswith(managed):
+            if rel in incoming or not (rel.startswith(skill_prefixes) or _is_agent_rel(rel, agent_bases)):
                 continue  # 未选平台的登记原样携带
             where, what = _chain_problem(root, rel)
             kind, disk = _disk_state(root / rel) if not where else ("link", "")
@@ -560,7 +582,9 @@ def _platform_apply(plan: dict, root: Path, rels: list[str], prefixes: tuple[str
             dst = root / rel
             # 替换前复核：先落临时件，再核盘上状态仍与计划时一致，最后原子换入。
             dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(dst.name + ".atlas-tmp")
+            # 固定后缀可能命中宿主已有的文件或链接，只使用本次独占创建的临时件。
+            with tempfile.NamedTemporaryFile(dir=dst.parent, suffix=".atlas-tmp", delete=False) as f:
+                tmp = Path(f.name)
             try:
                 shutil.copy2(src, tmp)
                 kind, now = _disk_state(dst)
@@ -681,35 +705,123 @@ def main() -> None:
             say(reason)
             die(1)
 
-    # ── 临时守卫（2026-09-28 加；副本先改、源包后回灌的分歧窗口防 rm -rf 卷走）──
-    if (not DRY_RUN and atlas_has_project_content(TARGET)
-            and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
-        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在 runs 之外的装配内容），本次运行会整包覆盖。")
-        say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
-        say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
-        say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")
-        say("      - 只想预览改动：加 --dry-run")
+    # 摘要 / 清单单源（装配基线、平台归属判据都依赖它）：不可用 ⇒ 在任何写入之前停止。
+    try:
+        pd = _load_pkg_digest_module()
+    except Exception as _exc:  # noqa: BLE001
+        say(f"错误：无法加载 scripts/pkg_digest.py（{_exc}）：装配基线与平台归属判据不可用，未写入任何文件。")
         die(1)
+
+    # 探测目标项目实际使用的平台目录
+    platform_dirs: list[str] = [rel for rel in pd.PLATFORM_SKILL_DIRS
+                                if os.path.isdir(os.path.join(TARGET, rel))]
+    if not platform_dirs:
+        say("警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。")
+        platform_dirs = [".agents/skills"]
+    # agent 配置落点：`.agents` 恒装；另两处只在该平台目录已存在时装。
+    agent_bases: list[str] = [
+        b for b in pd.PLATFORM_AGENT_BASES
+        if b == ".agents" or os.path.isdir(os.path.join(TARGET, os.path.dirname(b)))]
+    skill_srcs = (sorted(p for p in (PKG / "skills").iterdir() if p.is_dir())
+                  if (PKG / "skills").is_dir() else [])
+
+    # 平台写回计划：先校验清单形态、路径与目标归属，再进入任何写入（干跑同判、零写入）。
+    plan = platform_plan(Path(TARGET), Path(TARGET, ".atlas"), PKG, pd, skill_srcs, platform_dirs,
+                         agent_bases, install_skill=INSTALL_SKILL, force=FORCE)
+
+    # ---------------------------------------------------------------- 布局配置
+
+    config_file = os.path.join(TARGET, "atlas.config.yaml")
+    layout_py = os.path.join(SCRIPT_DIR, "_support", "layout.py")
+    if not os.path.isfile(layout_py):
+        say("错误：源包缺少 _support/layout.py，无法解析项目级资产根。")
+        die(1)
+
+    assets_root = ""
+    adr_dir_rel = ""
+
+    create_config = not IS_UPDATE and not os.path.isfile(config_file)
+    if IS_UPDATE:
+        if not layout_validate_quiet():
+            say(f"错误：布局配置非法（{config_file}）；先修正再 update。")
+            layout_validate_visible()
+            die(2)
+        assets_root = layout_print("assets_root")
+        adr_dir_rel = layout_print("adr")
+        if ASSETS_ROOT_ARG and ASSETS_ROOT_ARG != assets_root:
+            say(f"错误：--assets-root={ASSETS_ROOT_ARG} 与现有配置（{assets_root}）不一致；update 不换根。")
+            die(2)
+        if ADR_DIR_ARG and ADR_DIR_ARG != adr_dir_rel:
+            say(f"错误：--adr-dir={ADR_DIR_ARG} 与现有配置（{adr_dir_rel}）不一致；update 不换根。")
+            die(2)
+    elif not create_config:
+        if not layout_validate_quiet():
+            say(f"错误：布局配置非法（{config_file}）。")
+            layout_validate_visible()
+            die(2)
+        assets_root = layout_print("assets_root")
+        adr_dir_rel = layout_print("adr")
+        if ASSETS_ROOT_ARG and ASSETS_ROOT_ARG != assets_root:
+            say(f"错误：--assets-root={ASSETS_ROOT_ARG} 与现有配置（{assets_root}）不一致。")
+            die(2)
+        if ADR_DIR_ARG and ADR_DIR_ARG != adr_dir_rel:
+            say(f"错误：--adr-dir={ADR_DIR_ARG} 与现有配置（{adr_dir_rel}）不一致。")
+            die(2)
+    else:
+        new_assets_root = (ASSETS_ROOT_ARG or "product").strip()
+        new_adr_dir = ADR_DIR_ARG
+        r = run_py([layout_py, "--root", TARGET, "--validate-value",
+                    "assets_root", new_assets_root], discard_out=True)
+        if r.returncode != 0:
+            die(2)
+        r = run_py([layout_py, "--root", TARGET, "--validate-value", "adr",
+                    new_adr_dir or f"{new_assets_root.strip()}/adr"], discard_out=True)
+        if r.returncode != 0:
+            die(2)
+        if new_assets_root != "product":
+            for p in ("stack-profile.yaml", "facts", "prd", "e2e", "adr",
+                      "design.md", "reviews", "atlas-reports"):
+                if os.path.exists(os.path.join(TARGET, "product", p)):
+                    say(f"错误：所选资产根 {new_assets_root} 不是默认 product，但 product/{p} 已存在（双根风险）。")
+                    say(f"      先手工迁移既有资产到 {new_assets_root}/，或明确改用 --assets-root product。")
+                    die(2)
+
+    # 预览和实跑共用本次实际接线计划。错误必须在写配置或覆盖旧副本前暴露。
+    wiring_files: set[str] = set()
+    wiring_script = PKG / "patches/project-wiring/apply-wiring.py"
+    if INSTALL_WIRING and wiring_script.is_file():
+        preview = run_py([str(wiring_script), "--target", TARGET, "--dry-run", "--json"],
+                         capture=True)
+        if preview.returncode:
+            say(f"错误：项目接线预检失败，未写入。{preview.stdout.strip()}")
+            die(preview.returncode)
+        wiring_files = {row["file"] for row in json.loads(preview.stdout)["results"]
+                        if row["status"] in ("applied", "removed") and row["file"]}
+
+    host_files = wiring_files | set(plan["incoming"]) | set(plan["removes"])
 
     # ── 触点脏树守卫（F34 / F55 两语义；--dry-run 同口径报告）──
     if IS_UPDATE and shutil.which("git"):
         git_dir = subprocess.run(
-            ["git", "-C", TARGET, "rev-parse", "--is-inside-work-tree"],
-            capture_output=True, text=True,
+            ["git", "-C", TARGET, "rev-parse", "--show-prefix"],
+            capture_output=True, text=True, encoding="utf-8",
         )
         if git_dir.returncode == 0:
             dirty_touch = ""
             untracked_touch = ""
-            st = subprocess.run(["git", "-C", TARGET, "status", "--porcelain"],
-                                capture_output=True, text=True, errors="replace")
-            for raw in (st.stdout or "").splitlines():
-                if not raw:
+            prefix = git_dir.stdout.rstrip("\r\n")
+            try:
+                entries = change_set.status_entries(Path(TARGET), strict=True)
+            except change_set.ScopeError as exc:
+                say(f"错误：无法确认装配触点是否有本地改动：{exc}")
+                die(1)
+            for status, repo_path in entries:
+                if not repo_path.startswith(prefix):
                     continue
-                raw_path = raw[3:]
-                # rename/copy 行是 `old -> new`：任一侧落在触点即算命中（保守）。
-                if not any(is_assembly_touchpoint(p) for p in raw_path.split(" -> ")):
+                raw_path = repo_path[len(prefix):]
+                if not (is_assembly_touchpoint(raw_path) or raw_path in host_files):
                     continue
-                if raw[:2] == "??":
+                if status == "??":
                     untracked_touch += f" {raw_path}"
                 else:
                     dirty_touch += f" {raw_path}"
@@ -742,29 +854,6 @@ def main() -> None:
                 say("         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌")
                 say("         （比对副本与源包目录）再刷新更稳。")
 
-    # 摘要 / 清单单源（装配基线、平台归属判据都依赖它）：不可用 ⇒ 在任何写入之前停止。
-    try:
-        pd = _load_pkg_digest_module()
-    except Exception as _exc:  # noqa: BLE001
-        say(f"错误：无法加载 scripts/pkg_digest.py（{_exc}）：装配基线与平台归属判据不可用，未写入任何文件。")
-        die(1)
-
-    # 探测目标项目实际使用的平台目录
-    platform_dirs: list[str] = [rel for rel in pd.PLATFORM_SKILL_DIRS
-                                if os.path.isdir(os.path.join(TARGET, rel))]
-    if not platform_dirs:
-        say("警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。")
-        platform_dirs = [".agents/skills"]
-    # agent 配置落点：`.agents` 恒装；另两处只在该平台目录已存在时装。
-    agent_bases: list[str] = [
-        b for b in pd.PLATFORM_AGENT_BASES
-        if b == ".agents" or os.path.isdir(os.path.join(TARGET, os.path.dirname(b)))]
-    skill_srcs = (sorted(p for p in (PKG / "skills").iterdir() if p.is_dir())
-                  if (PKG / "skills").is_dir() else [])
-
-    # 平台写回计划：先校验清单形态、路径与目标归属，再进入任何写入（干跑同判、零写入）。
-    plan = platform_plan(Path(TARGET), Path(TARGET, ".atlas"), PKG, pd, skill_srcs, platform_dirs,
-                         agent_bases, install_skill=INSTALL_SKILL, force=FORCE)
     if plan["damaged"]:
         say(f"错误：.atlas/MANIFEST.json 的平台清单形态或路径非法（{len(plan['damaged'])} 项），"
             "未写入任何文件：")
@@ -807,61 +896,45 @@ def main() -> None:
         for rel in plan["overridden"][:20]:
             say(f"         - 本地已改 {rel}")
 
-    # ---------------------------------------------------------------- 布局配置
+    if create_config:
+        stack_profile_rel = f"{new_assets_root}/stack-profile.yaml"
+        e2e_cases_rel = f"{new_assets_root}/e2e/cases"
+    else:
+        rels = {key: layout_print(key) for key in LAYOUT_KEYS_UPDATE}
+        stack_profile_rel = rels["stack_profile"]
+        e2e_cases_rel = rels["e2e_cases"]
 
-    config_file = os.path.join(TARGET, "atlas.config.yaml")
-    layout_py = os.path.join(SCRIPT_DIR, "_support", "layout.py")
-    if not os.path.isfile(layout_py):
-        say("错误：源包缺少 _support/layout.py，无法解析项目级资产根。")
+    skeleton = [
+        e2e_cases_rel,
+        ".atlas/tasks",
+        ".atlas/spec/structure/domains",
+        ".atlas/spec/structure/global",
+        ".atlas/spec/conventions",
+    ]
+    file_targets = ["atlas.config.yaml", stack_profile_rel, ".atlas/config.yaml",
+                    *wiring_files, *plan["incoming"]]
+    file_targets += [f".atlas/{name}" for name in ASSEMBLY_ROOT_FILES]
+    # 每个骨架目录都要落 .gitkeep，按文件目标向上检查即可覆盖骨架及全部父目录。
+    file_targets += [f"{d}/.gitkeep" for d in skeleton]
+    conflicts = _preflight_target_conflicts(Path(TARGET), file_targets)
+    if conflicts:
+        say(f"错误：目标路径冲突（{len(conflicts)} 项），未写入任何文件：")
+        for item in conflicts:
+            say(f"       - {item}")
+        say("人工处理：备份移走占用项或修正布局后重跑。")
+        die(2)
+
+    # 先让预览与实跑报告相同的路径冲突，再对实跑应用旧副本覆盖保护。
+    if (not DRY_RUN and atlas_has_project_content(TARGET)
+            and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
+        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在 runs 之外的装配内容），本次运行会整包覆盖。")
+        say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
+        say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
+        say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")
+        say("      - 只想预览改动：加 --dry-run")
         die(1)
 
-    assets_root = ""
-    adr_dir_rel = ""
-
-    if IS_UPDATE:
-        if not layout_validate_quiet():
-            say(f"错误：布局配置非法（{config_file}）；先修正再 update。")
-            layout_validate_visible()
-            die(2)
-        assets_root = layout_print("assets_root")
-        adr_dir_rel = layout_print("adr")
-        if ASSETS_ROOT_ARG and ASSETS_ROOT_ARG != assets_root:
-            say(f"错误：--assets-root={ASSETS_ROOT_ARG} 与现有配置（{assets_root}）不一致；update 不换根。")
-            die(2)
-        if ADR_DIR_ARG and ADR_DIR_ARG != adr_dir_rel:
-            say(f"错误：--adr-dir={ADR_DIR_ARG} 与现有配置（{adr_dir_rel}）不一致；update 不换根。")
-            die(2)
-    elif os.path.isfile(config_file):
-        if not layout_validate_quiet():
-            say(f"错误：布局配置非法（{config_file}）。")
-            layout_validate_visible()
-            die(2)
-        assets_root = layout_print("assets_root")
-        adr_dir_rel = layout_print("adr")
-        if ASSETS_ROOT_ARG and ASSETS_ROOT_ARG != assets_root:
-            say(f"错误：--assets-root={ASSETS_ROOT_ARG} 与现有配置（{assets_root}）不一致。")
-            die(2)
-        if ADR_DIR_ARG and ADR_DIR_ARG != adr_dir_rel:
-            say(f"错误：--adr-dir={ADR_DIR_ARG} 与现有配置（{adr_dir_rel}）不一致。")
-            die(2)
-    else:
-        new_assets_root = ASSETS_ROOT_ARG or "product"
-        new_adr_dir = ADR_DIR_ARG
-        r = run_py([layout_py, "--root", TARGET, "--validate-value",
-                    "assets_root", new_assets_root])
-        if r.returncode != 0:
-            die(2)
-        if new_adr_dir:
-            r = run_py([layout_py, "--root", TARGET, "--validate-value", "adr", new_adr_dir])
-            if r.returncode != 0:
-                die(2)
-        if new_assets_root != "product":
-            for p in ("stack-profile.yaml", "facts", "prd", "e2e", "adr",
-                      "design.md", "reviews", "atlas-reports"):
-                if os.path.exists(os.path.join(TARGET, "product", p)):
-                    say(f"错误：所选资产根 {new_assets_root} 不是默认 product，但 product/{p} 已存在（双根风险）。")
-                    say(f"      先手工迁移既有资产到 {new_assets_root}/，或明确改用 --assets-root product。")
-                    die(2)
+    if create_config:
         if DRY_RUN:
             say(f"      [dry-run] + atlas.config.yaml（assets_root: {new_assets_root}）")
             if new_adr_dir:
@@ -880,14 +953,6 @@ def main() -> None:
                 say(f"                      adr: {new_adr_dir}")
             assets_root = layout_print("assets_root")
             adr_dir_rel = layout_print("adr")
-
-    rels: dict[str, str] = {}
-    if (not IS_UPDATE and os.path.isfile(config_file)) or IS_UPDATE:
-        for key in LAYOUT_KEYS_UPDATE:
-            rels[key] = layout_print(key)
-
-    stack_profile_rel = rels.get("stack_profile", f"{assets_root}/stack-profile.yaml")
-    e2e_cases_rel = rels.get("e2e_cases", f"{assets_root}/e2e/cases")
 
     stack_profile = os.path.join(TARGET, stack_profile_rel)
     e2e_cases_dir = os.path.join(TARGET, e2e_cases_rel)
@@ -945,6 +1010,28 @@ def main() -> None:
                         say("         升级会整包覆盖这些改动；先回灌/提交，或加 --force 覆盖自负。")
                         die(2)
 
+    # RFC-20261114-01：装配集不含出厂测试目录；历史装配残留清理（读**旧** MANIFEST 基线闸，
+    # 必须在新基线落盘之前——新 MANIFEST 已无 tests 条目，事后无从对账）。
+    # 基线闸在 dry-run 下同样执行（零落盘不保证零拒绝口径）。
+    sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
+    try:
+        from pkg_digest import cleanup_factory_tests as _cleanup_factory_tests, \
+            factory_tests_residual as _factory_tests_residual  # noqa: E402
+    except Exception as _exc:  # noqa: BLE001 —— 清理是安全增强，工具不可用 ⇒ WARN 保留现场
+        _cleanup_factory_tests = _factory_tests_residual = None
+        say(f"  [WARN] 出厂残留清理工具不可用（{ _exc }），跳过 .atlas/tests 清理。")
+    if _factory_tests_residual is not None:
+        _foreign = _factory_tests_residual(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"))
+        if _foreign:
+            say("错误：.atlas/tests 存在出厂基线之外的内容，拒绝清理（--force 越过）：")
+            for _rel in _foreign[:10]:
+                say(f"       - {_rel}")
+            if len(_foreign) > 10:
+                say(f"       - …共 {len(_foreign)} 项")
+            if not FORCE:
+                die(2)
+            say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
+
     say("[1/4] 装配 atlas 包到 .atlas/")
     _excluded_scripts: frozenset[str] = frozenset()
     if os.path.isdir(os.path.join(SCRIPT_DIR, "scripts")):
@@ -967,27 +1054,7 @@ def main() -> None:
                     Path(SCRIPT_DIR) / d, Path(atlas_dest) / d, exclude_root_names=excl))
             say(f"      -> .atlas/{d}")
 
-    # RFC-20261114-01：装配集不含出厂测试目录；历史装配残留清理（读**旧** MANIFEST 基线闸，
-    # 必须在新基线落盘之前——新 MANIFEST 已无 tests 条目，事后无从对账）。
-    # 基线闸在 dry-run 下同样执行（零落盘不保证零拒绝口径）。
-    sys.path.insert(0, os.path.join(SCRIPT_DIR, "scripts"))
-    try:
-        from pkg_digest import cleanup_factory_tests as _cleanup_factory_tests, \
-            factory_tests_residual as _factory_tests_residual  # noqa: E402
-    except Exception as _exc:  # noqa: BLE001 —— 清理是安全增强，工具不可用 ⇒ WARN 保留现场
-        _cleanup_factory_tests = _factory_tests_residual = None
-        say(f"  [WARN] 出厂残留清理工具不可用（{ _exc }），跳过 .atlas/tests 清理。")
-    if _factory_tests_residual is not None:
-        _foreign = _factory_tests_residual(Path(atlas_dest), Path(atlas_dest, "MANIFEST.json"))
-        if _foreign:
-            say("错误：.atlas/tests 存在出厂基线之外的内容，拒绝清理（--force 越过）：")
-            for _rel in _foreign[:10]:
-                say(f"       - {_rel}")
-            if len(_foreign) > 10:
-                say(f"       - …共 {len(_foreign)} 项")
-            if not FORCE:
-                die(2)
-            say("  [WARN] --force：放弃清理保护，删除全部 .atlas/tests（覆盖自负）。")
+    if _cleanup_factory_tests is not None:
         run("rm -rf <dest>/.atlas/tests（历史装配残留清理，RFC-20261114-01）",
             action=lambda: _cleanup_factory_tests(Path(atlas_dest)))
 
@@ -1091,13 +1158,6 @@ def main() -> None:
     # ---------------------------------------------------------------- 4. 骨架
 
     say("[3/4] 建立骨架")
-    skeleton = [
-        e2e_cases_rel,
-        ".atlas/tasks",
-        ".atlas/spec/structure/domains",
-        ".atlas/spec/structure/global",
-        ".atlas/spec/conventions",
-    ]
     for d in skeleton:
         run(f"mkdir -p {TARGET}/{d}", action=lambda d=d: mkdir_p(Path(TARGET) / d))
         gitkeep = os.path.join(TARGET, d, ".gitkeep")
@@ -1170,7 +1230,8 @@ def main() -> None:
                 if r.returncode == 0:
                     say("      -> AGENTS.md（atlas 指针段）+ 测试配置 / .gitignore / pi 扩展")
                 else:
-                    say("      ⚠ 接线存在 error——不阻断装配（见上）。")
+                    say("错误：项目接线失败，未更新装配版本戳。")
+                    die(r.returncode)
         else:
             say("      未发现 patches/project-wiring/apply-wiring.py，跳过。")
     else:

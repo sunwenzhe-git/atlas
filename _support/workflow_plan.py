@@ -31,6 +31,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _support.layout import LayoutError, load_layout  # noqa: E402
+from _support.prd_tables import STRUCT_LIST_HEAD, UNVER_LIST_HEAD  # noqa: E402
 
 AC_RE = re.compile(r"(?<![A-Za-z0-9_-])AC-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d{2,3}(?![A-Za-z0-9_-])")
 # 比 AC_RE 更宽的探测族：用于发现非法词形 / 截断 / 方案层 token（RFC-20261221-02）
@@ -55,6 +56,92 @@ class PlanError(ValueError):
     """输入或规划预检错误。"""
 
 
+AC_LINE_RE = re.compile(r"^[ \t]*atlas-acceptance:[ \t]*(.+?)\s*$")
+NONE_RE = re.compile(
+    r"^none(?:[（(](.*?)[）)])?$", re.S)
+CARD_KV_RE = re.compile(r"(\w+)\s*=\s*([^；;]+)")
+
+
+def strip_card_ignored(text: str) -> str:
+    """去围栏代码块与 HTML 注释块（I5）；保留行结构以便报行号。"""
+    return strip_fences(text, card=True)
+
+
+def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
+    """返回 `(raw, acs, none_fields, line_no)`；`raw is None` = 无专用行。"""
+    cleaned = strip_card_ignored(text)
+    for index, line in enumerate(cleaned.splitlines(), 1):
+        m = AC_LINE_RE.match(line)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        none = NONE_RE.match(raw)
+        if none:
+            fields = {k: v.strip() for k, v in CARD_KV_RE.findall(none.group(1) or "")}
+            return raw, [], fields, index
+        tokens = [t.strip() for t in re.split(r"[,，、]", raw) if t.strip()]
+        return raw, tokens, {}, index
+    return None, [], {}, 0
+
+
+_AC_SECTION_RE = re.compile(r"^(?:[五5][、.．]\s*)?(?:验收|AC\b)")
+_AC_LIST_TITLES = tuple(h.split(" ", 1)[1] for h in (STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
+_AC_REFERENCE_RE = re.compile(
+    r"^(?:已?退役|历史(?:引用)?|不可验|引用|变更记录)(?:\s*AC)?(?:\s*(?:清单|列表|记录|表))?(?:$|[\s（(:：])")
+
+
+def _is_excluded_acs_heading(title: str) -> bool:
+    # 只排除清单标题，不把「设备退役管理」等业务名称当作退役声明。
+    plain = re.sub(r"^(?:\d+(?:\.\d+)*[、.．]?\s*)?(?:AC\s+)?", "", _plain_title(title))
+    # 显式标注也可放在标题末尾，如「验收标准（已退役）」。
+    labels = [plain, *re.findall(r"[（(]([^（）()]+)[）)]", plain)]
+    return any(label.strip().startswith(_AC_LIST_TITLES) or _AC_REFERENCE_RE.match(label.strip())
+               for label in labels)
+
+
+def defined_acs(text: str) -> set[str]:
+    """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
+    definitions: set[str] = set()
+    lines = strip_card_ignored(text).splitlines()
+    # 有验收节时只认该节；否则允许首个二级标题前的旧式独立表。
+    in_section = not any(_AC_SECTION_RE.match(m[1]) for line in lines
+                         if (m := re.match(r"^ {0,3}##\s+(.+)", line)))
+    legacy = in_section
+    excluded_level: int | None = None
+    in_table: bool | None = None
+    for line in lines:
+        heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)", line)
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            in_table = None
+            if excluded_level is not None and level <= excluded_level:
+                excluded_level = None
+            if excluded_level is None and _is_excluded_acs_heading(title):
+                excluded_level = level
+            if level == 2:
+                in_section = bool(_AC_SECTION_RE.match(title))
+            continue
+        cells = _split_md_row(line)
+        if not cells:
+            in_table = None
+            continue
+        if excluded_level is not None or not in_section or len(cells) < 2:
+            continue
+        cid = cells[0].strip("` ")
+        is_id = AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid)
+        if in_table is None:
+            # 独立旧表的第二列名可自定义，但退役与引用表不定义 AC。
+            column = cells[1]
+            header = (legacy and cid == "AC ID") or (
+                cid in {"AC ID", "AC"} and column.startswith(("场景", "描述", "验收", "断言")))
+            reference = re.search(r"退役|历史|引用|不可验|结构类|变更记录", column)
+            in_table = bool(is_id or (header and column and not reference))
+        if in_table and is_id and cells[1]:
+            definitions.add(cid)
+    return definitions
+
+
 def scan_known_acs(root: Path) -> dict[str, str]:
     """扫描项目内所有已知的 AC ID 及来源文件相对路径。"""
     root = root.resolve()
@@ -76,10 +163,8 @@ def scan_known_acs(root: Path) -> dict[str, str]:
             except OSError:
                 continue
             rel = str(p.relative_to(root)).replace("\\", "/")
-            for m in AC_RE.finditer(text):
-                ac_id = m.group(0)
-                if ac_id not in acs:
-                    acs[ac_id] = rel
+            for ac_id in sorted(defined_acs(text)):
+                acs.setdefault(ac_id, rel)
     return acs
 
 
@@ -551,13 +636,53 @@ def detect_requirement_root(ref: Path, root: Path | None = None) -> Path | None:
     return None
 
 
-def strip_fences(text: str) -> str:
+def _strip_inline_comments(line: str, depth: int) -> tuple[str, int]:
+    """注释可跨行嵌套；只有行内配对的反引号能保护注释标记。"""
+    out: list[str] = []
+    start = pos = 0
+    while pos < len(line):
+        pattern = r"<!--|-->" if depth else r"<!--|(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)"
+        match = re.compile(pattern).search(line, pos)
+        if not match:
+            break
+        pos = match.end()
+        if match[0] == "<!--":
+            if not depth:
+                out.append(line[start:match.start()])
+            depth += 1
+        elif match[0] == "-->":
+            depth -= 1
+            start = pos
+    if not depth:
+        out.append(line[start:])
+    return "".join(out), depth
+
+
+def strip_fences(text: str, *, require_closed: bool = False, card: bool = False) -> str:
     """剥离 Markdown 围栏；关闭必须同字符且长度不短于开启。"""
     out: list[str] = []
     fence_char: str | None = None
     fence_len = 0
-    for line in text.splitlines():
+    comment_depth = 0
+
+    def fence_match(line: str) -> re.Match[str] | None:
+        if card:
+            line = line.lstrip()
+            if fence_char is None:
+                # 仅起始围栏可直接跟在列表标记之后。
+                line = re.sub(r"^(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)+", "", line)
         match = re.match(r"^\s{0,3}(`{3,}|~{3,})(.*)$", line)
+        # 反引号围栏的说明不能再含反引号，单行代码片段不打开新块。
+        if card and match and match[1][0] == "`" and "`" in match[2]:
+            return None
+        return match
+
+    for line in text.splitlines():
+        match = fence_match(line)
+        # 注释和代码块互不解析对方的开闭符。
+        if card and fence_char is None and (comment_depth or (not match and "<!--" in line)):
+            line, comment_depth = _strip_inline_comments(line, comment_depth)
+            match = fence_match(line)
         if fence_char is None:
             if match:
                 fence_char = match.group(1)[0]
@@ -571,6 +696,8 @@ def strip_fences(text: str) -> str:
             fence_char = None
             fence_len = 0
         out.append("")
+    if require_closed and fence_char is not None:
+        raise PlanError("Markdown 代码围栏未闭合，无法安全判断章节边界")
     return "\n".join(out)
 
 
@@ -1949,8 +2076,8 @@ def update_prd_markdown(existing: str, task: dict) -> str:
     details = task.get("details") or "根据需求完成相应模块改动及验收测试。"
     eol = "\r\n" if "\r\n" in existing else "\n"
     lines = existing.splitlines(keepends=True)
-    sec1 = next((i for i, ln in enumerate(lines)
-                 if re.match(r"^##\s+1\.", ln.rstrip("\r\n"))), None)
+    prose = strip_fences(existing, require_closed=True).split("\n")
+    sec1 = next((i for i, ln in enumerate(prose) if re.match(r"^ {0,3}##\s+1\.", ln)), None)
     header_end = sec1 if sec1 is not None else len(lines)
     new_header: list[str] = []
     for ln in lines[:header_end]:
@@ -2000,7 +2127,7 @@ def update_prd_markdown(existing: str, task: dict) -> str:
             heading += eol
         end = len(lines)
         for idx in range(sec1 + 1, len(lines)):
-            if re.match(r"^##\s", lines[idx].rstrip("\r\n")):
+            if re.match(r"^ {0,3}##\s", prose[idx]):
                 end = idx
                 break
         return "".join(updated_header + [heading] + body_lines + lines[end:])
@@ -2106,14 +2233,13 @@ def write_task_card(task_dir: Path, task: dict, *,
 
     if prd_path.is_file():
         try:
-            existing_prd = prd_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            existing_prd = None
-        prd_text = (update_prd_markdown(existing_prd, task)
-                    if existing_prd is not None else render_prd_markdown(task))
+            existing_prd = prd_path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise PlanError(f"已有任务卡不可读，拒绝覆盖：{prd_path}（{exc}）") from exc
+        prd_text = update_prd_markdown(existing_prd, task)
     else:
         prd_text = render_prd_markdown(task)
-    prd_path.write_text(prd_text, encoding="utf-8")
+    prd_path.write_bytes(prd_text.encode("utf-8"))
     atomic_write_json(task_json_path, meta)
     write_claim_items(task_dir, task, requirement_root_rel,
                       entries=task.get("split_entries"))

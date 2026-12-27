@@ -359,6 +359,21 @@ def test_p2_wal_and_crash_recovery_M263(tmp_path: Path) -> None:
     assert diag["dangling_intents"][0]["tool"] == "atlas_workflow_finish_commit"
 
 
+def test_complete_json_without_wal_line_terminator_blocks_append(tmp_path: Path) -> None:
+    run = gc.run_dir(tmp_path, "gc-no-newline")
+    committed = gc.append_wal(run, {"phase": "COMMITTED", "action_index": 1})
+    path = gc.wal_path(run)
+    original = path.read_bytes().rstrip(b"\r\n")
+    path.write_bytes(original)
+    assert gc.read_wal(run) == ([committed], True)
+    with pytest.raises(gc.PlanError):
+        gc.append_wal(run, {"phase": "UNKNOWN", "action_index": 2})
+    assert path.read_bytes() == original
+    path.write_bytes(original + b"\n")
+    unknown = gc.append_wal(run, {"phase": "UNKNOWN", "action_index": 2})
+    assert gc.read_wal(run) == ([committed, unknown], False)
+
+
 # ────────────────────────────────────────────────────────────── 2. CLI 与包装器工具
 
 _READONLY_LAUNCHER_TPL = """#!/bin/sh
@@ -422,6 +437,8 @@ case "$#|$a1|$a2|$a3|$a4|$a5|$a6" in
     case "$a6" in ""|-*) deny "$@" ;; esac ;;
   '6|diff|--cached|-U0|--no-renames|--|'* )
     case "$a6" in ""|-*) deny "$@" ;; esac ;;
+  '6|diff|--no-ext-diff|--no-renames|--name-only|-z|--') : ;;
+  '5|status|--porcelain|-z|--untracked-files=all|--no-renames|') : ;;
   '2|diff|--name-only||||') : ;;
   '5|diff|--name-only|-z|'* )
     case "$a4" in ""|-*) deny "$@" ;; esac
@@ -528,6 +545,14 @@ def test_p2_cli_full_write_chain_post_commit_and_archive_cert_M262(tmp_path: Pat
     repo = tmp_path / "repo"
     unit = "TASK-P2-CLI"
     t_dir = _init_onboarded_repo(repo, unit, pre_existing=True)
+    task = json.loads((t_dir / "task.json").read_text(encoding="utf-8"))
+    task["meta"] = {"solution": "parent", "requirement": "REQ-1", "member": "api"}
+    (t_dir / "task.json").write_text(json.dumps(task), encoding="utf-8")
+    (t_dir / "solution.md").write_text("parent", encoding="utf-8")
+    manual = b'{"file":"app.py","reason":"user"}\r\n'
+    pointer = {"file": f".atlas/tasks/{unit}/solution.md", "reason": "跨仓任务父级指针"}
+    for name in ("implement.jsonl", "check.jsonl"):
+        (t_dir / name).write_bytes(manual + json.dumps(pointer).encode() + b"\n")
     run_id = "gc-cli-p2-1"
     lock_token = "lease-" + "x" * 24
 
@@ -628,6 +653,10 @@ def test_p2_cli_full_write_chain_post_commit_and_archive_cert_M262(tmp_path: Pat
         assert aud_out["verdict"] == "SUCCEEDED"
         cert = json.loads((run / "certificate.json").read_text(encoding="utf-8"))
         assert cert["archived_task_dir"] == archived_dir
+        for name in ("implement.jsonl", "check.jsonl"):
+            content = (repo / archived_dir / name).read_bytes()
+            assert content.startswith(manual)
+            assert json.loads(content.splitlines()[-1])["file"] == f"{archived_dir}/solution.md"
         assert cert["plan_path_after_archive"] == f"{archived_dir}/continuation.json"
         assert cert["certificate_path"] == str(run / "certificate.json")
         assert cert.get("wal_manifest_sha256")
@@ -695,7 +724,7 @@ import { execSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import ext from "__PI_TS__";
 
-const MODE = "__MODE__"; // full-pass | reject-second-confirm | half-onboarded | hook-unknown
+const MODE = "__MODE__"; // full-pass | reject-second-confirm | half-onboarded | hook-unknown | retry-audit
 const ROOT = "__ROOT__";
 const SESSION_FILE = "__SESSION__";
 const WORKFLOW_CLI = "__WORKFLOW__";
@@ -745,7 +774,7 @@ ctx.executeTool = async (name: string, args: any, opts?: any) => {
   nested += 1;
   const toolCallId = `callP/${nested}`;
   // 在首个写动作前测试共享写锁对抗：外部 CLI finish 必须被拒
-  if (MODE === "full-pass" && name === "atlas_workflow_finish_commit" && !lockBusyProbeResult) {
+  if (["full-pass", "retry-audit"].includes(MODE) && name === "atlas_workflow_finish_commit" && !lockBusyProbeResult) {
     const probe = spawnSync("python3", ["-B", WORKFLOW_CLI, "--root", ROOT, "finish", "--unit", args.unit], { encoding: "utf8" });
     lockBusyProbeResult = { rc: probe.status ?? -1, stderr: probe.stderr ?? "" };
   }
@@ -823,9 +852,19 @@ branch.push({
   type: "message", id: "e1", parentId: "e-seal",
   message: { role: "toolResult", toolCallId: "callP", toolName: "atlas_continue", content: ret.content, details: ret.details, isError: ret.isError, nestedCalls },
 });
-writeFileSync(SESSION_FILE, branch.map((b) => JSON.stringify(b)).join("\n") + "\n");
-
+const sessionText = branch.map((b) => JSON.stringify(b)).join("\n") + "\n";
+// 模拟宿主尚未刷出封印。重试时补齐 session，不得重放动作或把完整 WAL 误判为崩溃。
+writeFileSync(SESSION_FILE, MODE === "retry-audit" ? "" : sessionText);
 for (const h of handlers["agent_settled"] ?? []) await h({}, ctx);
+if (MODE === "retry-audit") {
+  const marker = join(ROOT, ".atlas", "runs", "continuations", "isolated", `${unit}.json`);
+  out.first_audit = JSON.parse(readFileSync(marker, "utf-8")).state;
+  writeFileSync(SESSION_FILE, sessionText);
+  const calls = nested;
+  await commands.atlas(`recover-continuation ${unit}`, ctx);
+  out.replayed = nested !== calls;
+  out.recovery_prompts = confirmTitles.slice(2);
+}
 
 const finalMarker = JSON.parse(readFileSync(join(ROOT, ".atlas", "runs", "continuations", "isolated", `${unit}.json`), "utf-8"));
 out.final_state = finalMarker.state;
@@ -866,7 +905,7 @@ def test_p2_bun_fake_host_write_chain_and_security(tmp_path: Path) -> None:
         pytest.skip("无 shasum ⇒ git 包装器不可冻结，跳过")
 
     unit = "TASK-BUN-P2"
-    scenarios = ("full-pass", "reject-second-confirm", "half-onboarded", "hook-unknown")
+    scenarios = ("full-pass", "reject-second-confirm", "half-onboarded", "hook-unknown", "retry-audit")
     for idx, mode in enumerate(scenarios):
         case_dir = tmp_path / f"case-{idx}-{mode}"
         repo = case_dir / "repo"
@@ -906,7 +945,10 @@ def test_p2_bun_fake_host_write_chain_and_security(tmp_path: Path) -> None:
             assert data["confirm_count"] == 2
             assert data["marker_exists"] is False, "二段拒签必须零落盘"
             assert not (repo / ".atlas" / "runs" / "continuations").exists()
-        elif mode == "full-pass":
+        elif mode in ("full-pass", "retry-audit"):
+            if mode == "retry-audit":
+                assert data["first_audit"] == "AUDIT_FAILED"
+                assert not data["replayed"] and not data["recovery_prompts"], data
             assert data["confirm_count"] == 2
             assert data["armed_state"] == "ARMED"
             assert data["direct_child_blocked"] is True

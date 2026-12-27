@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from pathlib import Path
 
 LEVELS = ("Critical", "Major", "Minor")
 ROUND_CAP = 4  # D129 过程收敛上限（转换器 / 形态门 / 台账共用同一个数）
@@ -794,3 +795,165 @@ def validate_v4_report_fields(data: dict) -> list[str]:
                 errs.append("`worktree_staleness.computed_at` 必须为非空字符串")
     return errs
 
+
+# §3 必备键 → 期望类型（bool 必须先于 int 判——Python 里 bool 是 int 子类）
+REQUIRED_KEYS: list[tuple[str, type]] = [
+    ("ok", bool), ("status", str), ("root", str), ("scope", str),
+    ("unit", str), ("round", int), ("checks", list), ("other", list),
+]
+
+
+class ReportResult:
+    def __init__(self) -> None:
+        self.checks: list[dict] = []
+
+    def add(self, check: str, level: str, detail: str = "") -> None:
+        self.checks.append({"check": check, "level": level, "detail": detail})
+
+    @property
+    def status(self) -> str:
+        levels = {c["level"] for c in self.checks}
+        if "FAIL" in levels:
+            return "FAIL"
+        return "WARN" if "WARN" in levels else "PASS"
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def validate_report_data(d: Path, data: dict) -> ReportResult:
+    """转换校验与工作流复用同一份已读取的报告。"""
+    res = ReportResult()
+    rj = d / "review.json"
+    if not isinstance(data, dict):
+        res.add("review.json 可读", "FAIL", "顶层不是 JSON 对象")
+        return res
+    res.add("review.json 可读", "PASS", str(rj))
+
+    has_readme = (d / "README.md").is_file()
+    res.add("双份留痕（骨架 §2.5）", "PASS" if has_readme else "FAIL",
+            "README.md 与 review.json 双份" if has_readme else "缺 README.md（人读侧）")
+
+    bad: list[str] = []
+    for k, t in REQUIRED_KEYS:
+        v = data.get(k)
+        if v is None or not isinstance(v, t) or (t is int and isinstance(v, bool)):
+            bad.append(f"`{k}` 缺失或类型非 {t.__name__}")
+        elif t is str and not str(v).strip():
+            bad.append(f"`{k}` 为空")
+    r = data.get("round")
+    if _is_int(r) and r < 1:
+        bad.append("`round` 必须 ≥ 1")
+    exec_val = data.get("executed")
+    if exec_val is not None and not isinstance(exec_val, bool):
+        bad.append("`executed` 若存在必须为 bool")
+    res.add("契约形态（§3 必备键）", "FAIL" if bad else "PASS",
+            "；".join(bad) if bad else f"{len(REQUIRED_KEYS)} 键齐且类型对")
+
+    checks = data.get("checks") if isinstance(data.get("checks"), list) else []
+    other = data.get("other") if isinstance(data.get("other"), list) else []
+    bad_lv: list[str] = []
+    schema_version = data.get("schema_version", 1)
+    if not _is_int(schema_version) or schema_version < 1:
+        bad_lv.append("`schema_version` 若存在必须为 ≥ 1 的整数")
+        schema_version = 0
+    for i, c in enumerate(checks):
+        if not isinstance(c, dict):
+            bad_lv.append(f"checks[{i}] 不是对象")
+            continue
+        if c.get("level") not in LEVELS:
+            bad_lv.append(f"checks[{i}].level={c.get('level')!r} 不在闭集")
+        rb = c.get("rollback")
+        if not (isinstance(rb, str) and rb.strip()):
+            bad_lv.append(f"checks[{i}] 缺非空 rollback（骨架 §2.4）")
+        if schema_version >= 2:
+            bad_lv.extend(validate_v2_finding(c, i))
+
+    if schema_version >= 2:
+        bad_lv.extend(validate_v2_report_fields(data))
+        if schema_version >= 3:
+            bad_lv.extend(validate_v3_report_fields(data))
+        if schema_version >= 4:
+            bad_lv.extend(validate_v4_report_fields(data))
+        # v2 去重指纹校验：未 fixed 的 finding 不得有重复 fingerprint
+        fps: dict[str, int] = {}
+        for c in checks:
+            if isinstance(c, dict) and c.get("fingerprint") and c.get("disposition") != "fixed":
+                fp = str(c["fingerprint"])
+                fps[fp] = fps.get(fp, 0) + 1
+        dup_fps = [fp for fp, cnt in fps.items() if cnt > 1]
+        if dup_fps:
+            bad_lv.append(f"存在重复 finding 指纹（D129 去重）：{dup_fps}")
+
+    res.add("分级闭集 + 回退环", "FAIL" if bad_lv else "PASS",
+            ("；".join(bad_lv))[:200] if bad_lv else f"{len(checks)} 条 finding 闭集与回退环齐")
+
+    # 极简三问锚（RFC-20261225-01）：独立于 schema_version（防 --schema-version 1 绕过），
+    # 只对携带 focus_questions 或 focus_questions_required=true 的报告生效（历史 v4 / 外部 CLI 零追溯）。
+    fq_req_present = "focus_questions_required" in data
+    fq_req = data.get("focus_questions_required")
+    fq_bad: list[str] = []
+    if fq_req_present and not isinstance(fq_req, bool):
+        fq_bad.append("`focus_questions_required` 若存在必须为 bool")
+    if "focus_questions" in data or fq_req is True:
+        fq_bad.extend(validate_focus_questions(
+            data.get("focus_questions"), checks, required=True))
+        res.add("审查焦点三问（focus_questions）", "FAIL" if fq_bad else "PASS",
+                "；".join(fq_bad) if fq_bad else "3 键闭集与 checks 自洽齐")
+    elif fq_bad:
+        res.add("审查焦点三问（focus_questions）", "FAIL", "；".join(fq_bad))
+
+    # 应审/实审先解析（映射复算要把 §6 第 8 条的 WARN 下限算进去 —— cli_review_convert 同规则：
+    # Critical ⇒ FAIL；否则 Major 或 M≠N 或预算击穿 ⇒ WARN；否则 PASS）
+    exp, rev = data.get("expected"), data.get("reviewed")
+    exec_val = data.get("executed")
+    delta_issues = delta_warnings(data, checks, other)
+    warn_floor = (data.get("budget_exceeded") is True) or count_floor(rev, exp) or (
+        exec_val is False) or cli_warn_floor(data) or bool(delta_issues)
+    expect = calculate_status(checks, warn_floor=warn_floor,
+                                            schema_version=schema_version)
+    st, ok = data.get("status"), data.get("ok")
+    map_bad: list[str] = []
+    if st != expect:
+        map_bad.append(f"status={st!r} ≠ 映射复算 {expect}（§3 写死 + §6 第 8 条下限 + D129）")
+    if ok is not (expect != "FAIL"):
+        map_bad.append(f"ok={ok!r} ≠ (status != FAIL)")
+    res.add("状态映射复算（§3 写死 + §6 下限）", "FAIL" if map_bad else "PASS",
+            "；".join(map_bad) if map_bad else f"status={expect} 与分级 / 对账下限一致")
+
+    cli_status = data.get("cli_status")
+    failed_files = data.get("failed_files")
+    if cli_status is not None or isinstance(failed_files, list):
+        cli_floor = cli_warn_floor(data)
+        res.add("CLI 审查状态（coverage）", "WARN" if cli_floor else "PASS",
+                f"cli_status={cli_status or '<absent>'}；"
+                f"failed_files={len(failed_files) if isinstance(failed_files, list) else 0}")
+
+    if data.get("delta_only") is True:
+        all_delta = delta_issues + delta_notes(data)
+        res.add("delta 对账（v3）" if schema_version >= 3 else "delta 对账（v2 兼容）",
+                "WARN" if all_delta else "PASS",
+                "；".join(all_delta) or "head_sha / reviewed_files 齐全")
+
+    if exp is None and rev is None:
+        res.add("应审/实审对账（§6 第 8 条）", "FAIL",
+                "缺 `expected` / `reviewed` —— 缺权威输入不得给「通过」（单审查者实例记 1/1）")
+    elif (exp is None) != (rev is None):
+        res.add("应审/实审对账（§6 第 8 条）", "FAIL",
+                f"expected={exp!r} / reviewed={rev!r} 只有一半 —— 对账不可判")
+    elif not (_is_int(exp) and _is_int(rev)):
+        res.add("应审/实审对账（§6 第 8 条）", "FAIL",
+                f"expected={exp!r} / reviewed={rev!r} 必须是整数")
+    elif rev < exp:
+        res.add("应审/实审对账（§6 第 8 条）", "WARN",
+                f"应审 {exp} / 实审 {rev} —— 少审 M<N，查静默跳过（§6 第 8 条）")
+    elif rev > exp:
+        res.add("应审/实审对账（§6 第 8 条）", "WARN",
+                f"应审 {exp} / 实审 {rev} —— 多报 M>N，无 coverage 时实审数只剩 CLI 自评")
+    elif data.get("budget_exceeded"):
+        res.add("应审/实审对账（§6 第 8 条）", "WARN",
+                "budget_exceeded —— 预算击穿（§6 第 6 条熔断），结论覆盖面受限")
+    else:
+        res.add("应审/实审对账（§6 第 8 条）", "PASS", f"应审 {exp} / 实审 {rev}")
+    return res

@@ -344,8 +344,11 @@ def test_legacy_migrate_blocked_by_parent_seal(tmp_path: Path) -> None:
     seal = tmp_path / "product" / "reviews" / "apply" / "a" / f"{task.name}.seal.json"
     seal.parent.mkdir(parents=True)
     seal.write_text("{}", encoding="utf-8")
-    with pytest.raises(task_core.TaskError, match="seal reanchor"):
-        task_core.create_tasks(tmp_path, data, "REQ-001", apply=True)
+    for apply in (False, True):
+        with pytest.raises(task_core.TaskError, match="已有封条.*不支持自动迁移") as err:
+            task_core.create_tasks(tmp_path, data, "REQ-001", apply=apply)
+        assert "seal reanchor" not in str(err.value)
+    assert "requirement_root" not in json.loads((task / "task.json").read_text(encoding="utf-8"))
 
 
 def test_archive_layout_is_found_and_idempotent(tmp_path: Path) -> None:
@@ -357,14 +360,18 @@ def test_archive_layout_is_found_and_idempotent(tmp_path: Path) -> None:
     task = next((tmp_path / "a" / ".atlas" / "tasks").glob("*/task.json")).parent
     archive = tmp_path / "a" / ".atlas" / "tasks" / "archive" / "2026-11"
     archive.mkdir(parents=True)
-    task.rename(archive / task.name)
+    archived = archive / task.name
+    task.rename(archived)  # 旧版归档留下 active 路径
     status = task_core.task_status(tmp_path, data, "REQ-001")
-    assert status["ok"] is True
-    assert any(row["member"] == "a" and row["task"] for row in status["requirements"])
+    assert not status["ok"] and not status["requirements"][0]["context"]
     with pytest.raises(task_core.TaskError, match="已存在"):
         task_core.create_tasks(tmp_path, data, "REQ-001", apply=True)
     resumed = task_core.create_tasks(tmp_path, data, "REQ-001", apply=True, resume=True)
-    assert any(item["action"] in ("skip", "repair") for item in resumed["done"])
+    assert resumed["done"][0]["action"] == "repair"
+    for kind in ("check", "implement"):
+        entry = json.loads((archived / f"{kind}.jsonl").read_text(encoding="utf-8"))
+        assert tmp_path / "a" / entry["file"] == archived / "solution.md"
+    assert task_core.task_status(tmp_path, data, "REQ-001")["ok"]
     updated = task_core.create_tasks(tmp_path, data, "REQ-001", apply=True, update=True)
     assert any(item["action"] == "update" for item in updated["done"])
 
@@ -376,10 +383,19 @@ def test_resume_repairs_missing_context(tmp_path: Path) -> None:
     ], member_acs={"a": ("AC-WEB-001",)})
     task_core.create_tasks(tmp_path, data, "REQ-001", apply=True)
     task = next((tmp_path / "a" / ".atlas" / "tasks").glob("*/task.json")).parent
-    (task / "check.jsonl").write_text("", encoding="utf-8")
+    path = task / "check.jsonl"
+    manual = (json.dumps({"file": "docs/solution.md", "reason": "跨仓任务父级指针"}).encode()
+              + b'\r\n{"path":"other.md"}')
+    path.write_bytes(manual)
     assert any("context" in w for w in task_core.task_status(tmp_path, data)["warnings"])
+    task_core.create_tasks(tmp_path, data, "REQ-001", resume=True)
+    assert path.read_bytes() == manual
     task_core.create_tasks(tmp_path, data, "REQ-001", apply=True, resume=True)
-    assert (task / "check.jsonl").read_text(encoding="utf-8").strip()
+    repaired = path.read_bytes()
+    assert repaired.startswith(manual + b"\n")
+    assert len(repaired.splitlines()) == 3
+    again = task_core.create_tasks(tmp_path, data, "REQ-001", apply=True, resume=True)
+    assert again["done"][0]["action"] == "skip" and path.read_bytes() == repaired
 
 
 def test_cross_day_slug_collision(tmp_path: Path) -> None:
@@ -495,3 +511,15 @@ def test_cli_apply_creates_task_cards_from_the_real_entrypoint(tmp_path: Path) -
         encoding="utf-8"))
     assert payload["meta"]["solution"] == "demo"
     assert payload["acs"] == ["AC-WEB-001"]
+
+
+def test_distinct_slug_suffixes_can_be_created_long_first(tmp_path: Path) -> None:
+    data = make_solution(tmp_path, members=("a",), requirements=[
+        {"id": rid, "acs": ["AC-SOLUTION-001"], "member": "a", "task_slug": slug,
+         "requirement_root": f"product/requirements/{slug}", "cross_repo_e2e": "none"}
+        for rid, slug in [("REQ-001", "ship-api"), ("REQ-002", "api")]
+    ])
+    write_req_dir(tmp_path / "product/requirements", "REQ-002", kind="初始需求")
+    for rid in ("REQ-001", "REQ-002"):
+        result = task_core.create_tasks(tmp_path, data, rid, apply=True)
+        assert result["done"][0]["action"] == "create"

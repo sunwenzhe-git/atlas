@@ -243,3 +243,13 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(fn):
             fn()
             print(f"ok {name}")
+
+
+def test_reversed_markers_abort_all_wiring_without_writes(tmp_path) -> None:
+    agent = write(tmp_path, "AGENTS.md", f"{A_END}\nUser instructions\n{A_START}\n")
+    ignore = write(tmp_path, ".gitignore", "existing\n")
+    before = agent.read_bytes(), ignore.read_bytes()
+    for arg in ("--dry-run", "--apply"):
+        result = run(tmp_path, arg)
+        assert result.returncode == 1 and "标记" in result.stdout
+        assert (agent.read_bytes(), ignore.read_bytes()) == before

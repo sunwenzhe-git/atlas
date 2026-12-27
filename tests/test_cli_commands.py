@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 import pytest
 
-from _platform import VALID_ENV_LABELS, platform_skip
+from _platform import VALID_ENV_LABELS, is_windows, platform_skip
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 ATLAS_BIN = PKG_ROOT / "bin" / "atlas.js"
@@ -451,3 +451,47 @@ def test_cli_eval_routes_directly_to_pkg_root_even_with_shadow_copy():
         for sub in ("run", "gate"):
             res = run_cmd(["node", str(ATLAS_BIN), "eval", sub, "--help"], cwd=root)
             assert res.returncode == 0, f"旧副本遮蔽了 atlas eval {sub}: rc={res.returncode} {res.stderr}"
+
+
+def test_cli_upgrade_uses_platform_prefix_and_real_shim(tmp_path: Path):
+    """隔离 PATH，只允许调用记录参数的本地替身。Windows 的 lib 是 prefix 的一部分。"""
+    parent = tmp_path / "prefix with spaces & data"
+    root = parent / "lib/node_modules/atlas-project-harness"
+    (root / "bin").mkdir(parents=True)
+    for script in (ATLAS_BIN, PLATFORM_JS):
+        shutil.copy(script, root / "bin")
+    shutil.copy(PKG_ROOT / "package.json", root)
+    prefix = parent / "lib" if is_windows() else parent
+    log = tmp_path / "npm.log"
+    bindir = _fake_npm(tmp_path, "/other", log)
+    (bindir / "npm.cmd").write_text(
+        '@echo off\n>>"%ATLAS_TEST_NPM_LOG%" echo %*\necho C:\\other\nexit /b 0\n',
+        encoding="utf-8")
+    env = dict(os.environ, PATH=str(bindir), ATLAS_TEST_NPM_LOG=str(log))
+    argv = [_node_bin(), str(root / "bin/atlas.js"), "upgrade", "--tag", "beta"]
+    preview = run_cmd([*argv, "--dry-run"], cwd=tmp_path, env=env)
+    assert preview.returncode == 0 and str(prefix) in preview.stdout, preview.stderr
+    assert log.read_text(encoding="utf-8").splitlines() == ["config get prefix"]
+    result = run_cmd(argv, cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text(encoding="utf-8").replace('"', "").splitlines()
+    assert calls == ["config get prefix", "config get prefix",
+                     f"install -g --prefix {prefix} atlas-project-harness@beta"]
+
+
+def test_cli_check_root_controls_copy_and_json_version_warning(tmp_path: Path):
+    version = json.loads((PKG_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    older, current = tmp_path / "older", tmp_path / "current target"
+    for root, value in ((older, "0.0.0-fixture"), (current, version)):
+        scripts = root / ".atlas/scripts"
+        scripts.mkdir(parents=True)
+        (root / ".atlas/package.json").write_text(json.dumps({"version": value}), encoding="utf-8")
+        (scripts / "atlas_check.py").write_text(
+            f"print({json.dumps({'copy': value})!r})\n", encoding="utf-8")
+    for cwd, opts, expected in ((older, ["--root", str(current)], version),
+                                (current, ["--root=../older"], "0.0.0-fixture"),
+                                (older, [], "0.0.0-fixture")):
+        result = run_cmd(["node", str(ATLAS_BIN), "check", "--fast", "--json", *opts], cwd=cwd)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"copy": expected}
+        assert ("源包已前进于装配态" in result.stderr) == (expected != version)

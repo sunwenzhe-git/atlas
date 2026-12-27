@@ -59,14 +59,66 @@ def test_result_command_json_array(tmp_path: Path):
 def test_result_file_after_failing_command(tmp_path: Path):
     out = tmp_path / ".adapter-out"
     out.mkdir()
-    (out / "exec.ndjson").write_text(
-        '{"test_id": "t1", "outcome": "passed"}\n', encoding="utf-8")
-    command = _script(tmp_path, "raise SystemExit(1)\n")
-    result = exec_v2.produce(
-        {"name": "backend", "command": command, "result": ".adapter-out/exec.ndjson"},
-        root=tmp_path)
-    assert result.exit_code == 0, (result.errors, result.not_ready)
-    assert _pairs(result) == [("t1", "passed")]
+    path = out / "exec.ndjson"
+    old = '{"test_id": "t1", "outcome": "passed"}\n'
+    path.write_text(old, encoding="utf-8")
+    command = _script(tmp_path, (
+        "from pathlib import Path\n"
+        "Path('.adapter-out/other.json').write_text('{}')\n"
+        "raise SystemExit(7)\n"))
+    target = {"name": "backend", "command": command, "result": ".adapter-out/exec.ndjson"}
+    for extra in ({}, {"report_path": ".adapter-out/other.json"}):
+        result = exec_v2.produce({**target, **extra}, root=tmp_path)
+        assert result.exit_code == 3 and "exec.ndjson" in str(result.not_ready)
+        assert not _pairs(result) and path.read_text(encoding="utf-8") == old
+    offline = exec_v2.produce(target, root=tmp_path, run_command=False)
+    assert _pairs(offline) == [("t1", "passed")]
+    _script(tmp_path, (
+        "from pathlib import Path\n"
+        "Path('.adapter-out/exec.ndjson').write_text('{\"test_id\":\"t1\",\"outcome\":\"failed\"}')\n"
+        "raise SystemExit(1)\n"))
+    current = exec_v2.produce(target, root=tmp_path)
+    assert current.exit_code == 0 and _pairs(current) == [("t1", "failed")]
+
+
+def test_command_must_produce_its_own_result(tmp_path: Path):
+    path = tmp_path / "junit.xml"
+    old = (b'<testsuite><testcase name="x"><properties>'
+           b'<property name="atlas.test_id" value="t1"/></properties></testcase></testsuite>')
+    path.write_bytes(old)
+    command = _script(tmp_path, "from pathlib import Path\nPath('junit.xml').touch()\nraise SystemExit(7)\n")
+    target = {"name": "backend", "command": command, "result": path.name}
+    result = exec_v2.produce(target, root=tmp_path)
+    assert result.exit_code == 3 and not _pairs(result)
+    assert path.read_bytes() == old
+    # 同一批用例两次都通过，重新生成的报告可以逐字节相同。
+    _script(tmp_path, f"from pathlib import Path\nPath('junit.xml').write_bytes({old!r})\n")
+    assert _pairs(exec_v2.produce(target, root=tmp_path)) == [("t1", "passed")]
+
+
+def test_result_survives_producer_cleaning_output_directory(tmp_path: Path):
+    path = tmp_path / "out/exec.ndjson"
+    path.parent.mkdir()
+    old = b'{"test_id":"t1","outcome":"passed"}\n'
+    path.write_bytes(old)
+    command = _script(tmp_path, "import shutil\nshutil.rmtree('out')\nraise SystemExit(7)\n")
+    target = {"command": command, "result": "out/exec.ndjson"}
+    result = exec_v2.produce(target, root=tmp_path)
+    assert result.exit_code == 3 and not _pairs(result)
+    assert path.is_file() and path.read_bytes() == old
+
+
+def test_result_rewritten_with_same_size_and_mtime(tmp_path: Path):
+    path = tmp_path / "exec.ndjson"
+    old = b'{"test_id":"t1","outcome":"passed"}\n'
+    path.write_bytes(old)
+    ns = path.stat().st_mtime_ns
+    command = _script(tmp_path, (
+        "import os\nfrom pathlib import Path\np = Path('exec.ndjson')\n"
+        f"p.write_bytes({old.replace(b'passed', b'failed')!r})\n"
+        f"os.utime(p, ns=({ns}, {ns}))\nraise SystemExit(1)\n"))
+    result = exec_v2.produce({"command": command, "result": path.name}, root=tmp_path)
+    assert _pairs(result) == [("t1", "failed")]
 
 
 def test_junit_xml_outcomes(tmp_path: Path):

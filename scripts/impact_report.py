@@ -43,10 +43,10 @@ def not_ready(reason: str) -> int:
 
 
 def git(root: Path, *args: str) -> str:
-    p = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=30)
+    p = subprocess.run(["git", *args], cwd=str(root), capture_output=True, timeout=30)
     if p.returncode != 0:
-        die(f"git {' '.join(args)} 失败: {(p.stderr or '').strip()[:200]}")
-    return p.stdout
+        die(f"git {' '.join(args)} 失败: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return p.stdout.decode("utf-8", "surrogateescape")
 
 
 def parse_args() -> argparse.Namespace:
@@ -81,8 +81,8 @@ def collect_seed_symbols(root: Path, args: argparse.Namespace) -> tuple[list[str
         inputs["paths"] = sorted(set(paths))
         touched.extend(inputs["paths"])
     if args.diff_base:
-        out = git(root, "diff", "--name-only", args.diff_base)
-        changed = sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
+        out = git(root, "diff", "--name-only", "-z", args.diff_base, "--")
+        changed = sorted(set(filter(None, out.split("\0"))))
         inputs["diff_base"] = args.diff_base
         inputs["diff_files"] = changed
         touched.extend(changed)
@@ -160,7 +160,8 @@ def main() -> int:
         "head": git(root, "rev-parse", "HEAD").strip() if subprocess.run(
             ["git", "rev-parse", "--verify", "HEAD"], cwd=str(root),
             capture_output=True).returncode == 0 else "",
-        "dirty_files": sum(1 for ln in git(root, "status", "--porcelain").splitlines() if ln.strip()),
+        "dirty_files": git(root, "status", "--porcelain", "-z", "--no-renames",
+                           "--untracked-files=all").count("\0"),
         "seeds": seeds,
         "inputs": inputs,
         "aoci_candidates": aoci_candidates,

@@ -195,6 +195,7 @@ def _write_review(fixture: BugFixture, *, with_anchor: bool = True,
         root, [IMPL], base="HEAD", head="INDEX", hash_source="index")
     data = {
         "schema_version": 4, "unit": UNIT, "round": 1,
+        "root": str(root), "scope": "staged", "expected": 1, "reviewed": 1,
         "ok": True, "status": "PASS", "checks": [], "other": [],
         "review_scope": {
             "manifest": "scope-manifest.json",
@@ -206,6 +207,7 @@ def _write_review(fixture: BugFixture, *, with_anchor: bool = True,
         data["change_backflow"] = (copy.deepcopy(anchor) if anchor is not None
                                    else review_anchor(root, fixture.req_root, fixture.record))
     _write_json(fixture.review_file, data)
+    fixture.review_file.with_name("README.md").write_text("review", encoding="utf-8")
     return data
 
 
@@ -479,14 +481,18 @@ def test_non_defect_finish_is_unaffected_and_needs_no_bug_anchor(tmp_path: Path)
 
     manifest = scope_core.build_manifest(
         root, [IMPL], base="HEAD", head="INDEX", hash_source="index")
-    _write_json(root / "product/reviews/2026-11-26-impl-review-T-NORMAL/review.json", {
-        "schema_version": 4, "ok": True, "status": "PASS", "checks": [],
+    review = root / "product/reviews/2026-11-26-impl-review-T-NORMAL/review.json"
+    _write_json(review, {
+        "schema_version": 4, "ok": True, "status": "PASS", "checks": [], "other": [],
+        "unit": "T-NORMAL", "round": 1, "root": str(root), "scope": "staged",
+        "expected": 1, "reviewed": 1,
         "review_scope": {
             "manifest": "scope-manifest.json",
             "sha256": manifest["scope_sha256"], "files": manifest["files"],
             "hash_source": "index",
         },
     })
+    review.with_name("README.md").write_text("review", encoding="utf-8")
     task = load_tasks(root / ".atlas/tasks")[0]
     assert validate_backflow(root, task) == {
         "applicable": False, "findings": [], "warnings": [], "cause": "", "artifacts": {},
@@ -836,3 +842,16 @@ def test_increment_finish_never_writes_base_status(tmp_path: Path) -> None:
     assert "**状态**：已确认" in base_doc.read_text(encoding="utf-8")
     from validators import validate_increment_lineage as lineage
     assert lineage.validate(fixture.root).status == "PASS"
+
+
+def test_backflow_uses_bound_requirement_even_when_unit_names_another_node(tmp_path: Path) -> None:
+    fixture = _make_change_intake_fixture(tmp_path, slug="demo-req/changes/CHG-20261202-01")
+    other = make_requirement_root(
+        fixture.root, slug=UNIT, kind="缺陷", related="demo-req#R-01", item_ids=("R-01",))
+    write_record(other, new_record(
+        UNIT, "demo-req#R-01", "test", sha256_bytes((other / "work/缺陷报告.md").read_bytes())))
+    before = (other / RECORD_FILE).read_bytes()
+    result, payload, _ = workflow._run_change_backflow(fixture.root, fixture.task)
+    assert result == 0, payload
+    assert (other / RECORD_FILE).read_bytes() == before
+    assert read_record(fixture.req_root)["backflow_status"] == "applied"

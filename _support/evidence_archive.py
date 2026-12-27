@@ -173,7 +173,7 @@ def case_trace_enabled(policy: dict | None, case_id: str, request_trace: bool | 
     return (not entry["request_assertion"]) or bool(request_trace)
 
 
-def trace_axis(policy: dict | None, failed_cases: list[str], trace_present: bool,
+def trace_axis(policy: dict | None, failed_cases: list[str], traced_cases: set[str],
                request_trace: bool | None = None) -> dict:
     """trace 轴与归档轴**分开判**：`trace: off` ⇒ 该案 N/A，但 PNG 归档仍 PASS。"""
     cases: dict[str, str] = {}
@@ -185,9 +185,9 @@ def trace_axis(policy: dict | None, failed_cases: list[str], trace_present: bool
         if enabled is None:
             cases[cid] = "unknown"
             warnings.append(f"{cid}: trace 策略未知（缺 .atlas-trace-policy.json 或该案条目）⇒ WARN")
-        elif enabled and not trace_present:
+        elif enabled and cid not in traced_cases:
             cases[cid] = "missing"
-            warnings.append(f"{cid}: trace_enabled=True 但归档无 trace.zip ⇒ WARN")
+            warnings.append(f"{cid}: trace_enabled=True 但该用例未归档 trace.zip ⇒ WARN")
         elif enabled:
             cases[cid] = "pass"
         else:
@@ -201,14 +201,14 @@ def trace_axis(policy: dict | None, failed_cases: list[str], trace_present: bool
     return {"status": status, "cases": cases, "warnings": warnings}
 
 
-def failed_case_ids(run_dir: Path) -> list[str]:
-    """从 Playwright JSON 报告读失败用例 ID（标题首词 = `E2E-*`）。"""
+def _failed_traces(run_dir: Path) -> dict[str, set[Path]]:
+    """失败用例与其 Playwright trace 附件；只关联路径，不读取报告指定的文件。"""
     rf = Path(run_dir) / "results.json"
     try:
         data = json.loads(rf.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return []
-    failed: list[str] = []
+        return {}
+    failed: dict[str, set[Path]] = {}
 
     def walk(suite: dict) -> None:
         for spec in suite.get("specs", []) or []:
@@ -216,15 +216,25 @@ def failed_case_ids(run_dir: Path) -> list[str]:
             cid = title.split(None, 1)[0] if title else ""
             if not cid.startswith("E2E-"):
                 continue
-            statuses = [t.get("status") for t in spec.get("tests", []) or []]
-            if "unexpected" in statuses:
-                failed.append(cid)
+            for test in spec.get("tests", []) or []:
+                if test.get("status") != "unexpected":
+                    continue
+                traces = failed.setdefault(cid, set())
+                for attempt in test.get("results", []) or []:
+                    for item in attempt.get("attachments", []) or []:
+                        path = item.get("path")
+                        if item.get("name") == "trace" and isinstance(path, str) and path:
+                            traces.add((run_dir / path).absolute())
         for sub in suite.get("suites", []) or []:
             walk(sub)
 
     for s in data.get("suites", []) or []:
         walk(s)
-    return sorted(set(failed))
+    return failed
+
+
+def failed_case_ids(run_dir: Path) -> list[str]:
+    return sorted(_failed_traces(run_dir))
 
 
 # ---------------------------------------------------------------- 索引 / 锁
@@ -299,6 +309,7 @@ def archive_run_artifacts(
     trace_policy: dict | None = None,
     failed_cases: list[str] | None = None,
     request_trace: bool | None = None,
+    current_files: set[Path] | None = None,
 ) -> dict:
     """归档一次运行的证据面；**永不为判定负责**（失败只落 WARN）。"""
     root = Path(root)
@@ -322,27 +333,31 @@ def archive_run_artifacts(
             return result
 
     files = collect_evidence(run_dir)
+    if current_files is not None:
+        files = [p for p in files if p in current_files]
+    read_report = current_files is None or (run_dir / "results.json") in current_files
+    attachments = _failed_traces(run_dir) if read_report and (phase == "fail" or failed_cases) else {}
+    if failed_cases and len(failed_cases) == 1 and not (run_dir / "results.json").exists():
+        # 控制台独立单案超时，终止信号可能只来得及刷新 trace，没有 JSON。
+        attachments[failed_cases[0]] = {p.absolute() for p in files if p.name == "trace.zip"}
     if phase == "fail" and failed_cases is None:
-        failed_cases = failed_case_ids(run_dir)
+        failed_cases = sorted(attachments)
     if not files:
         # 失败批但一件证据都没有：仍要如实判 trace 轴（策略未知/应有却缺 ⇒ WARN，
         # 不得因为「没东西可复制」就报 N/A 假绿）。
         if phase == "fail" and failed_cases:
             if trace_policy is None:
                 trace_policy = load_trace_policy(scripts_dir)
-            result["trace"] = trace_axis(trace_policy, failed_cases, False, request_trace)
+            result["trace"] = trace_axis(trace_policy, failed_cases, set(), request_trace)
             if result["trace"]["status"] == "WARN":
                 result["status"] = "WARN"
                 result["partial"] = True
                 result["warnings"].extend(result["trace"]["warnings"])
         return result
 
-    trace_present = any(p.name == "trace.zip" for p in files)
     if trace_policy is None:
         trace_policy = load_trace_policy(scripts_dir)
-    result["trace"] = trace_axis(trace_policy, failed_cases or [], trace_present, request_trace)
-    if "missing" in result["trace"]["cases"].values():
-        result["partial"] = True  # trace 应存在而缺席 ⇒ 该次证据集不完整
+    archived_traces: set[Path] = set()
 
     try:
         evidence.mkdir(parents=True, exist_ok=True)
@@ -373,6 +388,8 @@ def archive_run_artifacts(
                 if deduped and (evidence / deduped).is_file():
                     entries.append({"path": deduped, "sha256": sha, "bytes": src.stat().st_size,
                                     "deduped_from": deduped})
+                    if src.name == "trace.zip":
+                        archived_traces.add(src.absolute())
                     continue
                 dest = out_dir / rel_src
                 try:
@@ -388,6 +405,13 @@ def archive_run_artifacts(
                 rel_dest = _display_path(dest, root)
                 entries.append({"path": rel_dest, "sha256": sha, "bytes": src.stat().st_size})
                 index_files[sha] = rel_dest
+                if src.name == "trace.zip":
+                    archived_traces.add(src.absolute())
+
+            traced_cases = {cid for cid, paths in attachments.items() if paths & archived_traces}
+            result["trace"] = trace_axis(trace_policy, failed_cases or [], traced_cases, request_trace)
+            if "missing" in result["trace"]["cases"].values():
+                result["partial"] = True
 
             manifest = {
                 "schema": SCHEMA,

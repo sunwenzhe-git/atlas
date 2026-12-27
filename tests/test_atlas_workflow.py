@@ -299,6 +299,15 @@ def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
         (root / ".atlas" / "tasks" / "T-02-01" / "task.json").read_text(encoding="utf-8"))
     assert meta1["status"] == "in_progress"
     assert meta1["depends_on"] == ["T-02-02"]
+    for verb in ("status", "progress"):
+        data = json.loads(run(root, verb, "--unit", "T-02-01", "--json").stdout)
+        action = data["tasks"][0]["next_action"] if verb == "status" else data["next_step"]
+        assert action["stage"] == "blocked" and "T-02-02" in action["summary"]
+    blocked = run(root, "dispatch", "--unit", "T-02-01")
+    assert blocked.returncode != 0 and "前置依赖未完成" in blocked.stderr
+    group = run(root, "dispatch", "--unit", "T-02", "--json")
+    assert group.returncode == 0 and json.loads(group.stdout)["unit"] == "T-02-02"
+    assert json.loads(run(root, "dispatch", "--json").stdout)["unit"] == "T-02-02"
 
 
 def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
@@ -436,6 +445,51 @@ def test_dispatch_group_prefix_resolves_first_subtask(tmp_path: Path) -> None:
     meta = json.loads((root / ".atlas" / "tasks" / "T-09-01" / "task.json").read_text(encoding="utf-8"))
     assert meta["status"] == "in_progress"
     assert (root / ".atlas" / "tasks" / "T-09-01" / "dispatch.md").is_file()
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_plan_does_not_reuse_another_requirements_card(tmp_path: Path, archived: bool) -> None:
+    root = make_clean_project(tmp_path)
+    for slug in ("alpha", "beta"):
+        req = make_split_root(root, slug=slug)
+        write_split(req, [("G1", "R-01", "—", "A"), ("G2", "R-02", "G1", "B")])
+    plan = ("plan", "--unit", "OWNER", "--requirement")
+    assert run(root, *plan, "product/requirements/alpha").returncode == 0
+    assert run(root, "dispatch", "--unit", "OWNER-01").returncode == 0
+    tasks = root / ".atlas/tasks"
+    card = tasks / "OWNER-01/task.json"
+    if archived:
+        meta = json.loads(card.read_text(encoding="utf-8"))
+        meta["status"] = "completed"
+        card.write_text(json.dumps(meta), encoding="utf-8")
+        assert run(root, "archive", "--unit", "OWNER-01").returncode == 0
+    before = {p: p.read_bytes() for p in tasks.rglob("task.json")}
+    refused = run(root, *plan, "product/requirements/beta")
+    assert refused.returncode == EXIT_USAGE and "requirement_root" in refused.stderr
+    assert {p: p.read_bytes() for p in tasks.rglob("task.json")} == before
+
+
+def test_run_follows_dispatch_when_topological_order_differs(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root, "base")
+    req = make_split_root(root, item_ids=("R-01", "R-02", "R-03"))
+    write_split(req, [("G1", "R-01", "G3", "A"), ("G2", "R-02", "—", "B"),
+                      ("G3", "R-03", "—", "C")])
+    args = ("--unit", "RUN", "--requirement", "product/requirements/demo-req")
+    assert run(root, "plan", *args, "--paths", "src/a.ts").returncode == 0
+    for uid in ("RUN-03", "RUN-02"):
+        assert run(root, "dispatch", "--unit", uid).returncode == 0
+    paused = run(root, "run", *args)
+    assert "dispatch @ RUN-02" in paused.stdout
+    assert "派工单：.atlas/tasks/RUN-02/dispatch.md" in paused.stdout
+    _staged_impl(root)
+    (root / "src/a.ts").write_text("dirty\n", encoding="utf-8")
+    failed = run(root, "run", *args)
+    assert failed.returncode != 0
+    tasks = root / ".atlas/tasks"
+    assert not (tasks / "RUN-03/attempts.jsonl").exists()
+    attempt = json.loads((tasks / "RUN-02/attempts.jsonl").read_text(encoding="utf-8"))
+    assert attempt["unit"] == "RUN-02" and attempt["cause"] == "worktree_dirty"
 
 
 def test_run_stops_before_verify_when_index_empty(tmp_path: Path) -> None:
@@ -1069,6 +1123,232 @@ def test_scope_still_flags_missing_when_content_differs(tmp_path: Path) -> None:
     ok, why = _scope_matches(root, data)
     assert not ok
     assert "实审文件未暂存" in why or "内容已变" in why
+
+
+@pytest.mark.parametrize("verb,blocker", [("archive", "lock"), ("finish", "lock"), ("archive", "ignore")])
+def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: str, blocker: str) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    unit = "T-INDEX"
+    _plan_and_dispatch(root, unit)
+    card = root / ".atlas/tasks" / unit
+    if verb == "archive":
+        meta = json.loads((card / "task.json").read_text(encoding="utf-8"))
+        meta["status"] = "completed"
+        (card / "task.json").write_text(json.dumps(meta), encoding="utf-8")
+    _commit_all(root, "track active task")
+    old = f".atlas/tasks/{unit}/task.json"
+    new = f".atlas/tasks/archive/{_month()}/{unit}/task.json"
+    args = [verb, "--unit", unit, "--json"] + (["--force"] if verb == "finish" else [])
+    stop = root / (".git/index.lock" if blocker == "lock" else ".git/info/exclude")
+    before = stop.read_bytes() if stop.exists() else None
+    stop.write_bytes((before or b"") + b"\n.atlas/tasks/archive/\n")
+    try:
+        first = run(root, *args)
+        assert first.returncode == 0 and "索引" in first.stderr, first.stdout + first.stderr
+        payload = json.loads(first.stdout)["archived"]
+        assert (payload[0] if verb == "archive" else payload)["index_warning"]
+        assert (root / new).is_file()
+        assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [old]
+    finally:
+        if before is None:
+            stop.unlink()
+        else:
+            stop.write_bytes(before)
+    retried = run(root, *args)
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert subprocess.check_output(["git", "ls-files", "--", old, new], cwd=root).decode().splitlines() == [new]
+    assert json.loads(subprocess.check_output(["git", "show", ":" + new], cwd=root))["status"] == "completed"
+
+
+@pytest.mark.parametrize("state", ["clean", "lock", "split", "eol"])
+def test_archive_repairs_only_managed_context_in_tracked_archive(tmp_path: Path, state: str) -> None:
+    root = _git_repo(tmp_path)
+    unit = "AB"
+    dest = root / ".atlas/tasks/archive/2026-11" / unit
+    dest.mkdir(parents=True)
+    meta = {"id": unit, "status": "completed", "meta": {"member": "api", "solution": "demo"}}
+    (dest / "task.json").write_text(json.dumps(meta), encoding="utf-8")
+    (dest / "solution.md").write_text("# parent\n", encoding="utf-8")
+    old = json.dumps({"file": ".atlas/tasks/AB/solution.md", "reason": "跨仓任务父级指针"}) + "\n"
+    for name in ("implement.jsonl", "check.jsonl"):
+        (dest / name).write_text(old, encoding="utf-8")
+    path = dest / "check.jsonl"
+    if state == "eol":
+        subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=root, check=True)
+        path.write_bytes(b'{"file":"note"}\n' + old.encode())
+    _commit_all(root, "legacy archive")
+    rel = path.relative_to(root).as_posix()
+    args = ["archive", "--unit", unit]
+    if state == "eol":
+        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n", 1))
+    original = path.read_bytes()
+    if state == "split":
+        path.write_bytes(b'{"file":"staged"}\n' + original)
+        subprocess.run(["git", "add", "--", rel], cwd=root, check=True)
+        path.write_bytes(b'{"file":"unstaged"}\n' + original)
+    preview = run(root, *args, "--dry-run")
+    assert preview.returncode == 0 and "AB" in preview.stdout and "上下文" in preview.stdout
+    assert original in path.read_bytes()
+    if state == "lock":
+        lock = root / ".git/index.lock"
+        lock.touch()
+        try:
+            assert "索引" in run(root, *args).stderr
+        finally:
+            lock.unlink()
+    retry = run(root, *args, "--json")
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    indexed = subprocess.check_output(["git", "show", ":" + rel], cwd=root)
+    if state == "split":
+        assert "索引" in retry.stderr and b"staged" in indexed and b"unstaged" not in indexed
+        assert b"unstaged" in path.read_bytes()
+    elif state == "eol":
+        assert indexed.startswith(b'{"file":"note"}\n') and path.read_bytes().startswith(b'{"file":"note"}\r\n')
+        assert "索引" in retry.stderr
+    else:
+        assert json.loads(indexed)["file"] == rel.rsplit("/", 1)[0] + "/solution.md"
+        assert not subprocess.check_output(["git", "diff", "--name-only"], cwd=root)
+
+
+@pytest.mark.parametrize("source", ["MOVE", "archive/2026-13/MOVE", "archive/2026-13/legacy"],
+                         ids=["active", "bad-month", "renamed"])
+def test_archive_retry_moves_staged_content_without_adding_private_files(tmp_path: Path, source: str) -> None:
+    root = _git_repo(tmp_path)
+    active = root / ".atlas/tasks" / source
+    active.mkdir(parents=True)
+    (active / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
+    state = active / "verify-check.json"
+    check = {"status": "passed", "command": "run --private",
+             "candidate": {"trees": ["."], "bases": [], "sha256": "a" * 64}}
+    state.write_text(json.dumps({"checks": [check]}), encoding="utf-8")
+    note = active / "notes.md"
+    note.write_bytes(b"base\n")
+    _commit_all(root)
+    note.write_bytes(b"staged\n")
+    subprocess.run(["git", "add", "--", str(note)], cwd=root, check=True)
+    note.write_bytes(b"unstaged\n")
+    state.write_text(json.dumps({"checks": []}), encoding="utf-8")
+    lock = root / ".git/index.lock"
+    lock.touch()
+    args = ["archive", "--unit", "MOVE"]
+    try:
+        assert "索引" in run(root, *args).stderr
+    finally:
+        lock.unlink()
+    dest = f".atlas/tasks/archive/{_month()}/MOVE"
+    (root / dest / "private-note.txt").write_bytes(b"private")
+    preview = run(root, *args, "--dry-run")
+    retried = run(root, *args, "--json")
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert subprocess.check_output(["git", "show", f":{dest}/notes.md"], cwd=root) == b"staged\n"
+    assert (root / dest / "notes.md").read_bytes() == b"unstaged\n"
+    assert not subprocess.check_output(["git", "ls-files", "--", f"{dest}/private-note.txt"], cwd=root)
+    indexed = subprocess.check_output(["git", "show", f":{dest}/verify-check.json"], cwd=root)
+    assert b"--private" not in indexed and "command_sha256" in json.loads(indexed)["checks"][0]
+    assert json.loads((root / dest / state.name).read_bytes())["checks"] == []
+    assert "MOVE" in preview.stdout and "索引" in preview.stdout
+    assert not subprocess.check_output(["git", "ls-files", "--", active.relative_to(root).as_posix()], cwd=root)
+
+
+def test_archive_retry_never_adopts_a_different_task_by_directory_name(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    old = root / ".atlas/tasks/archive/2026-13/MOVE"
+    old.mkdir(parents=True)
+    (old / "task.json").write_text('{"id":"OTHER","status":"completed"}', encoding="utf-8")
+    _commit_all(root)
+    (old / "task.json").unlink()
+    old.rmdir()
+    dest = root / ".atlas/tasks/archive" / _month() / "MOVE"
+    dest.mkdir(parents=True)
+    (dest / "task.json").write_text('{"id":"MOVE","status":"completed"}', encoding="utf-8")
+    before = subprocess.check_output(["git", "ls-files", "--stage"], cwd=root)
+    result = run(root, "archive", "--unit", "MOVE", "--json")
+    assert subprocess.check_output(["git", "ls-files", "--stage"], cwd=root) == before
+    assert "索引" in result.stderr
+
+
+def test_archive_index_merges_machine_fields_into_completed_staged_card_on_retry(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    unit = "STG"
+    active = root / ".atlas/tasks" / unit
+    active.mkdir(parents=True)
+    card = active / "task.json"
+    card.write_text(json.dumps({"id": unit, "status": "in_progress"}), encoding="utf-8")
+    _commit_all(root)
+    rel = card.relative_to(root).as_posix()
+    staged = {"id": unit, "status": "completed", "note": "staged", "staged_only": "keep",
+              "e2e_precondition": {"status": "SKIP"}}
+    card.write_bytes(json.dumps(staged, indent=2).encode())
+    subprocess.run(["git", "add", "--", rel], cwd=root, check=True)
+    gates = {"e2e_precondition": {"status": "PASS"}, "structure_freshness": {"status": "SKIP"}}
+    current = {"id": unit, "status": "completed", "note": "worktree", "worktree_only": "drop", **gates}
+    current_raw = (json.dumps(current, indent=2) + "\n").replace("\n", "\r\n").encode()
+    card.write_bytes(current_raw)
+    lock = root / ".git/index.lock"
+    lock.touch()
+    try:
+        first = run(root, "archive", "--unit", unit, "--json")
+        assert first.returncode == 0 and "索引" in first.stderr, first.stdout + first.stderr
+    finally:
+        lock.unlink()
+    retried = run(root, "archive", "--unit", unit, "--json")
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    new = f".atlas/tasks/archive/{_month()}/{unit}/task.json"
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    expected = json.dumps({**staged, **gates}, indent=2) + "\n"
+    assert indexed == expected.replace("\n", "\r\n").encode()
+    assert (root / new).read_bytes() == current_raw
+    assert not subprocess.check_output(["git", "ls-files", "--", rel], cwd=root)
+
+
+@pytest.mark.parametrize("count", [True, 1], ids=["unchanged", "updated-count"])
+def test_archive_index_only_updates_changed_machine_fields(tmp_path: Path, count: bool | int) -> None:
+    root = _git_repo(tmp_path)
+    card = root / ".atlas/tasks/KEEP/task.json"
+    card.parent.mkdir(parents=True)
+    staged = {"id": "KEEP", "status": "completed", "note": "staged",
+              "e2e_precondition": {"status": "PASS", "count": True}, "structure_freshness": {"status": "SKIP"}}
+    original = json.dumps(staged, separators=(",", ":")).encode()
+    card.write_bytes(original)
+    _commit_all(root)
+    gate = {"status": "PASS", "count": count}
+    card.write_bytes(json.dumps({"id": "KEEP", "status": "completed", "note": "private",
+                                 "e2e_precondition": gate}, indent=2).encode())
+    result = run(root, "archive", "--unit", "KEEP")
+    assert result.returncode == 0, result.stdout + result.stderr
+    new = f".atlas/tasks/archive/{_month()}/KEEP/task.json"
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    actual = json.loads(indexed)
+    assert actual == {**staged, "e2e_precondition": gate}
+    assert type(actual["e2e_precondition"]["count"]) is type(count)
+    if count is True:
+        assert indexed == original
+
+
+@pytest.mark.parametrize("indent,tail,clean", [
+    (2, "", False), (2, "\r\n", False), (None, "\r\n", False), (2, "\r\n", True),
+], ids=["finish", "trailing-crlf", "single-line", "archive-attributes"])
+def test_archive_index_crlf_card_stays_clean_after_merge(
+        tmp_path: Path, indent: int | None, tail: str, clean: bool) -> None:
+    root = _git_repo(tmp_path)  # core.autocrlf=false
+    if clean:
+        (root / ".gitattributes").write_bytes(b".atlas/tasks/archive/**/task.json text eol=crlf\n")
+    card = root / ".atlas/tasks/CRLF/task.json"
+    card.parent.mkdir(parents=True)
+    staged = {"id": "CRLF", "status": "completed" if tail else "in_progress", "note": "same"}
+    card.write_bytes(json.dumps(staged, indent=indent).replace("\n", "\r\n").encode())
+    _commit_all(root)
+    current = {**staged, "status": "completed", "e2e_precondition": {"status": "PASS"},
+               "structure_freshness": {"status": "SKIP"}}
+    current_raw = (json.dumps(current, indent=indent).replace("\n", "\r\n") + tail).encode()
+    card.write_bytes(current_raw)
+    result = run(root, "archive", "--unit", "CRLF", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    new = f".atlas/tasks/archive/{_month()}/CRLF/task.json"
+    assert (root / new).read_bytes() == current_raw
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    assert indexed == (current_raw.replace(b"\r\n", b"\n") if clean else current_raw)
+    assert subprocess.check_output(["git", "diff", "--name-only"], cwd=root) == b""
 
 
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:
@@ -3164,7 +3444,10 @@ def test_finish_c1_staged_impl_with_scope_seal_passes(tmp_path: Path) -> None:
              "schema_version": 2, "hash_source": "index", "trees": manifest["trees"],
              "files": manifest["files"]}
     report = r_dir / "review.json"
-    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1, "reviewed": 1}
+    (r_dir / "README.md").write_text("review", encoding="utf-8")
+    data = {"schema_version": 4, "ok": True, "status": "PASS", "round": 1,
+            "unit": "T-S10", "scope": "staged", "root": str(root), "expected": 1,
+            "reviewed": 1, "checks": [], "other": []}
     tampered = {**scope, "files": [{**scope["files"][0], "sha256": "a" * 64}]}
     report.write_text(json.dumps({**data, "review_scope": tampered}), encoding="utf-8")
     _plan_and_dispatch(root, "T-S10")
@@ -4143,6 +4426,92 @@ def test_finish_blocks_failed_check_with_passing_review_then_recovers(tmp_path: 
     assert (root / ".atlas/tasks/archive" / _month() / unit / "task.json").is_file()
 
 
+def test_digest_ledger_handles_legacy_queue_and_rebinding(tmp_path: Path) -> None:
+    from _support.workflow_verify import ExplicitCheck, check_command_digest, read_check_state
+
+    root = _git_repo(tmp_path)
+    (root / "source").write_bytes(b"base")
+    _commit_all(root)
+    (root / "source").write_bytes(b"staged")
+    subprocess.run(["git", "add", "source"], cwd=root, check=True)
+    task = root / ".atlas/tasks/BIND"
+    task.mkdir(parents=True)
+    state = task / "verify-check.json"
+    old, second, replacement = "one --private", "two --private", "new --private"
+    a, b, c = map(check_command_digest, (old, second, replacement))
+    first = ExplicitCheck(root, task, "BIND", ["."], command=old)
+    first.record("failed")
+    row = {"candidate": first.candidate, "status": "failed", "command_sha256": a,
+           "retry_command_sha256": a}
+    state.write_text(json.dumps({"checks": [row]}), encoding="utf-8")
+    other = ExplicitCheck(root, task, "BIND", ["."], command=second)
+    assert a[:12] in other.record("passed")
+    assert read_check_state(task)[0]["status"] == "failed"
+    row = {"candidate": first.candidate, "status": "failed", "command": second,
+           "retry_command": old, "pending_commands": [old, second]}
+    state.write_text(json.dumps({"checks": [row]}), encoding="utf-8")
+    before = state.read_bytes()
+    assert read_check_state(task)[0]["pending_command_sha256s"] == [a, b]
+    assert state.read_bytes() == before
+    with pytest.raises(ValueError):
+        ExplicitCheck(root, task, "BIND", ["."], command=old, rebind=[b[:12], "typo"])
+    replaced = ExplicitCheck(root, task, "BIND", ["."], command=replacement, rebind=[b[:12], "typo"])
+    assert a[:12] in replaced.record("passed")
+    saved = read_check_state(task)[0]
+    assert saved["rebindings"] == [{"from": b, "to": c, "reason": "typo"}]
+    assert saved["pending_command_sha256s"] == [a] and b"--private" not in state.read_bytes()
+    assert ExplicitCheck(root, task, "BIND", ["."], command=old).record("passed") is None
+
+
+def test_each_failed_check_must_recover_on_the_same_candidate(tmp_path: Path) -> None:
+    unit = "T-CHECK-MANY"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    commands = []
+    for name in ("lint", "types", "tests"):
+        script = root / f"check-{name}.py"
+        script.write_text("from pathlib import Path\n"
+                          f"raise SystemExit(not Path('{name}.ok').exists())\n", encoding="utf-8")
+        commands.append(f'"{sys.executable}" "{script}"')
+        result = run(root, *verify, "--check-cmd", commands[-1], "--json")
+        assert json.loads(result.stdout)["paused_reason"] == "verify_command_failed"
+    for idx in (0, 2, 1):
+        (root / ("lint.ok", "types.ok", "tests.ok")[idx]).touch()
+        result = run(root, *verify, "--check-cmd", commands[idx], "--json")
+        finish = run(root, "finish", "--unit", unit, "--json")
+        if idx == 1:
+            assert result.returncode == finish.returncode == 0, result.stderr + finish.stderr
+        else:
+            assert result.returncode == finish.returncode == EXIT_GATE_FAIL
+            assert hashlib.sha256(commands[1].encode()).hexdigest()[:12] in finish.stderr
+            assert all(cmd not in finish.stderr for cmd in commands)
+
+
+def test_invalid_pass_report_cannot_be_reused_or_archived(tmp_path: Path) -> None:
+    unit = "T-INVALID-PASS"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    assert run(root, *verify).returncode == EXIT_USAGE
+    review_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
+    _write_cli_json(review_dir)
+    receipt = review_dir / "cli.json"
+    data = json.loads(receipt.read_text(encoding="utf-8"))
+    data["comments"] = [{"severity": "low", "category": "style", "path": "src/a.ts",
+                         "start_line": 1, "end_line": 1, "content": "Readability: align wording."}] * 2
+    data["summary"]["comments"] = 2
+    receipt.write_text(json.dumps(data), encoding="utf-8")
+    for args in (verify, ("finish", "--unit", unit, "--json")):
+        result = run(root, *args)
+        assert result.returncode != 0, result.stdout
+        assert json.loads(result.stdout)["paused_reason"] == "review_artifact_incomplete"
+        assert "重复 finding 指纹" in result.stderr
+    retry = run(root, *verify)
+    assert retry.returncode != 0, retry.stdout
+    assert not json.loads(retry.stdout).get("reused")
+
+
 def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -> None:
     """M405（issue #123）：同一候选换一条必然通过的命令，不得清除失败记录。"""
     unit = "T-CHECK-BIND"
@@ -4167,7 +4536,7 @@ def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -
     assert "explicit-check.py" not in state.read_text(encoding="utf-8")
     assert command not in failure.stderr
     # 老记录只读查询不改盘，提示与归档均不带命令原文。
-    del entry["retry_command_sha256"], entry["command_sha256"]
+    del entry["retry_command_sha256"], entry["command_sha256"], entry["pending_command_sha256s"]
     entry["command"] = command
     state.write_text(json.dumps({"checks": [entry]}), encoding="utf-8")
     before = state.read_bytes()
@@ -4693,6 +5062,7 @@ def test_finish_diagnoses_committed_content(tmp_path: Path) -> None:
     assert run(root, *verify).returncode == 0
 
     subprocess.run(["git", "commit", "-qm", "commit reviewed"], cwd=str(root), check=True)
+    assert json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]["stage"] == "verify"
     blocked = run(root, "finish", "--unit", unit)
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
     assert "已提交到 HEAD" in blocked.stderr and "留在暂存区" in blocked.stderr, blocked.stderr
@@ -4717,6 +5087,7 @@ def test_finish_diagnoses_partially_committed_content(tmp_path: Path) -> None:
 
     subprocess.run(["git", "commit", "-qm", "commit a only", "--", "src/a.ts"],
                    cwd=str(root), check=True)
+    assert json.loads(run(root, "progress", "--unit", unit, "--json").stdout)["next_step"]["stage"] == "verify"
     blocked = run(root, "finish", "--unit", unit, "--json")
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
     result = json.loads(blocked.stdout)
@@ -5099,3 +5470,33 @@ def test_worktree_init_and_merge_smoke(tmp_path: Path) -> None:
     assert "合并后快检：ok" in p2.stdout, p2.stdout
 
 
+def test_run_only_dispatches_cards_planned_for_this_requirement(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    other = make_split_root(root, slug="alpha")
+    current = make_split_root(root, slug="beta")
+    write_split(current, [("G1", "R-01", "—", "A"), ("G2", "R-02", "—", "B")])
+    assert run(root, "plan", "--unit", "RUN-03", "--requirement",
+               other.relative_to(root).as_posix()).returncode == 0
+    assert run(root, "dispatch", "--unit", "RUN-03").returncode == 0
+    prior = root / ".atlas/tasks/RUN-03/dispatch.md"
+    prior.write_bytes(b"manual handoff")
+    paused = run(root, "run", "--unit", "RUN", "--requirement", current.relative_to(root).as_posix())
+    assert "派工单：.atlas/tasks/RUN-01/dispatch.md" in paused.stdout
+    assert prior.read_bytes() == b"manual handoff"
+    ambiguous = run(root, "dispatch", "--unit", "RUN")
+    assert ambiguous.returncode == EXIT_USAGE and "requirement_root" in ambiguous.stderr
+
+
+def test_archive_does_not_treat_a_personal_solution_note_as_member_metadata(tmp_path: Path) -> None:
+    root = make_clean_project(_git_repo(tmp_path))
+    _plan_and_dispatch(root, "LOCAL")
+    card = root / ".atlas/tasks/LOCAL"
+    (card / "solution.md").write_bytes(b"user notes")
+    task = json.loads((card / "task.json").read_text(encoding="utf-8"))
+    task["status"] = "completed"
+    (card / "task.json").write_text(json.dumps(task), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in card.glob("*.jsonl")}
+    result = run(root, "archive", "--unit", "LOCAL")
+    assert result.returncode == 0, result.stderr
+    dest = card.parent / "archive" / _month() / "LOCAL"
+    assert {p.name: p.read_bytes() for p in dest.glob("*.jsonl")} == before

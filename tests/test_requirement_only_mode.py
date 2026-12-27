@@ -494,6 +494,78 @@ def test_migrate_legacy_keeps_relative_links_valid(tmp_path: Path) -> None:
     assert (new_dir / "requirement.md").read_text(encoding="utf-8") == doc
 
 
+def test_migration_respects_fenced_headings_and_longer_delimiters(tmp_path: Path) -> None:
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas/tasks/T-OLD"
+    prd = card / "prd.md"
+    (card / "notes.md").write_text("evidence", encoding="utf-8")
+    body = ("正文\n````markdown\n## 示例标题\n```\n[代码](notes.md)\n````\n"
+            "~~~md\n## 1. 任务背景与目标\n~~~\n正文结尾")
+    prd.write_text(prd.read_text(encoding="utf-8").replace("旧正文第一行\n旧正文第二行", body),
+                   encoding="utf-8")
+    result = run(root, "migrate-legacy", "--unit", "T-OLD", "--apply", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    new = (root / "product/requirements/T-OLD/requirement.md").read_text(encoding="utf-8")
+    assert body in new
+    old = prd.read_text(encoding="utf-8")
+    assert "正文结尾" not in old and "人工补充项" in old
+
+
+def test_migration_preserves_code_links_and_rebases_prose(tmp_path: Path) -> None:
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas/tasks/T-OLD"
+    prd = card / "prd.md"
+    (card / "notes.md").write_text("evidence", encoding="utf-8")
+    code = ("    [literal](notes.md)\n\n"
+            "示例 `跨行\n    缩进续行\n[literal](notes.md)\n结束`，"
+            "``包含 `\n[literal](notes.md)`` ")
+    body = code + "正文 [real](notes.md)"
+    prd.write_text(prd.read_text(encoding="utf-8").replace("旧正文第一行\n旧正文第二行", body),
+                   encoding="utf-8")
+    result = run(root, "migrate-legacy", "--unit", "T-OLD", "--apply", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    doc = (root / "product/requirements/T-OLD/requirement.md").read_text(encoding="utf-8")
+    assert code + "正文 [real](../../../.atlas/tasks/T-OLD/notes.md)" in doc
+    links = json.loads(result.stdout)["links"]
+    assert len(links["rewritten"]) == len(links["warn"]) == 1
+
+
+def test_migration_rebases_references_and_nested_work_links(tmp_path: Path) -> None:
+    from urllib.parse import unquote
+
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas/tasks/T-OLD"
+    prd = card / "prd.md"
+    other = card.parent / "T-OTHER"
+    other.mkdir()
+    (other / "space file.md").write_text("space", encoding="utf-8")
+    (other / "note(v2).md").write_text("brackets", encoding="utf-8")
+    (card / "notes.md").write_text("sibling", encoding="utf-8")
+    nested = card / "work/sub/index.md"
+    nested.parent.mkdir(parents=True)
+    nested.write_bytes(b"[side](../../notes.md#details)\r\n[here](../evidence.md)\r\n")
+    (card / "work/evidence.md").write_text("copy", encoding="utf-8")
+    body = ("[side](notes.md#details)\n[space](<../T-OTHER/space file.md>)\n"
+            "[encoded](../T-OTHER/space%20file.md)\n[parens](../T-OTHER/note(v2).md)\n"
+            "[ref][source]\n\n[source]: ../T-OTHER/note\\(v2\\).md \"title\"\n"
+            "[next][src]\n\n[src]:\n  notes.md\n")
+    prd.write_text(prd.read_text(encoding="utf-8").replace("旧正文第一行", body), encoding="utf-8")
+    args = ("migrate-legacy", "--unit", "T-OLD", "--json")
+    dry = run(root, *args)
+    result = run(root, *args, "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["links"] == json.loads(dry.stdout)["links"]
+    dest = root / "product/requirements/T-OLD"
+    new = unquote((dest / "requirement.md").read_text(encoding="utf-8"))
+    assert "[side](../../../.atlas/tasks/T-OLD/notes.md#details)" in new
+    assert "[src]:\n  ../../../.atlas/tasks/T-OLD/notes.md" in new
+    assert new.count("../../../.atlas/tasks/T-OTHER/space file.md") == 2
+    assert new.count("../../../.atlas/tasks/T-OTHER/note(v2).md") == 2 and '"title"' in new
+    assert (dest / "work/sub/index.md").read_bytes() == (
+        b"[side](../../../../../.atlas/tasks/T-OLD/notes.md#details)\r\n[here](../evidence.md)\r\n")
+    assert nested.read_bytes().startswith(b"[side](../../notes.md#details)")
+
+
 def test_migrate_legacy_exempt_and_generated_r01_and_param_guards(tmp_path: Path) -> None:
     root = _legacy_project(tmp_path)
     card = root / ".atlas" / "tasks" / "T-OLD"
@@ -720,3 +792,21 @@ def test_finish_prints_defect_intent_warning(tmp_path: Path) -> None:
     _git(root, "add", "-A")
     result = run(root, "finish", "--unit", "T-W", "--force")
     assert "WARN（缺陷意图）" in result.stderr
+
+
+def test_unclosed_fence_preserves_manual_sections_on_replan_and_migration(tmp_path: Path) -> None:
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas/tasks/T-OLD"
+    prd = card / "prd.md"
+    edited = prd.read_text(encoding="utf-8").replace("旧正文第一行", "~~~text\n旧正文第一行")
+    prd.write_bytes(edited.encode())
+    before = {p: p.read_bytes() for p in card.iterdir() if p.is_file()}
+    for flags in ([], ["--apply"]):
+        p = run(root, "migrate-legacy", "--unit", "T-OLD", "--text", "替换正文", *flags)
+        assert p.returncode != 0 and "围栏" in p.stdout + p.stderr
+        assert not (root / "product/requirements/T-OLD").exists()
+    with pytest.raises(PlanError, match="围栏"):
+        write_task_card(card, {"id": "T-OLD", "title": "新标题", "acs": [],
+                               "depends_on": [], "affected_domains": []},
+                        requirement_root_rel="product/requirements/T-OLD")
+    assert {p: p.read_bytes() for p in before} == before

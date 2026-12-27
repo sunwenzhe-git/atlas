@@ -29,7 +29,7 @@ class DispatchError(ValueError):
 
 
 def get_next_runnable_task(tasks_root: Path) -> dict | None:
-    """寻找下一个可执行的任务（状态为 todo 且其依赖均已 completed）。
+    """寻找下一个可执行的任务（在途或待办，且依赖均已 completed）。
 
     completed 集含归档任务（归档卡依赖可满足）；候选只取活跃卡。
     归档区账本损坏时回落仅活跃集 + stderr WARN（不令自动派发从可用变 die）。
@@ -42,18 +42,14 @@ def get_next_runnable_task(tasks_root: Path) -> dict | None:
               "（`atlas workflow status --all` 可复现）", file=sys.stderr)
         all_tasks = load_tasks(tasks_root)
     completed_ids = {t["id"] for t in all_tasks if t.get("status") == "completed"}
-    active = [t for t in all_tasks if not t.get("_archived")]
+    return first_runnable([t for t in all_tasks if not t.get("_archived")], completed_ids)
 
-    # 优先找已在 in_progress 的任务
-    for t in active:
-        if t.get("status") == "in_progress":
-            return t
 
-    # 寻找首个依赖全部满足的 todo 任务
-    for t in active:
-        if t.get("status") == "todo":
-            deps = t.get("depends_on") or []
-            if all(d in completed_ids for d in deps):
+def first_runnable(active: list[dict], completed_ids: set[str]) -> dict | None:
+    """重排后的在途卡也要满足当前依赖，再按传入顺序选待办卡。"""
+    for status in ("in_progress", "todo"):
+        for t in active:
+            if t.get("status") == status and all(d in completed_ids for d in (t.get("depends_on") or [])):
                 return t
     return None
 

@@ -746,10 +746,12 @@ def external_results_path(root: Path) -> Path:
     return root / EXTERNAL_RESULTS_REL
 
 
-def clear_external_results(root: Path) -> None:
-    """清上一批外部产物：结果快照与失败诊断明细一起清（两者都是单批证据，不得跨批复用）。"""
-    for p in (external_results_path(root),
-              external_results_path(root).with_name(EXTERNAL_FAILURE_NAME)):
+def clear_external_results(root: Path, *, keep_diagnostics: bool = False) -> None:
+    """起跑清上一批全部产物，混合批失败时只撤回可回填结果。"""
+    paths = [external_results_path(root)]
+    if not keep_diagnostics:
+        paths.append(paths[0].with_name(EXTERNAL_FAILURE_NAME))
+    for p in paths:
         if p.is_file():
             try:
                 p.unlink()

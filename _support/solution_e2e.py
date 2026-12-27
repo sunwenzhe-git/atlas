@@ -405,7 +405,7 @@ def _empty_review() -> dict:
 def read_member_summary(root: Path, member: dict) -> dict:
     """成员本地 E2E 摘要（RFC §5.2）。**只读**：不执行、不写成员索引/账本。
 
-    `state`：`ok` / `no_local_e2e` / `index_invalid` / `missing`。
+    `state`：`ok` / `no_local_e2e` / `layout_error` / `index_invalid` / `missing`。
     `review` 由父仓按**成员根**重算（同一 `case_review_state` 内核），不落盘。
     """
     name = member.get("name") or ""
@@ -420,7 +420,11 @@ def read_member_summary(root: Path, member: dict) -> dict:
     if not path.is_dir() or not cons._is_repo_root(path):
         out["reason"] = "成员路径缺失或不是 git 仓"
         return out
-    lay = load_module("layout").load_layout(path)
+    try:
+        lay = load_module("layout").load_layout(path)
+    except (OSError, ValueError) as exc:
+        out.update(state="layout_error", reason=str(exc))
+        return out
     index = lay.e2e_index
     cases_dir = lay.e2e_cases_dir
     shards = sorted(cases_dir.glob("*.md")) if cases_dir.is_dir() else []
@@ -429,12 +433,16 @@ def read_member_summary(root: Path, member: dict) -> dict:
     if not index.is_file() and not shards:
         out.update(state="no_local_e2e", reason="成员没有本地 E2E（合法，父仓不判红）")
         return out
-    parsed = read_index(path)
-    if not parsed["present"] or not parsed["ok"]:
-        out.update(state="index_invalid", reason="成员索引缺失或主表列头不可解析")
+    try:
+        parsed = read_index(path)
+        if not parsed["present"] or not parsed["ok"]:
+            out.update(state="index_invalid", reason="成员索引缺失或主表列头不可解析")
+            return out
+        mod = load_module("validate_e2e_index")
+        blocks, _pages = mod.gather_shards(cases_dir) if cases_dir.is_dir() else ({}, {})
+    except (OSError, ValueError) as exc:
+        out.update(state="index_invalid", reason=f"成员索引或分片不可读：{exc}")
         return out
-    mod = load_module("validate_e2e_index")
-    blocks, _pages = mod.gather_shards(cases_dir) if cases_dir.is_dir() else ({}, {})
     ids = [r["用例ID"] for r in parsed["rows"]]
     if len(ids) != len(set(ids)) or set(ids) != set(blocks):
         out.update(state="index_invalid", reason="成员索引与分片用例集合不一致")
@@ -479,7 +487,7 @@ def _parent_case_rows(root: Path, index: dict, selected: list[str],
         row = by_id.get(cid, {})
         deps = list((blocks.get(cid) or {}).get("成员依赖") or [])
         blocked_by = [m for m in deps
-                      if (member_states.get(m) or {}).get("state") == "missing"]
+                      if (member_states.get(m) or {}).get("state") not in ("ok", "no_local_e2e")]
         snap = committed["cases"].get(cid) or {}
         review = snap.get("review_state") or cons.case_review_state(cid, {}, current)
         status = "blocked" if blocked_by else (row.get("状态") or "")
@@ -507,7 +515,8 @@ def _parent_provenance(root: Path, members: list[dict]) -> dict:
             out_members.append({"name": m.get("name"), "head": None, "app_hash": None})
             continue
         out_members.append({"name": m.get("name"), "head": cons.repo_head(path),
-                            "app_hash": cons.app_fingerprint(path)})
+                            "app_hash": (None if m.get("state") == "layout_error"
+                                         else cons.app_fingerprint(path))})
     return {"parent": {"head": prov.get("head_sha"), "app_hash": prov.get("app_hash")},
             "members": out_members}
 
@@ -560,7 +569,7 @@ def status(data: dict, index: dict, requirement: str | None = None,
         selected = sorted({cid for r in rows for cid in r["selected"]})
         if index.get("present") and index.get("ok"):
             parent_cases = _parent_case_rows(root, index, selected, member_states)
-        provenance = _parent_provenance(root, data.get("members") or [])
+        provenance = _parent_provenance(root, members)
 
     states = {r["state"] for r in rows}
     case_status = [c["status"] for c in parent_cases]

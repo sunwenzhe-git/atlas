@@ -214,10 +214,14 @@ def test_install_copies_skills_to_every_platform(tmp_path) -> None:
     platforms = (".agents/skills", ".claude/skills", ".codex/skills")
     for rel in platforms:
         (root / rel).mkdir(parents=True)
+    personal = root / ".agents/skills/atlas-apply/SKILL.md.atlas-tmp"
+    personal.parent.mkdir()
+    personal.write_bytes(b"host note")
 
     r = _run_install("--target", str(root), "--no-wiring")
     assert r.returncode == 0, r.stdout + r.stderr
 
+    assert personal.read_bytes() == b"host note"
     skills = sorted(p.name for p in (PKG_ROOT / "skills").iterdir() if p.is_dir())
     assert skills, "源包 skills/ 为空，判据失效"
     for rel in platforms:
@@ -535,6 +539,16 @@ def test_update_keeps_baseline_of_unselected_platform(tmp_path) -> None:
     assert not (root / ".claude").exists()
     assert any(k.startswith(".agents/skills/") for k in plat1), "默认平台目录照常装配并登记"
 
+    # .agents 仍用于 agent 文件，不代表其下的 skills 也被选中。
+    (root / ".claude/skills").mkdir(parents=True)
+    shutil.rmtree(root / ".agents/skills")
+    r = _update(root)
+    assert r.returncode == 0, r.stdout + r.stderr
+    plat2 = _manifest(root)["platform"]
+    assert {k: v for k, v in plat2.items() if k.startswith(".agents/skills/")} == \
+        {k: v for k, v in plat1.items() if k.startswith(".agents/skills/")}
+    assert not (root / ".agents/skills").exists()
+
 
 def test_update_refuses_linked_platform_dir_with_zero_writes(tmp_path) -> None:
     """M408：平台目录是链接 ⇒ 拒绝经链接写入（越界防护）；干跑与实跑同判且零写入，
@@ -670,7 +684,7 @@ def test_platform_write_interruption_restamps_actual_state_and_rerun_completes(
     assert exc.value.code == 1
     assert "中断" in out and ".agents/skills/atlas-grill/SKILL.md" in out, out
     assert e2e.is_file() and not grill.exists()
-    assert not (grill.parent / "SKILL.md.atlas-tmp").exists(), "失败后遗留临时件"
+    assert not list(grill.parent.glob("*.atlas-tmp")), "失败后遗留临时件"
     m = _manifest(root)
     assert m["platform"][".agents/skills/atlas-e2e/SKILL.md"] == _sha(e2e), "已写项未按实况登记"
     assert m["platform"][".agents/skills/atlas-grill/SKILL.md"] == "0" * 64, "未写项不得登记为来包内容"
@@ -712,7 +726,7 @@ def test_platform_replace_rechecks_disk_state_before_overwriting(tmp_path, monke
     out = capsys.readouterr().out
     assert exc.value.code == 1
     assert target.read_text(encoding="utf-8") == "edited after plan\n"
-    assert not (target.parent / "SKILL.md.atlas-tmp").exists()
+    assert not list(target.parent.glob("*.atlas-tmp"))
     assert _manifest(root)["platform"][rel] == hashlib.sha256(b"previous version\n").hexdigest()
     assert rel in out, out
 

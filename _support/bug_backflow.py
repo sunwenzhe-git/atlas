@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from _support.bug_record import (
@@ -195,7 +196,7 @@ def _prune_empty_dir(path: Path) -> None:
 
 
 def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
-                     stage: str, kind: str = "缺陷") -> Path:
+                     stage: str, kind: str = "缺陷", *, dry_run: bool = False) -> Path:
     if kind not in CHANGE_TYPES:
         raise BackflowError(f"非法变更类型：{kind!r}", cause="bug_backflow_missing")
     target, _item = _related_target(root, related)
@@ -203,11 +204,14 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
     requirements = layout.assets_root / "requirements"
     if requirements.is_symlink():
         raise BackflowError("requirements 不得经 symlink 改道", cause="bug_backflow_invalid")
-    requirements.mkdir(parents=True, exist_ok=True)
     node_id, dest_parent, target_base = _increment_destination(root, slug, target, kind)
     if resolve_defect_root(root, slug) is not None:
         raise BackflowError(f"落点已存在：{slug}", cause="bug_backflow_invalid")
     destination = dest_parent / node_id
+    if destination.exists() or destination.is_symlink():
+        raise BackflowError(f"落点已存在：{slug}", cause="bug_backflow_invalid")
+    if dry_run:
+        return destination
     baseline = read_requirement_fields(target_base).get("状态") or ""
     baseline_line = f"**基线需求状态**：{baseline}\n"
     report_rel = REPORT_PATHS[kind]
@@ -778,7 +782,8 @@ def _current_version(path: Path) -> tuple[bool, str | None, str | None]:
 
 def _apply_transaction(root: Path, req_root: Path, record: dict,
                        replacements: list[dict], confirmed_documents: list[str], *,
-                       include_structure: bool) -> tuple[list[dict], dict[str, str]]:
+                       include_structure: bool,
+                       finalize: Callable[[], None] | None = None) -> tuple[list[dict], dict[str, str]]:
     claim = _load_claim_module()
     owner = f"{record['id']}:{uuid.uuid4().hex}"
     record_rel = (Path(req_root) / RECORD_FILE).relative_to(root).as_posix()
@@ -800,8 +805,11 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
         if conflict.get("old") and decision.get("old") != conflict.get("old"):
             raise BackflowError("决策 old 与 conflict.old 不一致", cause="bug_backflow_pending")
     ordered_decisions = sorted(replacements, key=lambda item: (item["path"], item["id"]))
+    known_decisions = {item["id"] for item in record["decisions"]}
     decision_by_path: dict[str, str] = {}
     for item in ordered_decisions:
+        if item["id"] in known_decisions:
+            raise BackflowError(f"新候选不得复用决策 id：{item['id']}", cause="bug_backflow_pending")
         decision_by_path.setdefault(item["path"], item["id"])
     targets: dict[str, bytes | None] = {}
     for rel in sorted(document_paths):
@@ -882,9 +890,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
             if conflict.get("new") and conflict["new"] not in text:
                 raise BackflowError(f"冲突新值未落入文档：{conflict['path']}", cause="bug_backflow_pending")
         record["documents"] = documents
-        known_decisions = {item.get("id") for item in record.get("decisions", [])}
-        record["decisions"] = list(record.get("decisions", [])) + [
-            item for item in ordered_decisions if item.get("id") not in known_decisions]
+        record["decisions"].extend(ordered_decisions)
         record["conflicts"] = [{**item, "status": "resolved"} for item in record["conflicts"]]
         record["impact"] = [{**item, "action": "update" if item.get("conflict_id") else "confirmed"}
                             for item in record["impact"]]
@@ -916,6 +922,8 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
         append_history(record, "validated", source_sha256=record["source"]["sha256"],
                        document_sha256=after_hashes)
         write_record(req_root, record)
+        if finalize is not None:
+            finalize()
         return results, after_hashes
     except Exception:
         for path, old_bytes in reversed(journal):

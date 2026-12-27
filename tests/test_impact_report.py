@@ -93,3 +93,21 @@ def test_usage_error_when_no_inputs(tmp_path) -> None:
         p, j = run(root)
         assert p.returncode == 1, (p.stdout, p.stderr)
         assert j is None
+
+
+def test_diff_report_keeps_git_path_identity(tmp_path) -> None:
+    mk(tmp_path)
+    rel = "backend/app/订单.py"
+    target = tmp_path / rel
+    (target.parent / "utils.py").rename(target)
+    lens = tmp_path / ".atlas/spec/structure/global/cognition.fras"
+    lens.write_text(lens.read_text(encoding="utf-8").replace("utils.py", target.name),
+                    encoding="utf-8")
+    for cmd in (["config", "core.quotePath", "true"], ["add", "-A"], ["commit", "-qm", "rename"]):
+        subprocess.run(["git", *cmd], cwd=tmp_path, check=True)
+    target.write_text("def send_email(): return True\n", encoding="utf-8")
+    result, out = run(tmp_path, "--diff-base", "HEAD")
+    assert result.returncode == 0, result.stderr
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["touched_files"] == [rel]
+    assert len(report["aoci_candidates"]) == 2

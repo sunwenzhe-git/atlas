@@ -1,6 +1,6 @@
 {
   "installer": [
-    "python3.12",
+    "python",
     "<PKG>/install.py"
   ],
   "runs": [
@@ -18,7 +18,6 @@
         "  目标项目: <ROOT>",
         "",
         "警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。",
-        "ok",
         "      [dry-run] + atlas.config.yaml（assets_root: product）",
         "  资产根   : product",
         "  ADR 根   : product/adr",
@@ -99,7 +98,7 @@
         "      [dry-run] + .atlas/config.yaml（项目配置模板）",
         "      [dry-run] + product/stack-profile.yaml（由模板按资产根渲染）",
         "[4/4] 项目接线（AGENTS.md 指针 + 测试配置 + .gitignore + pi 扩展）",
-        "  [dry-run] /opt/homebrew/opt/python@3.12/bin/python3.12 <PKG>/patches/project-wiring/apply-wiring.py --target <ROOT>",
+        "  [dry-run] <PYTHON> <PKG>/patches/project-wiring/apply-wiring.py --target <ROOT>",
         "",
         "自检",
         "  [dry-run] check 共享契约",

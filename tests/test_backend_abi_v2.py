@@ -438,6 +438,11 @@ def test_validator_dangling_ac_fails_in_enforce(tmp_path: Path):
             '    assert True\n'
         ),
     )
+    facts = root / "product/facts/test-facts.md"
+    original = facts.read_text(encoding="utf-8")
+    facts.write_text(original + "\n\n仅引用 AC-GHOST-999\n"
+                     "<!--\n| AC-GHOST-999 | 已退役 | R-001 |\n-->\n"
+                     "~~~md\n| AC-GHOST-999 | 示例 | R-001 |\n~~~\n", encoding="utf-8")
     code, payload = vabi.validate(root)
     assert code == 1
     assert payload["dangling_acs"] == ["AC-GHOST-999"]
