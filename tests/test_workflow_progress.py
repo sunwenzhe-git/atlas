@@ -427,18 +427,37 @@ def _git_repo(root: Path) -> None:
 
 
 def _formal_report(root: Path, unit: str, paths: list[str], *, status: str = "PASS",
-                   with_scope: bool = True) -> Path:
-    """造一份正式报告，形态同 `cli_review_convert` v4 产出（`atlas review --staged` ⇒ hash_source=index）。"""
+                   with_scope: bool = True, v2: bool = False,
+                   with_staleness: bool = False) -> Path:
+    """造一份正式报告，形态同 `cli_review_convert` v4 产出（`atlas review --staged` ⇒ hash_source=index）。
+
+    `v2=True` ⇒ scope 契约 v2（`atlas review --staged` 的真实形态：逐文件带 `git_mode`）；
+    `with_staleness=True` ⇒ 附审查落盘时的工作树陈旧锚（`atlas review` 的 `_write_worktree_staleness`）。
+    """
     from _support import review_scope_core
 
     data: dict = {"schema_version": 4 if with_scope else 3, "ok": status != "FAIL",
                   "status": status, "unit": unit}
+    trees = None
     if with_scope:
-        scope = review_scope_core.build_manifest(root, paths, base="HEAD", head="INDEX",
-                                                 hash_source="index")
-        data["review_scope"] = {"manifest": "scope-manifest.json", "sha256": scope["scope_sha256"],
-                                "hash_source": "index", "base": "HEAD", "head": "INDEX",
-                                "files": scope["files"]}
+        if v2:
+            trees = review_scope_core.pin_trees(root, ["."], base="HEAD", head="INDEX",
+                                                hash_source="index")
+            scope = review_scope_core.build_manifest(root, paths, trees=trees, pin_refs=False,
+                                                     hash_source="index", round_no=1)
+            data["review_scope"] = {"manifest": "scope-manifest.json", "sha256": scope["scope_sha256"],
+                                    "schema_version": 2, "hash_source": "index",
+                                    "trees": scope["trees"], "files": scope["files"]}
+            data["round"] = 1  # v2 的 review_round 来源轮须 ≤ 报告 round
+        else:
+            scope = review_scope_core.build_manifest(root, paths, base="HEAD", head="INDEX",
+                                                     hash_source="index")
+            data["review_scope"] = {"manifest": "scope-manifest.json", "sha256": scope["scope_sha256"],
+                                    "hash_source": "index", "base": "HEAD", "head": "INDEX",
+                                    "files": scope["files"]}
+    if with_staleness:
+        from _support import change_set
+        data["worktree_staleness"] = change_set.worktree_staleness(root, unit, trees=trees)
     rdir = root / "product" / "reviews" / f"2026-12-19-impl-review-{unit}"
     rdir.mkdir(parents=True, exist_ok=True)
     report = rdir / "review.json"
@@ -620,3 +639,257 @@ def test_finish_seal_accepts_staged_rename_after_deleted_side_recorded(tmp_path:
     _formal_report(root, "T-RN", ["src/a.py", "src/b.py"])
 
     assert _both_entries(root, "T-RN") == ("finish", True, "")
+
+
+# ---------- Git 文件模式与封口门（RFC-20261226-01 §2.2；M414 属本文件） ----------
+
+def _staged_impl(root: Path, unit: str, text: str = "v1\n") -> Path:
+    """已派工卡 + 暂存实现文件；返回该文件。"""
+    make_in_progress(root, unit=unit, paths=["src/a/**"])
+    f = root / "src" / "a" / "x.py"
+    f.parent.mkdir(parents=True)
+    f.write_text(text, encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    return f
+
+
+def _chmod_staged(root: Path, rel: str) -> None:
+    """只改索引里的文件模式（blob 不变）；跨平台，不依赖文件系统权限位。"""
+    _git(root, "update-index", "--chmod=+x", rel)
+
+
+def test_finish_seal_rejects_mode_only_change(tmp_path: Path) -> None:
+    """M414：封口门认文件模式——blob 不变、暂存模式 100644 → 100755 ⇒ `scope_stale`，回退路径点名
+    「文件模式」与路径；未变的 tracked 上下文文件照旧放行。摘掉封口对模式的比对 ⇒ 本钉红。
+    （进度探针受只读 git 白名单约束读不到模式 ⇒ 不判漂移、只标未证实，见 M415 组。）"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    _staged_impl(root, "T-MD")
+    _formal_report(root, "T-MD", ["src/a/x.py", "README.md"], v2=True)  # README = 未变上下文
+    assert _both_entries(root, "T-MD") == ("finish", True, "")
+
+    _chmod_staged(root, "src/a/x.py")
+    assert check_task_review_passed(root, "T-MD")[::2] == (False, "scope_stale")
+    why = check_task_review_passed(root, "T-MD")[1]
+    assert "src/a/x.py" in why and "文件模式" in why and "README.md" not in why, why
+
+
+def test_old_scope_without_mode_anchor_requires_explicit_rereview(tmp_path: Path) -> None:
+    """v2 索引 scope 缺文件模式锚（M414 组；旧版审查产出的活跃报告）⇒ 无法证明暂存候选的文件模式
+    经审查，进度与 finish 同判要求显式重审；把缺字段当成当前证明 ⇒ 本钉红。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    _staged_impl(root, "T-OLD")
+    y = root / "src" / "a" / "y.py"
+    y.write_text("y\n", encoding="utf-8")
+    _git(root, "add", "src/a/y.py")
+    report = _formal_report(root, "T-OLD", ["src/a/x.py", "src/a/y.py"], v2=True)
+    assert _both_entries(root, "T-OLD") == ("finish", True, "")
+
+    from _support.review_policy import manifest_digest
+    data = json.loads(report.read_text(encoding="utf-8"))
+    scope = data["review_scope"]
+    next(item for item in scope["files"] if item["path"] == "src/a/x.py").pop("git_mode")
+    scope["sha256"] = manifest_digest(scope["trees"], scope["files"])
+    report.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    assert _both_entries(root, "T-OLD") == ("verify", False, "scope_stale")
+    from _support.workflow_finish import check_task_review_passed
+    why = check_task_review_passed(root, "T-OLD")[1]
+    assert "缺 Git 文件模式锚" in why and "显式重审" in why, why
+    snap = json.loads(run(root, "--json", "progress", "--unit", "T-OLD").stdout)
+    summary = snap["next_step"]["summary"]
+    assert "缺 Git 文件模式锚" in summary and "显式重审" in summary, summary
+
+
+def test_committed_deletion_still_passes_with_mode_anchor(tmp_path: Path) -> None:
+    """已提交删除保留：v2 索引报告审过暂存删除（absent / base_sha256 / 000000），该删除先提交、
+    其余实现仍在暂存区 ⇒ 封口照旧放行。"""
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    (root / "gone.txt").write_text("g\n", encoding="utf-8")
+    _git(root, "add", "gone.txt")
+    _git(root, "commit", "-qm", "add gone")
+    x = _staged_impl(root, "T-DEL")
+    _git(root, "rm", "-q", "gone.txt")
+    report = _formal_report(root, "T-DEL", ["gone.txt", "src/a/x.py"], v2=True)
+    by_path = {f["path"]: f for f in json.loads(report.read_text(encoding="utf-8"))["review_scope"]["files"]}
+    assert by_path["gone.txt"]["sha256"] == "absent" and by_path["gone.txt"].get("git_mode") == "000000"
+    assert _both_entries(root, "T-DEL") == ("finish", True, "")
+
+    _git(root, "commit", "-qm", "retire gone", "--", "gone.txt")  # 只提交删除；x.py 仍在暂存区
+    assert _both_entries(root, "T-DEL") == ("finish", True, "")
+
+
+# ---------- 进度陈旧：与收口共享只读比较（RFC-20261226-01 §2.2；M415 属本文件） ----------
+
+def _next(root: Path, unit: str) -> dict:
+    result = run(root, "--json", "progress", "--unit", unit)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["next_step"]
+
+
+def test_post_review_unstaged_edit_directs_to_reconcile_staging_not_finish(tmp_path: Path) -> None:
+    """M415：审后未暂存编辑——报告带审查时的工作树陈旧锚，之后改了实审文件但不 `git add`：
+    进度不得再导 `finish`（finish 实际以 `review_worktree_stale` 拒绝），改导 verify 并给
+    「先核对暂存再重审」指引；finish 侧同一比较点名路径。摘掉进度侧的只读比较 ⇒ 本钉红。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    f = _staged_impl(root, "T-ST")
+    _formal_report(root, "T-ST", ["src/a/x.py"], v2=True, with_staleness=True)
+    assert _both_entries(root, "T-ST") == ("finish", True, "")
+
+    f.write_text("v2\n", encoding="utf-8")  # 审后编辑，未暂存
+    assert _both_entries(root, "T-ST") == ("verify", False, "review_worktree_stale")
+    nxt = _next(root, "T-ST")
+    assert nxt["stage"] == "verify" and nxt["command"] == "atlas workflow verify --unit T-ST"
+    assert "未暂存" in nxt["summary"] and "src/a/x.py" in nxt["summary"], nxt["summary"]
+    assert "先核对暂存" in nxt["summary"] and "重新审查" in nxt["summary"], nxt["summary"]
+    task = json.loads(run(root, "--json", "status", "--unit", "T-ST").stdout)["tasks"][0]
+    assert task["next_action"]["stage"] == "verify" and "先核对暂存" in task["next_action"]["summary"]
+    why = check_task_review_passed(root, "T-ST")[1]
+    assert "审查后工作树又发生变化" in why and "src/a/x.py" in why and "先核对暂存" in why, why
+
+    f.write_text("v1\n", encoding="utf-8")  # 不保留的编辑还原 ⇒ 回到已审状态
+    assert _both_entries(root, "T-ST") == ("finish", True, "")
+    f.write_text("v2\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")  # 保留的编辑纳入暂存 ⇒ 候选变了 ⇒ 须重审
+    assert _both_entries(root, "T-ST") == ("verify", False, "scope_stale")
+    f.write_text("v1\n", encoding="utf-8")
+    _git(root, "add", "src/a/x.py")
+    assert _both_entries(root, "T-ST") == ("finish", True, "")
+
+
+def test_finish_advice_marks_mode_unverified_for_readonly_probe(tmp_path: Path) -> None:
+    """只读 git 白名单没有模式读面（M415 组）⇒ 进度给 finish 时显式标「未证实」，不冒充已全部核对，
+    也不扩大 git 权限；不带模式锚的 v1 旧报告不标。"""
+    from _support import review_scope_core, workflow_progress as wp
+
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    _staged_impl(root, "T-UV")
+    report = _formal_report(root, "T-UV", ["src/a/x.py"], v2=True, with_staleness=True)
+    nxt = _next(root, "T-UV")
+    assert nxt["stage"] == "finish", nxt
+    assert "未证实" in nxt["summary"] and "文件模式" in nxt["summary"], nxt["summary"]
+
+    scope = json.loads(report.read_text(encoding="utf-8"))["review_scope"]
+    notes: list[str] = []
+    assert wp._scope_drift(root, scope, ["src/a/x.py"], set(), notes=notes) == (False, "")
+    assert notes and "文件模式" in notes[0], notes
+
+    worktree = review_scope_core.build_manifest(root, ["src/a/x.py"], trees=["."],
+                                                hash_source="worktree", round_no=1)
+    wt_scope = {"schema_version": 2, "sha256": worktree["scope_sha256"], "hash_source": "worktree",
+                "trees": worktree["trees"], "files": worktree["files"]}
+    plain: list[str] = []
+    assert wp._scope_drift(root, wt_scope, ["src/a/x.py"], set(), notes=plain) == (False, "")
+    assert plain == []  # 未钉住提交的工作树清单不带模式锚 ⇒ 无「未证实」可标
+
+    # 已钉住 head 提交的工作树清单带 git_mode（用已提交文件取提交树模式）
+    committed = root / "src" / "a" / "base.py"
+    committed.write_text("b\n", encoding="utf-8")
+    _git(root, "add", "src/a/base.py")
+    _git(root, "commit", "-qm", "add base")
+    pinned_wt = review_scope_core.build_manifest(root, ["src/a/base.py"], trees=["."],
+                                                 hash_source="worktree", head="HEAD", round_no=1)
+    pwt_scope = {"schema_version": 2, "sha256": pinned_wt["scope_sha256"], "hash_source": "worktree",
+                 "trees": pinned_wt["trees"], "files": pinned_wt["files"]}
+    assert pwt_scope["files"][0].get("git_mode") == "100644"
+    pwt_notes: list[str] = []
+    assert wp._scope_drift(root, pwt_scope, ["src/a/base.py"], set(), notes=pwt_notes) == (False, "")
+    assert pwt_notes and "文件模式" in pwt_notes[0], pwt_notes
+
+    _formal_report(root, "T-UV", ["src/a/x.py"])  # v1 旧报告
+    assert "未证实" not in _next(root, "T-UV")["summary"]
+
+
+def test_scope_drift_marks_unverified_when_show_is_denied(tmp_path: Path, monkeypatch) -> None:
+    """只读包装器未放行 `show`：索引内容读不到 ⇒ 退回路径级判断（不崩、不新增 git 调用），
+    并把「未证实」交给下一步建议。"""
+    from _support import workflow_progress as wp
+
+    root = make_clean_project(tmp_path)
+    _git_repo(root)
+    _staged_impl(root, "T-DN")
+    scope = json.loads(_formal_report(root, "T-DN", ["src/a/x.py"]).read_text(encoding="utf-8"))["review_scope"]
+
+    def denied(*_args, **_kwargs):
+        raise wp._GitChannelDenied
+
+    monkeypatch.setattr(wp, "_blob_digest", denied)
+    notes: list[str] = []
+    import inspect
+    assert "notes" in inspect.signature(wp._scope_drift).parameters  # 前置：未证实项有出口
+    assert wp._scope_drift(root, scope, ["src/a/x.py"], set(), notes=notes) == (False, "")
+    assert len(notes) == 1 and "show" in notes[0], notes  # 建议侧冠以「只读探针未证实」
+
+
+def test_reviewed_worktree_edits_is_readonly_and_tree_aware(tmp_path: Path) -> None:
+    """共享只读比较：按记录的工作树文件重读内容，零 git 子进程；逐树定位成员树路径；
+    读不到 / 记录的是类型哨兵 ⇒ 未证实而不是已变。"""
+    import subprocess
+
+    from _support import change_set, workflow_finish
+    from _support import review_scope_core as core
+    from test_multi_repo_review_scope import add_member, make_root
+
+    root = make_root(tmp_path)
+    web = add_member(root)
+    (web / "x.ts").write_text("v1\n", encoding="utf-8")
+    _git(web, "add", "-A")
+    trees = core.pin_trees(root, [".", "web"], base="HEAD", head="INDEX", hash_source="index")
+    stale = change_set.worktree_staleness(root, "T-WT", trees=trees)
+    assert hasattr(workflow_finish, "reviewed_worktree_edits")  # 前置：共享只读比较存在
+    assert [item["path"] for item in stale["files"]] == ["web/x.ts"]  # 作用域 = 暂存面
+
+    def no_git(*_args, **_kwargs):
+        raise AssertionError("只读比较不得调用 git 子进程")
+
+    monkeypatch_git = subprocess.run
+    subprocess.run = no_git
+    try:
+        assert workflow_finish.reviewed_worktree_edits(root, stale, trees=trees) == ([], [])
+    finally:
+        subprocess.run = monkeypatch_git
+
+    (web / "x.ts").write_text("v2\n", encoding="utf-8")
+    assert workflow_finish.reviewed_worktree_edits(root, {"files": [
+        {"path": "web/x.ts", "sha256": change_set.digest(web, ["x.ts"])[0][0]["sha256"],
+         "hash_mode": "sha256"}]}) == ([], [])  # 无 trees 时按单树读 ⇒ web/x.ts 不存在 ⇒ 未证实
+    edited, _unconfirmed = workflow_finish.reviewed_worktree_edits(root, stale, trees=trees)
+    assert edited == ["web/x.ts"]
+    assert workflow_finish.reviewed_worktree_edits(root, {
+        "files": [{"path": "../outside.txt", "sha256": "0" * 64, "hash_mode": "sha256"},
+                  {"path": "src/a.ts", "sha256": "type:T", "hash_mode": "type"}]}) == (
+        [], ["../outside.txt", "src/a.ts"])
+    assert workflow_finish.reviewed_worktree_edits(root, {"sha256": "0" * 64}) == ([], [])
+
+
+def test_real_review_report_drives_consistent_progress_and_finish(tmp_path: Path) -> None:
+    """真实 `atlas review --staged` 产出的报告（带模式锚与工作树陈旧锚）：审后未暂存编辑时
+    进度与 finish 同判，不给已知错误的 finish 指令。"""
+    from test_atlas_review import SESSION_REVIEW, init_git, make_project, report_dir
+    from test_atlas_review import run as run_review
+    from test_atlas_review import stage
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    make_in_progress(root, unit="U", paths=["src/a.ts"])
+    assert run_review(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    assert run_review(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert review["review_scope"]["files"][0]["git_mode"] == "100644"
+    assert any(item["path"] == "src/a.ts" for item in review["worktree_staleness"]["files"])
+    assert _both_entries(root, "U") == ("finish", True, "")
+
+    (root / "src" / "a.ts").write_text("export const a = 3\n", encoding="utf-8")  # 审后未暂存编辑
+    assert _both_entries(root, "U") == ("verify", False, "review_worktree_stale")
+    assert "先核对暂存" in _next(root, "U")["summary"]

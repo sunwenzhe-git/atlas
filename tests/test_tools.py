@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import json
 import re
 import subprocess
@@ -228,12 +229,14 @@ def test_f30_assembly_cover_in_sync_with_install_sh() -> None:
     missing = pkg_dirs - cover - {"LICENSE"}
     assert not missing, f"install.py 拷贝了 {missing}，pkg_digest 未覆盖（摘要盲区）"
     # ①b（RFC-20261114-01 评审 M1 补反向）摘要白名单不得含 pkg_dirs 之外的装配目录——
-    #   摘要口径只遍历装配集（pkg_digest 自述不变量）；skills/* 走 [2/6] 拷贝集是唯一合法超出。
+    #   摘要口径只遍历装配集（pkg_digest 自述不变量）；skills/* 与 agents/ 走 [2/6] 拷贝集是
+    #   仅有的两个合法超出（agents 入摘要：RFC-20261226-01 §2.1）。
     #   防「摘了 pkg_dirs 摘不掉 cover」的静默死重：白名单里的目录被摘 ⇒ 本钉红。
-    extra = cover - pkg_dirs - {"skills"}
+    extra = cover - pkg_dirs - {"skills", "agents"}
     assert not extra, f"pkg_digest 覆盖 {extra}，install.py 已不装配（摘要口径死重）"
-    # ② skills/* 是 [2/6] 拷贝集（不在 pkg_dir 循环）⇒ 必须也在白名单
+    # ② skills/* 与 agents/ 是 [2/6] 拷贝集（不在 pkg_dir 循环）⇒ 必须也在白名单
     assert "skills/" in install_txt and "skills" in cover
+    assert (PKG_ROOT / "agents").is_dir() and "agents" in cover
     # ③ 非装配文件不进摘要：临时 math clone 中仅 docs 改动 ⇒ digest 不变
     import tempfile
     with tempfile.TemporaryDirectory() as td:
@@ -440,6 +443,100 @@ def test_rfc20261023_02_manifest_empty_assembly_raises() -> None:
         except pd.EmptyAssembly:
             return
         raise AssertionError("空装配集必须抛 EmptyAssembly")
+
+
+# ---------------------------------------------------------------- RFC-20261226-01 §2.1：平台清单与 agents 入摘要
+
+def test_rfc20261226_01_agents_enter_assembly_digest() -> None:
+    """`agents/` 属装配集（install.py 装到平台 agent 目录）⇒ 入摘要与基线 `files`；
+    只改一个 agent 文件，摘要与逐文件指纹都要变。"""
+    pd = _load_pkg_digest()
+    assert "agents" in pd.ASSEMBLY_COVER_DIRS
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "agents").mkdir()
+        (root / "agents" / "atlas-x.md").write_text("v1\n", encoding="utf-8")
+        m1 = pd.manifest(root)
+        assert set(m1["files"]) == {"agents/atlas-x.md"}, m1
+        (root / "agents" / "atlas-x.md").write_text("v2\n", encoding="utf-8")
+        m2 = pd.manifest(root)
+        assert m2["digest"] != m1["digest"], "agent 文件变化未摆动摘要"
+        assert m2["files"]["agents/atlas-x.md"] != m1["files"]["agents/atlas-x.md"]
+
+
+def test_rfc20261226_01_stamp_file_records_platform_section() -> None:
+    """MANIFEST 的 `platform` 段 = {目标根相对路径: sha256}，与源包 `files` 分列；
+    不传 `platform` 时不写该键（既有两键形态逐字不变）。"""
+    pd = _load_pkg_digest()
+    assert "platform" in inspect.signature(pd.stamp_file).parameters, "stamp_file 须接受平台段"
+    section = {".agents/skills/atlas-x/SKILL.md": "a" * 64, ".agents/atlas-reviewer.md": "b" * 64}
+    with tempfile.TemporaryDirectory() as td:
+        src, root = Path(td) / "src", Path(td) / "proj"
+        (src / "scripts").mkdir(parents=True)
+        (src / "scripts" / "a.py").write_text("a\n", encoding="utf-8")
+        d = pd.stamp_file(src, root / ".atlas" / "VERSION", platform=section)
+        m = json.loads((root / ".atlas" / "MANIFEST.json").read_text(encoding="utf-8"))
+        assert m["digest"] == d and m["platform"] == section, m
+        assert set(m["files"]) == {"scripts/a.py"}, "platform 路径不得混进源包 files"
+        pd.stamp_file(src, root / ".atlas" / "VERSION")
+        assert "platform" not in json.loads(
+            (root / ".atlas" / "MANIFEST.json").read_text(encoding="utf-8"))
+
+
+def test_rfc20261226_01_platform_section_errors_name_out_of_bounds() -> None:
+    """平台清单形态 / 路径判据：合法段 ⇒ 空列表；越界、`..`、`.` 段、反斜杠、绝对路径、
+    agent 段外文件、非 sha256 值、非对象 ⇒ 逐项指名（不静默放过任何一条）。"""
+    pd = _load_pkg_digest()
+    assert callable(getattr(pd, "platform_section_errors", None)), "pkg_digest 须提供平台清单判据"
+    sha = "a" * 64
+    good = {
+        ".agents/skills/atlas-x/SKILL.md": sha,
+        ".claude/skills/atlas-x/references/a.md": sha,
+        ".codex/skills/atlas-x/SKILL.md": sha,
+        ".agents/atlas-reviewer.md": sha,
+        ".claude/agents/atlas-reviewer.md": sha,
+    }
+    assert pd.platform_section_errors(good) == []
+    assert pd.platform_section_errors({}) == []
+    bad = {
+        "../escape/.agents/skills/atlas-x/SKILL.md": sha,
+        "src/app.py": sha,
+        ".agents/skills/atlas-x/../SKILL.md": sha,
+        ".agents/skills/atlas-x/./SKILL.md": sha,
+        ".agents/skills\\atlas-x\\SKILL.md": sha,
+        "/abs/.agents/skills/atlas-x/SKILL.md": sha,
+        ".agents/nested/atlas-reviewer.md": sha,
+        ".agents/skills/atlas-x/SKILL.md": "nothex",
+    }
+    errs = pd.platform_section_errors(bad)
+    assert len(errs) == len(bad), (len(errs), errs)
+    for key in bad:
+        assert any(key in e for e in errs), (key, errs)
+    assert pd.platform_section_errors(["x"]), "非对象形态必须判非法"
+    assert pd.platform_section_errors({".agents/atlas-reviewer.md": 7}), "非字符串值必须判非法"
+
+
+def test_rfc20261226_01_read_manifest_reports_pairing() -> None:
+    """读清单并核 VERSION 配套：`(data, "")` = 配套（旧值可作归属依据）；
+    `(data, reason)` = 清单可读但不配套（半态：不作依据，但原样可携）；
+    `(None, reason)` = 缺席 / 坏 JSON / 形态非法。"""
+    pd = _load_pkg_digest()
+    assert callable(getattr(pd, "read_manifest", None)), "pkg_digest 须提供配套读取"
+    with tempfile.TemporaryDirectory() as td:
+        atlas = Path(td) / ".atlas"
+        data, reason = pd.read_manifest(atlas)
+        assert data is None and "MANIFEST" in reason, (data, reason)
+        atlas.mkdir()
+        (atlas / "MANIFEST.json").write_text("{not json", encoding="utf-8")
+        assert pd.read_manifest(atlas)[0] is None
+        (atlas / "MANIFEST.json").write_text('{"digest": "d", "files": {}}', encoding="utf-8")
+        data, reason = pd.read_manifest(atlas)
+        assert data == {"digest": "d", "files": {}} and "VERSION" in reason, (data, reason)
+        (atlas / "VERSION").write_text("other\nwhen\nwhere\n", encoding="utf-8")
+        data, reason = pd.read_manifest(atlas)
+        assert data is not None and "不配套" in reason, (data, reason)
+        (atlas / "VERSION").write_text("d\nwhen\nwhere\n", encoding="utf-8")
+        assert pd.read_manifest(atlas) == ({"digest": "d", "files": {}}, "")
 
 
 def main() -> int:

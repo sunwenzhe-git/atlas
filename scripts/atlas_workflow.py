@@ -71,14 +71,14 @@ from _support.workflow_plan import (  # noqa: E402
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
-    project_tests_hint, check_report_blocked, check_state_blocker, ExplicitCheck,
+    project_tests_hint, check_report_blocked, check_state_blocker, ExplicitCheck, add_rebind_argument,
     run_toolchain_check, VERIFY_CHECK_FILE, worktree_drift as _worktree_drift,
 )
 from _support.workflow_dispatch import (  # noqa: E402
     get_next_runnable_task, dispatch_task, DispatchError
 )
 from _support.workflow_finish import (  # noqa: E402
-    finish_task, check_task_review_passed, FinishError, archive_task, archive_month,
+    finish_task, check_task_review_passed, FinishError, archive_task, archive_month, delivery_summary, record_delivery,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _reindex_archived_card, latest_review_dir, review_report_state
 )
@@ -1589,11 +1589,14 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
         return change_rc
 
     explicit_check = None
+    rebind = getattr(args, "rebind_check", None)
+    if rebind and not args.check_cmd:
+        return pause("environment", "--rebind-check 需要 --check-cmd")
     check_rc = 0
     if args.check_cmd:
         try:
             # 命令运行前落盘；中断或结果落盘失败也不能经由旧审查放行。
-            explicit_check = ExplicitCheck(root, task_dir, args.unit, trees, command=args.check_cmd)
+            explicit_check = ExplicitCheck(root, task_dir, args.unit, trees, command=args.check_cmd, rebind=rebind)
             check_step, check_rc = run_toolchain_check(
                 root, args.check_cmd, 1800, output=sys.stderr if args.json else None)
             if check_rc:
@@ -1789,12 +1792,27 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         except Exception as exc:  # noqa: BLE001 —— 门本体异常不吞 finish 成果
             gate_result = {"status": "error", "findings": [f"收口门异常：{exc}"]}
         res["writeback_gate"] = gate_result
+    delivery = delivery_summary(args.unit, res.get("e2e_precondition") or {}, gate_closeout or {},
+                                res.get("writeback_gate") or {})
+    res["delivery"] = delivery
+    archive_dir = (res.get("archived") or {}).get("path")
+    if archive_dir:
+        archive_path = root / str(archive_dir)
+        if archive_path.is_dir():
+            try:
+                record_delivery(archive_path, delivery)
+            except OSError as exc:
+                delivery.update(cause="environment",
+                                next_step=f"交付结论保存失败：{exc}；核对归档后重试")
+    if delivery["cause"]:
+        res["paused_reason"] = delivery["cause"]
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
         print(f"atlas workflow finish @ {args.unit}   status: completed")
         e2e = res.get("e2e_precondition") or {}
-        print(f"  E2E 前置：{e2e.get('status', '?')} —— {e2e.get('reason', '')}")
+        print(f"  E2E 索引前置：{delivery['index_permission']} —— {e2e.get('reason', '')}")
+        print("  本次 E2E 执行：未证实（请另核对当前代码对应的逐用例运行结果）")
         st = res.get("structure_freshness") or {}
         print(f"  结构事实：{st.get('status', '?')} —— {st.get('reason', '')}")
         acceptance = e2e.get("acceptance") or {}
@@ -1822,21 +1840,21 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
             if closeout["product_fact_writeback"] == "conditional":
                 print(f"  回写提醒：缺陷 {req_root} 先比对既有产品事实；"
                       "仅当事实缺失或错误时回写，否则只关闭缺陷。")
-            elif closeout["product_fact_writeback"] == "required":
+            elif closeout["product_fact_writeback"] == "required" and delivery["requirement"] == "manual":
                 if (closeout.get("change_package") or {}).get("affected_domains") == []:
                     print(f"  回写提醒：需求落点 {req_root} 未声明受影响域——零产品事实 delta"
                           "时请在「按域变更 delta」节体内单独写一行「无」；收口门据此机器收口。")
                 else:
                     print(f"  回写提醒：① 需求落点 {req_root} 的条目按域沉淀回产品事实"
                           "（FN/R/AC/文案规范表 + 变更记录）；② 落点状态行推进为「已收口」。")
-            else:
+            elif closeout["product_fact_writeback"] == "pending":
                 for finding in closeout.get("findings", []):
                     print(f"  回写阻断：{finding}")
                 if not closeout.get("findings"):
                     print(f"  回写提醒：需求落点 {req_root} 仍有未归档或未 completed 关联卡，"
                           "暂不推进落点状态。")
             writeback_plan = closeout.get("writeback_plan") or {}
-            if writeback_plan.get("domains"):
+            if writeback_plan.get("domains") and delivery["requirement"] != "closed":
                 print("  待写回计划（RFC-20261128-01-B2，仅输出不执行；"
                       "按域应用与幂等写回归第三批）：")
                 for row in writeback_plan["domains"]:
@@ -1877,8 +1895,11 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                     print(f"    - {finding}")
         print(f"  进度：{res['completed_tasks']}/{res['total_tasks']} 已完成")
         if res.get("all_done"):
-            print("  ★ 全部工作单元已顺利完成收口！")
-    return 0
+            print("  全部任务卡已完成。")
+        print(f"  需求收口：{delivery['requirement']} · 事实写回：{delivery['writeback']}")
+        if delivery["next_step"]:
+            print(f"  下一步：{delivery['next_step']}")
+    return exit_code_for(delivery["cause"]) if delivery["cause"] else 0
 
 
 def cmd_fact_snapshot(args: argparse.Namespace, root: Path) -> int:
@@ -2404,6 +2425,7 @@ def main() -> int:
     p_ver = sub.add_parser("verify", help="对当前暂存区运行独立审查", parents=[common])
     p_ver.add_argument("--unit", required=True, help="被检验的任务标识")
     p_ver.add_argument("--staged", action="store_true", default=True, help="审查暂存区（默认开启）")
+    add_rebind_argument(p_ver)
     p_ver.add_argument("--check-cmd",
                        help="执行确定性检查（工具链，如 lint / typecheck）；"
                             "verify 默认不跑项目测试，命令见结论面的提示行")

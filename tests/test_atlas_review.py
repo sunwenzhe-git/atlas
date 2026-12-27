@@ -915,3 +915,164 @@ def test_session_review_notes_when_task_has_no_paths(tmp_path: Path) -> None:
     assert p.returncode == 2
     req_text = (report_dir(root) / "review-request.md").read_text(encoding="utf-8")
     assert "未声明 `paths`" in req_text
+
+
+def _must_review_line(packet: str) -> str:
+    return packet.split("- 本轮必审", 1)[1].splitlines()[0]
+
+
+def _inherited_line(packet: str) -> str:
+    return packet.split("- 自动继承", 1)[1].splitlines()[0]
+
+
+def test_round2_does_not_inherit_file_whose_mode_changed(tmp_path: Path) -> None:
+    """增量继承按文件模式同判（M414 组）——前轮已审的暂存文件 blob 不变但索引模式变了 ⇒ 不继承，
+    进本轮必审；模式未变的文件照常继承（正常继承不受影响）。撤掉继承判据里的模式 ⇒ 本钉红。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 1\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/b.ts"], cwd=root, check=True)
+    assert run(root, "--unit", "U", "--staged", "--round", "2").returncode == 2
+    req = (d / "review-request.md").read_text(encoding="utf-8")
+    assert "src/b.ts" in _must_review_line(req) and "src/a.ts" not in _must_review_line(req), req
+    assert "src/a.ts" in _inherited_line(req) and "src/b.ts" not in _inherited_line(req), req
+
+    only_b = json.loads(json.dumps(SESSION_REVIEW))  # 本轮只把 b.ts 重审一遍
+    only_b["manifest"]["coverage"]["selected"] = only_b["manifest"]["coverage"]["completed"] = [{"path": "src/b.ts"}]
+    (d / "cli.json").write_text(json.dumps(only_b), encoding="utf-8")
+    p = run(root, "--unit", "U", "--staged", "--round", "2")
+    assert p.returncode == 0, p.stdout + p.stderr
+    files = {f["path"]: f for f in json.loads((d / "review.json").read_text(encoding="utf-8"))["review_scope"]["files"]}
+    assert files["src/b.ts"]["git_mode"] == "100755" and files["src/b.ts"]["review_round"] == 2
+    assert files["src/a.ts"]["review_round"] == 1  # 未变（内容与模式）⇒ 正常继承
+    passed, why, cause = check_task_review_passed(root.resolve(), "U")
+    assert (passed, cause) == (True, ""), why
+
+
+def test_session_mode_change_after_dispatch_is_candidate_drift(tmp_path: Path) -> None:
+    """派工与检查复用现有候选：候选含文件模式，blob 不变只改模式同样算候选变化 ⇒ 旧产物不消费。"""
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
+
+    assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
+    assert not (d / "review.json").exists()
+
+
+def test_range_candidate_records_git_mode_separately_from_hash_mode(tmp_path: Path) -> None:
+    """范围候选：mode 保留内容读取模式（hash_mode），git_mode/base_git_mode 取自 git diff --raw；
+    提交只改可执行位时候选摘要变化，正常内容变化与多树成员模式变化同样入锚。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "atlas_review_mod", Path(__file__).resolve().parents[1] / "scripts" / "atlas_review.py")
+    assert spec and spec.loader
+    ar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ar)
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "chmod only")
+    mode_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+    cand_mode = ar.range_candidate(root, base, mode_head)
+    entry = cand_mode["files"][0]
+    assert entry["path"] == "src/a.ts"
+    assert entry["mode"] == "sha256"  # hash_mode 与 git_mode 分开
+    assert entry["base_git_mode"] == "100644" and entry["git_mode"] == "100755"
+
+    # 正常内容变化（保持可执行位）
+    stage(root, "src/a.ts", "export const a = 42\n")
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "content change")
+    content_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    cand_content = ar.range_candidate(root, base, content_head)
+    entry2 = cand_content["files"][0]
+    assert entry2["mode"] == "sha256" and entry2["git_mode"] == "100755"
+    assert entry2["blob"] != entry["blob"] and cand_content["sha256"] != cand_mode["sha256"]
+
+    # 多树：成员仓提交只改可执行位
+    web = root / "web"
+    web.mkdir()
+    (web / "x.ts").write_text("export const x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=web, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=web, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=web, check=True)
+    subprocess.run(["git", "add", "x.ts"], cwd=web, check=True)
+    subprocess.run(["git", "commit", "-qm", "init web"], cwd=web, check=True)
+    web_base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip()
+    subprocess.run(["git", "update-index", "--chmod=+x", "x.ts"], cwd=web, check=True)
+    subprocess.run(["git", "commit", "-qm", "chmod web"], cwd=web, check=True)
+    web_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=web, text=True).strip()
+    trees = [
+        {"root": ".", "hash_source": "worktree", "base": base, "base_ref": "main",
+         "head": mode_head, "head_ref": "feature"},
+        {"root": "web", "hash_source": "worktree", "base": web_base, "base_ref": web_base,
+         "head": web_head, "head_ref": web_head},
+    ]
+    multi = ar.range_candidate(root, base, mode_head, trees=trees)
+    by_path = {f["path"]: f for f in multi["files"]}
+    assert by_path["web/x.ts"]["tree"] == "web"
+    assert by_path["web/x.ts"]["mode"] == "sha256"
+    assert by_path["web/x.ts"]["base_git_mode"] == "100644"
+    assert by_path["web/x.ts"]["git_mode"] == "100755"
+
+
+def test_session_range_mode_only_commit_changes_candidate_and_scope(tmp_path: Path) -> None:
+    """范围模式会话审查：派工后提交只改可执行位 ⇒ 旧产物不消费并提示文件模式已变；
+    新审查的 scope 记录 commit tree 的 git_mode；收口前篡改索引模式 ⇒ 封口门拒绝。"""
+    from _support.workflow_finish import _scope_matches
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=root, check=True)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    commit(root, "v2")
+    rng = ("--unit", "U", "--from", "main", "--to", "feature")
+    assert run(root, *rng, "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+
+    # 仅改可执行位并提交，blob 不变
+    blob_before = subprocess.check_output(["git", "rev-parse", "HEAD:src/a.ts"], cwd=root, text=True).strip()
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    commit(root, "chmod only")
+    assert subprocess.check_output(["git", "rev-parse", "HEAD:src/a.ts"], cwd=root, text=True).strip() == blob_before
+
+    p = run(root, *rng, "--round", "1")
+    assert p.returncode == 2 and "PENDING" in p.stdout and "文件模式已变：src/a.ts" in p.stdout, p.stdout + p.stderr
+    assert not (d / "review.json").exists()
+
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    p2 = run(root, *rng, "--round", "1")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    scope = review["review_scope"]
+    assert scope["hash_source"] == "worktree"
+    assert scope["files"][0]["git_mode"] == "100755" and scope["files"][0]["hash_mode"] == "sha256"
+    # 切到独立暂存分支（保留 feature 指向 100755 提交）验证收口封口门正负两向
+    subprocess.run(["git", "checkout", "-q", "-b", "stage_check"], cwd=root, check=True)
+    subprocess.run(["git", "reset", "-q", "--soft", "main"], cwd=root, check=True)
+    assert _scope_matches(root.resolve(), review) == (True, "")
+
+    # 审后只改索引模式（内容不变）⇒ 封口门拒绝
+    subprocess.run(["git", "update-index", "--chmod=-x", "src/a.ts"], cwd=root, check=True)
+    ok, why = _scope_matches(root.resolve(), review)
+    assert not ok and "文件模式" in why and "src/a.ts" in why, (ok, why)

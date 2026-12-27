@@ -1475,6 +1475,8 @@ export default function (pi: ExtensionAPI) {
             stdout_bytes: res.stdout.length,
             cli_duration_ms: cliDurationMs,
             wal_commit_payload: parsedOut.wal_commit_payload ?? null,
+            known_failure: parsedOut.known_failure === true,
+            paused_reason: parsedOut.paused_reason ?? null,
           },
           isError,
         };
@@ -1685,6 +1687,8 @@ export default function (pi: ExtensionAPI) {
               exit_code?: number;
               json_ok?: boolean;
               wal_commit_payload?: Record<string, unknown> | null;
+              known_failure?: boolean;
+              paused_reason?: string | null;
             };
             const observation: GcObservation = {
               action_index: i + 1, action_id: action.id, tool: action.tool,
@@ -1700,7 +1704,9 @@ export default function (pi: ExtensionAPI) {
             };
             gcActive.observations.push(observation);
             obsMap.set(action.id, observation);
-            if (outcome.isError || !threeWayOk) {
+            const knownFailure = outcome.isError && d.known_failure === true
+              && d.wal_commit_payload != null && threeWayOk;
+            if ((outcome.isError || !threeWayOk) && !knownFailure) {
               const reason = threeWayOk
                 ? `action ${action.id} isError`
                 : `action ${action.id} 三方可账失败（raw 回执与最终值不一致）`;
@@ -1739,6 +1745,10 @@ export default function (pi: ExtensionAPI) {
                 });
                 gcIsolatedUnits.add(params.unit);
                 terminalReason = "UNKNOWN";
+                break;
+              }
+              if (knownFailure) {
+                terminalReason = `known_failure: ${String(d.paused_reason ?? "writeback_failed")}`;
                 break;
               }
             }

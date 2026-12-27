@@ -245,3 +245,29 @@ def test_solution_members_resolve_trees(tmp_path: Path) -> None:
         "members:\n  - name: web\n    path: web\n    assets: member\n",
         encoding="utf-8")
     assert core.resolve_review_trees(root, None) == [".", "web"]
+
+
+def test_finish_scope_matches_multi_tree_detects_member_mode_change(tmp_path: Path) -> None:
+    """文件模式入身份逐树生效（M414 组）——成员树 blob 不变、索引模式 100644 → 100755 ⇒ 封口红并点名
+    成员树路径；摘掉封口对模式的比对 ⇒ 本钉红。"""
+    from _support import review_scope_core as core
+    from _support import workflow_finish
+
+    root = make_root(tmp_path)
+    web = add_member(root)
+    (web / "x.ts").write_text("export const x = 2\n", encoding="utf-8")
+    git(web, "add", "-A")
+    trees = core.pin_trees(root, [".", "web"], base="HEAD", head="INDEX", hash_source="index")
+    manifest = core.build_manifest(root, ["web/x.ts"], trees=trees, pin_refs=False,
+                                   hash_source="index", round_no=1)
+    entry = manifest["files"][0]
+    assert entry["tree"] == "web" and entry["git_mode"] == "100644"
+    data = {"schema_version": 4, "review_scope": {
+        "schema_version": 2, "manifest": "scope-manifest.json",
+        "sha256": manifest["scope_sha256"], "hash_source": "index",
+        "trees": manifest["trees"], "files": manifest["files"]}}
+    assert workflow_finish._scope_matches(root, data) == (True, "")
+
+    git(web, "update-index", "--chmod=+x", "x.ts")  # 成员树：blob 不变，只有模式变
+    ok, why = workflow_finish._scope_matches(root, data)
+    assert not ok and "web/x.ts" in why and "文件模式" in why, why

@@ -871,6 +871,63 @@ def test_v4_inherited_marker_beyond_current_round_refused(tmp_path: Path) -> Non
     assert not (tmp_path / "report" / "review.json").exists()
 
 
+def _index_marked_manifest(tmp_path: Path, files: list[str], inherited: dict[str, int],
+                           out: str) -> tuple[Path, list[dict]]:
+    """索引来源（带 Git 文件模式）的带来源轮标记 manifest；未标记者为本轮（round 2）。"""
+    from _support.review_policy import manifest_digest
+
+    fp = tmp_path / f"{out}.files.txt"
+    fp.write_text("\n".join(files) + "\n", encoding="utf-8")
+    mp = tmp_path / out
+    r = subprocess.run([sys.executable, str(SCOPE), "manifest", "--root", str(tmp_path),
+                        "--reviewed-files-file", str(fp), "--hash-source", "index",
+                        "--base", "HEAD", "--head", "INDEX", "--out", str(mp)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    for item in manifest["files"]:
+        item["review_round"] = inherited.get(item["path"], 2)
+    manifest["scope_sha256"] = manifest_digest(manifest["trees"], manifest["files"])
+    mp.write_text(json.dumps(manifest), encoding="utf-8")
+    return mp, manifest["files"]
+
+
+def test_v4_inherited_marker_requires_same_git_mode(tmp_path: Path) -> None:
+    """继承来源核验含 Git 文件模式（M413 组）——前轮记录与当前索引条目 blob 相同但模式不同 ⇒ 拒绝产出
+    （模式变了就是未复审的新候选）；模式相同 ⇒ 照常继承。"""
+    from _platform import disable_git_autocrlf
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    disable_git_autocrlf(tmp_path)
+    (tmp_path / "b.ts").write_text("y\n", encoding="utf-8")
+    (tmp_path / "a.ts").write_text("x\n", encoding="utf-8")
+    g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(g + ["add", "b.ts"], check=True)
+    subprocess.run(g + ["commit", "-qm", "base"], check=True, capture_output=True)
+    subprocess.run(g + ["add", "a.ts"], check=True)
+
+    mp, files = _index_marked_manifest(tmp_path, ["a.ts", "b.ts"], {"b.ts": 1}, "scope.json")
+    prior_b = next(e for e in files if e["path"] == "b.ts")
+    assert prior_b.get("git_mode") == "100644" and prior_b["review_round"] == 1
+    findings = tmp_path / "report" / "findings"
+    findings.mkdir(parents=True)
+    (findings / "B1.r1.json").write_text(json.dumps({
+        "round": 1, "review_scope": {"sha256": "0" * 64, "hash_source": "index", "files": [prior_b]}
+    }), encoding="utf-8")
+    extra = ["--expected-files", "1", "--reviewed-files", "a.ts", "--round", "2"]
+    r = run(tmp_path, ok_payload(files_reviewed=1), extra=extra + ["--scope-manifest", str(mp)])
+    assert r.returncode == 0, r.stderr
+    for stale in ("review.json", "README.md", "scope-manifest.json", "findings/B1.r2.json"):
+        (tmp_path / "report" / stale).unlink()  # 只留 r1 记录，供下一轮复验
+
+    subprocess.run(g + ["update-index", "--chmod=+x", "b.ts"], check=True)  # blob 不变，模式变
+    mp2, files2 = _index_marked_manifest(tmp_path, ["a.ts", "b.ts"], {"b.ts": 1}, "scope2.json")
+    assert next(e for e in files2 if e["path"] == "b.ts").get("git_mode") == "100755"
+    r = run(tmp_path, ok_payload(files_reviewed=1), extra=extra + ["--scope-manifest", str(mp2)])
+    assert r.returncode == 2 and "b.ts" in r.stderr and "同内容记录" in r.stderr, r.stderr
+    assert not (tmp_path / "report" / "review.json").exists()
+
+
 # ---- 极简三问锚（RFC-20261225-01 / issue #121）-----------------------------------
 
 def test_focus_questions_required_rejects_missing_before_writing(tmp_path: Path) -> None:

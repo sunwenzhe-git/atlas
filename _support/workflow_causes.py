@@ -35,6 +35,7 @@ EXIT_INTERRUPTED = 130      # SIGINT 信号死亡天然产生；无 die() 路径
 # cause -> charged。True = 计 charged（实现侧需改代码才能过）；False = 不计（前置/顺序/环境/留痕）。
 CAUSES: dict[str, bool] = {
     # charged：门红 / 检查未过
+    "fact_writeback_conflict": True,  # 已归档，但产品事实写回失败或存在内容冲突
     "blocking_critical": True,       # verify：有效审查报告存在阻断 Critical
     "verify_command_failed": True,   # verify/finish：显式检查未通过或中断
     "review_not_passed": True,       # finish：报告存在但 status ≠ PASS（WARN/FAIL 均阻断）

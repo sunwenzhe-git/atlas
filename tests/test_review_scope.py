@@ -10,13 +10,18 @@
 
 变异证明（编号属本文件）：M165 摘掉 verify 的内容比对 ⇒ `test_verify_detects_one_byte_change` 红；
 M168 摘掉 baseline 的 overlap 检测 ⇒ `test_baseline_overlap_warns` 红。
+Git 文件模式入逐文件身份（RFC-20261226-01 §2.2）：M413 摘掉身份/复算里的 `git_mode`
+⇒ `test_index_manifest_anchors_git_mode_and_verify_detects_mode_only_change` 红。
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+from _platform import disable_git_autocrlf
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_scope.py"
 
@@ -172,7 +177,9 @@ def test_index_manifest_keeps_deleted_side_of_rename(tmp_path: Path) -> None:
     by_path = {f["path"]: f for f in m["files"]}
     assert by_path["old.txt"]["sha256"] == "absent"
     assert by_path["old.txt"]["status"] == "D"
+    assert by_path["old.txt"].get("git_mode") == "000000"  # 删除侧确定标记
     assert by_path["new.txt"]["sha256"] != "absent"
+    assert by_path["new.txt"].get("git_mode") == "100644"
     r2 = run(tmp_path, "verify", "--manifest", "m.json")
     assert r2.returncode == 0, r2.stdout + r2.stderr
 
@@ -216,3 +223,155 @@ def test_baseline_missing_warns_not_passes(tmp_path: Path) -> None:
     assert r.returncode == 0
     out = json.loads(r.stdout)
     assert out["status"] == "WARN" and "缺失" in out["detail"]
+
+
+# ---------- Git 文件模式入逐文件身份（RFC-20261226-01 §2.2；M413 属本文件） ----------
+
+
+def git_out(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def tracked_repo(root: Path) -> None:
+    """带基线提交的仓；关闭换行归一，索引 blob 断言逐字节稳定。"""
+    init_repo(root)
+    disable_git_autocrlf(root)
+    (root / "a.txt").write_text("base\n", encoding="utf-8")
+    git(root, "add", "a.txt")
+    git(root, "commit", "-qm", "base")
+
+
+def index_manifest(root: Path, files: str, out: str = "m.json") -> subprocess.CompletedProcess:
+    return run(root, "manifest", "--reviewed-files", files, "--hash-source", "index",
+               "--base", "HEAD", "--head", "INDEX", "--out", out)
+
+
+def test_index_manifest_anchors_git_mode_and_verify_detects_mode_only_change(tmp_path: Path) -> None:
+    """M413：暂存审查的逐文件身份含 Git 文件模式。blob 不变、模式 100644 → 100755 ⇒ `verify` 红；
+    摘掉身份/复算里的模式 ⇒ 本钉红。"""
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("staged\n", encoding="utf-8")
+    git(tmp_path, "add", "a.txt")
+    r = index_manifest(tmp_path, "a.txt")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["schema_version"] == 2 and m["files"][0].get("git_mode") == "100644"
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+
+    blob_before = git_out(tmp_path, "rev-parse", ":a.txt")
+    git(tmp_path, "update-index", "--chmod=+x", "a.txt")  # 跨平台只改索引模式，blob 不变
+    assert git_out(tmp_path, "rev-parse", ":a.txt") == blob_before
+
+    r = run(tmp_path, "verify", "--manifest", "m.json")
+    assert r.returncode == 1 and "a.txt" in r.stdout and "文件模式" in r.stdout, r.stdout
+
+
+def test_index_deletion_entry_marks_absent_git_mode(tmp_path: Path) -> None:
+    """删除条有确定标记：`git rm --cached` 后清单记 `000000`，与「索引里读不到」区分。"""
+    tracked_repo(tmp_path)
+    git(tmp_path, "rm", "--cached", "-q", "a.txt")
+    r = index_manifest(tmp_path, "a.txt")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["files"][0]["sha256"] == "absent" and m["files"][0].get("git_mode") == "000000"
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+
+
+def test_index_git_mode_comes_from_index_not_worktree_stat(tmp_path: Path) -> None:
+    """文件模式取索引条目，不从工作树权限位推断：只 `chmod +x` 未暂存 ⇒ 仍记索引模式且复算通过。"""
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("staged\n", encoding="utf-8")
+    git(tmp_path, "add", "a.txt")
+    os.chmod(tmp_path / "a.txt", 0o755)
+    assert git_out(tmp_path, "ls-files", "--stage", "--", "a.txt").split(" ")[0] == "100644"
+    r = index_manifest(tmp_path, "a.txt")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["files"][0].get("git_mode") == "100644"
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+
+
+def test_worktree_manifest_does_not_carry_git_mode(tmp_path: Path) -> None:
+    """范围模式（工作树源）不与暂存混用：同一文件的工作树清单没有 `git_mode`。"""
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("worktree\n", encoding="utf-8")
+    m = write_manifest(tmp_path, "a.txt")
+    assert m["schema_version"] == 2 and "git_mode" not in m["files"][0]
+
+
+def test_commit_manifest_takes_git_mode_from_pinned_commit(tmp_path: Path) -> None:
+    """提交源的模式取自钉住的提交树：其后新提交只改模式，旧清单仍复算通过。"""
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("v2\n", encoding="utf-8")
+    git(tmp_path, "add", "a.txt")
+    git(tmp_path, "commit", "-qm", "v2")
+    base, head = git_out(tmp_path, "rev-parse", "HEAD~1"), git_out(tmp_path, "rev-parse", "HEAD")
+
+    def commit_manifest(out: str, ref: str) -> dict:
+        r = run(tmp_path, "manifest", "--reviewed-files", "a.txt", "--hash-source", "commit",
+                "--base", base, "--head", ref, "--out", out)
+        assert r.returncode == 0, r.stderr
+        return json.loads((tmp_path / out).read_text(encoding="utf-8"))
+
+    pinned = commit_manifest("m.json", head)
+    assert pinned["files"][0].get("git_mode") == "100644"
+    git(tmp_path, "update-index", "--chmod=+x", "a.txt")
+    git(tmp_path, "commit", "-qm", "mode only")
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+    assert commit_manifest("m2.json", "HEAD")["files"][0].get("git_mode") == "100755"
+
+
+def test_verify_reads_manifest_without_mode_anchor_by_original_digest(tmp_path: Path) -> None:
+    """旧清单（条目无 `git_mode`）按原摘要读：形态与内部摘要仍合法，复算不因缺字段判红。"""
+    from _support.review_policy import manifest_digest
+
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("staged\n", encoding="utf-8")
+    git(tmp_path, "add", "a.txt")
+    assert index_manifest(tmp_path, "a.txt").returncode == 0
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert all("git_mode" in item for item in m["files"])  # 前置：新清单逐文件带模式
+    for item in m["files"]:
+        item.pop("git_mode")  # 退回旧版清单形态
+    m["scope_sha256"] = manifest_digest(m["trees"], m["files"])
+    (tmp_path / "m.json").write_text(json.dumps(m), encoding="utf-8")
+
+    r = run(tmp_path, "verify", "--manifest", "m.json")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_pinned_worktree_manifest_reads_git_mode_from_head_not_stat(tmp_path: Path) -> None:
+    """已钉住 head 的工作树清单从提交树读取 git_mode（不从 os.stat 推断）；旧版无 git_mode
+    的同构清单仍按原摘要复算通过。"""
+    from _support.review_policy import manifest_digest
+
+    tracked_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("v2\n", encoding="utf-8")
+    git(tmp_path, "add", "a.txt")
+    git(tmp_path, "commit", "-qm", "v2")
+    base, head = git_out(tmp_path, "rev-parse", "HEAD~1"), git_out(tmp_path, "rev-parse", "HEAD")
+    os.chmod(tmp_path / "a.txt", 0o755)  # 仅改工作树权限位，不改提交树
+
+    r = run(tmp_path, "manifest", "--reviewed-files", "a.txt", "--hash-source", "worktree",
+            "--base", base, "--head", head, "--out", "m.json")
+    assert r.returncode == 0, r.stderr
+    m = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    assert m["files"][0]["hash_mode"] == "sha256" and m["files"][0].get("git_mode") == "100644"
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+
+    git(tmp_path, "update-index", "--chmod=+x", "a.txt")
+    git(tmp_path, "commit", "-qm", "mode only")
+    assert run(tmp_path, "verify", "--manifest", "m.json").returncode == 0
+    r2 = run(tmp_path, "manifest", "--reviewed-files", "a.txt", "--hash-source", "worktree",
+             "--base", base, "--head", "HEAD", "--out", "m2.json")
+    assert r2.returncode == 0, r2.stderr
+    m2 = json.loads((tmp_path / "m2.json").read_text(encoding="utf-8"))
+    assert m2["files"][0].get("git_mode") == "100755"
+
+    # 旧版无 git_mode 的已钉住 head 工作树清单：按原摘要复算兼容
+    for item in m2["files"]:
+        item.pop("git_mode")
+    m2["scope_sha256"] = manifest_digest(m2["trees"], m2["files"])
+    (tmp_path / "m2.json").write_text(json.dumps(m2), encoding="utf-8")
+    assert run(tmp_path, "verify", "--manifest", "m2.json").returncode == 0

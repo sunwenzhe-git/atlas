@@ -703,6 +703,59 @@ def test_finish_blocks_e2e_red_for_task_acs(tmp_path: Path) -> None:
     assert meta["status"] != "completed"
 
 
+@pytest.mark.parametrize("state,reason", [("green", ""), ("blocked", "BLOCKED_DEP：等待依赖")])
+def test_finish_distinguishes_index_from_current_execution(tmp_path: Path, state, reason) -> None:
+    """M417：索引许可 PASS 不等于当前代码的 E2E 执行证据；未证实不得冒充已通过。"""
+    root = make_clean_project(tmp_path)
+    _write_e2e_index(root, f"| E2E-HOME-001 | home | 首页 | acceptance | AC-HOME-001 | OLD | {state} | {reason} | cases/home.md |")
+    _plan_and_dispatch(root, "T-NOW")
+    _write_pass_review(root, "T-NOW")
+    result = run(root, "finish", "--unit", "T-NOW", "--json")
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["status"] == "completed" and data["e2e_precondition"]["status"] == "PASS"
+    assert data.get("delivery", {}).get("e2e_execution") == "unverified"
+    assert data["delivery"]["requirement"] == "manual"
+    assert data["delivery"]["index_permission"] == "PASS"
+    assert data["delivery"]["next_step"]
+
+
+def test_finish_keeps_archive_but_signals_failed_writeback(tmp_path: Path, monkeypatch, capsys) -> None:
+    import argparse
+    from _support import fact_writeback as fw
+
+    root = make_clean_project(tmp_path)
+    unit = "T-WRITE"
+    _plan_and_dispatch(root, unit)
+    _write_pass_review(root, unit)
+    ns = argparse.Namespace(unit=unit, json=True, dry_run=False, force=False)
+    workflow = _wf_mod()
+    for gate, expected in [({"status": "conflict"}, 1),
+                           ({"status": "partial", "domains": {"a": {"status": "failed"}}}, 1),
+                           ({"status": "error"}, 2),
+                           ({"status": "blocked_env", "domains": {"a": {"status": "skipped",
+                            "skipped_reason": "differential_env_unavailable"}}}, 2),
+                           ({"status": "applied", "status_advanced": True}, 0)]:
+        monkeypatch.setattr(fw, "run_closeout_gate", lambda *args: gate)
+        rc = workflow.cmd_finish(ns, root)
+        data = json.loads(capsys.readouterr().out)
+        assert rc == expected, data
+        assert data["status"] == "completed" and data["archived"]["status"] in ("moved", "already")
+        if rc:
+            assert data["delivery"]["requirement"] == "blocked"
+            assert f"finish --unit {unit}" in data["delivery"]["next_step"]
+        else:
+            assert data["delivery"]["requirement"] == "closed"
+        assert not (root / ".atlas/tasks" / unit).exists()
+        archived_dir = root / data["archived"]["path"]
+        assert json.loads((archived_dir / "delivery.json").read_text())["requirement"] == data["delivery"]["requirement"]
+        result = run(root, "progress", "--unit", unit, "--json")
+        if rc:
+            step = json.loads(result.stdout)["next_step"]
+            assert step["stage"] == "finish" and f"finish --unit {unit}" in step["command"]
+            assert json.loads(result.stdout)["delivery"]["requirement"] == "blocked"
+
+
 def test_finish_records_e2e_pass_and_acceptance(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     (root / "product/facts/cross-network-sync-facts.md").write_text(
@@ -4105,21 +4158,86 @@ def test_failed_check_cannot_be_cleared_by_a_different_command(tmp_path: Path) -
     swapped = run(root, *verify, "--check-cmd", f'"{sys.executable}" -c "pass"', "--json")
     assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
     assert json.loads(swapped.stdout)["paused_reason"] == "verify_command_failed"
-    assert command in swapped.stderr
+    digest = hashlib.sha256(command.encode()).hexdigest()
+    assert digest[:12] in swapped.stderr and command not in swapped.stderr
     state = root / ".atlas/tasks" / unit / "verify-check.json"
     entry = json.loads(state.read_text(encoding="utf-8"))["checks"][0]
     assert entry["status"] == "failed"
-    assert entry["retry_command"] == command
-
+    assert entry["retry_command_sha256"] == digest
+    assert "explicit-check.py" not in state.read_text(encoding="utf-8")
+    assert command not in failure.stderr
+    # 老记录只读查询不改盘，提示与归档均不带命令原文。
+    del entry["retry_command_sha256"], entry["command_sha256"]
+    entry["command"] = command
+    state.write_text(json.dumps({"checks": [entry]}), encoding="utf-8")
+    before = state.read_bytes()
+    progress = run(root, "progress", "--unit", unit, "--json")
+    assert digest[:12] in progress.stdout and "explicit-check.py" not in progress.stdout
+    assert state.read_bytes() == before
     blocked = run(root, "finish", "--unit", unit, "--json")
     assert blocked.returncode == EXIT_GATE_FAIL, blocked.stdout + blocked.stderr
-    assert command in blocked.stderr
+    assert digest[:12] in blocked.stderr and command not in blocked.stderr
 
     (root / "check-fixed").touch()
     recovered = run(root, *verify, "--check-cmd", command, "--json")
     assert recovered.returncode == 0, recovered.stdout + recovered.stderr
     assert json.loads(recovered.stdout)["status"] == "ok"
     assert run(root, "finish", "--unit", unit).returncode == 0
+
+
+def test_mode_change_cannot_keep_review_and_drop_check(tmp_path: Path) -> None:
+    unit = "T-MODE"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    assert run(root, *verify, "--check-cmd", _counted_check(root)).returncode == EXIT_GATE_FAIL
+    subprocess.run(["git", "update-index", "--chmod=+x", "src/a.ts"], cwd=root, check=True)
+    result = run(root, "finish", "--unit", unit, "--json")
+    assert result.returncode == EXIT_GATE_FAIL, result.stdout + result.stderr
+    assert json.loads(result.stdout)["paused_reason"] == "scope_stale"
+
+
+def test_archive_upgrades_legacy_command_without_revealing_it(tmp_path: Path) -> None:
+    unit = "T-OLD-CHECK"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit)
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    assert run(root, *verify).returncode == 0
+    state = root / ".atlas/tasks" / unit / "verify-check.json"
+    state.write_text(json.dumps({"checks": [{"status": "passed", "command": "run --token=old-secret",
+                     "candidate": {"trees": ["."], "bases": [], "sha256": "a" * 64}}]}), encoding="utf-8")
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    data = (root / ".atlas/tasks/archive" / _month() / unit / state.name).read_text(encoding="utf-8")
+    assert "old-secret" not in data and "command_sha256" in data
+
+
+def test_check_rebind_is_explicit_audited_and_still_runs(tmp_path: Path) -> None:
+    """M416：命令摘要不可逆时，显式核对旧摘要并留痕重绑，仍必须让新命令通过。"""
+    unit = "T-REBIND"
+    root = _verification_project(tmp_path, unit)
+    verify = ("verify", "--unit", unit, "--json")
+    assert run(root, *verify).returncode == EXIT_USAGE
+    _write_cli_json(next((root / "product/reviews").glob(f"*-impl-review-{unit}")))
+    old = f'"{sys.executable}" -c "exit(27)"'
+    assert run(root, *verify, "--check-cmd", old).returncode == EXIT_GATE_FAIL
+    new = _counted_check(root)
+    digest = hashlib.sha256(old.encode()).hexdigest()
+    rejected = run(root, *verify, "--check-cmd", new, "--rebind-check", "0" * 12, "typo")
+    assert rejected.returncode != 0 and not (root / "check-invocations").exists()
+    failed = run(root, *verify, "--check-cmd", new, "--rebind-check", digest[:12], "typo")
+    assert failed.returncode == EXIT_GATE_FAIL, failed.stderr
+    assert (root / "check-invocations").read_text().splitlines() == ["ran"]
+    assert run(root, "finish", "--unit", unit).returncode == EXIT_GATE_FAIL
+    (root / "check-fixed").touch()
+    assert run(root, *verify, "--check-cmd", new).returncode == 0
+    assert run(root, "finish", "--unit", unit).returncode == 0
+    state = root / ".atlas/tasks/archive" / _month() / unit / "verify-check.json"
+    checks = json.loads(state.read_text(encoding="utf-8"))["checks"]
+    assert checks[0]["rebindings"] == [{"from": digest, "to": hashlib.sha256(new.encode()).hexdigest(),
+                                        "reason": "typo"}]
+    assert "explicit-check.py" not in state.read_text(encoding="utf-8")
 
 
 def test_standalone_check_command_swap_keeps_failed_record(tmp_path: Path) -> None:
@@ -4147,7 +4265,7 @@ def test_standalone_check_command_swap_keeps_failed_record(tmp_path: Path) -> No
     report_dir = next((root / "product/reviews").glob(f"*-impl-review-{unit}"))
     swapped = review(f'"{sys.executable}" -c "pass"', "--round", "2")
     assert swapped.returncode == EXIT_GATE_FAIL, swapped.stdout + swapped.stderr
-    assert command in swapped.stderr
+    assert command not in swapped.stderr and hashlib.sha256(command.encode()).hexdigest()[:12] in swapped.stderr
     assert not (report_dir / "findings" / f"{unit}.r2.json").exists()
     state = json.loads((root / ".atlas/tasks" / unit / "verify-check.json").read_text(encoding="utf-8"))
     assert state["checks"][0]["status"] == "failed"
@@ -4557,9 +4675,11 @@ def test_finish_rejects_review_worktree_stale(tmp_path: Path) -> None:
 
     # 索引不动，只改工作树：内容锚仍一致，陈旧锚必须拦下
     (root / "src" / "a.ts").write_text("export const a = 2\n", encoding="utf-8")
+    step = json.loads(run(root, "progress", "--unit", "T-STALE", "--json").stdout)["next_step"]
+    assert step["stage"] == "verify" and "暂存" in step["summary"], step
     p3 = run(root, "finish", "--unit", "T-STALE")
     assert p3.returncode == 1, p3.stdout + p3.stderr
-    assert "worktree_staleness" in p3.stderr
+    assert "审后未暂存编辑" in p3.stderr and "重新审查" in p3.stderr
 
 
 def test_finish_diagnoses_committed_content(tmp_path: Path) -> None:
