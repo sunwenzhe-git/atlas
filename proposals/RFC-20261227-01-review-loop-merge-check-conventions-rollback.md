@@ -358,16 +358,18 @@
   - 联带：`CHANGELOG.md` [Unreleased] 三条；`shared/gates.md` 计数、`docs/map/*` 锚、四轨平台夹具（`scripts/sync_artifacts.py` 产出）。
 - **测试新增**：`tests/test_atlas_workflow.py` +13（237→250）；`tests/test_atlas_review.py` +11（48→59：约定 8 + 步骤 3 措辞钉 1 +
   §10.5 按域指引接线 2）。
-- **四段对拍（负断言）6 条全 OK**（注入 → 断言红 → 逐字节还原（哈希一致）→ 复绿）：
+- **四段对拍（负断言）7 条全 OK**（注入 → 断言红 → 逐字节还原（哈希一致）→ 复绿）：
   M-a 摘合并后快检调用；M-b 去「区间不含合并提交」条件；M-c 去 `HEAD==pre` 档；M-d 快进判定改按父提交数；
-  M-e 摘派工单「本仓约定」节；M-f 去 `testid.md` 排除。
+  M-e 摘派工单「本仓约定」节；M-f 去 `testid.md` 排除；M-g 摘掉 background 按域审查指引节。
   **M 编号未铸**——按 `_support/proc_group.py` 先例（bugs.md `9ebb7fc` 条「变异实测有效但未铸 M 编号」）记编号欠账，待巡检 / 下批补。
-- **验证**：`sync_artifacts.py` 一轮（夹具 3332→3354；gates 计数 `test_atlas_review.py` 48→57、`test_atlas_workflow.py` 237→250 ×2；
+- **验证**：`sync_artifacts.py` 两轮（夹具 3332→3354→3356；gates 计数 `test_atlas_review.py` 48→57→59、`test_atlas_workflow.py` 237→250 ×2；
   地图锚 `atlas_workflow.py` 2557→2576、共享内核 45→46）；三件套 41 passed；`test_atlas_workflow.py` + `test_atlas_review.py` 329 passed；
-  全量 `ATLAS_TEST_ENV=macos`：**3343 passed / 10 skipped / 1 failed**——唯一红 =
+  首轮全量 `ATLAS_TEST_ENV=macos`：**3343 passed / 10 skipped / 1 failed**——唯一红 =
   `tests/test_duty_bug_families.py::test_current_real_file_baseline_frozen`：`bugs.md` 新条目的字段日期 2026-12-27 晚于冻结基准日
-  2026-11-14，撞 D155「晚于当日」回退；按 2026-12-20 批先例改**零字段**（不写晚于基准日的日期）后该文件 22 passed，
-  三件套 + `test_duty_bug_families.py` 复核绿；`atlas_check --fast` OK。
+  2026-11-14，撞 D155「晚于当日」回退；按 2026-12-20 批先例改**零字段**（不写晚于基准日的日期）后该文件 22 passed；
+  接入 §10.5 接线（+2 测试）再 sync（3356）复跑**全量 `ATLAS_TEST_ENV=macos`：3346 passed / 10 skipped / 14 subtests passed /
+  0 failed**（11:29）；三件套 + `test_atlas_review.py` 100 passed 复核绿；`atlas_check --fast` OK；
+  `release.py --check`（目标 `v0.7.0-beta.7`）：规范一致性 PASS + 批次预检 87 文件 PASS。
 - **落刀期发现并同批修复**：`shared/independent-review.md` §10.5「按域审查指引（REVIEW 模板）」（D131）写明
   `product/reviews/REVIEW-<域>.md` 按指针注入 background、模板 `templates/reviews/README.md` 已装配——但
   `scripts/atlas_review.py` 无该接线、本机采纳仓 0 份：**契约有、实现无、使用零**。r1 评审与初稿所称
