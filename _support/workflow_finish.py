@@ -1116,17 +1116,27 @@ def _archive_index_edits(root: Path, dest: Path, source: Path | None = None,
                 update = (json.dumps(staged, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
         elif moving and name == "task.json":
             # finish 在移动前写入这三个字段；其余内容沿用原暂存版本。
+            raw_current = (root / target).read_bytes()
             before = json.loads(git("show", ":" + rel))
-            current = json.loads((root / target).read_bytes())
+            current = json.loads(raw_current)
             if not isinstance(before, dict) or not isinstance(current, dict):
                 raise ValueError(f"任务元数据格式无效：{rel}")
             if before.get("id") and before["id"] != dest.name:
                 raise ValueError(f"暂存任务卡与归档 ID 不一致：{rel}，保留索引，请核对")
-            if current.get("status") == "completed" and before.get("status") != "completed":
-                for key in ("status", "e2e_precondition", "structure_freshness"):
-                    if key in current:
-                        before[key] = current[key]
-                update = json.dumps(before, ensure_ascii=False, indent=2).encode("utf-8")
+            if current.get("status") == "completed":
+                keys = ("status", "e2e_precondition", "structure_freshness")
+                merged = before | {k: current[k] for k in keys if k in current}
+                # 按 JSON 值比较，区分 true 与 1；仅机器字段变化时复用工作树的原始排版。
+                canonical = json.dumps(merged, sort_keys=True)
+                if canonical != json.dumps(before, sort_keys=True):
+                    if canonical == json.dumps(current, sort_keys=True):
+                        update = raw_current
+                    else:
+                        update = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+                        if raw_current.endswith(b"\n"):
+                            update += b"\n"
+                        if b"\r\n" in raw_current:
+                            update = update.replace(b"\n", b"\r\n")
         if update is None and not moving:
             continue
         if moving:

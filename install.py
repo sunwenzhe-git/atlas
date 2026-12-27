@@ -415,6 +415,26 @@ def _chain_problem(root: Path, rel: str) -> tuple[str, str]:
     return "", ""
 
 
+def _preflight_target_conflicts(target: Path, file_targets: list[str]) -> list[str]:
+    """文件目标须为普通文件，其父路径须为目录；缺失项按本次写入计划判型。"""
+    files = {Path(rel) for rel in file_targets}
+    # 写入计划跨平台可用：文件不得同时充当目录，含仅大小写不同的拼写。
+    file_keys = {rel.as_posix().casefold() for rel in files}
+    dirs = {parent for rel in files for parent in rel.parents if parent != Path(".")}
+    conflicts = []
+    for rel in sorted(dirs):
+        path = target / rel
+        if rel.as_posix().casefold() in file_keys:
+            conflicts.append(f"{rel.as_posix()}（文件目标与父目录冲突）")
+        elif os.path.lexists(path) and not path.is_dir():
+            conflicts.append(f"{rel.as_posix()}（目录目标或父路径被非目录占用）")
+    for rel in sorted(files - dirs):
+        path = target / rel
+        if os.path.lexists(path) and not path.is_file():
+            conflicts.append(f"{rel.as_posix()}（文件目标被目录或其他非普通文件占用）")
+    return conflicts
+
+
 def platform_plan(target: Path, atlas_dest: Path, pkg: Path, pd, skills: list[Path],
                   platform_dirs: list[str], agent_bases: list[str], *,
                   install_skill: bool, force: bool) -> dict:
@@ -685,16 +705,6 @@ def main() -> None:
             say(reason)
             die(1)
 
-    # ── 临时守卫（2026-09-28 加；副本先改、源包后回灌的分歧窗口防 rm -rf 卷走）──
-    if (not DRY_RUN and atlas_has_project_content(TARGET)
-            and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
-        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在 runs 之外的装配内容），本次运行会整包覆盖。")
-        say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
-        say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
-        say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")
-        say("      - 只想预览改动：加 --dry-run")
-        die(1)
-
     # 摘要 / 清单单源（装配基线、平台归属判据都依赖它）：不可用 ⇒ 在任何写入之前停止。
     try:
         pd = _load_pkg_digest_module()
@@ -758,7 +768,7 @@ def main() -> None:
             say(f"错误：--adr-dir={ADR_DIR_ARG} 与现有配置（{adr_dir_rel}）不一致。")
             die(2)
     else:
-        new_assets_root = ASSETS_ROOT_ARG or "product"
+        new_assets_root = (ASSETS_ROOT_ARG or "product").strip()
         new_adr_dir = ADR_DIR_ARG
         r = run_py([layout_py, "--root", TARGET, "--validate-value",
                     "assets_root", new_assets_root], discard_out=True)
@@ -887,6 +897,44 @@ def main() -> None:
             say(f"         - 本地已改 {rel}")
 
     if create_config:
+        stack_profile_rel = f"{new_assets_root}/stack-profile.yaml"
+        e2e_cases_rel = f"{new_assets_root}/e2e/cases"
+    else:
+        rels = {key: layout_print(key) for key in LAYOUT_KEYS_UPDATE}
+        stack_profile_rel = rels["stack_profile"]
+        e2e_cases_rel = rels["e2e_cases"]
+
+    skeleton = [
+        e2e_cases_rel,
+        ".atlas/tasks",
+        ".atlas/spec/structure/domains",
+        ".atlas/spec/structure/global",
+        ".atlas/spec/conventions",
+    ]
+    file_targets = ["atlas.config.yaml", stack_profile_rel, ".atlas/config.yaml",
+                    *wiring_files, *plan["incoming"]]
+    file_targets += [f".atlas/{name}" for name in ASSEMBLY_ROOT_FILES]
+    # 每个骨架目录都要落 .gitkeep，按文件目标向上检查即可覆盖骨架及全部父目录。
+    file_targets += [f"{d}/.gitkeep" for d in skeleton]
+    conflicts = _preflight_target_conflicts(Path(TARGET), file_targets)
+    if conflicts:
+        say(f"错误：目标路径冲突（{len(conflicts)} 项），未写入任何文件：")
+        for item in conflicts:
+            say(f"       - {item}")
+        say("人工处理：备份移走占用项或修正布局后重跑。")
+        die(2)
+
+    # 先让预览与实跑报告相同的路径冲突，再对实跑应用旧副本覆盖保护。
+    if (not DRY_RUN and atlas_has_project_content(TARGET)
+            and os.environ.get("ATLAS_ALLOW_OVERWRITE", "0") != "1" and not IS_UPDATE):
+        say(f"错误：目标已装配过 atlas（{TARGET}/.atlas 存在 runs 之外的装配内容），本次运行会整包覆盖。")
+        say("      副本侧可能有未回灌的本地改动；覆盖会回退副本侧已落地改动。")
+        say("      - 明知回退、仍要覆盖：ATLAS_ALLOW_OVERWRITE=1 重新运行")
+        say("      - 给新项目开户：换一个没有 .atlas/ 的 --target")
+        say("      - 只想预览改动：加 --dry-run")
+        die(1)
+
+    if create_config:
         if DRY_RUN:
             say(f"      [dry-run] + atlas.config.yaml（assets_root: {new_assets_root}）")
             if new_adr_dir:
@@ -905,14 +953,6 @@ def main() -> None:
                 say(f"                      adr: {new_adr_dir}")
             assets_root = layout_print("assets_root")
             adr_dir_rel = layout_print("adr")
-
-    rels: dict[str, str] = {}
-    if (not IS_UPDATE and os.path.isfile(config_file)) or IS_UPDATE:
-        for key in LAYOUT_KEYS_UPDATE:
-            rels[key] = layout_print(key)
-
-    stack_profile_rel = rels.get("stack_profile", f"{assets_root}/stack-profile.yaml")
-    e2e_cases_rel = rels.get("e2e_cases", f"{assets_root}/e2e/cases")
 
     stack_profile = os.path.join(TARGET, stack_profile_rel)
     e2e_cases_dir = os.path.join(TARGET, e2e_cases_rel)
@@ -1118,13 +1158,6 @@ def main() -> None:
     # ---------------------------------------------------------------- 4. 骨架
 
     say("[3/4] 建立骨架")
-    skeleton = [
-        e2e_cases_rel,
-        ".atlas/tasks",
-        ".atlas/spec/structure/domains",
-        ".atlas/spec/structure/global",
-        ".atlas/spec/conventions",
-    ]
     for d in skeleton:
         run(f"mkdir -p {TARGET}/{d}", action=lambda d=d: mkdir_p(Path(TARGET) / d))
         gitkeep = os.path.join(TARGET, d, ".gitkeep")

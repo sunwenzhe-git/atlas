@@ -84,33 +84,59 @@ def accepted_acs(text: str) -> tuple[str | None, list[str], dict, int]:
     return None, [], {}, 0
 
 
+_AC_SECTION_RE = re.compile(r"^(?:[五5][、.．]\s*)?(?:验收|AC\b)")
+_AC_LIST_TITLES = tuple(h.split(" ", 1)[1] for h in (STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
+_AC_REFERENCE_RE = re.compile(
+    r"^(?:已?退役|历史(?:引用)?|不可验|引用|变更记录)(?:\s*AC)?(?:\s*(?:清单|列表|记录|表))?(?:$|[\s（(:：])")
+
+
+def _is_excluded_acs_heading(title: str) -> bool:
+    # 只排除清单标题，不把「设备退役管理」等业务名称当作退役声明。
+    plain = re.sub(r"^(?:\d+(?:\.\d+)*[、.．]?\s*)?(?:AC\s+)?", "", _plain_title(title))
+    # 显式标注也可放在标题末尾，如「验收标准（已退役）」。
+    labels = [plain, *re.findall(r"[（(]([^（）()]+)[）)]", plain)]
+    return any(label.strip().startswith(_AC_LIST_TITLES) or _AC_REFERENCE_RE.match(label.strip())
+               for label in labels)
+
+
 def defined_acs(text: str) -> set[str]:
     """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
     definitions: set[str] = set()
     lines = strip_card_ignored(text).splitlines()
-    # 只有整份文档都没有二级章节时，才按旧式的独立事实表解释。
-    legacy = not any(re.match(r"^ {0,3}##\s+", line) for line in lines)
-    in_section = legacy
-    references = False
-    in_table = None
+    # 有验收节时只认该节；否则允许首个二级标题前的旧式独立表。
+    in_section = not any(_AC_SECTION_RE.match(m[1]) for line in lines
+                         if (m := re.match(r"^ {0,3}##\s+(.+)", line)))
+    legacy = in_section
+    excluded_level: int | None = None
+    in_table: bool | None = None
     for line in lines:
-        heading = re.match(r"^ {0,3}(#{1,4})\s+(.+)", line)
+        heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)", line)
         if heading:
-            references = f"{heading[1]} {heading[2]}".startswith((STRUCT_LIST_HEAD, UNVER_LIST_HEAD))
-            if heading.group(1) == "##":
-                in_section = bool(re.match(r"(?:五[、.．]\s*)?(?:验收|AC\b)", heading.group(2)))
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            in_table = None
+            if excluded_level is not None and level <= excluded_level:
+                excluded_level = None
+            if excluded_level is None and _is_excluded_acs_heading(title):
+                excluded_level = level
+            if level == 2:
+                in_section = bool(_AC_SECTION_RE.match(title))
+            continue
         cells = _split_md_row(line)
         if not cells:
             in_table = None
             continue
-        if references or not in_section or len(cells) < 2:
+        if excluded_level is not None or not in_section or len(cells) < 2:
             continue
         cid = cells[0].strip("` ")
         is_id = AC_RE.fullmatch(cid) or AC_DOMAIN_CARD_RE.fullmatch(cid)
         if in_table is None:
-            in_table = bool(is_id or (legacy and cid == "AC ID") or
-                            (cid in {"AC ID", "AC"} and
-                             cells[1].startswith(("场景", "描述", "验收", "断言"))))
+            # 独立旧表的第二列名可自定义，但退役与引用表不定义 AC。
+            column = cells[1]
+            header = (legacy and cid == "AC ID") or (
+                cid in {"AC ID", "AC"} and column.startswith(("场景", "描述", "验收", "断言")))
+            reference = re.search(r"退役|历史|引用|不可验|结构类|变更记录", column)
+            in_table = bool(is_id or (header and column and not reference))
         if in_table and is_id and cells[1]:
             definitions.add(cid)
     return definitions
@@ -610,12 +636,34 @@ def detect_requirement_root(ref: Path, root: Path | None = None) -> Path | None:
     return None
 
 
+def _strip_inline_comments(line: str, depth: int) -> tuple[str, int]:
+    """注释可跨行嵌套；只有行内配对的反引号能保护注释标记。"""
+    out: list[str] = []
+    start = pos = 0
+    while pos < len(line):
+        pattern = r"<!--|-->" if depth else r"<!--|(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)"
+        match = re.compile(pattern).search(line, pos)
+        if not match:
+            break
+        pos = match.end()
+        if match[0] == "<!--":
+            if not depth:
+                out.append(line[start:match.start()])
+            depth += 1
+        elif match[0] == "-->":
+            depth -= 1
+            start = pos
+    if not depth:
+        out.append(line[start:])
+    return "".join(out), depth
+
+
 def strip_fences(text: str, *, require_closed: bool = False, card: bool = False) -> str:
     """剥离 Markdown 围栏；关闭必须同字符且长度不短于开启。"""
     out: list[str] = []
     fence_char: str | None = None
     fence_len = 0
-    in_comment = False
+    comment_depth = 0
 
     def fence_match(line: str) -> re.Match[str] | None:
         if card:
@@ -632,14 +680,8 @@ def strip_fences(text: str, *, require_closed: bool = False, card: bool = False)
     for line in text.splitlines():
         match = fence_match(line)
         # 注释和代码块互不解析对方的开闭符。
-        if card and fence_char is None and (in_comment or (not match and "<!--" in line)):
-            if in_comment:
-                _, end, line = line.partition("-->")
-                in_comment = not end
-            if not in_comment:
-                line = re.sub(r"<!--.*?-->", "", line)
-                line, start, _ = line.partition("<!--")
-                in_comment = bool(start)
+        if card and fence_char is None and (comment_depth or (not match and "<!--" in line)):
+            line, comment_depth = _strip_inline_comments(line, comment_depth)
             match = fence_match(line)
         if fence_char is None:
             if match:

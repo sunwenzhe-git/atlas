@@ -229,6 +229,26 @@ def test_existing_archive_short_circuits_whole_batch(tmp_path: Path) -> None:
     assert not failed["ok"] and _invocations(root) == 3
 
 
+def test_archive_requires_current_check_helpers(tmp_path: Path) -> None:
+    make(tmp_path)
+    make_index(tmp_path)
+    _init_app(tmp_path)
+    helper = tmp_path / ".atlas/_support/outcome.py"
+    helper.parent.mkdir()
+    helper.write_bytes(b"ok = True\n")
+    check = tmp_path / ".atlas/scripts/atlas_check.py"
+    check.write_text(FAKE_CHECK.replace('if mode == "fail":',
+                     'import runpy\nif not runpy.run_path(str(root / ".atlas/_support/outcome.py"))["ok"]:'),
+                     encoding="utf-8")
+    assert run(tmp_path, "--json").returncode == 0
+    (tmp_path / ".atlas/runs").mkdir(exist_ok=True)
+    (tmp_path / ".atlas/runs/log").write_bytes(b"runtime")
+    assert json.loads(run(tmp_path, "--json").stdout)["short_circuit"]
+    helper.write_bytes(b"ok = False\n")
+    rerun = run(tmp_path, "--json")
+    assert rerun.returncode == 1 and _invocations(tmp_path) == 2, rerun.stdout
+
+
 def test_generated_results_are_read_only_when_fresh(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "app"
     make(root)

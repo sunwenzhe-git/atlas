@@ -89,6 +89,15 @@ def test_multi_tree_staged_review_seals_member(tmp_path: Path) -> None:
     (web / "x.ts").write_text("export const x = 2\n", encoding="utf-8")
     git(web, "add", "-A")
 
+    report = _review_member(root)
+    review = json.loads((report / "review.json").read_text(encoding="utf-8"))
+    assert review["review_scope"]["schema_version"] == 2
+    assert [t["root"] for t in review["review_scope"]["trees"]] == [".", "web"]
+    by_path = {f["path"]: f for f in review["review_scope"]["files"]}
+    assert by_path["web/x.ts"]["tree"] == "web"
+
+
+def _review_member(root: Path) -> Path:
     p = run_review(root, "--unit", "U", "--staged", "--tree", ".", "--tree", "web",
                    "--expected-files", "2")
     assert p.returncode == 2 and "PENDING" in p.stdout, p.stdout + p.stderr
@@ -111,11 +120,32 @@ def test_multi_tree_staged_review_seals_member(tmp_path: Path) -> None:
     p = run_review(root, "--unit", "U", "--staged", "--tree", ".", "--tree", "web",
                    "--expected-files", "2")
     assert p.returncode == 0, p.stdout + p.stderr
-    review = json.loads((report / "review.json").read_text(encoding="utf-8"))
-    assert review["review_scope"]["schema_version"] == 2
-    assert [t["root"] for t in review["review_scope"]["trees"]] == [".", "web"]
-    by_path = {f["path"]: f for f in review["review_scope"]["files"]}
-    assert by_path["web/x.ts"]["tree"] == "web"
+    return report
+
+
+def test_multi_tree_status_checks_only_current_candidate(tmp_path: Path) -> None:
+    from _support import change_set, workflow_progress as wp, workflow_verify as wv
+
+    root = make_root(tmp_path, executor="session")
+    web = add_member(root)
+    (web / "x.ts").write_bytes(b"export const x = 2\n")
+    git(web, "add", "x.ts")
+    task_dir = root / ".atlas/tasks/U"
+    task_dir.mkdir(parents=True)
+    task = {"id": "U", "status": "in_progress", "_dir": str(task_dir)}
+    wv.ExplicitCheck(root, task_dir, "U", [".", "web"], command="lint").record("failed")
+    (root / "src/a.ts").write_bytes(b"export const a = 2\n")
+    git(root, "add", "src/a.ts")
+    _review_member(root)
+
+    def actions():
+        return [wp.task_next_action(root, task, has_dispatch=True, staged_loader=loader)["stage"]
+                for loader in (None, lambda: change_set.staged_files(root))]
+
+    assert wv.check_state_blocker(root, task_dir) is None
+    assert actions() == ["finish", "finish"]
+    wv.ExplicitCheck(root, task_dir, "U", [".", "web"], command="lint").record("failed")
+    assert actions() == ["verify", "verify"]
 
 
 def test_multi_tree_deletion_has_base_anchor_and_verify_detects_tamper(tmp_path: Path) -> None:

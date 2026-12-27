@@ -361,6 +361,67 @@ def test_retired_ac_before_acceptance_section_is_not_a_definition(tmp_path: Path
     assert "card_acceptance_absent" in codes(root)
 
 
+def test_defined_acs_excludes_retired_and_reference_sections() -> None:
+    """无二级标题的退役表、验收标准下的已退役 / 清单 / 历史引用及子节均不定义 AC。"""
+    assert card.defined_acs(
+        "| AC ID | 退役原因 |\n|---|---|\n| AC-HOME-999 | 已删除 |\n") == set()
+    base = ("## 五、验收标准\n\n"
+            "| AC ID | 场景（Given / When / Then） |\n|---|---|\n"
+            "| AC-HOME-001 | 有效定义 |\n\n")
+    table = "| AC ID | 场景 |\n|---|---|\n| AC-HOME-999 | 引用 |\n\n"
+    assert card.defined_acs("# 设备退役管理\n\n" + base) == {"AC-HOME-001"}
+    assert card.defined_acs(base + "### 设备退役流程\n\n" + table) == {"AC-HOME-001", "AC-HOME-999"}
+    assert card.defined_acs(base + table.replace("场景", "场景（历史引用）")) == {"AC-HOME-001"}
+    for title in ("5. 验收标准（已退役）", "五、验收标准 (历史引用)", "验收标准（引用清单）"):
+        assert not card.defined_acs(f"## {title}\n\n{table}"), title
+    assert card.defined_acs(f"## 5. 验收标准（设备退役管理）\n\n{table}") == {"AC-HOME-999"}
+    for title in ("5.1 引用清单", "AC 引用清单", "引用清单（只读）",
+                  "已退役", "结构类 AC 清单", "不可验 AC 清单", "不可验",
+                  "历史引用", "历史", "引用清单", "变更记录"):
+        for level in ("###", "####"):
+            block = (f"{level} {title}\n\n{table}{level}# 明细\n\n{table}"
+                     f"{level} 当前有效\n\n| AC-HOME-002 | 有效定义 |\n")
+            assert card.defined_acs(base + block) == {"AC-HOME-001", "AC-HOME-002"}, block
+
+
+def test_defined_acs_keeps_legacy_and_arabic_section_shapes() -> None:
+    assert card.defined_acs(
+        "# a\n| AC ID | x |\n|---|---|\n| AC-WEB-001 | x |\n") == {"AC-WEB-001"}
+    assert card.defined_acs(
+        "| AC ID | 场景 |\n|---|---|\n| AC-HOME-001 | 旧表 |\n") == {"AC-HOME-001"}
+    assert card.defined_acs(
+        "| AC | 描述 |\n|---|---|\n| AC-HOME-002 | 旧表 |\n") == {"AC-HOME-002"}
+    assert card.defined_acs(
+        "| AC-HOME-003 | 无表头旧行 |\n") == {"AC-HOME-003"}
+    text = ("## 5. 验收标准\n\n"
+            "| AC ID | 场景 |\n|---|---|\n| AC-HOME-004 | 阿拉伯编号 |\n\n"
+            "## 六、变更记录\n\n| 旧编号 | 说明 |\n|---|---|\n"
+            "| AC-HOME-999 | 已退役 |\n")
+    assert card.defined_acs(text) == {"AC-HOME-004"}
+    # 旧表可直接位于首个二级标题之前；变更记录内同形的表仍是引用。
+    assert card.defined_acs(
+        "| AC ID | 场景 |\n|---|---|\n| AC-HOME-005 | 有效 |\n\n"
+        "## 六、变更记录\n\n| AC ID | 场景 |\n|---|---|\n| AC-HOME-999 | 引用 |\n"
+    ) == {"AC-HOME-005"}
+
+
+def test_defined_acs_inline_comment_marker_keeps_rows_and_nesting() -> None:
+    text = ("说明 `<!--` 不是注释\n\n"
+            "## 五、验收标准\n\n"
+            "| AC ID | 场景 |\n|---|---|\n| AC-HOME-001 | 有效 |\n\n"
+            "<!-- 外层\n<!-- 内层 -->\n"
+            "| AC-HOME-997 | 嵌套注释内 |\n-->\n\n"
+            "```md\n<!-- 围栏内\n| AC-HOME-998 | 围栏内 |\n```\n")
+    assert card.defined_acs(text) == {"AC-HOME-001"}
+    assert card.accepted_acs("说明 `` `<!--` ``\natlas-acceptance: AC-HOME-001")[1] == ["AC-HOME-001"]
+    # 未配对的行内反引号不应让下一个块的围栏或注释失效。
+    assert card.defined_acs(
+        "正文中的单个 `\n<!--\n| AC-HOME-997 | 退役 |\n-->\n\n"
+        "正文中的单个 `\n\n```md\n| AC-HOME-998 | 围栏内 |\n```\n\n"
+        "<!--\n| AC-HOME-999 | 注释内 |\n-->\n| AC-HOME-001 | 有效 |\n"
+    ) == {"AC-HOME-001"}
+
+
 def test_domain_ac_malformed_shape_rejected(tmp_path: Path) -> None:
     root = _domain_repo(tmp_path, acceptance="atlas-acceptance: AC-HOME-12")
     assert "card_acceptance_invalid" in codes(root)

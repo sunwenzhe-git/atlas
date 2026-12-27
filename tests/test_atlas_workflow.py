@@ -1267,6 +1267,90 @@ def test_archive_retry_never_adopts_a_different_task_by_directory_name(tmp_path:
     assert "索引" in result.stderr
 
 
+def test_archive_index_merges_machine_fields_into_completed_staged_card_on_retry(tmp_path: Path) -> None:
+    root = _git_repo(tmp_path)
+    unit = "STG"
+    active = root / ".atlas/tasks" / unit
+    active.mkdir(parents=True)
+    card = active / "task.json"
+    card.write_text(json.dumps({"id": unit, "status": "in_progress"}), encoding="utf-8")
+    _commit_all(root)
+    rel = card.relative_to(root).as_posix()
+    staged = {"id": unit, "status": "completed", "note": "staged", "staged_only": "keep",
+              "e2e_precondition": {"status": "SKIP"}}
+    card.write_bytes(json.dumps(staged, indent=2).encode())
+    subprocess.run(["git", "add", "--", rel], cwd=root, check=True)
+    gates = {"e2e_precondition": {"status": "PASS"}, "structure_freshness": {"status": "SKIP"}}
+    current = {"id": unit, "status": "completed", "note": "worktree", "worktree_only": "drop", **gates}
+    current_raw = (json.dumps(current, indent=2) + "\n").replace("\n", "\r\n").encode()
+    card.write_bytes(current_raw)
+    lock = root / ".git/index.lock"
+    lock.touch()
+    try:
+        first = run(root, "archive", "--unit", unit, "--json")
+        assert first.returncode == 0 and "索引" in first.stderr, first.stdout + first.stderr
+    finally:
+        lock.unlink()
+    retried = run(root, "archive", "--unit", unit, "--json")
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    new = f".atlas/tasks/archive/{_month()}/{unit}/task.json"
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    expected = json.dumps({**staged, **gates}, indent=2) + "\n"
+    assert indexed == expected.replace("\n", "\r\n").encode()
+    assert (root / new).read_bytes() == current_raw
+    assert not subprocess.check_output(["git", "ls-files", "--", rel], cwd=root)
+
+
+@pytest.mark.parametrize("count", [True, 1], ids=["unchanged", "updated-count"])
+def test_archive_index_only_updates_changed_machine_fields(tmp_path: Path, count: bool | int) -> None:
+    root = _git_repo(tmp_path)
+    card = root / ".atlas/tasks/KEEP/task.json"
+    card.parent.mkdir(parents=True)
+    staged = {"id": "KEEP", "status": "completed", "note": "staged",
+              "e2e_precondition": {"status": "PASS", "count": True}, "structure_freshness": {"status": "SKIP"}}
+    original = json.dumps(staged, separators=(",", ":")).encode()
+    card.write_bytes(original)
+    _commit_all(root)
+    gate = {"status": "PASS", "count": count}
+    card.write_bytes(json.dumps({"id": "KEEP", "status": "completed", "note": "private",
+                                 "e2e_precondition": gate}, indent=2).encode())
+    result = run(root, "archive", "--unit", "KEEP")
+    assert result.returncode == 0, result.stdout + result.stderr
+    new = f".atlas/tasks/archive/{_month()}/KEEP/task.json"
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    actual = json.loads(indexed)
+    assert actual == {**staged, "e2e_precondition": gate}
+    assert type(actual["e2e_precondition"]["count"]) is type(count)
+    if count is True:
+        assert indexed == original
+
+
+@pytest.mark.parametrize("indent,tail,clean", [
+    (2, "", False), (2, "\r\n", False), (None, "\r\n", False), (2, "\r\n", True),
+], ids=["finish", "trailing-crlf", "single-line", "archive-attributes"])
+def test_archive_index_crlf_card_stays_clean_after_merge(
+        tmp_path: Path, indent: int | None, tail: str, clean: bool) -> None:
+    root = _git_repo(tmp_path)  # core.autocrlf=false
+    if clean:
+        (root / ".gitattributes").write_bytes(b".atlas/tasks/archive/**/task.json text eol=crlf\n")
+    card = root / ".atlas/tasks/CRLF/task.json"
+    card.parent.mkdir(parents=True)
+    staged = {"id": "CRLF", "status": "completed" if tail else "in_progress", "note": "same"}
+    card.write_bytes(json.dumps(staged, indent=indent).replace("\n", "\r\n").encode())
+    _commit_all(root)
+    current = {**staged, "status": "completed", "e2e_precondition": {"status": "PASS"},
+               "structure_freshness": {"status": "SKIP"}}
+    current_raw = (json.dumps(current, indent=indent).replace("\n", "\r\n") + tail).encode()
+    card.write_bytes(current_raw)
+    result = run(root, "archive", "--unit", "CRLF", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    new = f".atlas/tasks/archive/{_month()}/CRLF/task.json"
+    assert (root / new).read_bytes() == current_raw
+    indexed = subprocess.check_output(["git", "show", ":" + new], cwd=root)
+    assert indexed == (current_raw.replace(b"\r\n", b"\n") if clean else current_raw)
+    assert subprocess.check_output(["git", "diff", "--name-only"], cwd=root) == b""
+
+
 def test_reindex_archived_card_moves_index_entry(tmp_path: Path) -> None:
     """T7 dogfood 缺陷钉：归档后索引跟随迁移，避免 active + archive 双份同 ID 卡同树。"""
     import shutil as _shutil

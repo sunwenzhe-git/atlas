@@ -627,13 +627,25 @@ def _prd_section1_body(text: str) -> tuple[str | None, str | None]:
         if re.match(r"^ {0,3}##\s", prose[i]):
             end = i
             break
-    return "\n".join(lines[start:end]).strip(), None
+    return "\n".join(lines[start:end]), None
 
 
 _LINK_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _LINK_START_RE = re.compile(
     r"(?P<ref>^ {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*)|(?<!\\)\[(?:\\.|[^\]\\])*\]\([ \t]*")
-_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+_INLINE_CODE_RE = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+
+
+def _migration_prose(body: str) -> list[str]:
+    """按段落遮蔽配对的行内代码；保留行号与列偏移，实际改写仍切原文。"""
+    lines = strip_fences(body).split("\n")
+    prose = "\n".join(line if line.strip() else "" for line in lines)
+
+    def mask(match: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", "`", match[0])
+
+    masked = "\n\n".join(_INLINE_CODE_RE.sub(mask, p) for p in prose.split("\n\n"))
+    return ["" if line.startswith(("    ", "\t")) else line for line in masked.split("\n")]
 
 
 def _link_destination(line: str, start: int, reference: bool) -> tuple[int, int] | None:
@@ -704,7 +716,7 @@ def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path, root
         return rewritten
 
     out = []
-    visible = strip_fences(body).split("\n")
+    visible = _migration_prose(body)
     continuation = False
     for line_no, line in enumerate(body.splitlines(keepends=True), 1):
         if continuation:
@@ -717,13 +729,9 @@ def _rewrite_migration_body(body: str, *, card_dir: Path, target_dir: Path, root
                     out.append(line[:lo] + transform(line[lo:hi]) + line[hi:])
                     continue
             warn(line.strip(), "无法安全识别引用式链接的续行，请人工核对")
-        if not visible[line_no - 1].strip() or line.startswith(("    ", "\t")):
-            out.append(line)
-            continue
-        code = [m.span() for m in _INLINE_CODE_RE.finditer(line)]
         cursor = 0
-        for match in _LINK_START_RE.finditer(line):
-            if match.start() < cursor or any(lo <= match.start() < hi for lo, hi in code):
+        for match in _LINK_START_RE.finditer(visible[line_no - 1]):
+            if match.start() < cursor:
                 continue
             if match.group("ref") and not line[match.end():].strip():
                 continuation = True
@@ -972,7 +980,7 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
                 strip_fences(prd_path.read_text(encoding="utf-8"), require_closed=True)
             except (OSError, ValueError) as exc:
                 return result("error", f"无法安全更新 prd.md：{exc}")
-        body = override_text.strip()
+        body = override_text
     else:
         if not prd_path.is_file():
             return result("error", "缺 prd.md，无法取 §1 正文（可用 --text/--from-file 覆盖）")
@@ -983,8 +991,10 @@ def _migrate_one_card(root: Path, card_dir: Path, meta: dict, *,
         section, err = _prd_section1_body(prd_text)
         if err:
             return result("error", err if "围栏" in err else err + "（可用 --text/--from-file 覆盖）")
-        body = (section or "").strip() or title
-    if not body:
+        body = section or ""
+    # 首行缩进决定 Markdown 代码块语义，只移除正文外围空行。
+    body = body.strip("\r\n")
+    if not body.strip():
         body = title
     if not body:
         return result("error", "正文为空且 title 为空")

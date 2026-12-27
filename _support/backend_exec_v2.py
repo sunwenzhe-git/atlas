@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -69,12 +70,41 @@ def _cap(items: list[str], limit: int = 8) -> str:
     return "、".join(items[:limit]) + f"…（共 {len(items)}）"
 
 
-def _result_stamp(path: Path) -> tuple[int, int, int] | None:
+def _run_for_result(argv: list[str], root: Path, timeout: int, path: Path, label: str) -> None:
+    """运行时让结果路径空出来；没有产出时恢复旧文件，供离线读。"""
+    backup = None
     try:
-        info = path.stat()
-    except OSError:
-        return None
-    return info.st_ino, info.st_mtime_ns, info.st_size
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise _Contract(f"{label}: 结果路径必须在项目内且不是链接：{path}")
+        if path.exists() and not path.is_file():
+            raise _Contract(f"{label}: 结果路径不是普通文件：{path}")
+        if path.is_file():
+            # 构建命令可能清空整个输出目录，旧文件移到项目根下独占的临时位置。
+            with tempfile.NamedTemporaryFile(dir=root, prefix=".atlas-result-", delete=False) as f:
+                backup = Path(f.name)
+            try:
+                path.replace(backup)
+            except OSError:
+                backup.unlink(missing_ok=True)
+                raise
+        try:
+            proc = _run(argv, root, timeout)
+        finally:
+            if (path.is_symlink() or not path.resolve().is_relative_to(root.resolve())
+                    or (path.exists() and not path.is_file())):
+                detail = f"，旧结果保留在 {backup}" if backup else ""
+                raise _NotReady(f"{label}: 结果路径类型已变：{path}{detail}")
+            produced = path.is_file() and path.stat().st_size > 0
+            if backup is not None:
+                if produced:
+                    backup.unlink()
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    backup.replace(path)
+        if not produced:
+            raise _NotReady(f"{label}: command 退出码 {proc.returncode}，本次未生成结果文件：{path}")
+    except OSError as exc:
+        raise _NotReady(f"{label}: 无法隔离或恢复结果文件 {path}：{exc}") from exc
 
 
 def _relative_path(root: Path, value: Any) -> Path | None:
@@ -291,11 +321,7 @@ def _produce_into(
             if not argv:
                 raise _Contract(f"{label}: command 为空")
             result.command = argv
-            previous = _result_stamp(path)
-            proc = _run(argv, root, timeout)
-            if previous is not None and _result_stamp(path) == previous:
-                raise _NotReady(f"{label}: command 退出码 {proc.returncode}，"
-                                f"本次未更新结果文件：{result_file}")
+            _run_for_result(argv, root, timeout, path, label)
         if not path.is_file():
             raise _NotReady(f"{label}: 结果文件不存在：{result_file}")
         records = _records_from_file(path, label)

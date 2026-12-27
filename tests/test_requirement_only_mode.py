@@ -511,6 +511,25 @@ def test_migration_respects_fenced_headings_and_longer_delimiters(tmp_path: Path
     assert "正文结尾" not in old and "人工补充项" in old
 
 
+def test_migration_preserves_code_links_and_rebases_prose(tmp_path: Path) -> None:
+    root = _legacy_project(tmp_path)
+    card = root / ".atlas/tasks/T-OLD"
+    prd = card / "prd.md"
+    (card / "notes.md").write_text("evidence", encoding="utf-8")
+    code = ("    [literal](notes.md)\n\n"
+            "示例 `跨行\n    缩进续行\n[literal](notes.md)\n结束`，"
+            "``包含 `\n[literal](notes.md)`` ")
+    body = code + "正文 [real](notes.md)"
+    prd.write_text(prd.read_text(encoding="utf-8").replace("旧正文第一行\n旧正文第二行", body),
+                   encoding="utf-8")
+    result = run(root, "migrate-legacy", "--unit", "T-OLD", "--apply", "--json")
+    assert result.returncode == 0, result.stdout + result.stderr
+    doc = (root / "product/requirements/T-OLD/requirement.md").read_text(encoding="utf-8")
+    assert code + "正文 [real](../../../.atlas/tasks/T-OLD/notes.md)" in doc
+    links = json.loads(result.stdout)["links"]
+    assert len(links["rewritten"]) == len(links["warn"]) == 1
+
+
 def test_migration_rebases_references_and_nested_work_links(tmp_path: Path) -> None:
     from urllib.parse import unquote
 

@@ -491,14 +491,10 @@ def task_next_action(
                                        "（重跑 verify）；不保留的 git restore 还原后再 finish"}
                 if unconfirmed:
                     notes.append("工作树陈旧（" + " ".join(unconfirmed) + "：类型变更条目没有只读读面）")
-                # status 的共享加载器只枚举根树，不能用它排除多树检查候选。
-                advisory_staged = current_staged
-                if staged_loader is not None and len(report_trees or []) > 1:
-                    advisory_staged = None
                 blocker = check_state_blocker(
                     root, task_dir,
                     might_apply=lambda candidate: _check_might_apply(
-                        root, candidate, advisory_staged, report_trees))
+                        root, candidate, current_staged, report_trees))
                 if blocker:
                     return {"stage": "verify", "command": "", "summary": blocker[1]}
                 summary = "最新审查已 PASS，若无新增未审改动可执行 finish 收口"

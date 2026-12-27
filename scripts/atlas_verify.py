@@ -410,12 +410,25 @@ def step_backfill(root: Path, *, before: dict[Path, tuple | None] | None = None,
             "duration_ms": int((time.perf_counter() - started) * 1000)}
 
 
+def _toolchain_digest(root: Path) -> str | None:
+    # 与装配器同一文件集；只读现场字节，运行日志和任务卡不参与判定。
+    from pkg_digest import digest
+
+    try:
+        return digest(root)
+    except (OSError, ValueError):
+        return None
+
+
 def _verification_target(root: Path) -> dict:
     """复用控制台的验收对象指纹；索引取回填后的最终内容。"""
     console, _ = _import_console()
     # 控制台轮询缓存只在单次取样内有效。等长替换可能保留原 mtime。
     console._APP_FILE_CACHE.clear()
     lay = load_layout(root)
+    installed = root / ".atlas"
+    executor = Path(__file__).resolve().parents[1]
+    tools = _toolchain_digest(installed)
     return {
         "app": console.app_fingerprint(root),
         "scripts": console.scripts_hash(root),
@@ -424,7 +437,8 @@ def _verification_target(root: Path) -> dict:
         "index": console._content_digest(lay.e2e_index),
         "profile": console._content_digest(lay.stack_profile),
         "manifest": console._content_digest(lay.e2e_scripts_dir / e2e_external.EXTERNAL_MANIFEST_NAME),
-        "check": console._content_digest(root / ".atlas/scripts/atlas_check.py"),
+        "check": tools,
+        "executor": tools if executor == installed else _toolchain_digest(executor),
     }
 
 
@@ -459,7 +473,7 @@ def _reusable_archive(root: Path) -> bool:
         gates = [row for row in report["rows"] if _is_e2e_row(row)]
         return bool(gates and all(r["status"] in ("ok", "WARN") for r in gates)
                     and (d / "README.md").read_text(encoding="utf-8") == _archive_readme(report)
-                    and report["target"].get("app")
+                    and all(report["target"].get(key) for key in ("app", "check", "executor"))
                     and report["target"] == _verification_target(root))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
