@@ -690,7 +690,7 @@ def test_platform_replace_rechecks_disk_state_before_overwriting(tmp_path, monke
     _full_install(root)
     rel = ".agents/skills/atlas-e2e/SKILL.md"
     target = root / rel
-    target.write_text("previous version\n", encoding="utf-8")
+    target.write_bytes(b"previous version\n")  # write_bytes：落盘 LF，Windows 不翻成 CRLF（否则期望哈希对不上）
     m = _manifest(root)
     assert isinstance(m.get("platform"), dict), "MANIFEST 须含平台段 platform"
     m["platform"][rel] = _sha(target)
@@ -724,7 +724,7 @@ def test_platform_retire_rechecks_disk_state_before_removing(tmp_path, monkeypat
     rel = ".agents/skills/atlas-old/SKILL.md"
     target = root / rel
     target.parent.mkdir(parents=True)
-    target.write_text("retired skill\n", encoding="utf-8")
+    target.write_bytes(b"retired skill\n")  # write_bytes：落盘 LF，Windows 不翻成 CRLF
     m = _manifest(root)
     assert isinstance(m.get("platform"), dict), "MANIFEST 须含平台段 platform"
     m["platform"][rel] = _sha(target)
