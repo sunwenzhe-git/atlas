@@ -343,6 +343,17 @@
 在此之前，件 1 的状态应读作「设计已双评到 r4，撤销提示的边界分档待测试坐实」。
 **→ 已由落刀批补齐**：§6 的 ①–①f（含负断言 4 条 + 件 2 的 2 条）已实写并真跑，见 §8。
 
+### 7.11 落刀后独立复核（2026-12-27，补 §7.9 缺口）
+
+- 落刀并发布后（子代理换模型后额度恢复）请 r1 的 A 路评审对**最终落盘代码**复核：`_support/post_merge_check.py`
+  （五档判定 / `run_check` / `render_text`）+ `scripts/atlas_workflow.py` 的 `_merged()` 接线 + post_merge 族测试（含 M419–M422）。
+- 裁决：**通过**——五档顺序（noop → foreign_merge → unknown → merge `-m 1` → ff 区间 → manual）成立；快进用 `head == tip` 判、
+  不按父提交数；`pre_merge_state` 先于 merge 取数；`_merged` 的退出码（FAIL ⇒ `EXIT_GATE_FAIL`；ok / unavailable / skipped ⇒ 0）
+  与 JSON 键成立；合并失败路径未动；**无新 Blocker / Major**。
+- Minor（3 条，**不修、记为已知**）：非 JSON 失败时文本模式不显示 `detail`；no-op 重跑仍打印「已合并」；
+  ⓪′ 档防御性不可达（`MERGE_HEAD` 存在时 git 本就拒绝再 merge）。
+- §7.9–7.10 的「r5/r6 增量未经独立复核」缺口至此关闭。
+
 ## 8. 落刀记录（2026-12-27）
 
 - **拍板**：维护者 2026-12-27 原话「那就全部按你推荐的来」= 三件全落 + §5 六问全取建议值 + 观察室 Superplane 行 (b) 以件 3 换形结案。
