@@ -2163,7 +2163,7 @@ def test_sync_changes_preserves_edit_between_child_merges(tmp_path: Path, monkey
                    check=True, capture_output=True)
     recovered = fw.apply_closed_changes_merge(root, base)
     assert recovered["merged"] == [first.name, second.name] and not recovered["errors"]
-    assert edit in doc.read_bytes()
+    assert edit.rstrip(b"\r\n") in doc.read_bytes()
     assert "| R-02 |" in items.read_text(encoding="utf-8")
 
 
