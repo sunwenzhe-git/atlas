@@ -6,6 +6,11 @@
 
 ---
 
+## [v0.7.0-beta.9] - 2026-12-28
+
+- fix(workflow): 需求变更收口不再向 `base/requirement.md` 自动追加 `## 变更 <CHG-id>` 节，改为核验显式语义重写后的来源 marker（`<!-- atlas:merged-change:<CHG-id> sha256:<norm-sha256> -->`；`sha256` 统一 LF 并剥离机器改写的 `**状态**`/`**fact_snapshot**` 块）、`items.md` 新增条目与 `AC_ID_RE` 覆盖；预检前置且直返 `conflict` 零写盘，索引 blob 同步校验 `sha256`；存量裸 marker 与存量 `已收口` 手工变更节向后兼容（`RFC-20261228-01`，#150）。升级注意：在途未收口变更执行 `finish` 时须先重写 `base/requirement.md` 并 `git add`。
+- feat(solution): 新增 `atlas solution requirement change|bug|close` 支持 solution 根父需求增量；`record.json` schema 增 `source.mode="solution"`（仅在合法 federated solution 根允许以非空 `documents[]` 替代 `implementation_files`，单仓 `staged`/`range` 约束不变，`atlas.solution.yaml` 仅 `confirmed`）；`solution check` 复用 `validate_increment_lineage.validate_base` 与 `validate_record` 校验 `requirements[]` 父需求 `changes/`/`bugs/`（同步阻断 `lock --update`）（`RFC-20261228-02`，#151）。
+
 ## [v0.7.0-beta.8] - 2026-12-27
 
 - 工作流逐项保留失败检查的命令摘要，按需求和依赖派工。多仓进度、审查报告复用和续跑审计核对当前候选（#131–#133）。
