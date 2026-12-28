@@ -117,9 +117,44 @@ def test_requirement_change_record_uses_typed_report_and_dedupe() -> None:
 
 def test_schema_ready_requires_implementation_and_resolved_state() -> None:
     ready = next(item for item in SCHEMA["allOf"]
-                 if item.get("if", {}).get("properties", {}).get("backflow_status", {}).get("enum") == ["ready", "applied"])
+                 if item.get("if", {}).get("properties", {}).get("backflow_status", {}).get("enum") == ["ready", "applied"]
+                 and "source" not in item.get("if", {}).get("properties", {}))
     then = ready["then"]["properties"]
-    assert then["source"]["properties"]["implementation_files"]["minItems"] == 1
     assert then["impact"]["minItems"] == 1
     assert then["documents"]["minItems"] == 1
     assert then["conflicts"]["items"]["properties"]["status"]["const"] == "resolved"
+    impl_gate = next(item for item in SCHEMA["allOf"]
+                     if item.get("if", {}).get("properties", {}).get("source", {}).get("properties", {}).get("mode", {}).get("enum") == ["staged", "range"])
+    assert impl_gate["then"]["properties"]["source"]["properties"]["implementation_files"]["minItems"] == 1
+
+
+def test_schema_solution_mode_allows_empty_implementation_files_with_documents() -> None:
+    record = records.new_record(
+        "CHG-20261228-01", "REQ-001#R-01", "prod", "a" * 64,
+        report_path="work/变更请求.md", source_mode="solution",
+    )
+    doc_sha = "b" * 64
+    record["backflow_status"] = "applied"
+    record["root_cause"] = "方案层规则变更"
+    record["impact"] = [{
+        "id": "impact-1", "conflict_id": None, "kind": "prd",
+        "target": "product/facts/demo-facts.md#L1", "evidence": "doc diff", "action": "confirmed",
+    }]
+    record["documents"] = [{
+        "path": "product/facts/demo-facts.md", "action": "confirmed",
+        "version": {"supported": False, "before": None, "after": None},
+        "change_ref": None, "before_sha256": doc_sha, "after_sha256": doc_sha,
+    }]
+    records.refresh_hashes(record)
+    assert record["source"]["implementation_files"] == []
+    assert "solution" in SCHEMA["properties"]["source"]["properties"]["mode"]["enum"]
+    # 校验 Draft 2020-12 allOf 中 staged/range 规则不命中 mode=solution
+    mode_gate = next(
+        item for item in SCHEMA["allOf"]
+        if item.get("if", {}).get("properties", {}).get("source", {}).get("properties", {}).get("mode", {}).get("enum") == ["staged", "range"]
+    )
+    assert mode_gate["if"]["required"] == ["backflow_status", "source"]
+    assert mode_gate["if"]["properties"]["source"]["required"] == ["mode"]
+    assert record["source"]["mode"] not in mode_gate["if"]["properties"]["source"]["properties"]["mode"]["enum"]
+    # 静态无 root 的 validate_record 必须拒绝伪造 source.mode=solution
+    assert any("root" in f for f in records.validate_record(record))

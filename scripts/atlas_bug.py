@@ -20,9 +20,9 @@ from _support.bug_backflow import (
     source_snapshot, staged_paths, strict_requirement_fields, validate_backflow,
 )
 from _support.bug_record import (
-    BugRecordError, RECORD_FILE, REPORT_PATH_CHOICES, append_history, dedupe_key_for, new_record,
-    read_record, refresh_hashes, resolve_report_path, sha256_bytes, utc_now, validate_record,
-    write_record,
+    BugRecordError, RECORD_FILE, REPORT_PATH_CHOICES, append_history, dedupe_key_for,
+    is_federated_solution_root, new_record, read_record, refresh_hashes, resolve_report_path,
+    sha256_bytes, utc_now, validate_record, write_record,
 )
 from _support.layout import LayoutError, load_layout
 from _support.workflow_causes import exit_code_for
@@ -449,16 +449,21 @@ def run(args: argparse.Namespace, root: Path) -> int:
             raise BackflowError("link 至少需要 --commit 或 --pr", cause="bug_backflow_missing")
         changed = _append_links(record, args)
         if changed and not args.dry_run:
-            write_record(req_root, record)
+            write_record(req_root, record, root=root)
         _emit({"status": "ok", "unchanged": not changed, "unit": args.unit, "bug": args.unit,
                "links": record["links"]}, args.json)
         return 0
 
     mode, base = _mode_and_base(root, args.from_)
+    head_override: str | None = None
+    if is_federated_solution_root(root) and req_root.parent.name in INCREMENT_CONTAINERS:
+        head_override = "WORKTREE" if mode == "staged" else (base or "HEAD")
+        base = "HEAD" if mode == "staged" else (base or "HEAD")
+        mode = "solution"
     excludes = fingerprint_excludes(root, req_root)
     existing_artifacts = artifact_paths(root, req_root, record)
     source = source_snapshot(root, mode, base, existing_artifacts,
-                             exclude_prefixes=excludes)
+                             exclude_prefixes=excludes, head=head_override, req_root=req_root)
 
     def _same_source(snapshot: dict) -> bool:
         return (snapshot["sha256"] == record["source"]["sha256"]
@@ -478,7 +483,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
                 raise BackflowError("重放决策与本轮已应用签字不一致", cause="bug_backflow_pending")
         changed = _append_links(record, args) or metadata_changed
         if changed and not args.dry_run:
-            write_record(req_root, record)
+            write_record(req_root, record, root=root)
         payload = {"status": "ok", "unchanged": not changed, "unit": args.unit,
                    "bug": args.unit, "source_sha256": record["source"]["sha256"]}
         if args.commit or args.pr:
@@ -505,12 +510,13 @@ def run(args: argparse.Namespace, root: Path) -> int:
             decision_paths.add(item["path"])
     analysis_artifacts = existing_artifacts | decision_paths
     analysis_source = source_snapshot(root, mode, base, analysis_artifacts,
-                                      exclude_prefixes=excludes)
+                                      exclude_prefixes=excludes, head=head_override, req_root=req_root)
     impacts, conflicts = analyze_impact(root, req_root, analysis_source, analysis_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
     final_artifacts = analysis_artifacts | set(confirmed)
-    source = source_snapshot(root, mode, base, final_artifacts, exclude_prefixes=excludes)
+    source = source_snapshot(root, mode, base, final_artifacts,
+                             exclude_prefixes=excludes, head=head_override, req_root=req_root)
     same = _same_source(source)
     merged = {item.get("id"): dict(item) for item in (record.get("conflicts") or [])
               if isinstance(item, dict)}
@@ -535,7 +541,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     if args.decision_file:
         baseline_artifacts = existing_artifacts | set(confirmed)
         decision_baseline = source_snapshot(root, mode, base, baseline_artifacts,
-                                            exclude_prefixes=excludes)
+                                            exclude_prefixes=excludes, head=head_override, req_root=req_root)
         replacements = _decision_replacements(root, req_root, record,
                                               decision_baseline["sha256"],
                                               Path(args.decision_file))
@@ -560,7 +566,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
         record["backflow_status"] = "needs_decision"
         append_history(record, "analysis", source_sha256=source["sha256"],
                        document_sha256={})
-        write_record(req_root, record)
+        write_record(req_root, record, root=root)
         _emit({"status": "conflict", "cause": "bug_backflow_pending",
                "unit": args.unit, "bug": args.unit, "conflicts": open_conflicts,
                "record": (req_root / RECORD_FILE).relative_to(root).as_posix()}, args.json)
@@ -576,7 +582,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     def finalize() -> None:
         _assert_increment_lineage(root, req_root)
         if _append_links(record, args):
-            write_record(req_root, record)
+            write_record(req_root, record, root=root)
         if args.auto_stage:
             _stage_artifacts(root, req_root, record)
 

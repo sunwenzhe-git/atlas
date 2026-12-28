@@ -103,7 +103,9 @@ def _is_merged_duplicate(base: Path, first: Path, second: Path,
         text = (base / "requirement.md").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return f"<!-- atlas:merged-change:{change.name} -->" in text
+    from _support.fact_writeback import extract_merged_change_markers
+    info = extract_merged_change_markers(text, change.name)
+    return not info["malformed"] and not info["conflict"] and info["count"] == 1
 
 
 EXEMPTION_REL = Path("reviews") / "legacy-increment-landing.md"
@@ -355,6 +357,86 @@ def validate_node(root: Path, node: Path) -> Result:
     return res
 
 
+def validate_base(root: Path, base: Path, *,
+                  res: Result | None = None,
+                  exemptions: dict | None = None,
+                  table_exists: bool = False) -> Result:
+    """校验单个 base 的容器/子节点 symlink、节点结构及同谱系跨节点 `R-NN` 唯一性。"""
+    root = Path(root).resolve()
+    base = Path(base).resolve()
+    if res is None:
+        res = Result()
+    base_rel = base.relative_to(root).as_posix()
+    lineage_ids = _lineage_item_ids(base)
+    for container in INCREMENT_CONTAINERS:
+        container_dir = base / container
+        if not container_dir.exists() and not container_dir.is_symlink():
+            continue
+        if container_dir.is_symlink():
+            res.add(f"container:{base_rel}/{container}", "FAIL",
+                    f"{base_rel}/{container} 为 symlink：拒绝目录逃逸")
+            continue
+        if not container_dir.is_dir():
+            res.add(f"container:{base_rel}/{container}", "WARN",
+                    f"{base_rel}/{container} 不是目录")
+            continue
+        for child in sorted(container_dir.iterdir()):
+            child_rel = child.relative_to(root).as_posix()
+            if child.is_symlink():
+                res.add(f"node:{child_rel}", "FAIL",
+                        f"{child_rel} 为 symlink：拒绝目录逃逸")
+                continue
+            if not child.is_dir():
+                res.add(f"node:{child_rel}", "WARN",
+                        f"{child_rel} 放在 {container}/ 下但不是节点目录")
+                continue
+            doc = child / "requirement.md"
+            if (doc.is_symlink()
+                    and NODE_ID_PATTERNS[container].fullmatch(child.name)):
+                res.add(f"doc-symlink:{child_rel}", "FAIL",
+                        f"{child_rel}/requirement.md 为 symlink：拒绝目录逃逸")
+                continue
+            if not doc.is_file() or doc.is_symlink():
+                suffix = (_legacy_suffix(child_rel, exemptions, table_exists, "unknown")
+                          if exemptions is not None else "")
+                res.add(f"legacy-material:{child_rel}", "WARN",
+                        f"{child_rel} 无 requirement.md：旧来源材料语义"
+                        f"（{container}/ 只作节点容器）" + suffix)
+                continue
+            _check_node(root, base, child, container, lineage_ids, res)
+
+    seen: dict[str, tuple[Path, list[str]]] = {}
+    for node in requirement_lineage_nodes(base):
+        items = node / ITEMS_FILE
+        if not items.is_file() or items.is_symlink():
+            continue
+        try:
+            text = items.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        node_rel = node.relative_to(root).as_posix()
+        node_seen: set[str] = set()
+        for row in _table_rows(text):
+            if not row or not row[0].strip():
+                continue
+            item_id = row[0].strip()
+            if item_id in node_seen:
+                res.add(f"lineage:{base_rel}", "FAIL",
+                        f"节点内条目 ID 重复：{item_id}（{node_rel}）")
+                continue
+            node_seen.add(item_id)
+            if item_id in seen:
+                prev_node, prev_row = seen[item_id]
+                if _is_merged_duplicate(base, prev_node, node, prev_row, row):
+                    continue
+                prev_rel = prev_node.relative_to(root).as_posix()
+                res.add(f"lineage:{base_rel}", "FAIL",
+                        f"谱系条目 ID 复用：{item_id}（{prev_rel} / {node_rel}）")
+            else:
+                seen[item_id] = (node, row)
+    return res
+
+
 def validate(root: Path) -> Result:
     res = Result()
     try:
@@ -383,76 +465,7 @@ def validate(root: Path) -> Result:
                     + _legacy_suffix(base_rel, exemptions, table_exists, kind)
                     + "；处置指引：新节点请落 <base>/changes/<CHG-id>/ 或 <base>/bugs/<BUG-id>/"
                     "（旧顶层为历史留档，atlas 不提供搬迁命令，见 QUEUE 第二档）")
-        lineage_ids = _lineage_item_ids(base)
-        for container in INCREMENT_CONTAINERS:
-            container_dir = base / container
-            if not container_dir.exists() and not container_dir.is_symlink():
-                continue
-            if container_dir.is_symlink():
-                res.add(f"container:{base_rel}/{container}", "FAIL",
-                        f"{base_rel}/{container} 为 symlink：拒绝目录逃逸")
-                continue
-            if not container_dir.is_dir():
-                res.add(f"container:{base_rel}/{container}", "WARN",
-                        f"{base_rel}/{container} 不是目录")
-                continue
-            for child in sorted(container_dir.iterdir()):
-                child_rel = child.relative_to(root).as_posix()
-                if child.is_symlink():
-                    res.add(f"node:{child_rel}", "FAIL",
-                            f"{child_rel} 为 symlink：拒绝目录逃逸")
-                    continue
-                if not child.is_dir():
-                    res.add(f"node:{child_rel}", "WARN",
-                            f"{child_rel} 放在 {container}/ 下但不是节点目录")
-                    continue
-                doc = child / "requirement.md"
-                # 节点名 + requirement.md symlink ⇒ FAIL（与容器级 symlink 同口径）；
-                # 只有“不匹配节点名且无 requirement.md”才走旧来源材料 WARN。
-                if (doc.is_symlink()
-                        and NODE_ID_PATTERNS[container].fullmatch(child.name)):
-                    res.add(f"doc-symlink:{child_rel}", "FAIL",
-                            f"{child_rel}/requirement.md 为 symlink：拒绝目录逃逸")
-                    continue
-                if not doc.is_file() or doc.is_symlink():
-                    res.add(f"legacy-material:{child_rel}", "WARN",
-                            f"{child_rel} 无 requirement.md：旧来源材料语义"
-                            f"（{container}/ 只作节点容器）"
-                            + _legacy_suffix(child_rel, exemptions, table_exists, "unknown"))
-                    continue
-                _check_node(root, base, child, container, lineage_ids, res)
-
-    for base in bases:
-        base_rel = base.relative_to(root).as_posix()
-        seen: dict[str, tuple[Path, list[str]]] = {}
-        for node in requirement_lineage_nodes(base):
-            items = node / ITEMS_FILE
-            if not items.is_file() or items.is_symlink():
-                continue
-            try:
-                text = items.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            node_rel = node.relative_to(root).as_posix()
-            node_seen: set[str] = set()
-            for row in _table_rows(text):
-                if not row or not row[0].strip():
-                    continue
-                item_id = row[0].strip()
-                if item_id in node_seen:
-                    res.add(f"lineage:{base_rel}", "FAIL",
-                            f"节点内条目 ID 重复：{item_id}（{node_rel}）")
-                    continue
-                node_seen.add(item_id)
-                if item_id in seen:
-                    prev_node, prev_row = seen[item_id]
-                    if _is_merged_duplicate(base, prev_node, node, prev_row, row):
-                        continue
-                    prev_rel = prev_node.relative_to(root).as_posix()
-                    res.add(f"lineage:{base_rel}", "FAIL",
-                            f"谱系条目 ID 复用：{item_id}（{prev_rel} / {node_rel}）")
-                else:
-                    seen[item_id] = (node, row)
+        validate_base(root, base, res=res, exemptions=exemptions, table_exists=table_exists)
     return res
 
 

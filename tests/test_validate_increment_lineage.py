@@ -386,6 +386,46 @@ class IncrementLineageTests(unittest.TestCase):
                             for item in payload["orphan_links"]), payload)
         self.assertTrue(orphan.is_dir(), "inventory 不得搬移/删除节点")
 
+    def test_merged_duplicate_accepts_sha256_marker_and_rejects_fenced_or_conflict(self) -> None:
+        """RFC-20261228-01：sha256 marker 放行已并入重复条目；围栏/双 marker/畸形 marker 拒绝放行。"""
+        sha = "a" * 64
+        self._base("base", items=("R-01",))
+        node = self._node("changes", "CHG-20261228-01", "需求变更",
+                          status="已收口", items=("R-02",))
+        row = "| R-02 | p2 | 变更 | 同步条目 |"
+        (node / "items.md").write_text(
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            f"{row}\n\n条目总数：1\n", encoding="utf-8")
+        self._write(
+            "product/requirements/base/items.md",
+            "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-01 | p1 | 正文 | 初始条目 |\n"
+            f"{row}\n\n条目总数：2\n",
+        )
+        base_doc = self.root / "product/requirements/base/requirement.md"
+        orig = base_doc.read_text(encoding="utf-8")
+
+        base_doc.write_text(
+            orig + f"\n<!-- atlas:merged-change:CHG-20261228-01 sha256:{sha} -->\n",
+            encoding="utf-8")
+        self.assertTrue(lineage.validate(self.root).ok)
+
+        base_doc.write_text(
+            orig + f"\n```\n<!-- atlas:merged-change:CHG-20261228-01 sha256:{sha} -->\n```\n",
+            encoding="utf-8")
+        self.assertFalse(lineage.validate(self.root).ok)
+
+        base_doc.write_text(
+            orig + "\n<!-- atlas:merged-change:CHG-20261228-01 -->\n"
+            f"<!-- atlas:merged-change:CHG-20261228-01 sha256:{sha} -->\n",
+            encoding="utf-8")
+        self.assertFalse(lineage.validate(self.root).ok)
+
+        base_doc.write_text(
+            orig + "\n<!-- atlas:merged-change:CHG-20261228-01 sha256:bad -->\n",
+            encoding="utf-8")
+        self.assertFalse(lineage.validate(self.root).ok)
+
 
 if __name__ == "__main__":
     unittest.main()

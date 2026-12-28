@@ -22,7 +22,7 @@ IMPACT_KINDS = ("prd", "ac", "e2e", "spec")
 IMPACT_ACTIONS = ("update", "confirmed", "pending")
 CONFLICT_STATUSES = ("open", "resolved")
 HISTORY_EVENTS = ("bootstrap", "analysis", "decision_applied", "validated", "linked")
-SOURCE_MODES = ("staged", "range")
+SOURCE_MODES = ("staged", "range", "solution")
 OBJECT_TYPES = ("blob", "symlink", "commit", "unknown")
 REPORT_PATH_CHOICES = {
     "缺陷": ("work/缺陷报告.md", "缺陷报告.md"),
@@ -190,28 +190,68 @@ def _requirement_metadata(req_root: Path) -> dict[str, str]:
     return fields
 
 
+def is_federated_solution_root(root: Path | None) -> bool:
+    """严格判定 federated solution 根：拒 symlink、空文件、坏清单（RFC-20261228-02）。"""
+    if root is None:
+        return False
+    manifest = Path(root) / "atlas.solution.yaml"
+    if manifest.is_symlink() or not manifest.is_file():
+        return False
+    try:
+        text = manifest.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    if not text.strip():
+        return False
+    try:
+        from _support.solution import parse_manifest_text
+        data = parse_manifest_text(text)
+    except Exception:  # noqa: BLE001
+        return False
+    return str(data.get("mode") or "").strip() == "federated"
+
+
+def is_allowed_document_path(root: Path, req_root: Path, rel: str) -> tuple[Path | None, str | None]:
+    """单源文档白名单判定（供 `_document_path_findings` 与 `_safe_document_path` 共用）。
+
+    返回 `(candidate, error_reason)`；在 federated solution 根下额外精确放行根级
+    `atlas.solution.yaml`（非 symlink，绝不做前缀放行）。
+    """
+    if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+        return None, "不是合法项目根相对路径"
+    root = Path(root).resolve()
+    raw = root / rel
+    if raw.is_symlink():
+        return None, "不得为 symlink"
+    try:
+        candidate = raw.parent.resolve() / raw.name
+        layout = load_layout(root)
+    except (OSError, RuntimeError, LayoutError):
+        return None, "无法解析"
+    if root not in candidate.parents:
+        return None, "逃逸项目根"
+    if candidate.is_symlink():
+        return None, "不得为 symlink"
+    solution_manifest = (root / "atlas.solution.yaml").resolve()
+    if is_federated_solution_root(root) and candidate == solution_manifest:
+        return candidate, None
+    allowed = [layout.assets_root.resolve(), layout.adr_dir.resolve(),
+               layout.prd_dir.resolve(), layout.e2e_dir.resolve(),
+               Path(req_root).resolve(), (root / ".atlas/spec").resolve()]
+    if not any(candidate == base or base in candidate.parents for base in allowed):
+        return None, "不在合法资产/spec 面"
+    return candidate, None
+
+
 def _document_path_findings(root: Path | None, req_root: Path | None,
                             rel: object, label: str) -> list[str]:
     if not isinstance(rel, str) or not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
         return [f"{label} 不是合法项目根相对路径"]
     if root is None or req_root is None:
         return []
-    root = root.resolve()
-    raw = root / rel
-    if raw.is_symlink():
-        return [f"{label} 不得为 symlink"]
-    try:
-        candidate = raw.parent.resolve() / raw.name
-        layout = load_layout(root)
-    except (OSError, RuntimeError, LayoutError):
-        return [f"{label} 无法解析"]
-    if root not in candidate.parents:
-        return [f"{label} 逃逸项目根"]
-    allowed = [layout.assets_root.resolve(), layout.adr_dir.resolve(),
-               layout.prd_dir.resolve(), layout.e2e_dir.resolve(),
-               req_root.resolve(), (root / ".atlas/spec").resolve()]
-    if not any(candidate == base or base in candidate.parents for base in allowed):
-        return [f"{label} 不在合法资产/spec 面"]
+    candidate, err = is_allowed_document_path(root, req_root, rel)
+    if err is not None or candidate is None:
+        return [f"{label} {err or '无法解析'}"]
     req_rel = candidate.relative_to(req_root.resolve()).as_posix() if req_root.resolve() in candidate.parents else ""
     if req_rel in (RECORD_FILE, *ALL_REPORT_PATHS):
         return [f"{label} 不得指向台账或变更/缺陷报告自身"]
@@ -481,12 +521,20 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
                 findings.append(f"links.{key} 不得重复")
 
     status = record.get("backflow_status")
+    source_mode = source.get("mode") if isinstance(source, dict) else None
     if status in ("ready", "applied"):
         if not str(record.get("root_cause") or "").strip():
             findings.append("ready/applied 必须非空 root_cause")
         if not impact_items or not document_items:
             findings.append("ready/applied 必须同时有 impact 与 documents")
-        if not isinstance(source, dict) or not source.get("implementation_files"):
+        impl_files = source.get("implementation_files") if isinstance(source, dict) else None
+        if source_mode == "solution":
+            if not impl_files:
+                if root is None:
+                    findings.append("source.mode=solution 必须传入 root 核验 federated solution 根")
+                elif not is_federated_solution_root(root):
+                    findings.append("source.mode=solution 仅允许在合法 federated solution 根下使用")
+        elif not isinstance(source, dict) or not impl_files:
             findings.append("ready/applied 必须至少有一个实现文件")
         if any(item.get("action") == "pending" for item in impact_items):
             findings.append("ready/applied 不得保留 pending impact")
@@ -523,11 +571,14 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
 
 
 def new_record(slug: str, related: str, stage: str, report_sha256: str,
-               report_path: str = REPORT_PATHS["缺陷"]) -> dict:
+               report_path: str = REPORT_PATHS["缺陷"], *,
+               source_mode: str = "staged") -> dict:
     if stage not in STAGES:
         raise BugRecordError(f"非法 stage：{stage!r}")
     if report_path not in ALL_REPORT_PATHS:
         raise BugRecordError(f"非法 report.path：{report_path!r}")
+    if source_mode not in SOURCE_MODES:
+        raise BugRecordError(f"非法 source.mode：{source_mode!r}")
     kind = next(key for key, values in REPORT_PATH_CHOICES.items() if report_path in values)
     now = utc_now()
     record = {
@@ -548,7 +599,7 @@ def new_record(slug: str, related: str, stage: str, report_sha256: str,
             "event_sha256": "",
         }],
         "source": {
-            "mode": "staged", "base": "HEAD", "head": "WORKTREE",
+            "mode": source_mode, "base": "HEAD", "head": "WORKTREE",
             "implementation_files": [], "sha256": "",
         },
         "links": {"commits": [], "pull_requests": []},
@@ -606,8 +657,44 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         raise
 
 
-def write_record(requirement_root: Path, record: dict) -> None:
-    findings = validate_record(record, requirement_root=Path(requirement_root))
+def _verify_active_solution_documents(root: Path, record: dict) -> list[str]:
+    """跃迁到 ready/applied 时核验 solution 文档真实存在且 after_sha256 匹配磁盘（R2-M1）。"""
+    findings: list[str] = []
+    root = Path(root).resolve()
+    docs = record.get("documents") or []
+    verified = 0
+    for item in docs:
+        if not isinstance(item, dict):
+            continue
+        rel = item.get("path")
+        after_sha = item.get("after_sha256")
+        if not isinstance(rel, str) or not rel:
+            continue
+        p = root / rel
+        if not p.is_file() or p.is_symlink():
+            findings.append(f"solution 回推文档缺失或为 symlink：{rel}")
+            continue
+        actual = sha256_bytes(p.read_bytes())
+        if actual != after_sha:
+            findings.append(f"solution 回推文档哈希与磁盘不一致：{rel}")
+            continue
+        verified += 1
+    if verified < 1:
+        findings.append("source.mode=solution 进入 ready/applied 至少须有一份磁盘校验通过的 documents 项")
+    return findings
+
+
+def write_record(requirement_root: Path, record: dict, *, root: Path | None = None) -> None:
+    findings = validate_record(record, requirement_root=Path(requirement_root), root=root)
+    if (not findings
+            and isinstance(record, dict)
+            and record.get("backflow_status") in ("ready", "applied")
+            and isinstance(record.get("source"), dict)
+            and record["source"].get("mode") == "solution"):
+        if root is None:
+            findings.append("source.mode=solution 写盘必须传入 root")
+        else:
+            findings.extend(_verify_active_solution_documents(root, record))
     if findings:
         raise BugRecordError("；".join(findings))
     atomic_write_bytes(Path(requirement_root) / RECORD_FILE,

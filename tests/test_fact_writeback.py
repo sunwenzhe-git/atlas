@@ -520,11 +520,26 @@ def test_gate_happy_path_applies_and_advances(tmp_path: Path, monkeypatch) -> No
     assert gate2["skipped_reason"] == "already_closed"
 
 
-def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatch) -> None:
-    """M395 / M411：变更收口 delta 与条目并入 base，外层始终是唯一最新需求事实（可重跑幂等）。
+def _rewrite_base_with_marker(base: Path, node: Path, *, body_note: str = "",
+                              bare: bool = False, stage: bool = False, root: Path | None = None) -> str:
+    """按 RFC-20261228-01 把变更语义重写进 base/requirement.md 并附加来源 marker。"""
+    import _support.fact_writeback as fw
+    doc = base / "requirement.md"
+    marker = (fw.merged_change_marker(node.name) if bare
+              else fw.merged_change_marker(node.name, fw.change_doc_sha256(node / "requirement.md")))
+    text = doc.read_text(encoding="utf-8").rstrip("\n")
+    if body_note:
+        text += f"\n\n{body_note}"
+    text += f"\n\n{marker}\n"
+    doc.write_text(text, encoding="utf-8", newline="\n")
+    if stage and root is not None:
+        subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                       check=True, capture_output=True)
+    return marker
 
-    禁用 `merge_change_into_base`（置空返回）⇒ 本用例必红（M395）。
-    """
+
+def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatch) -> None:
+    """M395 / M411：未重写 base 拦截且零域写盘；重写带 sha256 marker 后并入 items、不追加变更节、幂等。"""
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
     base = _prepare_gate_fixture(root)
@@ -555,11 +570,25 @@ def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatc
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
         "| R-02 | p2 | 变更 | 变更后的条目原文 |\n\n条目总数：1\n", encoding="utf-8")
     rel = node.relative_to(root).as_posix()
+    before_facts = (root / "product" / "facts" / "demo-facts.md").read_bytes()
+    # 未重写 base ⇒ 预检直返 conflict、零域写盘、不推进（M395）
+    unrewritten = run_closeout_gate(root, rel)
+    assert unrewritten["status"] == "conflict" and not unrewritten["status_advanced"], unrewritten
+    assert unrewritten["conflict_code"] == "base_rewrite_required"
+    assert (root / "product" / "facts" / "demo-facts.md").read_bytes() == before_facts
+    assert "## 变更 CHG-20261202-01" not in (base / "requirement.md").read_text(encoding="utf-8")
+    # 语义重写 base 并带 sha256 marker，但不暂存 ⇒ precheck 返回 base_merge_unstaged
+    marker = _rewrite_base_with_marker(base, node, body_note="演示功能丙已生效。")
+    unstaged = run_closeout_gate(root, rel)
+    assert unstaged["status"] == "conflict" and unstaged["conflict_code"] == "base_merge_unstaged", unstaged
+    doc = base / REQUIREMENT_DOC_FILE
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
     before = {p: p.read_bytes() for p in (
         node / REQUIREMENT_DOC_FILE, base / REQUIREMENT_DOC_FILE, base / "items.md",
         root / "product" / "facts" / "demo-facts.md",
     )}
-    # 域已写入、尚未暂存时并入 base 失败：恢复本轮，不能将失败写成已应用。
+    # 域已写入、尚未暂存时并入 base 失败：恢复本轮，不能将失败写成已应用（M411）。
     def fail_merge(*args, **kwargs):
         assert "演示功能丙" in (root / "product/facts/demo-facts.md").read_text(encoding="utf-8")
         raise OSError("模拟并入失败")
@@ -581,37 +610,37 @@ def test_change_closeout_merges_into_base_single_fact(tmp_path: Path, monkeypatc
         assert all(p.read_bytes() == data for p, data in before.items())
     finally:
         lock.unlink()
-    doc = base / REQUIREMENT_DOC_FILE
     with doc.open("ab") as handle:
         handle.write(b"<!-- reviewer's unstaged base edit -->\n")
     blocked = run_closeout_gate(root, rel)
-    assert blocked["status"] == "error" and "未暂存" in str(blocked["findings"]), blocked
+    assert blocked["status"] == "conflict" and blocked["conflict_code"] == "base_merge_unstaged", blocked
     assert current_attempt(node) is None and b"reviewer's unstaged base edit" in doc.read_bytes()
     subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
                    check=True, capture_output=True)
     draft = node / REQUIREMENT_DOC_FILE
     with draft.open("ab") as handle:
         handle.write(b"<!-- later child draft -->\n")
-    blocked = run_closeout_gate(root, rel)
-    assert blocked["status"] == "error" and "未暂存" in str(blocked["findings"]), blocked
-    assert b"later child draft" in draft.read_bytes()
-    assert current_attempt(node) is None
+    # 变更稿正文改动后 sha256 失配 ⇒ base_merge_source_stale
+    stale = run_closeout_gate(root, rel)
+    assert stale["status"] == "conflict" and stale["conflict_code"] == "base_merge_source_stale", stale
+    # 还原源稿改动后再收口 ⇒ 通过且不追加 ## 变更 节
+    draft.write_bytes(before[draft])
     subprocess.run(["git", "add", "--", draft.relative_to(root).as_posix()], cwd=root,
                    check=True, capture_output=True)
     gate = run_closeout_gate(root, rel)
     assert gate["status_advanced"] is True, gate
     base_text = (base / "requirement.md").read_text(encoding="utf-8")
-    assert "## 变更 CHG-20261202-01" in base_text
-    assert "把演示功能乙改名为演示功能丙。" in base_text
-    assert "**变更原因**：把演示功能乙改名为演示功能丙。" in base_text
-    assert "### Delta 计算规则" in base_text
-    assert "### 按域变更 表" in base_text and base_text.count("## 按域变更 delta") == 1
-    assert "<!-- atlas:merged-change:CHG-20261202-01 -->" in base_text
+    assert "## 变更 CHG-20261202-01" not in base_text
+    assert "演示功能丙已生效。" in base_text
+    assert marker in base_text
     base_items = (base / "items.md").read_text(encoding="utf-8")
     assert "| R-02 | p2 | 变更 | 变更后的条目原文 |" in base_items
     assert "条目总数：2" in base_items
+    # 收口推进 **状态** 为 已收口 后，change_doc_sha256 不变，幂等不自撞 stale
+    assert read_requirement_fields(node)["状态"] == "已收口"
+    assert fw.verify_change_merged_into_base(root, base, node)["status"] == "ok"
     assert fw.merge_change_into_base(root, node)["merged"] is False
-    gate2 = run_closeout_gate(root, "product/requirements/demo-req/changes/CHG-20261202-01")
+    gate2 = run_closeout_gate(root, rel)
     assert gate2["skipped_reason"] == "already_closed"
     assert (base / "requirement.md").read_text(encoding="utf-8") == base_text
     assert (base / "items.md").read_text(encoding="utf-8") == base_items
@@ -648,7 +677,7 @@ def test_change_closeout_merge_fail_closed_on_items_conflict(tmp_path: Path, mon
 
 
 def test_sync_closed_changes_into_base_backfills_legacy_closed_node(tmp_path: Path) -> None:
-    """存量修复：已收口但未并入 base 的变更节点由 sync 幂等并回 base。"""
+    """存量修复：未重写 base 的已收口节点报冲突；含历史手工节者只补裸 marker 并入条目且幂等。"""
     root = _git_repo(tmp_path)
     (root / ".atlas").mkdir()
     base = _prepare_gate_fixture(root)
@@ -663,17 +692,24 @@ def test_sync_closed_changes_into_base_backfills_legacy_closed_node(tmp_path: Pa
     (node / "items.md").write_text(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
         "| R-03 | p3 | 存量 | 存量已收口条目 |\n\n条目总数：1\n", encoding="utf-8")
-    before = (base / "requirement.md").read_text(encoding="utf-8")
+    unrewritten = fw.sync_closed_changes_into_base(root, base)
+    assert unrewritten["merged"] == [] and any("base_rewrite_required" in e for e in unrewritten["errors"])
+    # 模拟存量手工 `## 变更 <CHG-id>` 节：仅补裸 marker + 条目，不重复追加正文
+    doc = base / "requirement.md"
+    doc.write_text(doc.read_text(encoding="utf-8") + "\n## 变更 CHG-20261202-02\n\n历史手工内容。\n",
+                   encoding="utf-8")
     first = fw.sync_closed_changes_into_base(root, base)
     assert first["merged"] == ["CHG-20261202-02"], first
-    after = (base / "requirement.md").read_text(encoding="utf-8")
-    assert after != before and "存量已收口变更正文。" in after
+    assert first["warnings"]
+    after = doc.read_text(encoding="utf-8")
+    assert after.count("## 变更 CHG-20261202-02") == 1 and "历史手工内容。" in after
+    assert "<!-- atlas:merged-change:CHG-20261202-02 -->" in after
     base_items = (base / "items.md").read_text(encoding="utf-8")
     assert "| R-03 | p3 | 存量 | 存量已收口条目 |" in base_items
     assert "条目总数：2" in base_items
     second = fw.sync_closed_changes_into_base(root, base)
     assert second["merged"] == [] and not second["files"], second
-    assert (base / "requirement.md").read_text(encoding="utf-8") == after
+    assert doc.read_text(encoding="utf-8") == after
 
 
 def test_already_closed_gate_sync_backfills_and_records_attempt(
@@ -697,6 +733,10 @@ def test_already_closed_gate_sync_backfills_and_records_attempt(
         "| R-03 | p3 | 存量 | 已收口存量条目 |\n\n条目总数：1\n", encoding="utf-8")
     rel = "product/requirements/demo-req/changes/CHG-20261202-02"
     doc = base / REQUIREMENT_DOC_FILE
+    doc.write_text(doc.read_text(encoding="utf-8") + "\n## 变更 CHG-20261202-02\n\n已收口存量正文。\n",
+                   encoding="utf-8")
+    subprocess.run(["git", "add", "--", doc.relative_to(root).as_posix()], cwd=root,
+                   check=True, capture_output=True)
     edited = b"<!-- editor wrote after merge -->"
     git_add = fw._git_add
 
@@ -805,8 +845,13 @@ def test_merge_detects_manual_heading_without_duplicate_body(tmp_path: Path) -> 
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-04 | p4 | 新增 | 新条目 |\n\n条目总数：1\n",
         encoding="utf-8")
     import _support.fact_writeback as fw
-    result = fw.merge_change_into_base(root, node)
+    # allow_legacy_heading=False（新变更收口）：贴手工标题也不得绕过 sha256 marker
+    blocked = fw.merge_change_into_base(root, node, allow_legacy_heading=False)
+    assert blocked["status"] == "conflict" and blocked["code"] == "base_rewrite_required"
+    # allow_legacy_heading=True（存量已收口回填）：只补裸 marker + 条目，不重复正文
+    result = fw.merge_change_into_base(root, node, allow_legacy_heading=True)
     assert result["manual_detected"] is True
+    assert result["warnings"]
     text = (base / "requirement.md").read_text(encoding="utf-8")
     assert text.count("## 变更 CHG-20261202-01") == 1
     assert "手工内容。" in text and "机器内容。" not in text
@@ -846,6 +891,7 @@ def test_finish_json_runs_writeback_gate(tmp_path: Path, monkeypatch, capsys) ->
     }), encoding="utf-8")
     monkeypatch.setattr(fw, "_differential_validate", lambda root, written: ([], []))
     monkeypatch.setattr(workflow, "_finish_change_backflow", lambda *a, **k: None)
+    _rewrite_base_with_marker(base, node, body_note="JSON finish 并入正文。", stage=True, root=root)
     fake_res = {
         "bug_backflow": {"applicable": False},
         "e2e_precondition": {"status": "SKIP", "reason": ""},
@@ -863,7 +909,9 @@ def test_finish_json_runs_writeback_gate(tmp_path: Path, monkeypatch, capsys) ->
     payload = json.loads(capsys.readouterr().out)
     assert rc == 0
     assert payload["writeback_gate"]["status_advanced"] is True, payload["writeback_gate"]
-    assert "## 变更 CHG-20261202-01" in (base / "requirement.md").read_text(encoding="utf-8")
+    base_text = (base / "requirement.md").read_text(encoding="utf-8")
+    assert "## 变更 CHG-20261202-01" not in base_text and "JSON finish 并入正文。" in base_text
+    assert "<!-- atlas:merged-change:CHG-20261202-01 sha256:" in base_text
     assert "R-02" in (base / "items.md").read_text(encoding="utf-8")
 
 
@@ -1512,9 +1560,10 @@ def _closed_base_with_zero_fact_change(root: Path, monkeypatch, **kw):
 
 
 def test_zero_fact_delta_change_attested_closes_and_merges(tmp_path: Path, monkeypatch) -> None:
-    """M396/M400：已声明零产品事实 delta 的变更 ⇒ 照常并入 base、推进已收口、刷索引。"""
+    """M396/M400：已声明零产品事实 delta 的变更 ⇒ 重写核验通过后推进已收口、并入 items、刷索引。"""
     root = _git_repo(tmp_path)
     base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    _rewrite_base_with_marker(base, node, body_note="调整交付切片顺序", stage=True, root=root)
     facts_path = root / "product" / "facts" / "demo-facts.md"
     facts_before = facts_path.read_text(encoding="utf-8")
     gate = run_closeout_gate(root, rel_node)
@@ -1525,17 +1574,17 @@ def test_zero_fact_delta_change_attested_closes_and_merges(tmp_path: Path, monke
     assert read_requirement_fields(node)["状态"] == "已收口"
     assert facts_path.read_text(encoding="utf-8") == facts_before  # 零写入域事实
     base_text = (base / "requirement.md").read_text(encoding="utf-8")
-    assert "## 变更 CHG-20261224-01" in base_text
-    assert "<!-- atlas:merged-change:CHG-20261224-01 -->" in base_text
+    assert "## 变更 CHG-20261224-01" not in base_text
+    assert "<!-- atlas:merged-change:CHG-20261224-01 sha256:" in base_text
     assert "调整交付切片顺序" in base_text
     base_items = (base / "items.md").read_text(encoding="utf-8")
     assert "| R-02 | p2 | 变更 | 切片二先于切片一交付 |" in base_items
     rows = attempts_load(node)
     assert rows and rows[-1]["domains"] == {}
-    assert rows[-1].get("merged_files") == [
+    assert set(rows[-1].get("merged_files") or []) == {
         "product/requirements/demo-req/requirement.md",
         "product/requirements/demo-req/items.md",
-    ]
+    }
     index_path = root / "product" / "requirements" / "_index.md"
     assert index_path.is_file()
     assert "| demo-req/changes/CHG-20261224-01 | 需求变更 | 已收口 |" in \
@@ -1652,6 +1701,7 @@ def test_zero_fact_delta_change_merge_failure_keeps_split(tmp_path: Path, monkey
     import _support.fact_writeback as fw
     root = _git_repo(tmp_path)
     base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    _rewrite_base_with_marker(base, node, body_note="调整交付切片顺序", stage=True, root=root)
     base_before = (base / "requirement.md").read_text(encoding="utf-8")
     items_before = (base / "items.md").read_text(encoding="utf-8")
 
@@ -1700,6 +1750,7 @@ def test_finish_zero_fact_delta_closeout_text_and_json(
     import _support.fact_writeback as fw
     root = _git_repo(tmp_path)
     base, node, rel_node = _closed_base_with_zero_fact_change(root, monkeypatch)
+    _rewrite_base_with_marker(base, node, body_note="调整交付切片顺序", stage=True, root=root)
     task_dir = root / ".atlas" / "tasks" / "T-Z"
     task_dir.mkdir(parents=True)
     (task_dir / "task.json").write_text(json.dumps({
@@ -1809,6 +1860,11 @@ def test_sync_changes_apply_merges_records_and_is_idempotent(
     _make_zero_fact_change(base, chg_id="CHG-20261224-03", status="已拆")
     _commit_all(root)
     base_doc = base / "requirement.md"
+    # 模拟存量手工 `## 变更 <CHG-id>` 节：sync-changes 仅补裸 marker + 条目，不重复追加
+    base_doc.write_text(
+        base_doc.read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-01\n\n存量内容。\n",
+        encoding="utf-8")
+    _commit_all(root)
     base_before = base_doc.read_text(encoding="utf-8")
     items_before = (base / "items.md").read_bytes()
     # CLI 预览：只读
@@ -1886,6 +1942,9 @@ def test_sync_changes_apply_holds_write_lock(tmp_path: Path) -> None:
     base = _make_req(root, status="已收口", metadata={
         "affected_domains": "demo", "affects_global_fact": "否", "fact_snapshot": "如下"})
     _make_zero_fact_change(base, chg_id="CHG-20261224-01", status="已收口")
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-01\n\n存量。\n",
+        encoding="utf-8")
     _commit_all(root)
     base_before = (base / "requirement.md").read_text(encoding="utf-8")
     script = Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py"
@@ -1915,6 +1974,9 @@ def test_sync_changes_reports_index_failure_and_recovers(tmp_path: Path) -> None
     (root / ".atlas").mkdir()
     base = _make_req(root, status="已收口")
     _make_zero_fact_change(base, "CHG-20261224-00", status="已收口", with_items=False)
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-00\n\n存量。\n",
+        encoding="utf-8")
     _commit_all(root)
     script = Path(__file__).resolve().parents[1] / "scripts" / "atlas_workflow.py"
     env = dict(os.environ, PYTHONUTF8="1")
@@ -1939,6 +2001,10 @@ def test_sync_changes_reports_index_failure_and_recovers(tmp_path: Path) -> None
     other_items.write_text(other_items.read_text(encoding="utf-8").replace("R-02", "R-03"),
                            encoding="utf-8", newline="\n")
     base_doc, base_items = base / "requirement.md", base / "items.md"
+    base_doc.write_text(
+        base_doc.read_text(encoding="utf-8")
+        + "\n## 变更 CHG-20261224-01\n\n存量1。\n\n## 变更 CHG-20261224-02\n\n存量2。\n",
+        encoding="utf-8")
     base_doc.write_bytes(base_doc.read_bytes().replace(b"\n", b"\r\n"))
     _commit_all(root)
     user_file = root / "user.md"
@@ -2007,6 +2073,9 @@ def test_sync_changes_keeps_index_on_ignored_new_items(tmp_path: Path, monkeypat
     root = _git_repo(tmp_path)
     base = _make_req(root, status="已收口")
     _make_zero_fact_change(base, status="已收口")
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-01\n\n存量。\n",
+        encoding="utf-8")
     items = base / "items.md"
     before_items = items.read_bytes()
     ignore = root / ".gitignore"
@@ -2060,6 +2129,10 @@ def test_sync_changes_preserves_edit_between_child_merges(tmp_path: Path, monkey
     base = _make_req(root, status="已收口")
     first = _make_zero_fact_change(base, status="已收口")
     second = _make_zero_fact_change(base, "CHG-20261224-02", status="已收口", with_items=False)
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8")
+        + "\n## 变更 CHG-20261224-01\n\n存量1。\n\n## 变更 CHG-20261224-02\n\n存量2。\n",
+        encoding="utf-8")
     _commit_all(root)
     doc = base / REQUIREMENT_DOC_FILE
     items = base / "items.md"
@@ -2067,8 +2140,10 @@ def test_sync_changes_preserves_edit_between_child_merges(tmp_path: Path, monkey
     edit = b"<!-- edit between child merges -->\n"
     merge = fw.merge_change_into_base
 
-    def merge_with_competing_edit(merge_root: Path, child: Path, *, writeback=None) -> dict:
-        result = merge(merge_root, child, writeback=writeback)
+    def merge_with_competing_edit(merge_root: Path, child: Path, *, writeback=None,
+                                  allow_legacy_heading: bool = False) -> dict:
+        result = merge(merge_root, child, writeback=writeback,
+                       allow_legacy_heading=allow_legacy_heading)
         if child == first and result["merged"]:
             with doc.open("ab") as handle:
                 handle.write(edit)
@@ -2098,6 +2173,9 @@ def test_sync_changes_recovers_interrupted_merge_on_previously_recorded_path(
     root = _git_repo(tmp_path)
     base = _make_req(root, status="已收口")
     first = _make_zero_fact_change(base, status="已收口", with_items=False)
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-01\n\n存量1。\n",
+        encoding="utf-8")
     _commit_all(root)
     assert fw.apply_closed_changes_merge(root, base)["merged"] == [first.name]
     ledger = base / ATTEMPTS_FILE
@@ -2107,6 +2185,10 @@ def test_sync_changes_recovers_interrupted_merge_on_previously_recorded_path(
     _commit_all(root)
 
     second = _make_zero_fact_change(base, "CHG-20261224-02", status="已收口", with_items=False)
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-02\n\n存量2。\n",
+        encoding="utf-8")
+    _commit_all(root)
     doc = base / REQUIREMENT_DOC_FILE
     before = doc.read_bytes()
 
@@ -2135,6 +2217,10 @@ def test_sync_changes_recovers_interrupted_merge_on_previously_recorded_path(
     assert second.name in current_attempt(base)["merged_change_ids"]
 
     third = _make_zero_fact_change(base, "CHG-20261224-03", status="已收口", with_items=False)
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-03\n\n存量3。\n",
+        encoding="utf-8")
+    _commit_all(root)
     count = len(attempts_load(base))
     with monkeypatch.context() as patch:
         patch.setattr(fw, "attempts_append", interrupt)
@@ -2161,6 +2247,9 @@ def test_sync_changes_verifies_index_when_git_add_returns_zero(tmp_path: Path) -
     root = _git_repo(tmp_path)
     base = _make_req(root, status="已收口")
     node = _make_zero_fact_change(base, status="已收口")
+    (base / "requirement.md").write_text(
+        (base / "requirement.md").read_text(encoding="utf-8") + "\n## 变更 CHG-20261224-01\n\n存量。\n",
+        encoding="utf-8")
     _commit_all(root)
     items = base / "items.md"
     rel = items.relative_to(root).as_posix()
@@ -2233,3 +2322,92 @@ def test_closeout_flags_and_partial_stage_keep_recovery_pending(tmp_path: Path, 
     recovered = run_closeout_gate(root, req_rel)
     assert recovered["status_advanced"], recovered
     assert run_closeout_gate(root, req_rel)["skipped_reason"] == "already_closed"
+
+
+def test_rewrite_merge_marker_conflicts_malformed_and_fences(tmp_path: Path) -> None:
+    """RFC-20261228-01：双 marker / 畸形 marker / 围栏内示例 marker / 裸 marker 兼容。"""
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    node = _make_zero_fact_change(base, status="已拆", with_items=False)
+    sha = fw.change_doc_sha256(node / "requirement.md")
+    good_marker = fw.merged_change_marker(node.name, sha)
+    # 围栏内示例 marker 不算数
+    fenced = fw.verify_change_merged_into_base(
+        root, base, node, base_text=f"# 需求\n\n```\n{good_marker}\n```\n")
+    assert fenced["status"] == "conflict" and fenced["code"] == "base_rewrite_required"
+    # 畸形 sha256 marker ⇒ base_merge_marker_malformed
+    malformed = fw.verify_change_merged_into_base(
+        root, base, node, base_text=f"# 需求\n\n<!-- atlas:merged-change:{node.name} sha256:bad -->\n")
+    assert malformed["status"] == "conflict" and malformed["code"] == "base_merge_marker_malformed"
+    # 旧裸 marker + 新 sha256 marker 并存 ⇒ base_merge_marker_conflict
+    conflict = fw.verify_change_merged_into_base(
+        root, base, node,
+        base_text=f"# 需求\n\n<!-- atlas:merged-change:{node.name} -->\n{good_marker}\n")
+    assert conflict["status"] == "conflict" and conflict["code"] == "base_merge_marker_conflict"
+    # 存量裸 marker 兼容放行
+    bare = fw.verify_change_merged_into_base(
+        root, base, node, base_text=f"# 需求\n\n<!-- atlas:merged-change:{node.name} -->\n")
+    assert bare["status"] == "ok"
+
+
+def test_rewrite_merge_ac_coverage_retire_and_multisegment(tmp_path: Path) -> None:
+    """RFC-20261228-01：多段 AC 必检；retire 旧 AC 不误拦；围栏示例 AC 不误报。"""
+    from _support import fact_writeback as fw
+    root = _git_repo(tmp_path)
+    base = _make_req(root, status="已收口")
+    node = base / "changes" / "CHG-20261228-09"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text(
+        "# 需求变更 CHG-20261228-09\n\n**类型**：需求变更\n"
+        "**关联需求**：demo-req#R-01\n**基线需求状态**：已收口\n**状态**：已拆\n\n"
+        "```\nAC-EXAMPLE-999\n```\n\n"
+        "## 按域变更 delta\n\n### 域：demo\n\n"
+        "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |\n|---|---|---|---|---|\n"
+        "| retire | AC | AC-OLD-001 | AC-OLD-001 \\| 旧条款 | — |\n"
+        "| add | AC | AC-AUTH-LOGIN-001 | — | AC-AUTH-LOGIN-001 \\| 新条款 |\n",
+        encoding="utf-8")
+    sha = fw.change_doc_sha256(node / "requirement.md")
+    marker = fw.merged_change_marker(node.name, sha)
+    # 缺新增多段 AC ⇒ base_merge_ac_missing
+    missing = fw.verify_change_merged_into_base(
+        root, base, node, base_text=f"# 需求\n\n{marker}\n")
+    assert missing["status"] == "conflict" and missing["code"] == "base_merge_ac_missing"
+    assert missing["missing_acs"] == ["AC-AUTH-LOGIN-001"]
+    # 含多段 AC、不含 retire 旧 AC 与围栏 AC-EXAMPLE-999 ⇒ ok
+    ok = fw.verify_change_merged_into_base(
+        root, base, node, base_text=f"# 需求\n\n覆盖 AC-AUTH-LOGIN-001。\n\n{marker}\n")
+    assert ok["status"] == "ok"
+
+
+def test_rewrite_merge_sha256_ignores_status_and_fact_snapshot_and_crlf(tmp_path: Path) -> None:
+    """RFC-20261228-01：norm-sha256 对 **状态**、**fact_snapshot** 块与 CRLF 稳定，正文改动必变。"""
+    from _support import fact_writeback as fw
+    doc = tmp_path / "requirement.md"
+    base_text = (
+        "# 变更\n\n**类型**：需求变更\n**状态**：已拆\n"
+        "**fact_snapshot**：如下\n- demo：product/facts/demo-facts.md @ abc sha256:111\n\n"
+        "## 正文\n\n业务规则说明。\n"
+    )
+    doc.write_text(base_text, encoding="utf-8", newline="\n")
+    h1 = fw.change_doc_sha256(doc)
+    # 推进状态 + rebase 快照 + 转 CRLF ⇒ 哈希不变
+    rewritten = base_text.replace("**状态**：已拆", "**状态**：已收口").replace(
+        "sha256:111", "sha256:222")
+    doc.write_bytes(rewritten.replace("\n", "\r\n").encode("utf-8"))
+    assert fw.change_doc_sha256(doc) == h1
+    # 改业务正文 ⇒ 哈希必变
+    doc.write_text(rewritten.replace("业务规则说明。", "新业务规则说明。"), encoding="utf-8")
+    assert fw.change_doc_sha256(doc) != h1
+    # 存量手工节回填保留 CRLF
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    base_doc = base_dir / "requirement.md"
+    base_doc.write_bytes(b"# base\r\n\r\n## \xe5\x8f\x98\xe6\x9b\xb4 CHG-20261228-01\r\n\r\nold\r\n")
+    chg_dir = base_dir / "changes" / "CHG-20261228-01"
+    chg_dir.mkdir(parents=True)
+    (chg_dir / "requirement.md").write_text(
+        "# 变更\n\n**类型**：需求变更\n**状态**：已收口\n\n正文。\n", encoding="utf-8")
+    res = fw.merge_change_into_base(tmp_path, chg_dir, allow_legacy_heading=True)
+    assert res["manual_detected"] is True
+    assert b"\r\n<!-- atlas:merged-change:CHG-20261228-01 -->\r\n" in base_doc.read_bytes()

@@ -306,6 +306,31 @@ def build_parser(version: str | None = None) -> argparse.ArgumentParser:
     p_rc.add_argument("--dry-run", action="store_true", help="预演（默认行为）")
     p_rc.add_argument("--apply", action="store_true", help="真正写父/成员落点与清单回填")
 
+    for sub_name, sub_help in (("change", "创建父需求变更节点（默认 dry-run）"),
+                               ("bug", "创建父需求缺陷节点（默认 dry-run）")):
+        p_inc = req_sub.add_parser(sub_name, help=sub_help)
+        _add_common(p_inc)
+        p_inc.add_argument("--requirement", required=True, help="父需求 requirements[].id")
+        p_inc.add_argument("--id", required=True, dest="inc_id",
+                           help="CHG-YYYYMMDD-NN 或 BUG-YYYYMMDD-NN")
+        inc_src = p_inc.add_mutually_exclusive_group(required=True)
+        inc_src.add_argument("--text", help="报告正文")
+        inc_src.add_argument("--from-file", help="从文件读取报告正文")
+        p_inc.add_argument("--related", required=True, help="<REQ-id>#R-NN")
+        p_inc.add_argument("--stage", choices=("prod", "integration", "test"), default="prod")
+        p_inc.add_argument("--member-ref", action="append", default=[],
+                           help="<member>=<变更或提交引用>，可重复")
+        p_inc.add_argument("--dry-run", action="store_true", help="预演（默认行为）")
+        p_inc.add_argument("--apply", action="store_true", help="真正写盘")
+
+    p_rclose = req_sub.add_parser("close", help="核验并收口父需求增量节点（默认 dry-run）")
+    _add_common(p_rclose)
+    p_rclose.add_argument("--requirement", required=True, help="父需求 requirements[].id")
+    p_rclose.add_argument("--id", required=True, dest="inc_id",
+                          help="CHG-YYYYMMDD-NN 或 BUG-YYYYMMDD-NN")
+    p_rclose.add_argument("--dry-run", action="store_true", help="预演（默认行为）")
+    p_rclose.add_argument("--apply", action="store_true", help="核验通过后推进状态并并入 items.md")
+
     p_task = sub.add_parser("task", help="父级 requirement → 成员执行层任务卡（Phase 1 增量）")
     task_sub = p_task.add_subparsers(dest="task_cmd", required=True)
     p_tc = task_sub.add_parser("create", help="创建成员任务卡（默认 dry-run）")
@@ -620,6 +645,54 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "requirement":
+            if args.requirement_cmd in ("change", "bug"):
+                if args.apply and args.dry_run:
+                    raise core.SolutionError("--apply 与 --dry-run 不能同时使用")
+                if args.from_file is not None:
+                    fpath = Path(args.from_file)
+                    if not fpath.is_absolute():
+                        fpath = root / fpath
+                    try:
+                        inc_text = fpath.read_text(encoding="utf-8")
+                    except (OSError, UnicodeError) as exc:
+                        raise core.SolutionError(f"报告文件不可读：{args.from_file}（{exc}）") from exc
+                else:
+                    inc_text = args.text or ""
+                refs: list[tuple[str, str]] = []
+                for raw in args.member_ref:
+                    if "=" not in raw:
+                        raise core.SolutionError(f"--member-ref 必须是 <member>=<ref>：{raw!r}")
+                    mname, mref = raw.split("=", 1)
+                    refs.append((mname.strip(), mref.strip()))
+                kind = "需求变更" if args.requirement_cmd == "change" else "缺陷"
+                result = core.create_requirement_increment(
+                    root, req_id=args.requirement, inc_id=args.inc_id, kind=kind,
+                    text=inc_text, related=args.related, stage=args.stage,
+                    member_refs=refs, apply=bool(args.apply) and not bool(args.dry_run))
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                elif not result.get("written"):
+                    print(f"[DRY-RUN] 未写盘；确认后加 --apply：{result['node_root']}")
+                else:
+                    print(f"[OK] 已创建父需求{kind}节点：{result['node_root']}")
+                return 0
+            if args.requirement_cmd == "close":
+                if args.apply and args.dry_run:
+                    raise core.SolutionError("--apply 与 --dry-run 不能同时使用")
+                result = core.close_requirement_increment(
+                    root, req_id=args.requirement, inc_id=args.inc_id,
+                    apply=bool(args.apply) and not bool(args.dry_run))
+                if args.json:
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                elif result.get("status") != "ok":
+                    print(f"[CONFLICT] {result.get('message')}", file=sys.stderr)
+                elif result.get("already_closed"):
+                    print(f"[OK] 已收口（幂等）：{result['requirement']}/{result['id']}")
+                elif result.get("status_advanced"):
+                    print(f"[OK] 已核验并收口：{result['requirement']}/{result['id']}")
+                else:
+                    print(f"[DRY-RUN] 核验通过；加 --apply 推进已收口：{result['requirement']}/{result['id']}")
+                return 0 if result.get("status") == "ok" else 1
             if args.requirement_cmd != "create":
                 raise core.SolutionError(f"未知 requirement 子命令：{args.requirement_cmd}")
             if args.apply and args.dry_run:

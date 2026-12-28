@@ -3617,7 +3617,39 @@ REQUIREMENT_LAYER_FAIL_CODES = frozenset({
     "requirement_id_invalid", "task_slug_invalid", "task_slug_duplicate",
     "requirement_type_invalid", "requirement_source_mismatch",
     "parent_requirement_missing", "parent_requirement_invalid",
+    "parent_increment_invalid", "parent_increment_record_invalid",
 })
+
+
+def _load_validator_module(name: str):
+    pkg_root = Path(__file__).resolve().parents[1]
+    path = pkg_root / "validators" / f"{name}.py"
+    if str(pkg_root) not in sys.path:
+        sys.path.insert(0, str(pkg_root))
+    spec = importlib.util.spec_from_file_location(f"_atlas_validator_{name}", path)
+    if spec is None or spec.loader is None:
+        raise SolutionError(f"无法加载校验器：{path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _iter_open_parent_increments(parent_resolved: Path, wf) -> list[str]:
+    open_nodes: list[str] = []
+    for container in ("changes", "bugs"):
+        cdir = parent_resolved / container
+        if not cdir.is_dir() or cdir.is_symlink():
+            continue
+        for child in sorted(cdir.iterdir()):
+            if not child.is_dir() or child.is_symlink():
+                continue
+            doc = child / "requirement.md"
+            if not doc.is_file() or doc.is_symlink():
+                continue
+            if wf.read_requirement_fields(child).get("状态") != "已收口":
+                open_nodes.append(f"{container}/{child.name}")
+    return open_nodes
 
 
 def _wf_plan_layer():
@@ -3794,7 +3826,64 @@ def validate_requirement_layer(root: Path, data: dict) -> list[dict]:
                     add("parent_requirement_invalid", "FAIL",
                         f"父完整需求落点状态非法：{parent_rel} 状态={pstatus!r}",
                         path=parent_rel, requirement=rid)
+                has_increment_container = any(
+                    (parent_resolved / c).exists() or (parent_resolved / c).is_symlink()
+                    for c in ("changes", "bugs")
+                )
+                if has_increment_container:
+                    lineage_mod = _load_validator_module("validate_increment_lineage")
+                    bug_rec_mod = _load_sibling("bug_record", "_atlas_solution_bug_record")
+                    lin_res = lineage_mod.validate_base(root, parent_resolved)
+                    for item in lin_res.checks:
+                        if item["status"] == "FAIL":
+                            add("parent_increment_invalid", "FAIL",
+                                f"父需求 {rid} 增量谱系非法：{item['detail']}",
+                                path=parent_rel, requirement=rid)
+                        elif item["status"] == "WARN":
+                            code = "legacy-material" if str(item["check"]).startswith("legacy-material:") else "parent_increment_warn"
+                            add(code, "WARN", item["detail"],
+                                path=parent_rel, requirement=rid)
+                    for container in ("changes", "bugs"):
+                        cdir = parent_resolved / container
+                        if not cdir.is_dir() or cdir.is_symlink():
+                            continue
+                        for child in sorted(cdir.iterdir()):
+                            if not child.is_dir() or child.is_symlink():
+                                continue
+                            doc = child / "requirement.md"
+                            if not doc.is_file() or doc.is_symlink():
+                                continue
+                            rec_path = child / bug_rec_mod.RECORD_FILE
+                            # 缺失或 symlink 已由 validate_base 报 parent_increment_invalid，避免双报
+                            if not rec_path.is_file() or rec_path.is_symlink():
+                                continue
+                            rec_data = bug_rec_mod.read_record(child)
+                            child_rel = _rel_if_under(root, child)
+                            if rec_data is None:
+                                add("parent_increment_record_invalid", "FAIL",
+                                    f"父需求 {rid} 增量台账不可解析：{child_rel}/{bug_rec_mod.RECORD_FILE}",
+                                    path=child_rel, requirement=rid)
+                                continue
+                            rec_findings = bug_rec_mod.validate_record(
+                                rec_data, requirement_root=child, root=root)
+                            for rf in rec_findings:
+                                add("parent_increment_record_invalid", "FAIL",
+                                    f"父需求 {rid} 增量台账非法（{child_rel}）：{rf}",
+                                    path=child_rel, requirement=rid)
+                    if pstatus == "已收口":
+                        open_incs = _iter_open_parent_increments(parent_resolved, wf)
+                        if open_incs:
+                            add("parent_increment_open", "WARN",
+                                f"父需求 {rid} 已收口但存在在途增量：{'、'.join(open_incs)}",
+                                path=parent_rel, requirement=rid)
     return findings
+
+
+def _rel_if_under(root: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def requirement_layer_errors(root: Path, data: dict) -> list[dict]:
@@ -4335,9 +4424,160 @@ def _parent_closable_ids(root: Path, data: dict) -> list[str]:
                 archived = wf.is_archived_task_dir(tasks_root, card_dir)
                 if not (archived and meta.get("status") == "completed"):
                     all_done = False
-        if found_any and all_done:
+        if found_any and all_done and not _iter_open_parent_increments(resolved, wf):
             out.append(rid)
     return out
+
+
+def create_requirement_increment(root: Path, *, req_id: str, inc_id: str,
+                                 kind: str, text: str, related: str,
+                                 stage: str = "prod",
+                                 member_refs: list[tuple[str, str]] | None = None,
+                                 apply: bool = False) -> dict:
+    """`atlas solution requirement change|bug`：薄封装复用 `bootstrap_defect`（RFC-20261228-02）。"""
+    root = Path(root).resolve()
+    bug_rec = _load_sibling("bug_record", "_atlas_solution_bug_record")
+    bug_bf = _load_sibling("bug_backflow", "_atlas_solution_bug_backflow")
+    wf = _wf_plan_layer()
+    if not bug_rec.is_federated_solution_root(root):
+        raise SolutionError("仅允许在合法 federated solution 根下执行")
+    if kind not in ("需求变更", "缺陷"):
+        raise SolutionError(f"非法增量类型：{kind!r}")
+    container = "changes" if kind == "需求变更" else "bugs"
+    if not wf.NODE_ID_PATTERNS[container].fullmatch(str(inc_id or "").strip()):
+        expected = "CHG-YYYYMMDD-NN" if kind == "需求变更" else "BUG-YYYYMMDD-NN"
+        raise SolutionError(f"--id 非法：{inc_id!r}（须匹配 {expected}）")
+    if not wf.REQUIREMENT_RELATED_RE.fullmatch(str(related or "").strip()):
+        raise SolutionError(f"--related 非法：{related!r}（须匹配 <REQ-id>#R-NN）")
+    rel_base, _rel_item = str(related).strip().split("#", 1)
+    if rel_base != req_id:
+        raise SolutionError(f"--related 必须指向父需求 {req_id}：实际 {related!r}")
+    data = load_manifest_lenient(root)
+    member_names = {str(m.get("name") or "").strip() for m in data.get("members") or []
+                    if isinstance(m, dict) and str(m.get("name") or "").strip()}
+    refs_clean: list[tuple[str, str]] = []
+    for mname, mref in member_refs or []:
+        mname = str(mname or "").strip()
+        mref = str(mref or "").strip()
+        if mname not in member_names:
+            raise SolutionError(f"--member-ref 成员不存在：{mname!r}")
+        if not mref:
+            raise SolutionError(f"--member-ref 引用不能为空：{mname}")
+        refs_clean.append((mname, mref))
+    parent_lay = _LAYOUT.load_layout(root)
+    parent_rel = f"{parent_lay.assets_root.resolve().relative_to(root).as_posix()}/requirements/{req_id}"
+    parent_resolved = wf.resolve_requirement_root(root, parent_rel)
+    if parent_resolved is None:
+        raise SolutionError(f"父完整需求落点缺失或非法：{parent_rel}")
+    pfields = wf.read_requirement_fields(parent_resolved)
+    pkind = pfields.get("类型") or "初始需求"
+    if pkind != "初始需求":
+        raise SolutionError(f"父落点类型须为「初始需求」：{parent_rel} 实际 {pkind!r}")
+    pstatus = pfields.get("状态")
+    if pstatus not in ("已确认", "已拆", "已收口"):
+        raise SolutionError(f"父需求状态须 ∈ {{已确认, 已拆, 已收口}}：实际 {pstatus!r}")
+    appendix_lines = ["## 关联成员变更", ""]
+    if refs_clean:
+        appendix_lines += ["| 成员 | 变更/提交引用 |", "|---|---|"]
+        for mname, mref in refs_clean:
+            appendix_lines.append(f"| {mname} | {mref} |")
+    else:
+        appendix_lines.append("无")
+    appendix = "\n".join(appendix_lines)
+    dest = bug_bf.bootstrap_defect(
+        root, inc_id, related, text, stage, kind=kind,
+        dry_run=not apply, source_mode="solution", report_appendix=appendix)
+    return {
+        "status": "ok",
+        "requirement": req_id,
+        "id": inc_id,
+        "kind": kind,
+        "related": related,
+        "node_root": _rel_if_under(root, dest),
+        "written": bool(apply),
+    }
+
+
+def close_requirement_increment(root: Path, *, req_id: str, inc_id: str,
+                                apply: bool = False) -> dict:
+    """`atlas solution requirement close`：校验回推/重写核验并推进节点为 `已收口`。"""
+    root = Path(root).resolve()
+    bug_rec = _load_sibling("bug_record", "_atlas_solution_bug_record")
+    fw = _load_sibling("fact_writeback", "_atlas_solution_fact_writeback")
+    wf = _wf_plan_layer()
+    if not bug_rec.is_federated_solution_root(root):
+        raise SolutionError("仅允许在合法 federated solution 根下执行")
+    parent_lay = _LAYOUT.load_layout(root)
+    parent_rel = f"{parent_lay.assets_root.resolve().relative_to(root).as_posix()}/requirements/{req_id}"
+    parent_resolved = wf.resolve_requirement_root(root, parent_rel)
+    if parent_resolved is None:
+        raise SolutionError(f"父完整需求落点缺失或非法：{parent_rel}")
+    container = "changes" if inc_id.startswith("CHG-") else ("bugs" if inc_id.startswith("BUG-") else "")
+    if not container or not wf.NODE_ID_PATTERNS[container].fullmatch(inc_id):
+        raise SolutionError(f"--id 非法：{inc_id!r}（须匹配 CHG-YYYYMMDD-NN 或 BUG-YYYYMMDD-NN）")
+    node_dir = parent_resolved / container / inc_id
+    if node_dir.is_symlink() or not node_dir.is_dir():
+        raise SolutionError(f"增量节点不存在或为 symlink：{_rel_if_under(root, node_dir)}")
+    fields = wf.read_requirement_fields(node_dir)
+    kind = fields.get("类型") or ""
+    status = fields.get("状态") or ""
+    if status == "已收口":
+        return {"status": "ok", "requirement": req_id, "id": inc_id,
+                "kind": kind, "status_advanced": False, "already_closed": True}
+    if status not in ("已确认", "已拆"):
+        raise SolutionError(f"增量节点状态须 ∈ {{已确认, 已拆}}：实际 {status!r}")
+    record = bug_rec.read_record(node_dir)
+    if record is None:
+        raise SolutionError(f"增量节点缺合法 record.json：{_rel_if_under(root, node_dir)}")
+    rec_findings = bug_rec.validate_record(record, requirement_root=node_dir, root=root)
+    if rec_findings:
+        raise SolutionError("record.json 非法：" + "；".join(rec_findings))
+    allowed_backflow = ("applied", "not_applicable") if kind == "缺陷" else ("applied",)
+    if record.get("backflow_status") not in allowed_backflow:
+        raise SolutionError(
+            f"增量节点 backflow_status 须 ∈ {allowed_backflow}：实际 {record.get('backflow_status')!r}")
+    merge_diag = None
+    if kind == "需求变更":
+        merge_diag = fw.verify_change_merged_into_base(
+            root, parent_resolved, node_dir, allow_legacy_heading=False)
+        if merge_diag["status"] != "ok":
+            return {
+                "status": "conflict",
+                "requirement": req_id,
+                "id": inc_id,
+                "kind": kind,
+                "code": merge_diag["code"],
+                "message": fw._format_merge_conflict_message(inc_id, merge_diag),
+                "merge_check": merge_diag,
+                "status_advanced": False,
+            }
+    if not apply:
+        return {"status": "ok", "requirement": req_id, "id": inc_id,
+                "kind": kind, "status_advanced": False, "written": False,
+                "merge_check": merge_diag}
+    merged_files: list[str] = []
+    if kind == "需求变更":
+        merge_res = fw.merge_change_into_base(root, node_dir, allow_legacy_heading=False)
+        if merge_res.get("status") != "ok":
+            return {
+                "status": "conflict",
+                "requirement": req_id,
+                "id": inc_id,
+                "kind": kind,
+                "code": merge_res.get("code"),
+                "message": fw._format_merge_conflict_message(inc_id, merge_res),
+                "merge_check": merge_res,
+                "status_advanced": False,
+            }
+        merged_files = list(merge_res.get("files") or [])
+    node_doc = node_dir / "requirement.md"
+    raw_text = node_doc.read_text(encoding="utf-8")
+    advanced = fw._advance_status_line(raw_text)
+    if advanced is None:
+        raise SolutionError(f"无法推进状态行：{node_doc}")
+    node_doc.write_text(advanced, encoding="utf-8", newline="\n")
+    return {"status": "ok", "requirement": req_id, "id": inc_id, "kind": kind,
+            "status_advanced": True, "written": True, "merged_files": merged_files}
 
 
 def check_solution(root: Path, strict: bool = False,

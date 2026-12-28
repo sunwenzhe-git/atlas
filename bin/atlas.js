@@ -68,6 +68,9 @@ Atlas — 践行 Project Harness 的全流程 AI 编程工作流治理引擎
   atlas solution lock --update
   atlas solution migrate --to 2             # 清单 v1 → v2（只补缺；不自动 lock）
   atlas solution requirement create --id REQ-001 --text "父需求" --member web=@slice.md --apply
+  atlas solution requirement change --requirement REQ-001 --id CHG-20261228-01 --related REQ-001#R-01 --text "变更" --apply
+  atlas solution requirement bug --requirement REQ-001 --id BUG-20261228-01 --related REQ-001#R-01 --text "缺陷" --apply
+  atlas solution requirement close --requirement REQ-001 --id CHG-20261228-01 --apply
   atlas solution task create --requirement REQ-001 --apply  # 父级需求 → 成员任务卡（旧卡 migrate）
   atlas solution task status --requirement REQ-001
   atlas review --unit <ID> --from main --to HEAD  # 实例⑤独立审查一键走全

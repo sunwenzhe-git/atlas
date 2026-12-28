@@ -145,7 +145,7 @@
       "additionalProperties": false,
       "required": ["mode", "base", "head", "implementation_files", "sha256"],
       "properties": {
-        "mode": {"enum": ["staged", "range"]},
+        "mode": {"enum": ["staged", "range", "solution"]},
         "base": {"type": "string", "minLength": 1},
         "head": {"type": "string", "minLength": 1},
         "implementation_files": {
@@ -206,8 +206,24 @@
           "root_cause": {"minLength": 1},
           "impact": {"minItems": 1, "items": {"properties": {"action": {"enum": ["update", "confirmed"]}}}},
           "documents": {"minItems": 1},
-          "source": {"properties": {"implementation_files": {"minItems": 1}}},
           "conflicts": {"items": {"properties": {"status": {"const": "resolved"}}}}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["backflow_status", "source"],
+        "properties": {
+          "backflow_status": {"enum": ["ready", "applied"]},
+          "source": {
+            "required": ["mode"],
+            "properties": {"mode": {"enum": ["staged", "range"]}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {"properties": {"implementation_files": {"minItems": 1}}}
         }
       }
     },

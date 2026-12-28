@@ -83,6 +83,9 @@ atlas solution migrate --to 2 [--definition-path <路径>]              # 清单
 atlas solution migrate --check-members                              # 只读：逐成员打印卡片 git add -f（active 与 archive）
 atlas solution lock --update                                        # 人工刷新锁（拒绝 detached HEAD）
 atlas solution requirement create --id <REQ> (--text <正文>|--from-file <文件>) --member <name>=@<文件>|<文本> [--member ...] [--title <标题>] [--dry-run|--apply]  # 父/成员落点 + 清单行级回填（默认 dry-run）
+atlas solution requirement change --requirement <REQ> --id <CHG-YYYYMMDD-NN> (--text <正文>|--from-file <文件>) --related <REQ>#R-NN [--stage prod|integration|test] [--member-ref <member>=<ref> ...] [--dry-run|--apply]  # 父需求变更节点（source.mode=solution；默认 dry-run）
+atlas solution requirement bug --requirement <REQ> --id <BUG-YYYYMMDD-NN> (--text <正文>|--from-file <文件>) --related <REQ>#R-NN [--stage prod|integration|test] [--member-ref <member>=<ref> ...] [--dry-run|--apply]  # 父需求缺陷节点（source.mode=solution；默认 dry-run）
+atlas solution requirement close --requirement <REQ> --id <CHG-YYYYMMDD-NN|BUG-YYYYMMDD-NN> [--dry-run|--apply]  # 核验回推与 base 重写（RFC-20261228-01）并推进已收口
 atlas solution task create --requirement <REQ> [--dry-run|--apply]   # 父级需求 → 成员任务卡（requirement 模式；旧跨仓卡 action=migrate）
 atlas solution task status [--requirement <REQ>]                     # 只读对账（含 member_acs / requirement_root / legacy_missing_root / member_onboarding）
 ```
@@ -180,6 +183,7 @@ atlas solution check --strict
 - Phase 4（可选增强）：多 host / `targets[]`、跨仓影响面与代码图谱、成员拆分导出、更多宿主集成；不在当前 Phase 1–3 的交付范围。
 - 自动领取/自动启动不在本层：`task create` 只创建任务卡；成员仍需 `atlas workflow dispatch` 选择任务。
 - 父级窄写边界 = 成员 `.atlas/tasks`（任务卡/指针/context）+ 成员 `requirements/<task_slug>/`（`跨仓子需求` 落点）；不写成员产品事实/代码。
+- **父需求增量与文档面回推（`RFC-20261228-02`）**：solution 根仍不建 `.atlas/tasks`、`atlas workflow plan`/`run` 仍显式拒绝（exit 2）；父需求增量落 `<solution assets>/requirements/<REQ-id>/{changes,bugs}/<ID>/`（复用 `bootstrap_defect`，`record.json` 使用 `source.mode="solution"`，仅在合法 federated solution 根允许以非空 `documents[]` 替代 `implementation_files`，且 `atlas.solution.yaml` 仅 `action="confirmed"` 防写坏 YAML）。`solution check` 校验 `requirements[]` 已登记父需求的增量谱系与台账（新增 FAIL `parent_increment_invalid` / `parent_increment_record_invalid` 同步阻断 `lock --update`；WARN `parent_increment_open` / `legacy-material`）。
 - **升级须知（0.7.0，`RFC-20261222-02`）**：`requirements[].scope` 退役、`requirement_root` 运行期必填；`id`/`task_slug` 收紧（`task_slug` ≤58）且 `(member,task_slug)` 唯一；旧清单先跑 `atlas solution requirement create --id <REQ> ... --apply` 写父/成员落点并回填清单（旧清单先修 `id`/`task_slug` 合法化）→ 成员提交落点 → 父提交清单 → `solution check`（非 strict）→ `lock --update`（先做只读新语义校验，FAIL 拒写锁）并提交锁 → `check --strict`；父/成员落点置 `已确认` 后 `atlas solution task create --requirement <REQ> --apply` 建卡/迁移旧卡；`requirements_digest` 五键不变（不含 root/scope），改 `id` 走 `lock --update`。
 
 ### 6.1 父仓只读聚合视图（二期，2026-11-08，`RFC-20261108-02`）

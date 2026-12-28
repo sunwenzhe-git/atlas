@@ -17,8 +17,9 @@ from pathlib import Path
 
 from _support.bug_record import (
     ALL_REPORT_PATHS, BugRecordError, OBJECT_TYPES, RECORD_FILE, REPORT_PATHS, append_history,
-    atomic_write_bytes, canonical_bytes, dedupe_identity, new_record, read_record,
-    refresh_hashes, sha256_bytes, utc_now, validate_record, write_record,
+    atomic_write_bytes, canonical_bytes, dedupe_identity, is_allowed_document_path,
+    is_federated_solution_root, new_record, read_record, refresh_hashes, sha256_bytes, utc_now,
+    validate_record, write_record,
 )
 from _support.layout import LayoutError, load_layout
 from _support.semver import parse as parse_semver
@@ -196,7 +197,9 @@ def _prune_empty_dir(path: Path) -> None:
 
 
 def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
-                     stage: str, kind: str = "缺陷", *, dry_run: bool = False) -> Path:
+                     stage: str, kind: str = "缺陷", *, dry_run: bool = False,
+                     source_mode: str = "staged",
+                     report_appendix: str = "") -> Path:
     if kind not in CHANGE_TYPES:
         raise BackflowError(f"非法变更类型：{kind!r}", cause="bug_backflow_missing")
     target, _item = _related_target(root, related)
@@ -245,12 +248,14 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
             f"{items_tail}"
         )
         report = report_text.rstrip() + "\n"
+        if report_appendix.strip():
+            report += "\n" + report_appendix.strip("\n") + "\n"
         (temp / REQUIREMENT_DOC_FILE).write_text(requirement, encoding="utf-8", newline="\n")
         (temp / REQUIREMENT_ROOT_ITEMS_FILE).write_text(items, encoding="utf-8", newline="\n")
         (temp / report_rel).write_text(report, encoding="utf-8", newline="\n")
         record = new_record(node_id, related, stage, sha256_bytes(report.encode("utf-8")),
-                            report_path=report_rel)
-        findings = validate_record(record)
+                            report_path=report_rel, source_mode=source_mode)
+        findings = validate_record(record, root=root if source_mode == "solution" else None)
         if findings:
             raise BackflowError("；".join(findings), cause="bug_backflow_invalid")
         atomic_write_bytes(temp / RECORD_FILE,
@@ -269,18 +274,38 @@ def bootstrap_defect(root: Path, slug: str, related: str, report_text: str,
         _prune_empty_dir(tmp_root)
 
 
+def _diff_spec_for_source(mode: str, base: str | None, head: str | None = None) -> tuple[str, str | None]:
+    """统一判定 diff 源（staged vs range），兼容 `mode='solution'`（RFC-20261228-02）。"""
+    if mode == "staged":
+        return "staged", None
+    if mode == "solution":
+        if (head == "WORKTREE" or head is None) and (base in (None, "HEAD")):
+            return "staged", None
+        return "range", base
+    return "range", base
+
+
+def _solution_doc_entry_allowed(root: Path, req_root: Path | None, rel: str) -> bool:
+    if req_root is None:
+        req_root = Path(root)
+    candidate, err = is_allowed_document_path(root, req_root, rel)
+    return err is None and candidate is not None
+
+
 def _raw_entries(root: Path, mode: str, base: str | None,
-                 trees: list[dict] | None = None) -> list[dict]:
+                 trees: list[dict] | None = None, *,
+                 head: str | None = None) -> list[dict]:
     object_format = _git(root, "rev-parse", "--show-object-format").strip()
     abbrev = 64 if object_format == "sha256" else 40
+    diff_kind, diff_base = _diff_spec_for_source(mode, base, head)
     if trees and len(trees) > 1:
-        return _raw_entries_trees(root, mode, base, trees, abbrev)
-    if mode == "staged":
+        return _raw_entries_trees(root, diff_kind, diff_base, trees, abbrev)
+    if diff_kind == "staged":
         args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}"]
     else:
-        if not base:
+        if not diff_base:
             raise BackflowError("range 模式缺 base..head", cause="bug_backflow_missing")
-        args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", base]
+        args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", diff_base]
     raw = _git_bytes(root, *args)
     parts = raw.split(b"\0")
     entries: list[dict] = []
@@ -339,6 +364,8 @@ def source_equivalent(record_source: dict, snapshot: dict,
                       exclude_prefixes: tuple[str, ...]) -> bool:
     if any(record_source.get(key) != snapshot.get(key) for key in ("mode", "base", "head")):
         return False
+    if record_source.get("mode") == "solution":
+        return record_source.get("sha256") == snapshot.get("sha256")
     if record_source.get("trees") != snapshot.get("trees"):
         return False
 
@@ -411,10 +438,37 @@ def _raw_entries_trees(root: Path, mode: str, base: str | None,
 
 def source_snapshot(root: Path, mode: str, base: str | None,
                     artifact_paths: set[str], *, trees: list[dict] | None = None,
-                    exclude_prefixes: tuple[str, ...] | list[str] | None = None) -> dict:
+                    exclude_prefixes: tuple[str, ...] | list[str] | None = None,
+                    head: str | None = None,
+                    req_root: Path | None = None) -> dict:
     excluded = tuple(exclude_prefixes or ())
-    entries = [entry for entry in _raw_entries(root, mode, base, trees)
+    diff_kind, diff_base = _diff_spec_for_source(mode, base, head)
+    entries = [entry for entry in _raw_entries(root, mode, base, trees, head=head)
                if not _prefix_hit(entry["path"], excluded)]
+    if mode == "solution":
+        # 先按方案层允许文档路径白名单过滤，再检查非 blob；solution_files 仅作内存哈希输入不落盘。
+        allowed_entries = [
+            entry for entry in entries
+            if entry["path"] not in artifact_paths
+            and _solution_doc_entry_allowed(root, req_root, entry["path"])
+        ]
+        unsupported = [e["path"] for e in allowed_entries if e["obj_type"] != "blob"]
+        if unsupported:
+            raise BackflowError(
+                "不支持的非 blob 方案层变更：" + "、".join(unsupported),
+                cause="bug_backflow_unsupported_object_type")
+        solution_files = sorted(
+            ({k: entry[k] for k in ("path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type")}
+             for entry in allowed_entries),
+            key=lambda item: item["path"],
+        )
+        base_value = "HEAD" if diff_kind == "staged" else (diff_base or "HEAD")
+        head_value = "WORKTREE" if diff_kind == "staged" else (diff_base or "HEAD")
+        hash_payload = {"mode": "solution", "base": base_value, "head": head_value,
+                        "solution_files": solution_files}
+        payload = {"mode": "solution", "base": base_value, "head": head_value,
+                   "implementation_files": []}
+        return {**payload, "sha256": sha256_bytes(canonical_bytes(hash_payload))}
     unsupported = [e["path"] for e in entries
                    if e["path"] not in artifact_paths and e["obj_type"] != "blob"]
     if unsupported:
@@ -431,9 +485,9 @@ def source_snapshot(root: Path, mode: str, base: str | None,
             item["tree"] = entry["tree"]
         files.append(item)
     files.sort(key=lambda item: item["path"])
-    head = "WORKTREE" if mode == "staged" else (base or "")
+    head_out = "WORKTREE" if mode == "staged" else (base or "")
     base_value = "HEAD" if mode == "staged" else (base or "")
-    payload = {"mode": mode, "base": base_value, "head": head,
+    payload = {"mode": mode, "base": base_value, "head": head_out,
                "implementation_files": files}
     if trees:
         payload["trees"] = [{"root": t.get("root"), "hash_source": t.get("hash_source"),
@@ -511,13 +565,14 @@ def index_worktree_findings(root: Path, source: dict, artifact_paths: set[str]) 
 
 
 def _diff_text(root: Path, mode: str, base: str | None,
-               implementation_paths: list[str]) -> str:
+               implementation_paths: list[str], *, head: str | None = None) -> str:
+    diff_kind, diff_base = _diff_spec_for_source(mode, base, head)
     parts: list[str] = []
     for rel in implementation_paths:
-        if mode == "staged":
+        if diff_kind == "staged":
             args = ["diff", "--cached", "-U0", "--no-renames", "--", rel]
         else:
-            args = ["diff", "-U0", "--no-renames", base or "", "--", rel]
+            args = ["diff", "-U0", "--no-renames", diff_base or "", "--", rel]
         parts.append(_git(root, *args))
     return "".join(parts)
 
@@ -549,6 +604,8 @@ def _doc_files(root: Path, req_root: Path, specs: list[dict]) -> list[Path]:
     paths = [Path(req_root) / REQUIREMENT_DOC_FILE, Path(req_root) / REQUIREMENT_ROOT_ITEMS_FILE]
     paths.extend(sorted(layout.prd_dir.rglob("*.md")))
     paths.extend(sorted(layout.e2e_dir.rglob("*.md")))
+    if is_federated_solution_root(root):
+        paths.append(Path(root) / "atlas.solution.yaml")
     paths.extend(Path(root) / spec["rel"] for spec in specs)
     return [path for path in dict.fromkeys(paths) if path.is_file() and not path.is_symlink()]
 
@@ -570,6 +627,46 @@ def _stable_id(prefix: str, *values: str) -> str:
 def analyze_impact(root: Path, req_root: Path, source: dict,
                    artifact_paths: set[str] | None = None) -> tuple[list[dict], list[dict]]:
     artifact_paths = artifact_paths or set()
+    if source.get("mode") == "solution":
+        # 方案层文档回推：跳过代码 executable_files 冲突检查，直接锚定变更的方案层允许文档。
+        excludes = fingerprint_excludes(root, req_root)
+        entries = [
+            entry for entry in _raw_entries(
+                root, "solution", source.get("base"), head=source.get("head"))
+            if not _prefix_hit(entry["path"], excludes)
+            and entry["path"] not in artifact_paths
+            and _solution_doc_entry_allowed(root, req_root, entry["path"])
+        ]
+        impacts: list[dict] = []
+        conflicts: list[dict] = []
+        for entry in sorted(entries, key=lambda e: e["path"]):
+            rel = entry["path"]
+            kind = "e2e" if "/e2e/" in rel else ("spec" if rel.startswith(".atlas/spec/") else "prd")
+            impacts.append({
+                "id": _stable_id("impact", "solution", rel, kind),
+                "conflict_id": None,
+                "kind": kind,
+                "target": f"{rel}#L1",
+                "evidence": f"solution 文档变更：{rel}",
+                "action": "confirmed",
+            })
+        if not impacts:
+            target_doc = Path(req_root) / REQUIREMENT_DOC_FILE
+            rel = target_doc.resolve().relative_to(Path(root).resolve()).as_posix()
+            cid = _stable_id("conflict", rel, "", "", "方案层未检测到允许文档变更")
+            impacts.append({
+                "id": _stable_id("impact", cid, "prd"),
+                "conflict_id": cid,
+                "kind": "prd",
+                "target": f"{rel}#L1",
+                "evidence": f"{rel}:1",
+                "action": "pending",
+            })
+            conflicts.append({
+                "id": cid, "path": rel, "old": "", "new": "",
+                "reason": "方案层未检测到允许文档变更", "status": "open",
+            })
+        return impacts, conflicts
     diff = _diff_text(root, source["mode"], None if source["mode"] == "staged" else source["base"],
                       [item["path"] for item in source["implementation_files"]])
     specs = select_specs(root, paths=[item["path"] for item in source["implementation_files"]])
@@ -685,25 +782,9 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
 
 
 def _safe_document_path(root: Path, req_root: Path, rel: str) -> Path:
-    if Path(rel).is_absolute():
-        raise BackflowError(f"决策路径不得为绝对路径：{rel}", cause="bug_backflow_invalid")
-    root = Path(root).resolve()
-    raw_path = root / rel
-    if raw_path.is_symlink():
-        raise BackflowError(f"决策路径不得为 symlink：{rel}", cause="bug_backflow_invalid")
-    candidate = raw_path.parent.resolve() / raw_path.name
-    if root not in candidate.parents:
-        raise BackflowError(f"决策路径越界：{rel}", cause="bug_backflow_invalid")
-    layout = load_layout(root)
-    allowed = [
-        layout.assets_root.resolve(), layout.adr_dir.resolve(), layout.prd_dir.resolve(),
-        layout.e2e_dir.resolve(), Path(req_root).resolve(),
-        (root / ".atlas" / "spec").resolve(),
-    ]
-    if not any(candidate == base or base in candidate.parents for base in allowed):
-        raise BackflowError(f"决策路径不在合法资产/spec 面：{rel}", cause="bug_backflow_invalid")
-    if candidate.is_symlink():
-        raise BackflowError(f"决策路径不得为 symlink：{rel}", cause="bug_backflow_invalid")
+    candidate, err = is_allowed_document_path(root, req_root, rel)
+    if err is not None or candidate is None:
+        raise BackflowError(f"决策路径{err or '无法解析'}：{rel}", cause="bug_backflow_invalid")
     return candidate
 
 
@@ -719,6 +800,10 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 def _bump_version_and_change(path: Path, bug_id: str, change_ref: str,
                              kind: str = "缺陷") -> tuple[bool, str | None, str | None]:
+    if path.suffix.lower() in (".yaml", ".yml", ".json"):
+        raise BackflowError(
+            f"禁止向非 Markdown 文件追加变更记录表格：{path.name}（仅允许 action=confirmed）",
+            cause="bug_backflow_invalid")
     text = path.read_text(encoding="utf-8")
     supported = False
     before: str | None = None
@@ -862,6 +947,10 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
             old_bytes = targets[rel]
             assert old_bytes is not None
             if rel in replacement_paths:
+                if path.name == "atlas.solution.yaml" or path.suffix.lower() in (".yaml", ".yml", ".json"):
+                    raise BackflowError(
+                        f"{rel} 仅允许 action=confirmed，禁止回推替换写回",
+                        cause="bug_backflow_invalid")
                 # 先记账后写（崩溃回滚面包含本路径），且原子写不留半截。
                 journal.append((path, old_bytes))
                 _atomic_write_text(path, simulated[rel])
@@ -869,7 +958,9 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
                     path, record["id"], decision_by_path[rel], kind)
                 action = "update"
             else:
-                supported, before_version, after_version = _current_version(path)
+                supported, before_version, after_version = (
+                    (False, None, None) if path.suffix.lower() in (".yaml", ".yml", ".json")
+                    else _current_version(path))
                 action = "confirmed"
             after_bytes = path.read_bytes()
             after_hash = sha256_bytes(after_bytes)
@@ -898,7 +989,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
         append_history(record, "decision_applied" if replacements else "analysis",
                        source_sha256=record["source"]["sha256"],
                        document_sha256=after_hashes)
-        write_record(req_root, record)
+        write_record(req_root, record, root=root)
         journal.append((root / record_rel, targets[record_rel]))
         journal.append((stub_path, targets[stub_rel]))
         results = run_validators(root, include_structure=include_structure)
@@ -921,7 +1012,7 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
         record["backflow_status"] = "applied"
         append_history(record, "validated", source_sha256=record["source"]["sha256"],
                        document_sha256=after_hashes)
-        write_record(req_root, record)
+        write_record(req_root, record, root=root)
         if finalize is not None:
             finalize()
         return results, after_hashes
@@ -1121,6 +1212,29 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None, *
     if record["backflow_status"] == "not_applicable":
         return {"applicable": True, "findings": ["not_applicable 不得用于任务卡收口"],
                 "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
+    if record["source"]["mode"] == "solution":
+        if not is_federated_solution_root(root):
+            return {"applicable": True, "findings": ["source.mode=solution 仅允许在合法 federated solution 根下使用"],
+                    "warnings": [], "cause": "bug_backflow_invalid", "artifacts": {}}
+        artifacts = artifact_paths(root, req_root, record)
+        excludes = fingerprint_excludes(root, req_root)
+        try:
+            snapshot = source_snapshot(
+                root, "solution", record["source"]["base"], artifacts,
+                exclude_prefixes=excludes, head=record["source"]["head"], req_root=req_root)
+        except BackflowError as exc:
+            return {"applicable": True, "findings": [str(exc)], "warnings": [],
+                    "cause": exc.cause, "artifacts": {}}
+        if snapshot["sha256"] != record["source"]["sha256"]:
+            return {"applicable": True, "findings": ["方案层文档 diff 已变化，回推记录过期"],
+                    "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
+        for document in record["documents"]:
+            path = root / document["path"]
+            if not path.is_file() or sha256_bytes(path.read_bytes()) != document["after_sha256"]:
+                return {"applicable": True, "findings": [f"回推文档已变化：{document['path']}"],
+                        "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
+        return {"applicable": True, "findings": [], "warnings": [], "cause": "",
+                "artifacts": {rel: sha256_bytes((root / rel).read_bytes()) for rel in sorted(artifacts)}}
     if record["source"]["mode"] != "staged":
         return {"applicable": True, "findings": ["range 回推记录不能用于 finish，请 --from staged 重跑"],
                 "warnings": [], "cause": "bug_backflow_mode_not_finish_ready", "artifacts": {}}

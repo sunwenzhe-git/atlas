@@ -1958,7 +1958,7 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                     if gate.get("no_fact_delta"):
                         print("  ★ 无产品事实 delta（delta 节已显式声明「无」）："
                               "落点状态行已推进为「已收口」"
-                              + ("；确认稿已并入 base" if gate.get("merged_files") else ""))
+                              + ("；已核验并入 base" if gate.get("merged_files") else ""))
                     else:
                         print("  ★ 全部域应用成功，落点状态行已推进为「已收口」")
                 elif gate.get("status") == "blocked_env":
@@ -2045,6 +2045,8 @@ def cmd_sync_changes(args: argparse.Namespace, root: Path) -> int:
                 print(f"  - 并入 {change_id}")
             print(f"  写盘文件 {len(result.get('files') or [])}；"
                   f"新增条目 {len(result.get('added_items') or [])}")
+            for warn in result.get("warnings") or []:
+                print(f"  ! WARN: {warn}")
             for err in result.get("errors") or []:
                 print(f"  ! {err}")
         return 1 if result.get("errors") else 0
@@ -2061,8 +2063,9 @@ def cmd_sync_changes(args: argparse.Namespace, root: Path) -> int:
               f" / 在途 {counts['open']}")
         label = {"pending": "待并入", "merged": "已并入", "open": "在途"}
         for row in rows:
+            suffix = f"；原因：{row['reason']}" if row.get("reason") else ""
             print(f"  - {row['change_id']}：{label[row['state']]}"
-                  f"（状态 {row['status'] or '缺失'}）")
+                  f"（状态 {row['status'] or '缺失'}{suffix}）")
     return 0
 
 

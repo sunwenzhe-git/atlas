@@ -576,3 +576,149 @@ def test_requirement_create_human_output_submission_guidance(tmp_path: Path) -> 
     assert "atlas solution check" in out
     assert "atlas solution lock --update" in out
     assert "atlas solution check --strict" in out
+
+
+def test_solution_parent_increment_change_bug_close_and_check(tmp_path: Path, monkeypatch) -> None:
+    """RFC-20261228-02：父需求增量 change/bug/close、source.mode=solution 文档回推与 solution check 校验。"""
+    import argparse
+    from _support import bug_backflow as bf
+    from _support import bug_record as br
+    from _support import fact_writeback as fw
+    from scripts import atlas_bug as ab
+    root, data = _layer_fixture(tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "T")
+    _git(root, "add", "atlas.solution.yaml", "product")
+    _git(root, "commit", "-qm", "init")
+    # 候选态父需求拒绝挂增量
+    parent_doc = root / "product/requirements/REQ-001/requirement.md"
+    orig_parent = parent_doc.read_text(encoding="utf-8")
+    parent_doc.write_text(orig_parent.replace("**状态**：已确认", "**状态**：候选"), encoding="utf-8")
+    bad_cand = run_cli(root, "requirement", "change", "--requirement", "REQ-001",
+                       "--id", "CHG-20261228-01", "--related", "REQ-001#R-01",
+                       "--text", "变更正文", "--apply")
+    assert bad_cand.returncode == 2
+    parent_doc.write_text(orig_parent, encoding="utf-8")
+    # dry-run 零写盘
+    dry = run_cli(root, "requirement", "change", "--requirement", "REQ-001",
+                  "--id", "CHG-20261228-01", "--related", "REQ-001#R-01",
+                  "--text", "**变更原因**：调整跨仓边界\n\n更新边界说明。",
+                  "--member-ref", "web=abc1234", "--dry-run")
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert not (root / "product/requirements/REQ-001/changes/CHG-20261228-01").exists()
+    # apply 创建变更节点（source.mode=solution）
+    chg = run_cli(root, "requirement", "change", "--requirement", "REQ-001",
+                  "--id", "CHG-20261228-01", "--related", "REQ-001#R-01",
+                  "--text", "**变更原因**：调整跨仓边界\n\n更新边界说明。",
+                  "--member-ref", "web=abc1234", "--apply")
+    assert chg.returncode == 0, chg.stdout + chg.stderr
+    node = root / "product/requirements/REQ-001/changes/CHG-20261228-01"
+    rec = br.read_record(node)
+    assert rec is not None and rec["source"]["mode"] == "solution"
+    assert "web | abc1234" in (node / "work/变更请求.md").read_text(encoding="utf-8")
+    # 非法 --member-ref 成员拒绝
+    bad_ref = run_cli(root, "requirement", "bug", "--requirement", "REQ-001",
+                      "--id", "BUG-20261228-01", "--related", "REQ-001#R-01",
+                      "--text", "缺陷说明", "--member-ref", "ghost=deadbeef", "--apply")
+    assert bad_ref.returncode == 2
+    # 创建缺陷节点并检验 solution check 暂无 FAIL
+    bug = run_cli(root, "requirement", "bug", "--requirement", "REQ-001",
+                  "--id", "BUG-20261228-01", "--related", "REQ-001#R-01",
+                  "--text", "缺陷说明", "--apply")
+    assert bug.returncode == 0, bug.stdout + bug.stderr
+    assert not [f for f in core.validate_requirement_layer(root, data) if f["level"] == "FAIL"]
+    # 父需求已收口但有在途增量 ⇒ parent_increment_open WARN
+    parent_doc.write_text(orig_parent.replace("**状态**：已确认", "**状态**：已收口"), encoding="utf-8")
+    findings = core.validate_requirement_layer(root, data)
+    assert any(f["code"] == "parent_increment_open" and f["level"] == "WARN" for f in findings), findings
+    # 模拟文档面回推（product/adr/ 变更）进入 applied
+    _git(root, "add", "atlas.solution.yaml", "product")
+    _git(root, "commit", "-qm", "add increments")
+    adr = root / "product/adr/0001-boundary.md"
+    adr.parent.mkdir(parents=True, exist_ok=True)
+    adr.write_text(
+        "---\nstatus: accepted\ndate: 2026-12-28\n---\n\n"
+        "# 0001. 跨仓边界\n\n## Context\n\n跨仓。\n\n## Decision\n\n更新边界。\n\n## Consequences\n\n一致。\n",
+        encoding="utf-8")
+    _git(root, "add", "product/adr/0001-boundary.md")
+    monkeypatch.setattr(bf, "run_validators", lambda *a, **k: [])
+    monkeypatch.setattr(ab, "run_validators", lambda *a, **k: [])
+    rc_bf = ab.run(argparse.Namespace(
+        action="run", slug=None, unit="REQ-001/changes/CHG-20261228-01",
+        kind="需求变更", requirement=None, report=None, stage=None, from_=None,
+        root_cause=None, decision_file=None, commit=None, pr=None, target=None,
+        legacy=False, auto_stage=False, dry_run=False, json=True,
+    ), root)
+    assert rc_bf == 0
+    assert br.read_record(node)["backflow_status"] == "applied"
+    assert br.read_record(node)["source"]["mode"] == "solution"
+    assert br.read_record(node)["source"]["implementation_files"] == []
+    # 未重写父 requirement.md 时 close 拦下（复用 RFC-20261228-01）
+    ndoc = node / "requirement.md"
+    ndoc.write_text(ndoc.read_text(encoding="utf-8").replace("**状态**：候选", "**状态**：已拆"), encoding="utf-8")
+    blocked = run_cli(root, "requirement", "close", "--requirement", "REQ-001",
+                      "--id", "CHG-20261228-01", "--apply")
+    assert blocked.returncode == 1
+    assert "base_rewrite_required" in blocked.stderr
+    # 重写父 requirement.md 并附 sha256 marker 后 close 成功并入 items.md
+    sha = fw.change_doc_sha256(ndoc)
+    parent_doc.write_text(
+        parent_doc.read_text(encoding="utf-8").rstrip("\n")
+        + f"\n\n更新跨仓边界说明。\n\n<!-- atlas:merged-change:CHG-20261228-01 sha256:{sha} -->\n",
+        encoding="utf-8")
+    closed = run_cli(root, "requirement", "close", "--requirement", "REQ-001",
+                     "--id", "CHG-20261228-01", "--apply")
+    assert closed.returncode == 0, closed.stdout + closed.stderr
+    assert "已收口" in ndoc.read_text(encoding="utf-8")
+    assert "R-02" in (root / "product/requirements/REQ-001/items.md").read_text(encoding="utf-8")
+    # 损坏节点 record.json ⇒ solution check 与 lock --update 同步阻断
+    bug_node = root / "product/requirements/REQ-001/bugs/BUG-20261228-01"
+    (bug_node / "record.json").unlink()
+    codes = _codes(root, data)
+    assert "parent_increment_invalid" in codes
+    assert "parent_increment_record_invalid" not in codes  # 缺失不双报
+    (bug_node / "record.json").write_text("{bad json", encoding="utf-8")
+    assert "parent_increment_record_invalid" in _codes(root, data)
+    # 锁更新同步被阻断
+    lock_res = run_cli(root, "lock", "--update")
+    assert lock_res.returncode == 2
+
+
+def test_solution_mode_rejects_spoof_and_non_markdown_writeback(tmp_path: Path) -> None:
+    """防伪造：空/非 federated atlas.solution.yaml 不可冒充 solution 根；YAML 拒追加变更记录。"""
+    from _support import bug_backflow as bf
+    from _support import bug_record as br
+    # 空文件不可冒充 federated solution 根
+    (tmp_path / "atlas.solution.yaml").write_text("", encoding="utf-8")
+    assert not br.is_federated_solution_root(tmp_path)
+    # 非 federated 模式不可冒充
+    (tmp_path / "atlas.solution.yaml").write_text(
+        "version: 2\nsolution: demo\nmode: unified\nmembers: []\n", encoding="utf-8")
+    assert not br.is_federated_solution_root(tmp_path)
+    # 拒绝向 YAML 追加 Markdown 变更记录表格
+    yaml_path = tmp_path / "atlas.solution.yaml"
+    with pytest.raises(bf.BackflowError, match="禁止向非 Markdown 文件追加变更记录表格"):
+        bf._bump_version_and_change(yaml_path, "CHG-20261228-01", "dec-1", "需求变更")
+    # 静态 validate_record 对历史 solution applied 记录不回溯打红磁盘哈希
+    (tmp_path / "atlas.solution.yaml").write_text(
+        "version: 2\nsolution: demo\nmode: federated\nmembers: []\n", encoding="utf-8")
+    node = tmp_path / "product/requirements/REQ-001/changes/CHG-20261228-01"
+    (node / "work").mkdir(parents=True)
+    report_bytes = b"# report\n"
+    (node / "work/变更请求.md").write_bytes(report_bytes)
+    rec = br.new_record("CHG-20261228-01", "REQ-001#R-01", "prod",
+                        br.sha256_bytes(report_bytes),
+                        report_path="work/变更请求.md", source_mode="solution")
+    rec["backflow_status"] = "applied"
+    rec["root_cause"] = "历史变更"
+    rec["impact"] = [{"id": "i1", "conflict_id": None, "kind": "prd",
+                      "target": "atlas.solution.yaml#L1", "evidence": "e", "action": "confirmed"}]
+    rec["documents"] = [{"path": "atlas.solution.yaml", "action": "confirmed",
+                         "version": {"supported": False, "before": None, "after": None},
+                         "change_ref": None, "before_sha256": "b" * 64, "after_sha256": "c" * 64}]
+    br.refresh_hashes(rec)
+    assert br.validate_record(rec, requirement_root=node, root=tmp_path) == []
+    # 但 write_record 在跃迁为 applied 时必须拦截磁盘哈希失配
+    with pytest.raises(br.BugRecordError, match="哈希与磁盘不一致"):
+        br.write_record(node, rec, root=tmp_path)
