@@ -461,12 +461,12 @@ A2 的读法：归档报告早于「文件模式锚」契约，原样对拍只�
 
 | 提交 | 内容 |
 |---|---|
-| `__SHA1__` | `fix(workflow,bug): 多卡归属与增量入口六缺陷（#152–#155，RFC-20261229-01）`——实现 + 测试 + 契约 / 提示面 + 联动夹具 + RFC / REVIEW |
-| `__SHA2__` | `chore(installer): 重录装配 golden（指针段与包摘要随 RFC-20261229-01 更新）`——在该提交的临时 worktree 里 `harness.py --record`，behavior 面零变化 |
+| `f422d83` | `fix(workflow,bug): 多卡归属与增量入口六缺陷（#152–#155，RFC-20261229-01）`——实现 + 测试 + 契约 / 提示面 + 联动夹具 + RFC / REVIEW |
+| `cf01e57` | `chore(installer): 重录装配 golden（指针段与包摘要随 RFC-20261229-01 更新）`——在该提交的临时 worktree 里 `harness.py --record`，behavior 面零变化 |
 
-**风险档**：高（改流水线核心规则 + `shared/*.md` / `rings/*/reference.md`）。可逆性确认：代码与契约可一步 `git revert __SHA2__ __SHA1__`；**数据面不能一步 revert**，撤销步骤如下。
+**风险档**：高（改流水线核心规则 + `shared/*.md` / `rings/*/reference.md`）。可逆性确认：代码与契约可一步 `git revert cf01e57 f422d83`；**数据面不能一步 revert**，撤销步骤如下。
 
-1. `git revert __SHA2__ __SHA1__`（先 golden 后实现），重跑 `install.sh --update` 让采纳仓装配回旧版。
+1. `git revert cf01e57 f422d83`（先 golden 后实现），重跑 `install.sh --update` 让采纳仓装配回旧版。
 2. **含 `obsolete` 冲突的 `record.json` 必须先清理，否则旧版判该节点记录非法**（HEAD 版脚本实跑：`show` 报 `conflicts[0].status 非法`，`run` 报 `bug_backflow_invalid`——fail-closed，不会静默放行，但该节点的 verify / finish 被卡）。在装配旧版之后、对每个采纳仓执行：
 
    ```bash
