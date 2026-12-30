@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+- fix(task-card): `card_pointer_missing` 收窄到跨仓成员卡（`task.json` 的 `meta.solution` 非空）——本地任务卡（`workflow plan` 建卡与归档均不生成跨仓指针 `solution.md`）无指针时不再误报 `card_pointer_missing`；指针存在时仍按 `acs:` 右集与 `card_untracked` 原判据校验，方案层 AC 无右集仍报 `card_acceptance_out_of_scope`，域级 AC 存在性、`none` 三字段与 Confirmed 证据判据不变（`RFC-20261229-02`，#156）。升级注意：成员仓执行 `install.sh --update`（或 `atlas init --update`）刷新 `.atlas` 后生效。
+
+---
+
 ## [v0.7.0-beta.9] - 2026-12-28
 
 - fix(workflow): 需求变更收口不再向 `base/requirement.md` 自动追加 `## 变更 <CHG-id>` 节，改为核验显式语义重写后的来源 marker（`<!-- atlas:merged-change:<CHG-id> sha256:<norm-sha256> -->`；`sha256` 统一 LF 并剥离机器改写的 `**状态**`/`**fact_snapshot**` 块）、`items.md` 新增条目与 `AC_ID_RE` 覆盖；预检前置且直返 `conflict` 零写盘，索引 blob 同步校验 `sha256`；存量裸 marker 与存量 `已收口` 手工变更节向后兼容（`RFC-20261228-01`，#150）。升级注意：在途未收口变更执行 `finish` 时须先重写 `base/requirement.md` 并 `git add`。
