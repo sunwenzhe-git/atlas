@@ -413,7 +413,213 @@ A/B 两路评审另在把主干配到 `atlas_check --fast` **真零 FAIL**（`fa
 
 ## 7. 落刀批记录（拍板后落刀过程中填写，于 commit E 单独提交）
 
-- 维护者拍板原话与工单行位置：（拍板后回填原话 + `QUEUE.md` 行锚）
-- commit A / B / C / D sha 与 golden 两阶段逐键 diff 审核结果（commit A 后 `--check`、commit C 后与 D 后 `8/8 PASS` 输出）：（落刀后回填；commit E 自身 sha 不回填在本节，在 issue 回执给出）
-- Red First 红日志摘要 / 四段变异 M 号与证据路径 / 三层联动与全量 `ATLAS_TEST_ENV=macos pytest tests/` 结果 / `atlas_check --fast` 逐行状态（含 SKIP 原因）/ `test_install_selfcheck.py` 与空目录探针 / `atlas eval host` + `atlas eval gate` 结果：（落刀后回填）
-- 步骤 3 人工审批与 fresh-context 独立代码审查（含 H1–H3/R1–R3 重放）结论、`git diff --name-only` 与 `closeout_derive.py --diff-base` 原始输出、步骤 4 A 档七检查点、宣称 sweep、步骤 13 清账输出：（落刀后回填）
+### 7.1 维护者拍板原话与工单行位置
+
+- **维护者拍板原话**（2026-12-29，会话内四问拍板选择 + 原始指令）：
+  - 原始指令：「Use Skill: atlas-issue-fix https://github.com/sunwenzhe-git/atlas/issues/156」；
+  - 四问选择（原样入档）：「收窄版方案 B（推荐）」（含 §7 跨项目校验器 `validators/validate_task_card.py` 与契约 `shared/gates.md` 变更确认）、「单键 meta.solution（推荐）」（已知情接受 §4.5 残留风险 1 披露的单键残余敞口）、「独立基线提交先清欠账（推荐）」（commit A→B→C→D→E 提交链）、「本地提交 + 回 issue（推荐）」（只在本地分支提交、不 push、不开 PR、不合 main；收口全绿后在 issue #156 回执证据，issue 保持 OPEN 由维护者合并后关闭）。
+- **`QUEUE.md` 行锚**：
+  - `duty-review/QUEUE.md:117`：拍板工单行 `- RFC-20261229-02｜已拍 2026-12-29（原话…）｜落刀状态：待落〔2026-12-29 经 atlas_ledger append 后按 README §3 归位移入本区〕`（随 commit B 提交）；
+  - `duty-review/QUEUE.md:118`：落刀核销行 `- RFC-20261229-02｜落刀状态：已落｜落刀提交 …`（commit D 经 `atlas_ledger.py append` 后单写者归位插入同一 RFC 的 `待落` 行正后方，末行生效；旧 `待落` 行与其他既有行零定点改写）。
+- 全部提交位于本地分支 `fix/issue-156-task-card-pointer`（隔离 worktree `/tmp/atlas-issue-156-wt`），基线 `origin/main` = `f0dd0e73719729295054a1a05a4192a10b08ce0f`。**未 push、未开 PR、未合 main**。
+
+### 7.2 commit A / B / C / D sha 与 golden 两阶段逐键 diff 审核
+
+| 提交 | 完整 sha | 类型与标题 | 文件闭集核对 |
+|---|---|---|---|
+| commit A | `1e3ad7c656f4f1c22e3cd695b8b05c01ed96fd28` | `chore(installer-golden): 清偿 54a2d25 后基线未录 golden 欠账` | 严格 4 个 golden JSON（`fresh`/`update`/`guard-dirty`/`guard-untracked`） |
+| commit B | `a90dd16cf03afe0cc17c774e76113f37a9cf1ace` | `fix(task-card): solution.md 指针门收窄至跨仓成员卡（#156）` | 严格 §3 声明的 12 文件闭集（12 files changed） |
+| commit C | `c477d53dfdd2b002149517fdf934401aa98616c8` | `test(installer-golden): 重录 #156 本批装配载荷基线` | 严格 4 个 golden JSON |
+| commit D | `6c07f171004aa717666ed6f69f4be4f48cecf9bd` | `chore(duty-review): 核销 RFC-20261229-02 落刀工单` | 严格仅 `duty-review/QUEUE.md`，diff 恰 `+1` 行 |
+
+commit E（本节回填）只改 `proposals/RFC-20261229-02-task-card-solution-pointer.md` 的 §7，不回填 E 自身 sha（E 的 sha 在 issue 回执给出）。
+
+**golden 两阶段审核与 `--check` 实测**（录制/核对统一用 `/tmp/atlas-py312-venv/bin/python`，Python `3.12.16`、`sys.executable` basename 为 `python`，均带 `--installer install.py`；日志存 `/tmp/atlas-issue-156-proof/`）：
+
+1. **commit A（基线欠账清偿）**：4 个文件取自干净 `f0dd0e7` 重录结果，每文件相对 HEAD 恰 32 个 `tree.files` 键差异（29 个 `54a2d25` 纯欠账键 + 3 个重叠键 `shared/gates.md`、`.atlas/shared/gates.md`、`.atlas/MANIFEST.json`）+ `guard-untracked` 1 行包摘要 hex；`dry-run-fresh` 与其余 3 个 JSON 零变化，8 个 JSON `installer` 字段均为 `["python", "<PKG>/install.py"]`。提交后 `harness.py --check --installer install.py` 输出 8 行 `PASS` 与 `全部场景与基线一致（8 个）`，`rc=0`（`golden-check-after-A.txt`）。
+2. **commit C（本批增量）**：在 `git worktree add --detach /tmp/atlas-156-golden-c a90dd16cf03afe0cc17c774e76113f37a9cf1ace` 内 `--record --installer install.py`（exit 0），拷出到暂存目录后执行 `git worktree remove --force /tmp/atlas-156-golden-c`（`rc=0`）。对 commit A 与 commit C 做**全 JSON 递归叶子 diff 审核**（脚本断言见 `/tmp/atlas-issue-156-proof/golden-audit-C.txt`）：
+   - `fresh` / `update` / `guard-dirty`：`tree.files` 差异键集合**严格等于** `{.atlas/MANIFEST.json, .atlas/shared/gates.md, .atlas/validators/validate_task_card.py, shared/gates.md, validators/validate_task_card.py}`（恰 5 键），全 JSON 其余叶子**零差异**；
+   - `guard-untracked`：同样严格 5 个 `tree.files` 键 + **全 JSON 仅 1 处叶子行差异**（路径 `runs.0.output.6`）：`本副本（fixture-stamp）与当前源包（e113bddf5dd0dfe3）不一致——覆盖自负。` → `当前源包（44ed61b66b4d0c05）`，正则剥去 16hex 后字符串深度相等（仅摘要 hex 变）；
+   - 其余 4 个 JSON（`dry-run-fresh`/`ablation-active`/`invalid-config`/`missing-layout`）逐字节一致；8 个 `installer` 字段不变。
+   - commit C 后 `harness.py --check --installer install.py` ⇒ 8 行 `PASS`、`全部场景与基线一致（8 个）`、`rc=0`（`golden-check-after-C.txt`）；commit D 后同命令复跑 ⇒ 同样 8/8 `PASS`、`rc=0`（`golden-check-after-D.txt`）。
+
+### 7.3 Red First、四段变异、三层联动、全量测试、装配核对与消融运行实证
+
+- **Red First（实现前实跑）**：只写 8 条新测试、不改 `validate_task_card.py` 时跑 `pytest tests/test_task_card.py -q` ⇒ **`4 failed, 39 passed`**（`AssertionError` 纯断言红，非导入/收集/夹具错），失败精确为测试 1（`['card_pointer_missing'] == []` 不等）、测试 2（同）、测试 3（左 `['card_pointer_missing', 'card_acceptance_out_of_scope']` vs 右 `['card_acceptance_out_of_scope']`）、测试 4（真跑 `plan` 成功且文件集合与无 `solution.md` 断言均通过后，`card.validate` `errors` 含 `card_pointer_missing`）；测试 5–8 与存量 35 全绿。原始日志 `/tmp/atlas-issue-156-proof/red-first.txt`。最小实现后 `43 passed`。
+- **四段变异（`scripts/mutation_proof.py` Python `proof()` + `run_with_clean_pycache`，锁 43 节点 id 集合）**：
+  - **M426（M-a，`_is_cross_repo_card` docstring 后首行注入 `    return True`）**：注入 diff 仅 1 行（锚点命中 1 次）；基线 `rc=0`（43 passed）→ 注入后 `rc=1`（**`4 failed, 39 passed`**）→ sha256 `af78e4af02e2cd49990382bb0b538b1859bcb0109dc12410f662a950e01ebe61` 逐字节一致还原 → 复绿 `rc=0`（43 passed）。红集精确等于测试 1/2/3/4 四个 nodeid；`out_red` 含 `AssertionError`、不含 `Traceback` 崩栈与 `ERROR collecting`。`proof()` 返回 `ok=True`。证据：`/tmp/atlas-issue-156-proof/M426-M-a-always-true-summary.txt` 与 `raw/M426-M-a-always-true.txt`。
+  - **M427（M-b，注入 `    return False`）**：注入 diff 仅 1 行；基线 `43 passed` → 注入后 **`1 failed, 42 passed`** → sha256 同一值逐字节还原 → 复绿 `43 passed`。红集精确等于测试 5（`test_cross_repo_card_missing_pointer_still_fails`）唯一 nodeid；同样含 `AssertionError` 无崩栈，`ok=True`。证据：`M427-M-b-always-false-summary.txt` 与 `raw/M427-M-b-always-false.txt`。
+- **三层联动与自检切片**：`scripts/sync_artifacts.py` 自动同步 `common.json` `nodes` `3442 → 3450`、四轨 `baselines.*.collected` `3442 → 3450`、`shared/gates.md` 用例数占位写为 `43`（保持 220 行）、`docs/map/gates.md` 两处变异编号上限 `M425 → M427`；改动只落在 §3 闭集文件内。门自检切片（`test_platform_skips` / `test_map_anchors` / `test_canonical_consistency` / `test_gate_registry` / `test_duty_bug_families` / `test_task_card` / `test_ablation_guard_corpus` / `test_sync_automation`）结果 **`140 passed, 1 skipped`**（`slice-gates.txt`；skip 为消融宿主矩阵未设 `ATLAS_CORPUS_HOST` 的既有 `runtime_guard` 跳过）。`tests/test_duty_bug_families.py` 在 commit D 后单跑 `22 passed`。
+- **全量测试（带 `ATLAS_TEST_ENV=macos`）**：命令 `ATLAS_TEST_ENV=macos uv run --offline --no-project --python 3.12 --with pytest python3 -m pytest tests/ -q -p no:cacheprovider` ⇒ **`3440 passed, 10 skipped, 14 subtests passed in 832.20s (0:13:52)`**，`rc=0`（含 `test_platform_skips` 实时 collected 漂移校验，`full-pytest.txt`）。10 条 skip 均为既有登记条件跳过，本批零新增 `skipif`。
+- **源仓 `atlas_check.py --fast` 逐行状态**（commit D 工作树，命令 `python3 scripts/atlas_check.py --fast`，`rc=0`，总判定 `OK`；原文存 `atlas-check-fast-headD.txt`）：
+
+```text
+atlas check @ /private/tmp/atlas-issue-156-wt
+  SKIP validate_stack_profile     校验器不存在
+  SKIP validate_structure         校验器不存在
+  SKIP validate_e2e_index         校验器不存在
+  SKIP validate_testids           校验器不存在
+  SKIP validate_backend_abi_v2    校验器不存在
+  SKIP validate_facts             校验器不存在
+  SKIP validate_adr               校验器不存在
+  SKIP validate_walkthrough       校验器不存在
+  SKIP validate_task_card         校验器不存在
+  SKIP validate_apply_record      校验器不存在
+  SKIP validate_adopt_facts       校验器不存在
+  SKIP validate_bug_ledger        校验器不存在
+  SKIP validate_increment_lineage 校验器不存在
+  SKIP validate_deferred          校验器不存在
+  N/A  证据列（被引用域）                  evidence_columns_parent_only：成员侧无 crosswalk 概念；被引用成员产品事实的证据列由父仓 atlas solution check 判（E-02）
+  SKIP 审查报告形态                     无 product/e2e/reviews 目录
+  SKIP 执行串行                       无 product/e2e/scripts/playwright.config.ts（E2E 资产未建）
+  SKIP 结构漂移                       结构环未跑（未找到 /private/tmp/atlas-issue-156-wt/.adapter-out）
+  SKIP 装配版本                       无 .atlas/VERSION（旧装配；install.sh ≥ 2026-10-05 起落戳）
+  ok   写面残留                       无未释放的写面 claim
+  N/A  消融残留                       无 active 消融（未做实验）
+  ok   仓库面治理                      顶层白名单与重复正文均无未登记项
+  ok   后置登记                       新增文本无未登记后置措辞（base=HEAD）；后置账本 open 10｜到期 0｜临期 0
+OK
+```
+
+  **SKIP 原因如实说明**：源仓当前阶段为「Atlas 源包开发态（未在当前仓装配 `.atlas/`）」，`atlas_check` 在源仓按装配前置跳过各校验器行（`validate_task_card` 行的 SKIP 原因为「校验器不存在」，而非跑过校验器）。`validate_task_card` 的真实执行验证由 43 条单测、装配态 H1–H3/R1–R3 CLI、`atlas eval host` 与零 FAIL 装配宿主 `atlas_check` 承担。
+- **装配核对（步骤 2）**：`/tmp/atlas-py312-venv/bin/python tests/test_install_selfcheck.py` ⇒ 6 项 `[ok]` 全过、末行 `PASS`（exit 0，`install-selfcheck.txt`）；`rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe --force` ⇒ `exit 0`（`install exit=0`，安装后自检 `[OK]` 全过），且 `cmp` 证实 `/tmp/probe/.atlas/validators/validate_task_card.py` 与 `/tmp/probe/.atlas/shared/gates.md` 同 worktree 源文件逐字节一致。
+- **消融语料运行实证（不改 `cases.json`）**：在独立装配宿主 `/tmp/atlas-156-ablation-host`（含 1 张无 `solution.md` 的已提交合法本地卡，实测主干 `atlas_check --fast --json` `rc=0`、零 `FAIL` 行，`validate_task_card` 行 `status="ok"` `0 error(s), 0 warning(s)`，`validate_facts` 亦 `ok`）上跑 `tests/ablation_corpus/run.py --host /tmp/atlas-156-ablation-host --only validate_task_card --json` ⇒ `run.py` `rc=0`，输出 JSON 中 `baseline.validate_task_card == "ok"`、baseline 零 `FAIL` 行；case 条目 `target_status="FAIL"`、`hit=True`、`exclusive=True`、`orthogonal=True`、`changed=["validate_task_card"]`、`verdict="guard_needed"`，`summary` 中 `guard_needed=1`、`miss=0`（`ablation-single-case.json` 与 `ablation-single-case-summary.txt`）。这同时证明：本地卡豁免后，「未跟踪且无 `atlas-acceptance` 行」坏卡仍被该门单独打红，且宿主中原有的无指针绿卡基线为绿。
+
+### 7.4 慢车道准入 `atlas eval host` + `atlas eval gate`（Tier A）原始结果
+
+- 隔离克隆：`harness_root` = `/tmp/atlas-156-eval-harness`（`git clone --no-local /tmp/atlas-issue-156-wt`；`rev-parse --verify` 核验 `<commitB_sha>^{commit}` 与 `f0dd0e7...^{commit}` 均可达、exit 0）；`host_root` = `/tmp/atlas-156-eval-host`（`git clone --no-local /Users/sunwenzhe/Desktop/atlas-playground`，`<host_ref>` = `fe6973da0c8f39ae1f2fdbee9d6621856527af2d`，基线提交含 241 个已提交 `.atlas/` 文件）。**未对维护者现场 playground 做任何写操作。**
+- `host` 运行输出原文（`/tmp/atlas-issue-156-proof/eval-host.txt`；`host` 退出码 0 本身不作判绿依据）：
+
+```text
+  eval-156-local-card    fail → pass    anchor cand=ok base=ok
+  eval-156-cross-repo-pointer    pass → pass    anchor cand=ok base=ok
+atlas eval host @ /tmp/atlas-156-eval/out/ledger.json   cases 2   pass2pass=1 pass2fail=0 fail2pass=1 fail2fail=0 anchor_missing=0 new_red=0 new_ok=0   gate_green 1→2
+```
+
+- `gate` 运行输出原文（`/tmp/atlas-issue-156-proof/eval-gate.txt`）：命令 `atlas_eval.py gate --ledger /tmp/atlas-156-eval/out/ledger.json --out /tmp/atlas-156-eval/gate-result.json` ⇒ **退出码 `0`**：
+
+```text
+atlas eval gate   PASS   cases 2   regressions 0   anchor_missing 0   new_red 0   fail2fail 0
+```
+
+- 脚本断言复核全过：stdout 匹配 `re.search(r"atlas eval gate\s+PASS\b", stdout)`；`gate-result.json` `status == "PASS"` 且 `regressions` / `anchor_missing` / `new_red` 均为空列表；`ledger.json` 中 `eval-156-local-card` 满足 `base_status == "fail"` 且 `candidate_status == "pass"`，`eval-156-cross-repo-pointer` 满足 `base_status == candidate_status == "pass"`，`summary["fail2pass"] == 1`、`summary["pass2pass"] == 1`、`gate_green == {"base": 1, "candidate": 2, "warn": None}`。
+
+### 7.5 步骤 3 人工审批、fresh-context 独立代码审查与 H1–H3/R1–R3 独立重放
+
+- **人工审批与高风险可逆性**：本批改 `shared/gates.md` 命中 `closeout.md` 步骤 3「永远人工路径」（`shared/*.md`）且属高风险（门判据变更）。已获维护者 1 位人工确认（拍板原话见 §7.1）+ 1 位 fresh-context 独立代码审查者复核。可逆性：**可一步 `git revert` 撤销**（纯校验判据收窄、无数据迁移、不改写用户产物），该说明已落盘在 commit B 提交说明末尾。
+- **独立审查结论**（完整报告 `/tmp/atlas-issue-156-review/impl-review.md`，含每条原始命令、rc、stdout/stderr 摘录；重放脚本与原始日志在同目录 `logs/` 下）：
+  - 总结论 **通过**；**Critical = 0、Major = 0、Minor = 0**。
+  - 独立确认 `_is_cross_repo_card` 与 §2.1 代码块逐字符一致、嵌套 `if` 正确、`solution.md` 存在分支逐字未动且短路不读 `task.json`、单调放松不变量成立（审查者自构 3 张改前 PASS 卡在两版校验器 CLI 下 `stdout`/`stderr`/`rc` **逐字节一致**：`MONO_BYTE_IDENTICAL= True`）、14 组边界输入全过（`ALL_EDGE_OK= True`）。
+  - 独立核对 M426/M427 各仅在 1 个测试 docstring 首词声明一次，`declared_pin_sites` 实测单点；`shared/gates.md` 220 行不变、门册与 CHANGELOG 无夸大宣称。
+  - 审查者在 `/tmp` 干净 `git archive` 沙盒**独立重跑**：`sync_artifacts.py --check` `rc=0`（全绿，实时收集 3450）；6 个测试文件 `109 passed`；独立 Red First（把 commit B 测试覆盖到 `f0dd0e7` 跑新增 8 条）⇒ `4 failed, 4 passed, 35 deselected`（恰测试 1–4 且全为 `AssertionError`）；独立 M-a/M-b 四段变异 ⇒ `4 failed, 39 passed` / `1 failed, 42 passed`，红 nodeid 集精确、含 `AssertionError` 无 `Traceback`、sha256 逐字节还原一致（`full-mutation.out`）。
+  - **D156 独立裁决：不适用（不触发）**（独立核对 Phase 1 canonical `(a)/(b)` 条款层级、重跑 `git diff --name-only` 与 `closeout_derive.py`、逐段手工映射 `bugs.md` 5 个 `- 同根归纳` 锚后同意 RFC §4.5；认可「不适用」三态写法与不在 `bugs.md`/观察室挂行的处置）。
+  - 范围核对：`git diff f0dd0e7..1e3ad7c --stat` 确认 commit A 只动 4 个 golden JSON；`git show a90dd16 --stat` 确认 commit B 恰 12 个声明文件。审查报告同时核实：主会话在其审查期间并行追加的 commit C/D 未改写 commit A/B 对象及其 sha，commit B 的代码/测试/契约/夹具文件在 `HEAD` 上与 commit B 零 diff（`QUEUE.md` 仅多出 commit D 那 1 行 `已落` 核销行）。
+- **H1–H3 / R1–R3 审查者独立重放结果（12 组判据全部 `match=true` / `*_expected_match=true`）**：
+
+| 样本 | pre-fix（`f0dd0e7` 装配）实测 | post-fix（commit B 装配）实测 | 判据核对 |
+|---|---|---|---|
+| H1（`plan` 活跃本地卡） | 基线 `atlas_check --fast` `rc=0` 零 FAIL；加卡后 `atlas_check` `rc=1`，`validate_task_card` 行 `status="FAIL"`、`detail` 含 `card_pointer_missing`；单跑校验器 `rc=1`，`[FAIL] card_pointer_missing: 缺 solution.md 指针: .atlas/tasks/01-demo/solution.md` | `atlas_check --fast` 整体 `rc=0`；`validate_task_card` 行 **`status="ok"`**（`0 error(s), 0 warning(s)`）；单跑校验器 `rc=0`（`0 error(s), 0 warning(s)`） | 符合（pre 红 post 绿，`status` 精确为 `"ok"`） |
+| H2（`git mv` 迁入 `archive/2026-12/01-demo` 的归档本地卡） | 单跑校验器 `rc=1`：`[FAIL] card_pointer_missing: 缺 solution.md 指针: .atlas/tasks/archive/2026-12/01-demo/solution.md` | 单跑校验器 `rc=0`：`0 error(s), 0 warning(s)` | 符合 |
+| H3（`worktree init` → worktree 内 `plan` 新卡 → 主干 `worktree merge`） | 合并前主干 `atlas_check --fast` `rc=0` 零 FAIL；worktree `git ls-files` 不含 `.atlas/runs` 与 `solution.md`；`merge` `rc=1`，stdout 含 `已合并 wt-b`、`合并后快检：FAIL`、`card_pointer_missing`、`撤销本次合并：git revert 1991963b694771d6b23f9d031b5831a20647244a..994eaac7d8b00d2e79ac896f036748e294edd034` | `merge` `rc=0`，stdout 原文为 `已合并 wt-b\n合并后快检：ok\n`；不含 `card_pointer_missing`、不含 `撤销本次合并`、不含 `git revert` | 符合（H3 两个合并均真实完成未 abort，未用 `revert_hint` 文本误判） |
+| R1（跨仓卡 `meta.solution="s1"` 无指针） | CLI `rc=1`，`set(codes) == {"card_pointer_missing"}`（精确 1 码） | CLI `rc=1`，`set(codes) == {"card_pointer_missing"}` | 符合（两版均精确单码守恒） |
+| R2（本地卡无指针写未定义 `AC-HOME-987`，前置断言该 AC 不在 facts） | CLI `rc=1`，`set(codes) == {"card_acceptance_absent", "card_pointer_missing"}` | CLI `rc=1`，`set(codes) == {"card_acceptance_absent"}`（精确单码） | 符合 |
+| R3（本地卡无指针写 `AC-SOLUTION-001`） | CLI `rc=1`，`set(codes) == {"card_acceptance_out_of_scope", "card_pointer_missing"}` | CLI `rc=1`，`set(codes) == {"card_acceptance_out_of_scope"}`（精确单码） | 符合 |
+
+### 7.6 `git diff --name-only` 与 `closeout_derive.py` 原始输出及 D156 (b) 交叉核对
+
+在提交链 A/B/C/D 完成后（工作树干净）执行以下字面命令，原始输出如下（亦存 `/tmp/atlas-issue-156-proof/cmd-git-diff-name-only.txt` 与 `cmd-closeout-derive.txt`；commit E 只改已在本 diff 内的本 RFC 文件，文件名集合不变）：
+
+```text
+$ git diff --name-only origin/main
+CHANGELOG.md
+DESIGN.md
+docs/map/gates.md
+duty-review/QUEUE.md
+proposals/REVIEW-20261229-02-a-task-card-solution-pointer.md
+proposals/REVIEW-20261229-02-b-task-card-solution-pointer.md
+proposals/RFC-20261103-04-installer-golden/fresh.json
+proposals/RFC-20261103-04-installer-golden/guard-dirty.json
+proposals/RFC-20261103-04-installer-golden/guard-untracked.json
+proposals/RFC-20261103-04-installer-golden/update.json
+proposals/RFC-20261229-02-task-card-solution-pointer.md
+shared/gates.md
+tests/fixtures/platform_collected/common.json
+tests/platform_skips.json
+tests/test_task_card.py
+validators/validate_task_card.py
+```
+
+```text
+$ python3 scripts/closeout_derive.py --diff-base origin/main
+本清单不含语义触发行，正文自查
+本轮改动 16 个文件（atlas 自有对账面 6 个；业务面 10 个，只计条数）
+[自动] 步骤 1 —— 触发：任一工作单元收尾；改 `DESIGN.md` §12 决策（尤其含「被否：」的行）/ 撤回或收窄某项能力宣称；改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩；改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 1）
+[自动] 步骤 2 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 2）
+[人工] 步骤 3 —— 触发：改动触及核心业务链路 / 权限 / CI / 依赖 / 契约（判据指针：closeout.md §2 步骤 3）
+[人工] 步骤 5 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 5）
+[人工] 步骤 7 —— 触发：改契约 / 模板 / 校验器 / 脚本 / skill 瘦桩（判据指针：closeout.md §2 步骤 7）
+[人工] 步骤 13 —— 触发：任一工作单元收尾（判据指针：closeout.md §2 步骤 13）
+```
+
+- 派生步骤集合 = **`[1, 2, 3, 5, 7, 13]`**，与 RFC §3 预测一致（其中步骤 4 为语义触发的 A 档 7 检查点，见 §7.7）。
+- **D156 交叉核对说明**：`closeout_derive.py` 只按 `closeout.md` 触发表派生步骤与前缀提示，不含内置 DR4 子族路径族表；独立审查者亦指出 `event_path_tokens()` 的「脚本族 = `tests/`」不是 DR4 路径族，若误套会让任何改测试的门修假命中。故 (b) 按 `bugs.md` 5 个 `- 同根归纳` 段级锚手工映射（§4.5 表）：
+  1. `structure 事实抽取`（`adapters/` / 结构抽取 / 结构事实区渲染）⇒ 本 diff 无这些文件，**不覆盖**；
+  2. `E2E（契约用例 / 生成器 / 校验器）`（`rings/e2e/` / `gen_e2e_scripts.py` / `validate_e2e_*` / E2E 执行器）⇒ `validate_task_card.py` 是任务卡 AC/Confirmed 门而非 E2E 校验器，其余 diff 亦不在该族路径，**不覆盖**；
+  3. `执行层回收`（`proc_group` / 子进程超时回收调用点）⇒ 本 diff 零子进程生命周期/超时改动，**不覆盖**；
+  4. `安装与装配`（`install.sh` / `install.py` / `adopt` 守卫 / 发版脚本）⇒ 本 diff 不改安装器/守卫/发版脚本（golden JSON 只是安装结果基线快照，非安装器逻辑），**不覆盖**；
+  5. `自感知上报（§15 缺陷族）`（门假绿「看着绿、东西用不了」的可执行性判据形态子族）⇒ 本病是「门假红（判据未随 D232/D233 收窄误咬合规产物）」，根因方向相反、非同根子族，且该批案已出库，**属跨段误报、不命中**。
+  (a) 亦不命中（未引 `bugs.md` 同根归纳作引子族锚；评审 finding 为本提案文稿规格意见而非同一运行弱点复发，且独立审查 0 findings）。最终维持 D156「不适用（不触发）」，`duty-review/bugs.md` 零改动，QUEUE 观察室不挂 D156 行（独立审查者裁决一致）。
+
+### 7.7 步骤 4 A 档七检查点（缺陷修复逐条留痕）
+
+1. **复现路径**：§1.4 真实 `install.sh` 装配仓 `requirement → plan →` 补 `verified` → `atlas_check` 复现 `card_pointer_missing` 及手补未 `git add` 指针报 `card_untracked`；独立审查者 H1-pre / H2-pre / H3-pre 在干净 `f0dd0e7` 装配宿主再次复现 pre 红与 `worktree merge` 后的 `撤销本次合并：git revert` 提示。
+2. **Red First 红测试日志**：作者 `/tmp/atlas-issue-156-proof/red-first.txt`（`4 failed, 39 passed`，4 条改前全为 `AssertionError`）；独立审查者沙盒独立复现（`redfirst.out`：`4 failed, 4 passed, 35 deselected`，全 `AssertionError`）。
+3. **最小 diff**：逻辑改动只在 `validators/validate_task_card.py` 一个函数分支 + 一个 8 行 helper（含 docstring）+ 顶部 `import json` 去重 + docstring 1 行；契约文案只改 `shared/gates.md:80` 单行内容（220 行不变）；建卡（`workflow_plan`）、归档（`workflow_finish`）、`atlas_check.py`、`_gate_preconditions`、`pointer_acs` 零改动。
+4. **边界核对**：空 `meta`（`{}`）、`task.json` 缺失、`meta.solution` 为 `""`/`None`/`[]`（falsy）、JSON 非 dict（如数组）、坏 JSON、非 UTF-8 字节均返回 `False` 免查 `card_pointer_missing` 且不抛异常栈；`meta.solution` 为 `"s1"`/`True`/`123` 非空真值从严返回 `True` 报 `card_pointer_missing`；`solution.md` 为符号链接时走 `is_file()` 原语义（指向真实文件且已跟踪 ⇒ 走存在分支 `errors==[]`；悬空链接 ⇒ 按缺席处理，跨仓卡仍报 `card_pointer_missing`）。作者边界探针（`boundary-probe.txt`）与独立审查者 14 组边界实测（`edge-and-mutation.out`）均通过。
+5. **状态转换完整**：本批不改任务状态机，不动 `plan`/`finish`/`archive`/`worktree` 流程与状态推进，不新增卡面文件、不新增 `task.json` 字段、不改变任何归档与索引行为。
+6. **回归范围**：上游 `plan` 接缝由测试 4（真跑 `atlas_workflow.py plan`）与 H1/H3 覆盖；下游 `test_task_card.py` 存量 35 条全绿（合 43 绿）；`test_task_acceptance_backfill.py`、solution 链路、`solution_task` 相关测试在 `ATLAS_TEST_ENV=macos` 全量 `3440 passed, 10 skipped, 14 subtests passed` 中全绿；`test_duty_bug_families.py` `22 passed`（`bugs.md` 未动）；消融清单形状钉绿且 `cases["cases"][7]` 在零 FAIL 宿主单门运行实证 `guard_needed`。
+7. **闭环证据**：Red First 4 红 → 实现后 43 绿；M426/M427 四段变异作者与独立审查者双份通过（精确红集、`AssertionError`、sha256 还原一致）；fresh-context 独立审查 0C/0M/0m 并独立重放 H1–H3/R1–R3 共 12 组全符合；`atlas eval host` + `gate` Tier A PASS；零 FAIL 装配宿主上 H1-post 的 `atlas_check --fast` 整体 `rc=0`、`validate_task_card` `status="ok"`。
+
+### 7.8 步骤 1 宣称 sweep
+
+因新增 `DESIGN.md` §12 D240 决策行触发 `closeout.md` 步骤 1 宣称 sweep：全仓 `git grep -n -F` 扫 `card_pointer_missing` 与 `solution.md 指针`（限定 `*.py`/`*.md`/`*.json`），按首冒号前精确文件路径分类（原始清单 `/tmp/atlas-issue-156-proof/claim-sweep-classified.txt`）：
+
+- **现行契约 / 代码 / CLI 面（5 处）逐行核对一致**：
+  - `shared/gates.md:80`：已同步为「指针仅跨仓成员卡必有，本地卡可选…`solution.md` 缺失时仅当 `task.json` 的 `meta.solution` 非空才报 `card_pointer_missing`」，与实现一致；
+  - `validators/validate_task_card.py:279-280`：保留的 `card_pointer_missing` 码与消息文案 `缺 solution.md 指针: …` 只在跨仓成员卡缺指针分支输出，文案语义准确；
+  - `scripts/atlas_solution.py:343,351`：跨仓任务 `task create --update`（`只更新 solution.md 指针`）与 `task acceptance --backfill`（`从 solution.md 指针的 acs 生成专用行`）帮助文案——二者本就服务跨仓指针 `solution.md`，不受本地卡免查影响，属正确现行宣称；
+  - `DESIGN.md:708`（本批新增 D240）：明确写「`card_pointer_missing` 收窄至跨仓成员卡」与单键判据，与实现一致。
+- **测试/语料 2 文件 4 处**（`tests/test_task_card.py` 断言与 `tests/ablation_corpus/cases.json` 的 `construction` 投放说明）：`cases.json` 描述的是「无 `atlas-acceptance` 行 + 无指针 + 未 `git add`」坏卡，投放后仍因 `card_acceptance_missing`/`card_untracked` 判 FAIL（已实证 `guard_needed`），非过时契约宣称，不改。
+- **历史锚（116 处，`proposals/` 既有 RFC/REVIEW、`CHANGELOG.md` 已发版段）**：历史快照按纪律不改。无遗漏的其他目录现行宣称。
+- **对外能力宣称结论**：本批只收窄误报 FAIL，不撤回任何对外已交付能力宣称，故 `VETO_WORDS` 不新增词（`test_canonical_consistency.py` 全量通过）。
+
+### 7.9 步骤 13 清账（后置账本与账本措辞报告）
+
+执行 `python3 scripts/atlas_defer.py report` 与 `python3 scripts/atlas_defer.py list --open`（均 `exit 0`，原始输出 `/tmp/atlas-issue-156-proof/cmd-defer-report.txt` 与 `cmd-defer-list-open.txt`）：
+
+```text
+$ python3 scripts/atlas_defer.py report
+总计 28｜open 10｜到期 0｜临期 0｜done 10｜dropped 8
+```
+
+```text
+$ python3 scripts/atlas_defer.py list --open
+DEF-20261207-01  open      2027-03-31  @sunwenzhe    启用 version / task_count 触发器
+DEF-20261209-02  open      -           @维护者          对抗档批次 2：utterance 通道落地、轨迹事实入判据、评测 runner 自动比对
+DEF-20261209-03  open      2027-03-09  @维护者          对抗档 token 账机读升级（首轮沿用 runbook §5 手工转录 + usage JSONL 兜底）
+DEF-20261209-04  open      -           @维护者          Gauntlet 考官 LLM 判官候选（无人值守盲评假设消费位）
+DEF-20261214-01  open      2027-06-30  @维护者          旧形态全局 PRD 骨架识别兼容臂（RFC-20261214-02 R2/R3）
+DEF-20261215-02  open      2027-03-31  @维护者          Go 路由组前缀：包级组变量 / 辅助函数造组 / 函数体外注册仍以空 base 合成半截路径
+DEF-20261220-01  open      2027-06-20  @sunwenzhe    RFC-20261114-03 摩擦账落刀（真跑日人工成本记账）
+DEF-20261220-03  open      2027-06-30  @sunwenzhe    收窄 validate_review_report 的 schema_version 回落默认值（RFC-20261220-03 (c)）
+DEF-20261220-04  open      2027-06-30  @sunwenzhe    删 v1 防绕过语义（review_policy.py:118 is_blocking_critical 的 schema_version<2 分支）
+DEF-20261221-01  open      2027-06-30  @sunwenzhe    B 档：plan 显式声明卡内子步骤 + 依赖图，dispatch 按图发可并行派工单（issue #110）
+```
+
+- **到期 open 项 = 0**（临期 0，最早到期日 `2027-03-09`），不存在到期 open 项，满足「清账后可宣称收口完成」硬条件；`atlas_check --fast` 的「后置登记」门同步实测 `ok`（源仓账本自查 `open 10｜到期 0｜临期 0`）。
+- 本批所有事项均已当场做完（无推迟实施项），`.atlas/deferred.json` 零新增条目；`bugs.md` 零改动。
+
+### 7.10 提交链收口态
+
+- 本地分支 `fix/issue-156-task-card-pointer`（worktree `/tmp/atlas-issue-156-wt`）提交顺序固定为：`f0dd0e7`（`origin/main`）→ A `1e3ad7c`（基线 golden 欠账清偿）→ B `a90dd16`（功能 + 契约 + 测试 + RFC/双评 + `待落` 工单）→ C `c477d53`（本批 5 键 golden 增量）→ D `6c07f17`（QUEUE `已落` 核销）→ E（本 §7 回填，只改本 RFC 一个文件；sha 在 issue #156 回执给出）。
+- 全程在隔离 worktree 完成，未改动并行会话工作区文件；未 push、未开 PR、未合 main；issue #156 回执后保持 OPEN 交维护者合并处置。
