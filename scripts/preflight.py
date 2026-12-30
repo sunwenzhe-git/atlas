@@ -41,7 +41,12 @@ LEDGER_TESTS = (
     "tests/test_ledger_snapshot.py",
     "tests/test_gate_registry.py",
     "tests/test_orchestrator_rehearsal.py",
+    "tests/test_sync_artifacts.py",
 )
+# 联动税（2026-12-30 月复盘 C1）：改测试 / 平台夹具 / 账本 / 判据面时，把
+# `tests/test_sync_artifacts.py` 并进命中集。它跑 `sync_artifacts --check`（只读），
+# 漂移时由普通 pytest 用例报红，不再靠人记得在提交前手动跑对齐命令。
+SYNC_ARTIFACTS_TEST = "tests/test_sync_artifacts.py"
 ASSEMBLY_TESTS = (
     "tests/test_assembly_surface.py",
     "tests/test_cli_commands.py",
@@ -55,11 +60,12 @@ ASSEMBLY_TESTS = (
 
 EXPLICIT_TEST_MAPPINGS: dict[str, tuple[str, ...]] = {
     "tests/ci_smoke.list": ("tests/test_pytest_dispatch.py",),
-    "tests/platform_skips.json": ("tests/test_platform_skips.py", "tests/test_pytest_dispatch.py"),
+    "tests/platform_skips.json": ("tests/test_platform_skips.py", "tests/test_pytest_dispatch.py",
+                                  SYNC_ARTIFACTS_TEST),
     "tests/fixtures/fake_review_cli.py": ("tests/test_cross_platform_smoke.py",),
 }
 EXPLICIT_PREFIX_MAPPINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("tests/fixtures/platform_collected/", ("tests/test_platform_skips.py",)),
+    ("tests/fixtures/platform_collected/", ("tests/test_platform_skips.py", SYNC_ARTIFACTS_TEST)),
     ("tests/fixtures/cross_platform_core/", ("tests/test_cross_platform_smoke.py",)),
 )
 
@@ -129,6 +135,8 @@ def select(root: Path, changed: list[str]) -> tuple[dict[str, list[str]], list[s
                 and Path(rel).name.startswith("test_")
                 and (root / rel).is_file()):
             hits = [rel]
+            if rel != SYNC_ARTIFACTS_TEST and (root / SYNC_ARTIFACTS_TEST).is_file():
+                hits.append(SYNC_ARTIFACTS_TEST)
         elif rel in EXPLICIT_TEST_MAPPINGS:
             hits = _existing(root, EXPLICIT_TEST_MAPPINGS[rel])
         elif any(rel.startswith(pref) for pref, _ in EXPLICIT_PREFIX_MAPPINGS):

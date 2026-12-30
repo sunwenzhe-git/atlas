@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- fix(tooling,docs): 2026-12-30 月复盘预防三项——`preflight` 在改测试/平台夹具/账本/判据面时自动并入 `tests/test_sync_artifacts.py`（只读 `--check`）做联动税检查、`tests/ci_smoke.list` 加 4 个 Windows 换行/写盘回归节点；`shared/closeout.md` 与 `duty-review/README.md` 去掉手抄的「同根归纳」计数并澄清 `atlas report` 自动建的 issue 仍入对照池；`DESIGN.md` 新增 D243/D244（发版批次化/tag↔npm 账实核对、观察室超限整理规则，规则面无新门）。
+
 ## [v0.7.0-beta.10] - 2026-12-30
 
 - fix(workflow): 多卡归属与增量入口六缺陷（#152–#155，`RFC-20261229-01`）：① finish / progress 的内容封口对暂存面里的卡面产物 `.atlas/tasks/**` 放行，多出的产品代码仍判 `scope_stale`；② 需求变更 / 缺陷回推的实现快照按卡归属收窄——命中其它活跃卡 `paths` 且未命中本卡 `paths` 的暂存路径出视野（stderr WARN + JSON `out_of_scope_staged`，`validate_backflow` 同口径，无主路径留视野）；③ 不带 `--decision-file` 的分析跑把本轮未再产出的旧 `open` 冲突标 `obsolete`（留痕不签字），事务落盘只刷本轮签字的 `open`，`record.json` schema 的 `conflicts[].status` 增 `obsolete`；④ `plan` 的 AC 认领按分句窗口判定——「精确不变短语 ∧ 无肯定认领动词」的提及不认领（JSON `skipped_acs` + WARN），`affected_domains` 以机器行为准、键缺时按 AC 定义所在 `<slug>-facts.md` 反查作建议值（`plan` 落卡与派工清单 `domains.ac` 同源，不再按 AC 编号中段猜域；solution 成员卡 `task create` 路径未在本批收敛，已挂观察行）；⑤ `atlas change` / `atlas bug` 的 `--unit` 文案与报错统一为「新建传新节点编号（`BUG-` / `CHG-YYYYMMDD-NN`），回推传既有节点编号或路径」，`--unit` 指向既有需求时在类型门给引导；⑥ `plan --requirement` 认 `<base>/bugs|changes/<ID>` 两段逻辑形态。

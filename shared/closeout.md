@@ -6,7 +6,7 @@
 
 ## 0. 开工注入（2026-12-09，`RFC-20261209-01` B/A；落刀 / 深改 / 评审会话开工时）
 
-- **病案注入（B）**：按本批改动面所属环检索 `duty-review/bugs.md`，读命中环段首的「同根归纳」行（该环段内全部归纳行——实况全仓 6 条；段 = 分节标题即环，闭集；只注入命中环，不命中不附）。检索 = `grep -n "同根归纳" duty-review/bugs.md` 后按段读。条款单源 = `duty-review/README.md` §1。
+- **病案注入（B）**：按本批改动面所属环检索 `duty-review/bugs.md`，读命中环段首的「同根归纳」行（该环段内全部归纳行；段 = 分节标题即环，闭集；只注入命中环，不命中不附；条数以 `duty-review/bugs.md` 段首实际 `^- 同根归纳` 行为准，不在此手抄计数）。检索 = `grep -n "同根归纳" duty-review/bugs.md` 后按段读。条款单源 = `duty-review/README.md` §1。
 - **账本写通道（A）**：写共享账本（`duty-review/QUEUE.md` / `bugs.md`）一律 `python3 scripts/atlas_ledger.py append --file <账本> --line "<一行>"`（追加新行、末行生效）；整文件覆盖写 = 纪律违例。条款单源 = `duty-review/README.md` §1。
 
 ## 1. 触发表（哪些事件要跑哪几步）

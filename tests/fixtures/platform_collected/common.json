@@ -2177,6 +2177,7 @@
     "tests/test_preflight.py::test_maps_module_name_and_path_references",
     "tests/test_preflight.py::test_require_tests_flag_makes_uncovered_batch_exit_2",
     "tests/test_preflight.py::test_t3_hint_on_judgement_surface",
+    "tests/test_preflight.py::test_test_change_also_selects_sync_artifacts_when_present",
     "tests/test_preflight.py::test_uncovered_file_is_explicit",
     "tests/test_proc_group.py::test_nonzero_exit_is_preserved",
     "tests/test_proc_group.py::test_normal_run_matches_subprocess_semantics",

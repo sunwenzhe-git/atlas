@@ -16,3 +16,9 @@ tests/test_canonical_consistency.py
 tests/test_map_anchors.py
 tests/test_sync_automation.py
 tests/test_installer_golden.py
+tests/test_sync_artifacts.py
+# Windows 换行 / 写盘回归节点（2026-12-27/28/30 三日三红；提前在 push/PR 的 Windows 轨跑到）
+tests/test_copy_drift.py::test_platform_replace_rechecks_disk_state_before_overwriting
+tests/test_copy_drift.py::test_platform_retire_rechecks_disk_state_before_removing
+tests/test_fact_writeback.py::test_sync_changes_preserves_edit_between_child_merges
+tests/test_bug_backflow.py::BugBackflowTests::test_legacy_top_level_change_node_backflows_with_requirement_and_stage

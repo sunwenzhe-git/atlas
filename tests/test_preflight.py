@@ -94,6 +94,24 @@ def test_changed_test_file_runs_itself(tmp_path):
     assert uncovered == []
 
 
+def test_test_change_also_selects_sync_artifacts_when_present(tmp_path):
+    """C1 联动税：仓内有 test_sync_artifacts 时，改测试/平台夹具会把它并进命中集。"""
+    root = _mk_root(tmp_path)
+    (root / "tests" / "test_sync_artifacts.py").write_text(
+        "def test_sync_artifacts_check_green_on_current_repo():\n    pass\n", encoding="utf-8")
+    mapping, uncovered = preflight.select(
+        root,
+        ["tests/test_b.py", "tests/platform_skips.json",
+         "tests/fixtures/platform_collected/windows-native.json", "shared/gates.md"],
+    )
+    assert uncovered == []
+    assert mapping["tests/test_b.py"] == ["tests/test_b.py", "tests/test_sync_artifacts.py"]
+    assert "tests/test_sync_artifacts.py" in mapping["tests/platform_skips.json"]
+    assert "tests/test_sync_artifacts.py" in mapping[
+        "tests/fixtures/platform_collected/windows-native.json"]
+    assert "tests/test_sync_artifacts.py" in mapping["shared/gates.md"]
+
+
 def test_deleted_changed_test_file_is_not_selected(tmp_path):
     """批次里已删除的测试文件不得进入 pytest 参数（否则 exit 4 而非用例失败）。"""
     root = _mk_root(tmp_path)
