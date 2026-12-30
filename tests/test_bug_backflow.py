@@ -1353,7 +1353,7 @@ class BugBackflowTests(unittest.TestCase):
         req_root = self.root / "product" / "requirements" / "legacy-chg"
         (req_root / "work").mkdir(parents=True)
         report = "现象：变更请求\n"
-        (req_root / records.REPORT_PATHS["需求变更"]).write_text(report, encoding="utf-8")
+        (req_root / records.REPORT_PATHS["需求变更"]).write_text(report, encoding="utf-8", newline="\n")
         (req_root / "requirement.md").write_text(
             f"# 变更 legacy-chg\n\n**类型**：需求变更\n**关联需求**：{RELATED}\n**状态**：候选\n",
             encoding="utf-8", newline="\n")
