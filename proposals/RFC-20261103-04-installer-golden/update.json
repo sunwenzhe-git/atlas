@@ -395,7 +395,7 @@
       "docs/e2e/cases"
     ],
     "files": {
-      ".atlas/MANIFEST.json": "0f92ff345da0b47fd88285ca3d0e95cc8afb63be08090844dc37a46857a8d6a8",
+      ".atlas/MANIFEST.json": "1d93929ab4d7347feba96ecee573841f5823a96354fb9fc6f7e881cb7fd05475",
       ".atlas/NOTICE": "fc64770183e62f3664bfde70662ceeaa525155208f775c517e4ba5ca6a67eccf",
       ".atlas/VERSION": "8b3b7fd1c341f4dead34efa777c99f2f75c9a2dd4ffa614cc2829c7e426480c8",
       ".atlas/_support/ac_coverage.py": "53361b24494d54c241a788a7b531d2fc7739db0bb6239e608cf436995bc30317",
@@ -511,7 +511,7 @@
       ".atlas/scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       ".atlas/shared/closeout.md": "097ef6ff1303f419b9cbd2a0d34db69288826431bd7d7485397c41a008bc7a93",
       ".atlas/shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      ".atlas/shared/gates.md": "b3f906e5221cd8de69efc4523f6ac7d6c6eb167061b554d25e80a9aa2d4b6e4a",
+      ".atlas/shared/gates.md": "40cfe87dc537284c7b8a080bc9f7dc9dc172c5ec3288cf00b25cd8589c544e55",
       ".atlas/shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       ".atlas/shared/independent-review.md": "fea0a17b9d42aa240a5bc4ab260eb52dbda7179b80259556ee6b8315fad2c192",
       ".atlas/shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
@@ -560,7 +560,7 @@
       ".atlas/validators/validate_prd.py": "38579895b1bfc73813fa41d4e0f1fbd779764062f91758858e92f374fad67685",
       ".atlas/validators/validate_stack_profile.py": "2209cc8233b367da067487d2d1623163fdfbe9b760cac060e07327e789150e38",
       ".atlas/validators/validate_structure.py": "f17c089a38aa480172645fcad1454eb871607a25d59a6a934b78ae37d6b400ac",
-      ".atlas/validators/validate_task_card.py": "7254ea4c9455141fac83d198049f50a57fdb7130e2c2f775bee2646bd8c06c5c",
+      ".atlas/validators/validate_task_card.py": "af78e4af02e2cd49990382bb0b538b1859bcb0109dc12410f662a950e01ebe61",
       ".atlas/validators/validate_testids.py": "75249534516dc25bc269e1343669615c89af7859e0d1f1ec007c7727c4df41ef",
       ".atlas/validators/validate_walkthrough.py": "97d894538d39c32672f37b8f16fda4a8caf0a8729d1e48428a8777b5d3c55519",
       "AGENTS.md": "9172a597d3dd90495b54312bbddd12274269a92c83d5337b3fc4d7339363f973",
@@ -682,7 +682,7 @@
       "scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       "shared/closeout.md": "097ef6ff1303f419b9cbd2a0d34db69288826431bd7d7485397c41a008bc7a93",
       "shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      "shared/gates.md": "b3f906e5221cd8de69efc4523f6ac7d6c6eb167061b554d25e80a9aa2d4b6e4a",
+      "shared/gates.md": "40cfe87dc537284c7b8a080bc9f7dc9dc172c5ec3288cf00b25cd8589c544e55",
       "shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       "shared/independent-review.md": "fea0a17b9d42aa240a5bc4ab260eb52dbda7179b80259556ee6b8315fad2c192",
       "shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
@@ -741,7 +741,7 @@
       "validators/validate_prd.py": "38579895b1bfc73813fa41d4e0f1fbd779764062f91758858e92f374fad67685",
       "validators/validate_stack_profile.py": "2209cc8233b367da067487d2d1623163fdfbe9b760cac060e07327e789150e38",
       "validators/validate_structure.py": "f17c089a38aa480172645fcad1454eb871607a25d59a6a934b78ae37d6b400ac",
-      "validators/validate_task_card.py": "7254ea4c9455141fac83d198049f50a57fdb7130e2c2f775bee2646bd8c06c5c",
+      "validators/validate_task_card.py": "af78e4af02e2cd49990382bb0b538b1859bcb0109dc12410f662a950e01ebe61",
       "validators/validate_testids.py": "75249534516dc25bc269e1343669615c89af7859e0d1f1ec007c7727c4df41ef",
       "validators/validate_walkthrough.py": "97d894538d39c32672f37b8f16fda4a8caf0a8729d1e48428a8777b5d3c55519"
     }
