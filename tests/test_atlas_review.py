@@ -1452,9 +1452,9 @@ def test_staged_candidates_exempt_declared_review_extras(tmp_path: Path) -> None
         "# Bug\n\n**类型**：缺陷\n**关联需求**：demo#R-01\n**状态**：已确认\n", encoding="utf-8")
     (req_dir / "items.md").write_text("# items\n", encoding="utf-8")
     report_body = "# report\n"
-    (root / report_rel).write_text(report_body, encoding="utf-8")
+    (root / report_rel).write_text(report_body, encoding="utf-8", newline="\n")
     import hashlib
-    report_sha = hashlib.sha256(report_body.encode("utf-8")).hexdigest()
+    report_sha = hashlib.sha256((root / report_rel).read_bytes()).hexdigest()
     rec = new_record("BUG-20261230-01", "demo#R-01", "test", report_sha,
                      report_path="work/缺陷报告.md", source_mode="staged")
     write_record(req_dir, rec, root=root)
