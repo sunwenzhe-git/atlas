@@ -30,6 +30,7 @@
 | **前端复用决策记录** | 任务卡 Plan / dispatch.md（执行层；`.atlas/tasks/<NN-slug>/`） | `.atlas/shared/frontend-reuse.md` 只定义流程与记录字段；产品事实/ E2E / apply 不复制正文；Atlas 不持有索引或数据 |
 | **独立审查的骨架条款** | `.atlas/shared/independent-review.md`（共享契约） | 三类实例（产品事实/ E2E 用例 / 设计决策）**按名引用**；各实例**只**声明自己的**维度 / fan-out 单位与阈值 / 回退环取值 / 权威输入** |
 | **独立审查的约定对照义务** | `.atlas/shared/independent-review.md` §10.1「约定对照」 | 派工单 / 自动 background 按范围文件列出命中的 `conventions/*.md` 指针（至多 3 份，排除 `testid.md`）；义务两条（约定是证据源不是判级器 / 过时走 `warnings`）运行时由 `atlas_review._load_convention_rules_text` 自本节抽取，不另写第二份正文 |
+| **独立审查 --staged 应审口径** | `.atlas/shared/independent-review.md` §10.1「--staged 应审口径」 | 派工单 / 自动 background 经 `atlas_review._load_staged_scope_rule_text` 运行时抽取同一口径正文（round 1 候选全列 `selected`/`completed`、round ≥ 2 按本轮必审列入、继承条目不重复写入；不另写第二份正文） |
 | **独立审查报告**（设计期语义门） | `product/<环>/reviews/<日期>-<范围>/`：`README.md`（人读三段式）+ `review.json`（机读 `{ok,status,checks[]}`）+ `inputs/MANIFEST.json`（指针化输入清单） | 门禁读 `review.json` 的 `status`；**审查意见不进被审对象正文**（记录类 / 交付面分离） |
 | **人工缺口清单 / 修订批次**（无需求卡的应然资产修订） | `product/reviews/<日期>-<主题>/`：`README.md`（缺口清单 + 决策表 + 验收标准）+ `plans/`（分域修订方案） | 与上一行**不同角色**：上行是机器 / 独立审查产出，本行是人机协同收集的修订批次（`3507 P2`） |
 | **项目级长效架构决策 (ADR)** | `product/adr/`（唯一权威，按 `NNNN-<slug>.md` 编号） | 域级产品事实引用架构决策编号；单需求内微观取舍归域级产品事实；修订批次细节归 `product/reviews/` |

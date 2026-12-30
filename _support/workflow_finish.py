@@ -1236,6 +1236,37 @@ def _reindex_archived_card(root: Path, t_dir: Path, archived: dict) -> None:
         print(f"WARN: {warning}", file=sys.stderr)
 
 
+def archive_index_reminder(root: Path, rel_path: str) -> dict | None:
+    """归档目录里尚未进 git 索引的账本文件（未跟踪 + 未暂存修改）⇒ `git add` 提醒载荷。
+
+    只读查询（不自动暂存）；非 git 仓 / 空路径 / 查询失败一律返回 None（fail-soft）。
+    """
+    root = Path(root).resolve()
+    rel_posix = str(rel_path).replace("\\", "/").strip()
+    if not rel_posix or not (root / ".git").exists():
+        return None
+    files: set[str] = set()
+    commands = (
+        ["git", "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard",
+         "-z", "--", rel_posix],
+        ["git", "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--name-only",
+         "-z", "--", rel_posix],
+    )
+    try:
+        for cmd in commands:
+            proc = subprocess.run(cmd, cwd=str(root), capture_output=True, timeout=15)
+            if proc.returncode != 0:
+                return None
+            for raw in proc.stdout.split(b"\0"):
+                if raw:
+                    files.add(raw.decode("utf-8", "surrogateescape").replace("\\", "/"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not files:
+        return None
+    return {"path": rel_posix, "files": sorted(files), "command": f'git add -- "{rel_posix}"'}
+
+
 def record_delivery(task_dir: Path, delivery: dict) -> None:
     """结论放旁路文件，不改变任务状态机或历史 task.json 哈希。"""
     atomic_write_json(task_dir / "delivery.json", {"version": 1, **delivery})

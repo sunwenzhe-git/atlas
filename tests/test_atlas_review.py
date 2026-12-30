@@ -15,6 +15,8 @@ round ≥ 2 的前轮继承（`_inherit_prior_scope` 恒空）⇒ 增量复审�
 """
 from __future__ import annotations
 
+import argparse
+import copy
 import importlib.util
 import json
 import os
@@ -1258,3 +1260,133 @@ def test_session_convention_stale_warning_survives_convert(tmp_path: Path) -> No
     assert p2.returncode == 0, p2.stdout + p2.stderr
     review = json.loads((d / "review.json").read_text(encoding="utf-8"))
     assert any("convention_stale" in w for w in review.get("cli_warnings", [])), review.get("cli_warnings")
+
+
+# ── RFC-20261230-01 子案 A（issue #157）：--staged 应审口径 ─────────────────────
+
+
+def _stage_args(**over):
+    base = dict(staged=True, ref_from="main", ref_to="HEAD", round=1,
+                background=None, prd=None, cases=None, requirement=None)
+    base.update(over)
+    return argparse.Namespace(**base)
+
+
+def test_staged_dispatch_lists_all_staged_candidates_for_selection(tmp_path: Path) -> None:
+    """M434（RFC-20261230-01 子案 A，issue #157）：--staged 派工单须列出全部暂存候选，
+    并要求 round 1 全部列入 coverage.selected[]/completed[]（落刀变异：候选列表循环置空即红）。"""
+    mod = _load_review_module()
+    root = make_project(tmp_path, impl_review=False)
+    agent_dir = tmp_path / "agent"
+    agent_dir.mkdir()
+    bg = tmp_path / "bg.md"
+    bg.write_text("# bg\n", encoding="utf-8")
+    packet = mod.write_review_request(
+        "U", _stage_args(round=1), bg, None, agent_dir / "cli.json", agent_dir, root,
+        scope_candidates=["server/a.py", "server/b.py"], task_paths=["server/a.py"])
+    text = packet.read_text(encoding="utf-8")
+    sec = text.split("## 审查范围", 1)[1].split("\n## ", 1)[0]
+    assert "`server/b.py`" in sec, sec
+    assert "selected[]" in sec and "全部同时列入" in sec, sec
+    assert "疑似超出任务卡" not in sec, sec
+    assert "- 应审口径：" in sec, sec
+
+
+def test_staged_dispatch_round2_points_to_must_review_not_full_candidates(tmp_path: Path) -> None:
+    """round ≥ 2 的 --staged 派工单不重列含继承条目的候选全集，只指向「本轮必审」。"""
+    root = make_project(tmp_path, impl_review=False)
+    (root / "src" / "b.ts").write_text("export const b = 1\n", encoding="utf-8")
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 2\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 2
+    d = report_dir(root)
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    assert run(root, "--unit", "U", "--staged", "--round", "1").returncode == 0
+    stage(root, "src/a.ts", "export const a = 3\n")
+    assert run(root, "--unit", "U", "--staged", "--round", "2").returncode == 2
+    req = _review_request_text(root)
+    sec = req.split("## 审查范围", 1)[1].split("\n## ", 1)[0]
+    assert "本轮必审" in sec, sec
+    assert "不要写入" in sec and "selected[]" in sec, sec
+    assert "本次暂存候选文件" not in sec, sec
+
+
+def test_staged_candidates_exclude_task_cards_and_scope_lines_keep_wording(tmp_path: Path) -> None:
+    """`_staged_candidates` 剔审查产物与根相对 `.atlas/tasks/`（同封口豁免面）；
+    `_scope_check_lines(..., staged=...)` 的 --staged 文案不把其它暂存文件说成免审。"""
+    mod = _load_review_module()
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    for rel in ("server/a.py", "server/b.py", ".atlas/tasks/TA/prd.md"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    stage(root, "server/a.py", "a = 1\n")
+    stage(root, ".atlas/tasks/TA/prd.md", "# card\n")
+    cands = mod._staged_candidates(root)
+    assert "server/a.py" in cands, cands
+    assert ".atlas/tasks/TA/prd.md" not in cands, cands
+    try:
+        staged_lines = mod._scope_check_lines(
+            ["server/a.py", "server/b.py"], ["server/a.py"], staged=True)
+    except TypeError as exc:
+        raise AssertionError(f"_scope_check_lines 缺 staged 参数：{exc}") from exc
+    joined = "\n".join(staged_lines)
+    assert "server/b.py" in joined and "同属本次 --staged" in joined, joined
+    assert "疑似超出任务卡" not in joined, joined
+    plain = "\n".join(mod._scope_check_lines(["server/a.py", "server/b.py"], ["server/a.py"]))
+    assert "疑似超出任务卡" in plain, plain
+    nog = "\n".join(mod._scope_check_lines(["server/a.py"], []))
+    assert "未声明 `paths`" in nog, nog
+
+
+def test_staged_background_carries_scope_rule_from_contract(tmp_path: Path) -> None:
+    """`build_background` 在 --staged 下附 `- 应审口径：` 行（正文运行时自契约 §10.1 抽取）。"""
+    from scripts import atlas_review as ar_mod
+
+    root = make_project(tmp_path, impl_review=False)
+    outdir = tmp_path / "bgout"
+    bg = ar_mod.build_background(
+        root, outdir, "U", _stage_args(staged=True), None,
+        scope_candidates=["server/a.py", "server/b.py"], task_paths=["server/a.py"])
+    text = bg.read_text(encoding="utf-8")
+    assert "- 应审口径：" in text, text
+    assert "全部候选文件" in text, text
+    assert "selected[]" in text, text
+    rule_fn = getattr(ar_mod, "_load_staged_scope_rule_text", None)
+    assert callable(rule_fn), "缺 _load_staged_scope_rule_text"
+    rule = rule_fn(root)
+    assert rule and not rule.startswith("- "), rule
+    assert f"- 应审口径：{rule}" in text, rule
+
+
+def test_staged_dispatch_chain_with_full_selection_passes_scope_gate(tmp_path: Path) -> None:
+    """集成接缝：派工单列出的候选集 = 暂存的两个代码文件；按清单全选后 verify 链封口通过。"""
+    from _support.workflow_finish import _scope_matches
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    (root / "server").mkdir(parents=True, exist_ok=True)
+    stage(root, "server/a.py", "a = 1\n")
+    stage(root, "server/b.py", "b = 1\n")
+    p = run(root, "--unit", "U", "--staged")
+    assert p.returncode == 2, p.stdout + p.stderr
+    d = report_dir(root)
+    sec = _review_request_text(root).split("## 审查范围", 1)[1].split("\n## ", 1)[0]
+    listed = [ln.strip()[3:-1] for ln in sec.splitlines()
+              if ln.strip().startswith("- `") and ln.strip().endswith("`")
+              and ln.strip()[3:-1] in ("server/a.py", "server/b.py")]
+    listed = sorted(set(listed))
+    assert listed == ["server/a.py", "server/b.py"], (listed, sec)
+    payload = copy.deepcopy(_two_file_session_review())
+    payload["manifest"]["coverage"]["selected"] = [{"path": p_} for p_ in listed]
+    payload["manifest"]["coverage"]["completed"] = [{"path": p_} for p_ in listed]
+    payload["summary"]["files_reviewed"] = len(listed)
+    (d / "cli.json").write_text(json.dumps(payload), encoding="utf-8")
+    p2 = run(root, "--unit", "U", "--staged")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    review = json.loads((d / "review.json").read_text(encoding="utf-8"))
+    assert review["status"] == "PASS", review
+    paths = {f["path"] for f in review["review_scope"]["files"]}
+    assert {"server/a.py", "server/b.py"} <= paths, paths
+    ok, why = _scope_matches(root.resolve(), review)
+    assert ok, why

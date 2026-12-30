@@ -21,7 +21,7 @@
   atlas workflow archive [--unit <ID>]
   atlas workflow run --unit <ID> --requirement <需求落点> [--check-cmd <CMD>]
   atlas workflow worktree init|merge --name <name> [--path DIR] [--no-check]  # 并行 worktree 辅助（2026-12-24）
-    merge 合完自动跑 atlas_check --fast（RFC-20261227-01）：红 ⇒ 退出 1 并给撤销命令；JSON 模式输出为对象即「已合上」
+    merge 前采基线快检、合完按差集归因（RFC-20261230-01）：本次合并新引入/加重失败 ⇒ 退出 1 并给撤销命令；纯存量未变失败 ⇒ 退出 0 不给撤销建议；JSON 输出为对象即「已合上」
 
 退出码（封闭分配，RFC-20261122-07，单源 `_support/workflow_causes.py`）：
   0 成功；1 判定失败·门红（charged 类）；2 用法错误/前置不满足/环境异常/流程顺序；
@@ -83,7 +83,7 @@ from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month, delivery_summary, record_delivery,
     archive_context, _archive_index_edits,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
-    _reindex_archived_card, latest_review_dir, review_report_state
+    _reindex_archived_card, archive_index_reminder, latest_review_dir, review_report_state
 )
 from _support import review_scope_core  # noqa: E402
 from _support import post_merge_check  # noqa: E402
@@ -1882,6 +1882,7 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                                 res.get("writeback_gate") or {})
     res["delivery"] = delivery
     archive_dir = (res.get("archived") or {}).get("path")
+    archive_reminder = None
     if archive_dir:
         archive_path = root / str(archive_dir)
         if archive_path.is_dir():
@@ -1890,9 +1891,15 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
             except OSError as exc:
                 delivery.update(cause="environment",
                                 next_step=f"交付结论保存失败：{exc}；核对归档后重试")
+        archive_reminder = archive_index_reminder(root, str(archive_dir))
+        if archive_reminder is not None:
+            res["archived"]["git_add_reminder"] = archive_reminder
     if delivery["cause"]:
         res["paused_reason"] = delivery["cause"]
     if args.json:
+        if archive_reminder is not None:
+            print(f"WARN: 归档账本有未暂存/未跟踪文件，提交前请执行：{archive_reminder['command']}",
+                  file=sys.stderr)
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
         print(f"atlas workflow finish @ {args.unit}   status: completed")
@@ -1917,6 +1924,10 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         arch = res.get("archived") or {}
         if arch:
             print(f"  归档：{arch.get('status')} -> {arch.get('path')}")
+            if archive_reminder is not None:
+                print(f"  账本暂存提醒：归档目录含 {len(archive_reminder['files'])} 个未暂存/未跟踪文件，"
+                      f"提交前请执行：{archive_reminder['command']}"
+                      "（随代码一并 git add 后再 commit；否则 validate_task_card 报 card_untracked）")
         change = res.get("change_backflow") or {}
         if change.get("applicable"):
             print(f"  变更/缺陷回推：{len(change.get('artifacts') or [])} 个封印产物；审查锚 {change.get('review')}")
@@ -2151,6 +2162,9 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
             return die(str(exc),
                        code=exit_code_for(getattr(exc, "cause", None) or FALLBACK_CAUSE))
         _reindex_archived_card(root, Path(t["_dir"]), info)
+        rem = archive_index_reminder(root, str(info.get("path") or ""))
+        if rem is not None:
+            info["git_add_reminder"] = rem
         if info["status"] == "moved" or any(info.get(k) for k in ("context_updated", "index_updated", "index_warning")):
             moved.append({"id": t["id"], **info})
     if not moved:
@@ -2162,6 +2176,8 @@ def cmd_archive(args: argparse.Namespace, root: Path) -> int:
         print(f"atlas workflow archive   归档 {len(moved)} 项：")
         for item in moved:
             print(f"  - [{item['id']}] {item['status']} -> {item['path']}")
+            if item.get("git_add_reminder"):
+                print(f"    提交前请先暂存账本：{item['git_add_reminder']['command']}")
     return 0
 
 
@@ -2414,17 +2430,29 @@ def cmd_worktree(args: argparse.Namespace, root: Path) -> int:
             print(f"[dry-run] 将合并 {branch}（仅冲突在 {REQUIREMENTS_INDEX_REL} 时自动并集）")
             return 0
         state = post_merge_check.pre_merge_state(root, branch)
+        pre_check = (None if getattr(args, "no_check", False)
+                     else post_merge_check.run_check(root, HERE))
 
         def _merged(auto_resolved: list[str] | None = None) -> int:
-            """合并成功后的收尾：合并后快检 + 出声 + 退出码（RFC-20261227-01 件 1）。"""
+            """合并成功后的收尾：按合并前基线归因的合并后快检 + 出声 + 退出码。"""
             payload = {"action": "merge", "branch": branch, "status": "merged"}
             if auto_resolved:
                 payload["auto_resolved"] = auto_resolved
             if getattr(args, "no_check", False):
-                pmc = {"status": "skipped", "fails": [], "duration_ms": 0, "detail": "--no-check"}
+                pmc = {"status": "skipped", "fails": [], "introduced_fails": [],
+                       "pre_existing_fails": [], "duration_ms": 0, "detail": "--no-check"}
             else:
-                pmc = post_merge_check.run_check(root, HERE)
-            pmc["revert_hint"] = post_merge_check.revert_hint(root, state)
+                pmc = post_merge_check.attribute_baseline(
+                    post_merge_check.run_check(root, HERE), pre_check)
+            if pmc["status"] == "FAIL":
+                pmc["revert_hint"] = post_merge_check.revert_hint(root, state)
+            elif pmc.get("pre_existing_fails"):
+                pmc["revert_hint"] = {
+                    "case": "pre_existing_only", "hint": None,
+                    "message": "合并后失败均为合并前已存在的存量失败，不给撤销本次合并建议。"}
+            else:
+                pmc["revert_hint"] = {"case": str(pmc.get("status") or "ok"),
+                                      "hint": None, "message": ""}
             payload["post_merge_check"] = pmc
             if args.json:
                 print(json.dumps(payload, ensure_ascii=False))
@@ -2601,7 +2629,8 @@ def main() -> int:
     p_wt.add_argument("--name", required=True, help="worktree 短名（分支 = wt-<name>）")
     p_wt.add_argument("--path", help="init 目标路径（缺省 ../<仓名>-wt-<name>）")
     p_wt.add_argument("--no-check", action="store_true", default=argparse.SUPPRESS,
-                      help="merge：跳过合并后快检（缺省合完自动跑 atlas_check --fast，红则退出 1 并给撤销命令）")
+                      help="merge：跳过合并前基线与合并后快检（缺省先跑基线快检再跑合后快检，"
+                           "仅本次合并新引入/加重失败判退出 1 并给撤销命令）")
 
     # sync-changes（RFC-20261224-01：存量已收口未并入 base 的变更节点预览 / 补并）
     p_sync = sub.add_parser("sync-changes",

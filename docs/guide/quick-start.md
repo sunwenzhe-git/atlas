@@ -146,7 +146,7 @@ atlas check --fast
 ::: details 一条需求要拆成多张任务卡怎么办？
 在同一需求目录的 `split.md` 中写表 `| 组 | 条目 | 依赖 | 标题 |`。条目引用本节点 `items.md` 的 ID，依赖写组 ID，空或 `—` 表示独立。再运行 `plan`：两组及以上生成 `PROFILE-01-01`、`PROFILE-01-02` 等卡；只有一组仍用原卡 ID。检查未分组条目的警告。
 
-共用暂存区时，先完成所有改动并统一暂存，再按 `verify A → finish A → verify B → finish B` 交错收口。前一张卡的写回可能改变暂存区，使提前生成的审查结果过期。需要隔离改动时，在主工作树用 `atlas workflow worktree init --name profile` 创建独立工作树；分支完成并提交后，回主树用 `atlas workflow worktree merge --name profile` 合并——`merge` 合完自动跑 `atlas check --fast`，红时当场出声并给出撤销提示（`--no-check` 可跳过）。
+共用暂存区时，先完成所有改动并统一暂存，再按 `verify A → finish A → verify B → finish B` 交错收口（前提：其它卡代码一并暂存；交错期不再改动已暂存文件；每次 verify 按派工单「审查范围」把暂存候选纳入实审，覆盖整个暂存区）。各卡要独立实审或一边推进另一张卡时，用独立工作树：在主工作树用 `atlas workflow worktree init --name profile` 创建独立工作树；分支完成并提交后，回主树用 `atlas workflow worktree merge --name profile` 合并——`merge` 自带合并前基线快检与合并后 `atlas_check --fast`，仅对本次合并新引入或加重的失败退出 1 并给出撤销合并建议；合并前已存在且未变化的存量失败逐条列出但不退出 1、不给撤销建议（`--no-check` 可跳过）。
 :::
 
 ## 升级与更新 {#update}

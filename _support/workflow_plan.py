@@ -555,6 +555,18 @@ AC_INVARIANT_PHRASES = (
     "保持原样", "维持原状", "不做修改", "不修改", "不改动", "不改",
     "非本卡范围", "非范围", "不在本卡", "不在范围", "范围外",
     "不涉及", "不受影响", "不影响",
+    # RFC-20261230-01 子案 B（issue #158）：参照 / 基准 / 非承接措辞
+    "回归基准", "回归参照", "保持现状", "维持现状",
+    "仅作对照", "仅作参照", "仅作参考", "不重验", "不承接",
+)
+# 有界否定正则（整段剥离，防内部「修改/变更」泄漏成肯定动词）：
+# - 字符类排除全部切句符与顿号（`window` 用 `，` 连接分句），上限 8 字 ⇒ 无 ReDoS、不跨分句；
+# - `不做任何修改` / `不在本次修改范围` 等带修饰语的否定句整段吞掉。
+AC_INVARIANT_EXTRA_PATTERNS = (
+    r"不受[^。；;，,、\n]{0,8}?影响",
+    r"不[做作](?:任何)?(?:修改|改动|变更)",
+    r"不在(?:本卡|本次|当前)?(?:修改|改动|变更)?范围",
+    r"非(?:本卡|本次|当前)?范围",
 )
 AC_CLAIM_VERBS = (
     "实现", "修改", "新增", "支持", "满足", "覆盖", "完成", "交付", "重构", "重写",
@@ -572,8 +584,11 @@ AC_CLAIM_VERBS = (
     "调", "改", "换", "删", "补", "加", "拆",
 )
 # 裸「不变」须后接结尾 / 右括号（分句内分隔符已被切掉），排除「不变量 / 不变式」。
-_AC_INVARIANT_RE = re.compile("|".join(
-    sorted((*AC_INVARIANT_PHRASES, r"不变(?=$|[)）\]】])"), key=len, reverse=True)))
+# 有界否定正则放最前：整段优先剥离，避免「不受本次修改影响」里的「修改」外泄为动词。
+_AC_INVARIANT_RE = re.compile("|".join((
+    *AC_INVARIANT_EXTRA_PATTERNS,
+    *sorted((*AC_INVARIANT_PHRASES, r"不变(?=$|[)）\]】])"), key=len, reverse=True),
+)))
 # 「修改」负向后行同时排除「不」与「做」；长词优先于单字（先剥离不变短语再查动词）。
 _AC_CLAIM_VERB_RE = re.compile("|".join(
     r"(?<![不做])修改" if verb == "修改" else verb
@@ -582,13 +597,13 @@ _AC_CLAUSE_RE = re.compile(r"[^。；;，,\n]+")
 
 
 def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
-    """返回被判为不变声明、不该认领的 AC：`[{ac, line, snippet}]`。
+    """返回被判为不变 / 非范围 / 参照否定声明、不该认领的 AC：`[{ac, line, snippet}]`。
 
     切分：按 `。；;，,` 与换行切分句，`|` 不切（表格里 AC 单元格与描述单元格同窗）。
     **AC 归属窗口** = 含该 AC 的分句 + 其后连续不含候选 AC 的分句（遇到下一个含候选
-    AC 的分句即停）。窗口命中精确不变短语 ∧ 剥离全部不变短语后不命中肯定认领动词 ⇒
-    不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：`task.json.acs` 缩水会缩小
-    finish 的 E2E 红门检查范围）。
+    AC 的分句即停）。窗口命中否定短语（字面词表或有界正则）∧ 剥离命中段后不命中
+    肯定认领动词 ⇒ 不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：`task.json.acs`
+    缩水会缩小 finish 的 E2E 红门检查范围）。
     """
     present = [ac for ac in candidates if _ac_present(ac, text)]
     if not present:
@@ -632,7 +647,7 @@ def _warn_skipped_acs(skipped: list[dict]) -> None:
         else:
             where = f"第 {item['line']} 行"
             source = "需求落点"
-        print(f"WARN（AC 认领）: {item['ac']} 的提及被判为不变声明，未计入本卡 acs："
+        print(f"WARN（AC 认领）: {item['ac']} 的提及被判为不变声明/参照声明，未计入本卡 acs："
               f"{where}「{item['snippet']}」（{source}）；"
               f"若本卡确需认领，请把认领单独写一行（如「实现 {item['ac']} …」）",
               file=sys.stderr)
@@ -640,7 +655,7 @@ def _warn_skipped_acs(skipped: list[dict]) -> None:
 
 def _mentioned_acs(text: str, candidates: list[str], *,
                    skipped: list[dict] | None = None) -> list[str]:
-    """需求文本认领的 AC：分句窗口判定（`_ac_claim_skips`），不变声明不认领。"""
+    """需求文本认领的 AC：分句窗口判定（`_ac_claim_skips`），不变/参照否定声明不认领。"""
     skips = _ac_claim_skips(text, candidates)
     if skipped is not None:
         skipped.extend(skips)

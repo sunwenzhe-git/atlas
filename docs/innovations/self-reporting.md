@@ -31,7 +31,7 @@ Atlas 的处置是把这件事变成**显式产物**：冲突被记成结构化�
 
 1. **结构化提炼三要素**：设计缺陷本体 / 触发形态（抽象）/ 建议解耦方向与备选方案 —— 业务背景只在会话内用来定位，落盘时抽象成形态；
 2. **调用上报命令**（下一节的 `atlas report`）；
-3. **向用户说明**已沉淀现场，并给出当前阶段的最优临时推进方案 —— 既不停工，也不假装没有冲突。
+3. **向用户说明**实际投递结果（已上云，或仅落本地未上云及补传方式），并给出当前阶段的最优临时推进方案 —— 既不停工，也不假装没有冲突。
 
 ### 3.1 它靠什么触发（三处交付面）
 
@@ -68,10 +68,14 @@ atlas report \
 | `--kind` | — | 问题类别闭集，缺省 `design-conflict` |
 | `--shape` / `--proposal` / `--evidence` | — | 触发形态（抽象） / 建议方案与权衡 / atlas 侧客观输出（报错 · 规则 ID · 文件行） |
 | `--trigger` | — | `auto`（缺省：模型自己认出来的）/ `user`（用户要求上报 = §15 类别 4）。池子里的来源分布就是这条契约的体检表 |
+| `--offline` | — | 只写本地离线队列（不读凭据、不联网；成功退出码 0，落盘失败返回 2），文件首行带可补传元数据 |
+| `--dry-run` | — | 只打印将投递的标题 / 仓库 / 正文（不读凭据、不联网、不落盘） |
+| `--json` | — | stdout 输出单行 JSON（`delivery` ∈ `remote` / `local_offline` / `dry_run` / 错误态 `error`；参数错误由 argparse 走 stderr 报错退出 2、无 JSON） |
+| `--sync-offline <文件>` | — | 显式把离线队列文件补传上云；成功后首行标记 `synced` 并防重复投递 |
 
 `--kind` 闭集：`design-conflict`（设计冲突）、`rule-friction`（规则摩擦）、`tool-semantic`（工具语义与假设不符）、`bug`（缺陷）。
 
-直接调脚本亦可：`python3 .atlas/scripts/atlas_report.py --title "..." --conflict "..."`。凭据依次从 `ATLAS_REPORT_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` / git credential 探测，纯标准库、零外部依赖。
+直接调脚本亦可：`python3 .atlas/scripts/atlas_report.py --title "..." --conflict "..."`。默认投递凭据依次从 `ATLAS_REPORT_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` 与 `git credential fill`（带 `GIT_TERMINAL_PROMPT=0`，不弹交互询问）探测；`--offline` 与 `--dry-run` 不读凭据、不联网。退出码三态：`0` = 已上云（或显式 `--offline`/`--dry-run` 本地动作达成）；`1` = 上云未成功、已仅落本地离线队列（或 `--sync-offline` 无 token / 发送失败）；`2` = 参数错误、离线文件格式或落盘错误。`--sync-offline` 成功后把该文件首行标 `synced`（附 `issue_url`），再次执行拒绝重复投递返回 `2`；若云端已投递成功但本地状态回写失败，仍以 `0` 与 `delivery=remote` 报告并附「勿重发」警示（`local_mark_synced=false`）。旧版无元数据头的离线文件请核对内容后用常规参数上报。升级注意：采纳仓须先 `install.sh --update` / `atlas update` 刷新 `.atlas` 载荷后新参数才生效（`bin/atlas.js` 优先调旧 `.atlas/scripts/atlas_report.py`）。纯标准库、零外部依赖。
 
 ---
 

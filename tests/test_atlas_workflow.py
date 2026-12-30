@@ -1317,6 +1317,85 @@ def test_ac_claim_closed_sets_are_code_constants() -> None:
     assert _AC_CLAIM_VERB_RE.search("改为 5s") and _AC_CLAIM_VERB_RE.search("只调阈值")
 
 
+# ── RFC-20261230-01 子案 B（issue #158）：参照/基准句与带修饰语的否定句不认领 ──
+
+@pytest.mark.parametrize("body, skipped", [
+    # 参照/基准与带修饰语的否定句 ⇒ 不认领
+    ("无新增或修改产品事实层 Rule/AC；验收以 items.md R-01 与本稿 §三 为准，"
+     "回归基准为既有 AC-ITEM-001（列表项既有行为均不受本次修改影响）。", ["AC-ITEM-001"]),
+    ("回归基准为既有 AC-ITEM-001", ["AC-ITEM-001"]),
+    ("以既有 AC-ITEM-001 为回归基准", ["AC-ITEM-001"]),
+    ("AC-ITEM-001 行为保持现状（不重验）", ["AC-ITEM-001"]),
+    ("AC-ITEM-001 行为保持现状", ["AC-ITEM-001"]),
+    ("AC-ITEM-001 仅作对照，不承接本次验收", ["AC-ITEM-001"]),
+    ("AC-ITEM-001 不在本次修改范围", ["AC-ITEM-001"]),
+    ("AC-ITEM-001 不做任何修改", ["AC-ITEM-001"]),
+    ("| AC-ITEM-001 | 回归基准，非本次范围 |", ["AC-ITEM-001"]),
+    # 守恒：同句/同窗含肯定认领动词 ⇒ 仍认领
+    ("修改既有 AC-ITEM-001 的校验规则", []),
+    ("以 AC-ITEM-001 为回归基准，同时修改 AC-ITEM-001 的超时上限", []),
+    ("AC-ITEM-001 不受影响，但需同步更新其文案", []),
+    ("AC-ITEM-001 行为不变，仅调整超时上限", []),
+    ("AC-ITEM-001 保持现状，新增一个可选字段", []),
+    ("AC-ITEM-001 仅作参考，不新增任何处理逻辑", []),
+    ("AC-ITEM-001 不受本次卡改动影响，但增加重试", []),
+    ("把回归基准改为 AC-ITEM-001", []),
+])
+def test_plan_ac_reference_and_negation_skips(body: str, skipped: list[str]) -> None:
+    """纯函数参数表：`_ac_claim_skips` 对参照/基准句与带修饰语否定句跳过、含动词句守恒。"""
+    from _support.workflow_plan import _ac_claim_skips
+
+    got = _ac_claim_skips(body, ["AC-ITEM-001", "AC-ITEM-002"])
+    assert sorted(item["ac"] for item in got) == sorted(skipped), (body, got)
+
+
+def test_plan_ac_reference_multi_ac_window() -> None:
+    """多 AC 同窗互不串扰：认领句里的 AC-ITEM-002 仍认领，只跳过参照 AC-ITEM-001。"""
+    from _support.workflow_plan import _ac_claim_skips, _mentioned_acs
+
+    text = "修改 AC-ITEM-002，回归基准为既有 AC-ITEM-001"
+    got = _ac_claim_skips(text, ["AC-ITEM-001", "AC-ITEM-002"])
+    assert [item["ac"] for item in got] == ["AC-ITEM-001"], got
+    assert _mentioned_acs(text, ["AC-ITEM-001", "AC-ITEM-002"]) == ["AC-ITEM-002"]
+
+
+def test_plan_reference_declaration_not_claimed_end_to_end(tmp_path: Path) -> None:
+    """端到端落卡：确认稿只把既有 AC 当回归基准 ⇒ `task.acs` 与 `affected_domains` 均空。"""
+    proc, task, payload = _plan_with_body(
+        tmp_path,
+        "无新增或修改产品事实层 Rule/AC；验收以 items.md R-01 与本稿 §三 为准，"
+        "回归基准为既有 AC-AAA-001（列表项既有行为均不受本次修改影响）。",
+        metadata={"affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"})
+    assert task["acs"] == []
+    assert task["affected_domains"] == []
+    assert [item["ac"] for item in payload["skipped_acs"]] == ["AC-AAA-001"]
+    assert "WARN（AC 认领）" in proc.stderr and "AC-AAA-001" in proc.stderr
+
+
+def test_plan_mixed_claim_and_reference_end_to_end(tmp_path: Path) -> None:
+    """端到端混合句：本卡修改 AC-HOME-001，AC-AAA-001 仅作回归基准 ⇒ 只认领前者。"""
+    _proc, task, payload = _plan_with_body(
+        tmp_path, "修改 AC-HOME-001 的校验规则；回归基准为既有 AC-AAA-001",
+        metadata={"affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"})
+    assert task["acs"] == ["AC-HOME-001"]
+    assert [item["ac"] for item in payload["skipped_acs"]] == ["AC-AAA-001"]
+
+
+def test_ac_claim_reference_patterns_are_code_constants() -> None:
+    """参照短语与有界否定正则均为代码常量（唯一真相源）；不变量/不变式仍不算否定短语。"""
+    from _support import workflow_plan as wp
+
+    patterns = getattr(wp, "AC_INVARIANT_EXTRA_PATTERNS", ())
+    assert len(patterns) >= 3, patterns
+    for phrase in ("回归基准", "回归参照", "保持现状", "维持现状",
+                   "仅作对照", "仅作参照", "仅作参考", "不重验", "不承接"):
+        assert phrase in wp.AC_INVARIANT_PHRASES, phrase
+    assert wp._AC_INVARIANT_RE.search("不受本次修改影响")
+    assert wp._AC_INVARIANT_RE.search("不做任何修改")
+    assert wp._AC_INVARIANT_RE.search("不在本次修改范围")
+    assert not wp._AC_INVARIANT_RE.search("AC-X 不变量校验")
+
+
 def test_plan_domains_follow_machine_row_when_present(tmp_path: Path) -> None:
     """机器行键在有值 ⇒ 以机器行为准（顿号切分），不被 AC 反查覆盖。"""
     _proc, task, _payload = _plan_with_body(
@@ -5805,7 +5884,9 @@ def test_post_merge_check_timeout_is_fail_and_reaps_process_group(tmp_path: Path
 
 def test_worktree_merge_post_check_red_exits_gate_fail_with_revert_hint(tmp_path: Path) -> None:
     """M419（RFC-20261227-01 件 1）：摘掉合并后快检调用 ⇒ 本用例必红（断言「已合并 wt-a」）。"""
-    root = _wt_project(tmp_path, check_fails=True)
+    root = _wt_project(tmp_path, check_fails=False)
+    _write_cond_check(root, tmp_path / "calls-a.log", {"new.txt": ("stub-door", "stub red")})
+    _commit_paths(root, ".atlas/scripts/atlas_check.py", msg="cond stub")
     wt = tmp_path / "wt-a"
     p = run(root, "worktree", "init", "--name", "a", "--path", str(wt))
     assert p.returncode == 0, p.stdout + p.stderr
@@ -5819,7 +5900,9 @@ def test_worktree_merge_post_check_red_exits_gate_fail_with_revert_hint(tmp_path
 
 
 def test_worktree_merge_json_reports_post_check(tmp_path: Path) -> None:
-    root = _wt_project(tmp_path, check_fails=True)
+    root = _wt_project(tmp_path, check_fails=False)
+    _write_cond_check(root, tmp_path / "calls-j.log", {"new.txt": ("stub-door", "stub red")})
+    _commit_paths(root, ".atlas/scripts/atlas_check.py", msg="cond stub")
     wt = tmp_path / "wt-a"
     run(root, "worktree", "init", "--name", "a", "--path", str(wt))
     _commit(wt, "new.txt", "hi\n", "wt-a change")
@@ -5915,3 +5998,256 @@ def test_archive_does_not_treat_a_personal_solution_note_as_member_metadata(tmp_
     assert result.returncode == 0, result.stderr
     dest = card.parent / "archive" / _month() / "LOCAL"
     assert {p.name: p.read_bytes() for p in dest.glob("*.jsonl")} == before
+
+
+# ── RFC-20261230-01 子案 C（issue #159）：合并后快检基线归因 + 归档账本暂存提醒 ──
+
+
+def _write_cond_check(root: Path, calls_file: Path, markers: dict[str, tuple[str, str]]) -> None:
+    """条件快检桩：主树存在 marker 文件才产出对应 FAIL 行；每次调用往 calls_file 追加一行。"""
+    src = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv\n"
+        f"calls = Path({str(calls_file)!r})\n"
+        "try:\n"
+        "    calls.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    with calls.open('a', encoding='utf-8') as fh:\n"
+        "        fh.write('call\\n')\n"
+        "except OSError:\n"
+        "    pass\n"
+        "root = Path(args[args.index('--root') + 1]) if '--root' in args else Path('.')\n"
+        f"markers = {markers!r}\n"
+        "rows = [{'status': 'FAIL', 'name': name, 'detail': detail}\n"
+        "        for marker, (name, detail) in markers.items() if (root / marker).exists()]\n"
+        "print(json.dumps({'ok': not rows, 'rows': rows}))\n"
+        "sys.exit(1 if rows else 0)\n"
+    )
+    (root / ".atlas" / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / ".atlas" / "scripts" / "atlas_check.py").write_text(src, encoding="utf-8")
+
+
+def _commit_paths(root: Path, *paths: str, msg: str = "stub") -> None:
+    subprocess.run(["git", "add", *paths], cwd=str(root), check=True, capture_output=True)
+    subprocess.run(["git", "-c", "user.name=Atlas Test", "-c", "user.email=atlas-test@example.invalid",
+                    "commit", "-qm", msg], cwd=str(root), check=True, capture_output=True)
+
+
+def _calls_count(path: Path) -> int:
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.is_file() else 0
+
+
+def test_worktree_merge_pre_existing_failures_exit_zero_without_revert(tmp_path: Path) -> None:
+    """M435（RFC-20261230-01 子案 C，issue #159）：合并前后完全一致的存量失败不算本次合并引入
+    ⇒ 退出 0、列出存量但不给撤销合并建议（落刀变异：去掉纯存量抑制判据即红）。"""
+    from _support import post_merge_check as pmc
+
+    root = _wt_project(tmp_path, check_fails=True)
+    wt = tmp_path / "wt-a"
+    assert run(root, "worktree", "init", "--name", "a", "--path", str(wt)).returncode == 0
+    _commit(root, "main.txt", "m\n", "main moves")
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "合并后快检：ok" in p.stdout, p.stdout
+    assert "撤销本次合并：git revert" not in p.stdout, p.stdout
+    assert "存量 FAIL stub-door stub red" in p.stdout, p.stdout
+    sub = tmp_path / "b"
+    root2 = _wt_project(sub, check_fails=True)
+    wt2 = sub / "wt-b"
+    assert run(root2, "worktree", "init", "--name", "b", "--path", str(wt2)).returncode == 0
+    _commit(wt2, "new2.txt", "hi2\n", "wt-b change")
+    pj = run(root2, "worktree", "merge", "--name", "b", "--json")
+    assert pj.returncode == 0, pj.stdout + pj.stderr
+    payload = json.loads(pj.stdout)
+    check = payload.get("post_merge_check") or {}
+    assert check.get("status") == "ok", payload
+    assert check.get("pre_existing_fails") == [{"name": "stub-door", "detail": "stub red"}], payload
+    assert (check.get("revert_hint") or {}).get("hint") is None, payload
+    attr = getattr(pmc, "attribute_baseline", None)
+    assert callable(attr), "缺 attribute_baseline"
+    post = {"status": "FAIL", "fails": [{"name": "stub-door", "detail": "stub red"}],
+            "detail": "exit=1", "rows_parsed": True}
+    r = attr(post, dict(post))
+    assert r["status"] == "ok" and r["introduced_fails"] == [], r
+    assert r["pre_existing_fails"] == post["fails"], r
+
+
+def test_worktree_merge_runs_pre_and_post_check_and_no_check_skips_both(tmp_path: Path) -> None:
+    """合并前采一次基线快检 + 合并后再跑一次（共 2 次）；--no-check 两次都不跑。"""
+    root = _wt_project(tmp_path, check_fails=False)
+    calls = tmp_path / "calls.log"
+    _write_cond_check(root, calls, {})
+    _commit_paths(root, ".atlas/scripts/atlas_check.py", msg="cond stub")
+    wt = tmp_path / "wt-a"
+    assert run(root, "worktree", "init", "--name", "a", "--path", str(wt)).returncode == 0
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    before = _calls_count(calls)
+    p = run(root, "worktree", "merge", "--name", "a")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _calls_count(calls) - before == 2, "合并前基线 + 合并后快检应各跑一次"
+    wt_b = tmp_path / "wt-b"
+    assert run(root, "worktree", "init", "--name", "b", "--path", str(wt_b)).returncode == 0
+    _commit(wt_b, "new2.txt", "hi2\n", "wt-b change")
+    before2 = _calls_count(calls)
+    p2 = run(root, "worktree", "merge", "--name", "b", "--no-check")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert "已跳过合并后快检" in p2.stdout, p2.stdout
+    assert _calls_count(calls) - before2 == 0, "--no-check 不应跑基线也不应跑合后快检"
+
+
+def test_worktree_merge_mixed_preexisting_and_new_failures_only_reverts_for_new(tmp_path: Path) -> None:
+    """M436（RFC-20261230-01 子案 C）：pre 有 old-door、post 在 old-door 之外新增 new-door ⇒
+    仍判 FAIL + 给 revert 建议，但 introduced_fails 恰为 new-door、pre_existing_fails 恰为 old-door。"""
+    from _support import post_merge_check as pmc
+
+    markers = {"old-marker": ("old-door", "old err"), "new.txt": ("new-door", "new err")}
+    root = _wt_project(tmp_path, check_fails=False)
+    _write_cond_check(root, tmp_path / "calls-mix.log", markers)
+    _commit_paths(root, ".atlas/scripts/atlas_check.py", msg="cond stub")
+    _commit(root, "old-marker", "o\n", "old marker")
+    wt = tmp_path / "wt-a"
+    assert run(root, "worktree", "init", "--name", "a", "--path", str(wt)).returncode == 0
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    p = run(root, "worktree", "merge", "--name", "a")
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "合并后快检：FAIL" in p.stdout and "撤销本次合并：git revert" in p.stdout, p.stdout
+    assert "  FAIL new-door new err" in p.stdout, p.stdout
+    assert "存量 FAIL old-door old err" in p.stdout, p.stdout
+    assert p.stdout.count("old-door") == 1, p.stdout
+    sub = tmp_path / "json"
+    root2 = _wt_project(sub, check_fails=False)
+    _write_cond_check(root2, sub / "calls-mix2.log", markers)
+    _commit_paths(root2, ".atlas/scripts/atlas_check.py", msg="cond stub")
+    _commit(root2, "old-marker", "o\n", "old marker")
+    wt2 = sub / "wt-a"
+    assert run(root2, "worktree", "init", "--name", "a", "--path", str(wt2)).returncode == 0
+    _commit(wt2, "new.txt", "hi\n", "wt-a change")
+    pj = run(root2, "worktree", "merge", "--name", "a", "--json")
+    assert pj.returncode == 1, pj.stdout + pj.stderr
+    check = (json.loads(pj.stdout).get("post_merge_check") or {})
+    assert check.get("introduced_fails") == [{"name": "new-door", "detail": "new err"}], check
+    assert check.get("pre_existing_fails") == [{"name": "old-door", "detail": "old err"}], check
+    attr = getattr(pmc, "attribute_baseline", None)
+    assert callable(attr), "缺 attribute_baseline"
+    f_old = {"name": "old-door", "detail": "old err"}
+    pre = {"status": "FAIL", "fails": [f_old], "detail": "exit=1", "rows_parsed": True}
+    post = {"status": "FAIL", "fails": [f_old], "detail": "exit=2", "rows_parsed": True}
+    r = attr(post, pre)
+    assert r["status"] == "FAIL" and r["introduced_fails"] == [], r
+    assert r["pre_existing_fails"] == [f_old], r
+    rendered = "\n".join(pmc.render_text({**r, "revert_hint": {"hint": "git revert x"}}))
+    assert rendered.count("old-door") == 1, rendered
+    r2 = attr({"status": "FAIL", "fails": [], "detail": "exit=2", "rows_parsed": True}, pre)
+    assert r2["status"] == "FAIL", r2
+    assert attr({"status": "FAIL", "fails": [f_old], "detail": "exit=1"},
+                {"status": "FAIL", "rows_parsed": False})["status"] == "FAIL"
+
+
+@pytest.mark.parametrize("pre_check", [
+    {"status": "FAIL", "fails": [], "detail": "timeout=1800s（进程组已清理）", "rows_parsed": False},
+    {"status": "unavailable", "fails": [], "rows_parsed": False,
+     "detail": "未找到 atlas_check.py（装配副本与运行脚本同目录都没有）"},
+    {"status": "FAIL", "fails": [], "rows_parsed": False, "detail": "exit=2（输出不是 JSON，按退出码判）"},
+], ids=["timeout", "unavailable", "non_json"])
+def test_worktree_merge_baseline_untrusted_keeps_fail_and_revert(tmp_path: Path, monkeypatch, capsys,
+                                                                 pre_check: dict) -> None:
+    """基线不可信（unavailable / 非 JSON / 超时）⇒ fail-closed 维持 FAIL + 原撤销提示；pre 绿 post 红守恒。"""
+    import argparse
+    from _support import post_merge_check as pmc_mod
+
+    root = _wt_project(tmp_path, check_fails=False)
+    _write_cond_check(root, tmp_path / "calls-c4.log", {"new.txt": ("new-door", "new err")})
+    _commit_paths(root, ".atlas/scripts/atlas_check.py", msg="cond stub")
+    wt = tmp_path / "wt-a"
+    assert run(root, "worktree", "init", "--name", "a", "--path", str(wt)).returncode == 0
+    _commit(wt, "new.txt", "hi\n", "wt-a change")
+    mod = _wf_mod()
+    seq = iter([
+        dict(pre_check),
+        {"status": "FAIL", "fails": [{"name": "new-door", "detail": "new err"}],
+         "detail": "exit=1", "rows_parsed": True},
+    ])
+    monkeypatch.setattr(pmc_mod, "run_check", lambda *a, **k: next(seq))
+    ns = argparse.Namespace(action="merge", name="a", path=None, json=True,
+                            dry_run=False, no_check=False)
+    rc = mod.cmd_worktree(ns, root)
+    out, _err = capsys.readouterr()
+    payload = json.loads(out)
+    check = payload.get("post_merge_check") or {}
+    assert rc == 1, payload
+    assert check.get("status") == "FAIL", payload
+    assert (check.get("revert_hint") or {}).get("hint"), payload
+    assert check.get("introduced_fails") == [{"name": "new-door", "detail": "new err"}], payload
+    assert check.get("pre_existing_fails") == [], payload
+
+
+def test_archive_json_and_finish_json_expose_git_add_reminder(tmp_path: Path) -> None:
+    """归档后未暂存/未跟踪账本文件 ⇒ archive/finish 给出 `git add --` 提醒（不自动暂存）。"""
+    import importlib
+
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    uid = "T-ARC"
+    t = root / ".atlas" / "tasks" / uid
+    t.mkdir(parents=True)
+    (t / "task.json").write_text(json.dumps({
+        "id": uid, "title": "归档测试", "status": "completed", "depends_on": [], "acs": []}),
+        encoding="utf-8")
+    (t / "prd.md").write_text("# card\n", encoding="utf-8")
+    _commit_paths(root, ".atlas/tasks", "product", msg="card")
+    (t / "notes.txt").write_text("n\n", encoding="utf-8")
+    p = run(root, "archive", "--unit", uid, "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    items = [i for i in payload["archived"] if i["id"] == uid]
+    assert items, payload
+    rel_dir = items[0]["path"]
+    rem = items[0].get("git_add_reminder")
+    assert isinstance(rem, dict), items[0]
+    assert rem.get("command") == f'git add -- "{rel_dir}"', rem
+    assert any(f.endswith("notes.txt") for f in rem.get("files", [])), rem
+
+    uid2 = "T-ARC2"
+    t2 = root / ".atlas" / "tasks" / uid2
+    t2.mkdir(parents=True)
+    (t2 / "task.json").write_text(json.dumps({
+        "id": uid2, "title": "归档测试2", "status": "completed", "depends_on": [], "acs": []}),
+        encoding="utf-8")
+    (t2 / "prd.md").write_text("# card2\n", encoding="utf-8")
+    _commit_paths(root, ".atlas/tasks", msg="card2")
+    (t2 / "notes2.txt").write_text("n\n", encoding="utf-8")
+    pt = run(root, "archive", "--unit", uid2)
+    assert pt.returncode == 0, pt.stdout + pt.stderr
+    assert "git add --" in pt.stdout, pt.stdout
+
+    wf_mod = importlib.import_module("_support.workflow_finish")
+    reminder_fn = getattr(wf_mod, "archive_index_reminder", None)
+    assert callable(reminder_fn), "缺 archive_index_reminder"
+    subprocess.run(["git", "add", "--", rel_dir], cwd=str(root), check=True)
+    assert reminder_fn(root.resolve(), rel_dir) is None
+    assert reminder_fn(root.resolve(), ".atlas/tasks/no-such-dir") is None
+    sp_rel = ".atlas/tasks/archive/2026-12/中文 卡"
+    sp_dir = root / sp_rel
+    sp_dir.mkdir(parents=True)
+    (sp_dir / "笔记 一.txt").write_text("x\n", encoding="utf-8")
+    rem_sp = reminder_fn(root.resolve(), sp_rel)
+    assert isinstance(rem_sp, dict), rem_sp
+    assert rem_sp.get("command") == f'git add -- "{sp_rel}"', rem_sp
+    assert f"{sp_rel}/笔记 一.txt" in rem_sp.get("files", []), rem_sp
+
+
+def test_finish_json_exposes_git_add_reminder_on_stderr_only(tmp_path: Path) -> None:
+    """finish --json：提醒写 archived.git_add_reminder 与 stderr WARN，stdout 仍是纯 JSON。"""
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    unit = "T-FIN"
+    _plan_and_dispatch(root, unit)
+    _write_pass_review(root, unit)
+    _commit_all(root, "init card")
+    p = run(root, "finish", "--unit", unit, "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    payload = json.loads(p.stdout)
+    rem = (payload.get("archived") or {}).get("git_add_reminder")
+    assert isinstance(rem, dict) and "git add --" in str(rem.get("command")), payload.get("archived")
+    assert "WARN" in p.stderr and "git add --" in p.stderr, p.stderr

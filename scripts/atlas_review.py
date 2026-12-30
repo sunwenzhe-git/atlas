@@ -42,7 +42,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
-from _support.layout import LayoutError, load_layout, review_artifact_prefixes  # noqa: E402
+from _support.layout import (  # noqa: E402
+    LayoutError, TASK_CARD_PREFIX, load_layout, review_artifact_prefixes,
+)
 from _support.win_compat import subprocess_target  # noqa: E402
 from _support import proc_group  # noqa: E402
 from _support import change_set  # noqa: E402
@@ -254,6 +256,48 @@ def _load_convention_rules_text(root: Path) -> list[str]:
     return list(_CONVENTION_RULES_FALLBACK)
 
 
+_STAGED_SCOPE_RULE_FALLBACK = (
+    "`--staged` 审查的应审集 = 暂存面的全部候选文件（非豁免口径：剔除审查产物目录与 `.atlas/tasks/` 卡面，"
+    "含其他卡 `paths` 内的暂存文件）：round 1 将候选全部列入 `manifest.coverage.selected[]` 与 `completed[]`；"
+    "round ≥ 2 按派工「本轮必审」清单列入 `selected[]` 与 `completed[]`，自动继承条目交由审查编排并入封口、"
+    "不重复写入本轮 `selected[]`/`completed[]`。任务卡 `paths` 外的暂存文件提示只用于审查焦点三问与 `checks[]` "
+    "核对归属/越界，不是免审清单；未纳入实审且未被封口豁免的暂存文件仍由 verify/finish 的 `scope_stale` "
+    "fail-closed 兜底。派工单（session）按上述分轮口径给出候选/清单指引，自动背景（cli）附本口径原文并在"
+    "「范围边界」节列出 `paths` 外暂存候选（CLI 实审面仍以其 `--staged` diff 全集为准）。"
+)
+
+
+def _load_staged_scope_rule_text(root: Path) -> str:
+    """运行时从 single-source `shared/independent-review.md` §10.1「--staged 应审口径」抽正文句。"""
+    candidates = (
+        root / ".atlas" / "shared" / "independent-review.md",
+        root / "shared" / "independent-review.md",
+        HERE.parent / "shared" / "independent-review.md",
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r"^###\s+10\.1\b.*$", text, re.MULTILINE)
+        if not m:
+            continue
+        seg = text[m.end():]
+        nxt = re.search(r"^###\s+", seg, re.MULTILINE)
+        if nxt:
+            seg = seg[:nxt.start()]
+        m2 = re.search(r"^[ \t]*-[ \t]+\*\*--staged 应审口径\*\*[^\n]*$", seg, re.MULTILINE)
+        if not m2:
+            continue
+        line = m2.group(0).strip()
+        body_text = re.sub(r"^-\s+\*\*--staged 应审口径\*\*[^：\n]*：\s*", "", line, count=1).strip()
+        if body_text:
+            return body_text
+    return _STAGED_SCOPE_RULE_FALLBACK
+
+
 def _conventions_pointers(root: Path, scope_candidates: list[str] | None,
                           task_paths: list[str] | None) -> tuple[list[dict], str]:
     """件 2：按范围文件列出命中的 `.atlas/spec/conventions/*.md` 指针（至多 3 份）。
@@ -411,7 +455,8 @@ def _range_changed_files(root: Path, ref_from: str, ref_to: str) -> list[str] | 
                    for ln in out.decode("utf-8", "replace").splitlines() if ln.strip()})
 
 
-def _scope_check_lines(candidates: list[str] | None, task_paths: list[str] | None) -> list[str]:
+def _scope_check_lines(candidates: list[str] | None, task_paths: list[str] | None,
+                       *, staged: bool = False) -> list[str]:
     """复用 workflow_progress._classify_staged 生成客观范围边界提示（只提示，不盲目 FAIL）。"""
     globs = [str(p).strip() for p in (task_paths or []) if str(p).strip()]
     if not globs:
@@ -424,13 +469,54 @@ def _scope_check_lines(candidates: list[str] | None, task_paths: list[str] | Non
     if cls["kind"] == "empty":
         return ["- 待审变更文件集为空。"]
     outside = cls["outside"]
+    paths_txt = ", ".join(f"`{g}`" for g in globs)
+    if staged:
+        if not outside:
+            return [f"- 待审 {len(cls['inside'])} 个暂存候选文件全部落在任务卡 `paths`（{paths_txt}）内（同属本次 --staged 实审范围）。"]
+        return [
+            f"- 本卡 paths（{paths_txt}）外的暂存候选文件共 {len(outside)} 个"
+            "（多卡统一暂存时可能含其它在途卡改动，同属本次 --staged 实审范围）：",
+            *[f"  - `{p}`" for p in outside],
+            "- 归属核对：上述 paths 外文件仍须按「审查范围」节口径纳入实审（round ≥ 2 见上文必审/继承划分）；"
+            "paths 外提示仅用于审查焦点三问与 checks[] 核对本卡改动是否越界，不是免审清单。",
+        ]
     if not outside:
-        return [f"- 待审 {len(cls['inside'])} 个文件全部落在任务卡 `paths`（{', '.join(f'`{g}`' for g in globs)}）内。"]
+        return [f"- 待审 {len(cls['inside'])} 个文件全部落在任务卡 `paths`（{paths_txt}）内。"]
     return [
-        f"- **疑似超出任务卡 `paths`（{', '.join(f'`{g}`' for g in globs)}）的文件共 {len(outside)} 个**"
+        f"- **疑似超出任务卡 `paths`（{paths_txt}）的文件共 {len(outside)} 个**"
         "（多卡统一暂存时可能含其他在途卡改动，请逐一核实归属与是否需求外变更）：",
         *[f"  - `{p}`" for p in outside],
     ]
+
+
+def scope_section_lines(root: Path, args: argparse.Namespace, mode: str,
+                        scope_candidates: list[str] | None) -> list[str]:
+    """派工单「审查范围」节：`--staged` 按 round 分口径；区间审查保持原两行。"""
+    lines = ["## 审查范围", f"- 模式：{mode}",
+             "- 应审文件：在产物 `manifest.coverage.selected[]` 中逐项列出本次实审范围"
+             "（缺该项 ⇒ 应审 N 不可得，转换器拒绝产出）"]
+    if not getattr(args, "staged", False):
+        lines.append("")
+        return lines
+    lines.append(f"- 应审口径：{_load_staged_scope_rule_text(root)}")
+    round_no = int(getattr(args, "round", 1) or 1)
+    if round_no < 2:
+        if scope_candidates is None:
+            lines.append("- 本次暂存候选文件：候选不可得")
+        elif not scope_candidates:
+            lines.append("- 本次暂存候选文件（共 0 个，须全部同时列入 coverage.selected[] 与 coverage.completed[]）：")
+            lines.append("  - （本次暂存候选为空）")
+        else:
+            lines.append(f"- 本次暂存候选文件（共 {len(scope_candidates)} 个，"
+                         "须全部同时列入 coverage.selected[] 与 coverage.completed[]）：")
+            lines.extend(f"  - `{p}`" for p in scope_candidates)
+    else:
+        lines.append("- 本轮实审清单：以上文「增量复审覆盖」节的「本轮必审」清单为准，"
+                     "把其中每个文件同时列入 coverage.selected[] 与 coverage.completed[]；"
+                     "自动继承条目不要写入 selected[] 或 completed[]，"
+                     "由 atlas review 自动并入 scope-manifest 完成全暂存封口。")
+    lines.append("")
+    return lines
 
 
 def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespace,
@@ -459,7 +545,11 @@ def build_background(root: Path, outdir: Path, unit: str, args: argparse.Namespa
     lines = [f"# 实现代码独立审查 — {unit}", "",
              "> 由 `atlas review` 组装（指针化，不复制正文；三问自 `.atlas/shared/independent-review.md` §10.4 动态抽取内联）。", "",
              "## 范围边界（机器核对）",
-             *_scope_check_lines(scope_candidates, task_paths), "",
+             *_scope_check_lines(scope_candidates, task_paths,
+                                 staged=bool(getattr(args, "staged", False))),
+             *([f"- 应审口径：{_load_staged_scope_rule_text(root)}"]
+               if getattr(args, "staged", False) else []),
+             "",
              "## 需求卡", f"- `{requirement}`"
              + ("" if (root / requirement).is_file() else "（未找到，按当前代码事实调查）"),
              ""]
@@ -587,7 +677,8 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "- 派一个 **fresh-context 子代理** 执行审查：**不得**继承实现/生成时的上下文。",
         "- 子代理只读下面的指针，不读整仓；**只写产物**，不得改业务代码、不得改暂存区。", "",
         "## 范围边界（机器核对）",
-        *_scope_check_lines(scope_candidates, task_paths), "",
+        *_scope_check_lines(scope_candidates, task_paths,
+                            staged=bool(getattr(args, "staged", False))), "",
         "## 权威输入", f"- 背景：`{background}`", manifest_ptr,
         "- 审查焦点三问（全文见 `.atlas/shared/independent-review.md` §10.4）：",
         *[f"  {ln}" for ln in _load_focus_questions_text(root)],
@@ -603,9 +694,7 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
         "但必须在 cli.json `warnings` 登记扩面理由。",
         "",
         *incremental,
-        "## 审查范围", f"- 模式：{mode}",
-        "- 应审文件：在产物 `manifest.coverage.selected[]` 中逐项列出本次实审范围"
-        "（缺该项 ⇒ 应审 N 不可得，转换器拒绝产出）", "",
+        *scope_section_lines(root, args, mode, scope_candidates),
         "## 产物", f"- 写到：`{cli_json}`",
         "- 每条 finding 宜带 `existing_code`：finding 指向代码的**逐字摘录**"
         "（1-5 行，从 diff 或相关文件原样复制，禁止改写/重排/缩进调整）。",
@@ -950,8 +1039,8 @@ def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
 
 
 def _staged_candidates(root: Path, trees: list[dict] | None = None) -> list[str]:
-    """增量继承 / 派工候选口径：暂存面剔除审查产物目录（同 finish 封口门的豁免面）。"""
-    exempt = review_artifact_prefixes(root)
+    """增量继承 / 派工候选口径：暂存面剔除审查产物目录与根相对 `.atlas/tasks/`（同 finish 封口门豁免面）。"""
+    exempt = (*review_artifact_prefixes(root), TASK_CARD_PREFIX)
     return [p for p in _staged_paths(root, trees) if not p.startswith(exempt)]
 
 

@@ -86,14 +86,14 @@ def _rows(stdout: str) -> list[dict] | None:
 
 def run_check(root: Path, here: Path, py: str | None = None,
               timeout: float = POST_MERGE_CHECK_TIMEOUT) -> dict:
-    """跑一次 `atlas_check --fast --json`，返回 `{status, fails[], duration_ms, detail}`。
+    """跑一次 `atlas_check --fast --json`，返回 `{status, fails[], rows_parsed, duration_ms, detail}`。
 
     `status ∈ ok | FAIL | unavailable`：检查器缺失是 `unavailable`（不装模作样），
-    超时是 `FAIL`（进程组已清理）。
+    超时是 `FAIL`（进程组已清理）。`rows_parsed` 标明 `rows[]` 是否成功解析（基线可信判据）。
     """
     check = locate_check(root, here)
     if check is None:
-        return {"status": "unavailable", "fails": [], "duration_ms": 0,
+        return {"status": "unavailable", "fails": [], "rows_parsed": False, "duration_ms": 0,
                 "detail": "未找到 atlas_check.py（装配副本与运行脚本同目录都没有）"}
     started = time.perf_counter()
     try:
@@ -101,7 +101,7 @@ def run_check(root: Path, here: Path, py: str | None = None,
             [py or sys.executable, str(check), "--root", str(root), "--fast", "--json"],
             cwd=str(root), timeout=timeout)
     except subprocess.TimeoutExpired:
-        return {"status": "FAIL", "fails": [], "duration_ms": _ms(started),
+        return {"status": "FAIL", "fails": [], "rows_parsed": False, "duration_ms": _ms(started),
                 "detail": f"timeout={int(timeout)}s（进程组已清理）"}
     duration = _ms(started)
     rows = _rows(pr.stdout)
@@ -110,10 +110,50 @@ def run_check(root: Path, here: Path, py: str | None = None,
     if rows is None:
         ok = pr.returncode == 0
         detail = f"exit={pr.returncode}" + ("" if ok else "（输出不是 JSON，按退出码判）")
-        return {"status": "ok" if ok else "FAIL", "fails": fails,
+        return {"status": "ok" if ok else "FAIL", "fails": fails, "rows_parsed": False,
                 "duration_ms": duration, "detail": detail}
     return {"status": "FAIL" if (fails or pr.returncode != 0) else "ok", "fails": fails,
-            "duration_ms": duration, "detail": f"exit={pr.returncode}"}
+            "rows_parsed": True, "duration_ms": duration, "detail": f"exit={pr.returncode}"}
+
+
+def attribute_baseline(post: dict, pre: dict | None) -> dict:
+    """按合并前基线归因：仅「合并前已存在且签名未变化」的纯存量失败不算本次合并引入。
+
+    返回键：`status` / `fails` / `duration_ms` / `detail` / `introduced_fails` / `pre_existing_fails`。
+    基线不可信（未跑 / unavailable / 超时 / 非 JSON）时 fail-closed 按原 FAIL 处理。
+    """
+    res = dict(post)
+    res["fails"] = list(post.get("fails") or [])
+    res.setdefault("duration_ms", 0)
+    res.setdefault("detail", "")
+    if post.get("status") != "FAIL":
+        res["status"] = post.get("status")
+        res["introduced_fails"] = []
+        res["pre_existing_fails"] = []
+        return res
+    post_fails = [f for f in res["fails"] if isinstance(f, dict)]
+    baseline_ok = (isinstance(pre, dict) and pre.get("status") in ("ok", "FAIL")
+                   and pre.get("rows_parsed") is True and post.get("rows_parsed") is True)
+    if not baseline_ok:
+        res["status"] = "FAIL"
+        res["introduced_fails"] = list(post_fails)
+        res["pre_existing_fails"] = []
+        return res
+    pre_sigs = {(str(f.get("name") or ""), str(f.get("detail") or ""))
+                for f in (pre.get("fails") or []) if isinstance(f, dict)}
+    introduced = [f for f in post_fails
+                  if (str(f.get("name") or ""), str(f.get("detail") or "")) not in pre_sigs]
+    pre_ex = [f for f in post_fails
+              if (str(f.get("name") or ""), str(f.get("detail") or "")) in pre_sigs]
+    if post_fails and not introduced and post.get("detail") == pre.get("detail"):
+        res["status"] = "ok"
+        res["introduced_fails"] = []
+        res["pre_existing_fails"] = pre_ex
+        return res
+    res["status"] = "FAIL"
+    res["introduced_fails"] = list(introduced)
+    res["pre_existing_fails"] = pre_ex
+    return res
 
 
 def revert_hint(root: Path, state: dict) -> dict:
@@ -140,18 +180,34 @@ def revert_hint(root: Path, state: dict) -> dict:
 
 def render_text(result: dict) -> list[str]:
     """文本模式的出声行（调用方逐行打印）。"""
-    lines = [f"合并后快检：{result.get('status')}"]
+    pre_ex = result.get("pre_existing_fails") or []
     if result.get("status") == "FAIL":
-        for f in result.get("fails") or []:
+        fail_rows = (result["introduced_fails"] if "introduced_fails" in result
+                     else (result.get("fails") or []))
+        lines = ["合并后快检：FAIL"]
+        for f in fail_rows:
             lines.append(f"  FAIL {f.get('name', '')} {f.get('detail', '')}".rstrip())
+        if pre_ex:
+            lines.append("  以下为合并前已存在的存量失败（非本次合并新增/加重，供对照）：")
+            for f in pre_ex:
+                lines.append(f"  存量 FAIL {f.get('name', '')} {f.get('detail', '')}".rstrip())
         lines.append("  注：--fast 不含项目测试（verify 亦不跑项目测试）。")
-        if "timeout" in str(result.get("detail") or ""):
-            lines.append(f"  快检异常：{result['detail']}")
+        detail = str(result.get("detail") or "")
+        if detail and (not fail_rows or "timeout" in detail):
+            lines.append(f"  快检详情：{detail}")
         hint = result.get("revert_hint") or {}
         if hint.get("hint"):
             lines.append(f"  撤销本次合并：{hint['hint']}")
         elif hint.get("message"):
             lines.append(f"  {hint['message']}")
-    elif result.get("status") == "unavailable":
-        lines.append(f"  {result.get('detail')}，已跳过合并后快检")
-    return lines
+        return lines
+    if result.get("status") == "ok" and pre_ex:
+        lines = [f"合并后快检：ok（本次合并未新增/加重失败；以下 {len(pre_ex)} 条为合并前已存在的存量失败，签名未变化）"]
+        for f in pre_ex:
+            lines.append(f"  存量 FAIL {f.get('name', '')} {f.get('detail', '')}".rstrip())
+        lines.append("  不给撤销本次合并建议：上述失败在合并前已存在，撤销本次合并不能消除它们（请单独处理）。")
+        return lines
+    if result.get("status") == "unavailable":
+        return [f"合并后快检：{result.get('status')}",
+                f"  {result.get('detail')}，已跳过合并后快检"]
+    return [f"合并后快检：{result.get('status')}"]

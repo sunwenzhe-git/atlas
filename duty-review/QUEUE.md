@@ -114,6 +114,7 @@
 
 ## 已拍待落刀（拍板→落刀工单；主键 = RFC 号；状态闭集：待落 / 已落 / 已撤；>14 天未落 ⇒ 注「已过期」移归档区；核销 = 追加行、末行生效——行格式单源 = duty-review/README.md §3）
 
+- RFC-20261230-01｜已拍 2026-12-30（原话：会话指令「https://github.com/sunwenzhe-git/atlas/issues Use Skill: atlas-issue-fix 4个问题修一下」＋维护者四问拍板选择「修派工单+指针，不动门（推荐）」「补参照短语与否定正则（推荐）」「提示 git add + 基线差集（推荐）」「加 --offline 与三态出口（推荐）」）｜落刀状态：待落〔2026-12-30 经 atlas_ledger append 后按 README §3 归位移入本区〕
 - RFC-20261229-01｜已拍 2026-12-29（原话「合理就行」；提交授权原话「可以提，给你权限」）｜落刀状态：待落
 - RFC-20261229-02｜已拍 2026-12-29（原话：会话指令「Use Skill: atlas-issue-fix https://github.com/sunwenzhe-git/atlas/issues/156」＋维护者四问拍板选择「收窄版方案 B（推荐）」「单键 meta.solution（推荐）」「独立基线提交先清欠账（推荐）」「本地提交 + 回 issue（推荐）」）｜落刀状态：待落〔2026-12-29 经 atlas_ledger append 后按 README §3 归位移入本区〕
 - RFC-20261229-02｜落刀状态：已落｜落刀提交 `a90dd16cf03afe0cc17c774e76113f37a9cf1ace`（实现 + 契约 + 测试 + RFC/评审）＋ `c477d53dfdd2b002149517fdf934401aa98616c8`（本批 golden 增量；基线欠账重录另在 `1e3ad7c656f4f1c22e3cd695b8b05c01ed96fd28`）〔2026-12-29 经 atlas_ledger append 后按 README §3 归位移入本区〕
