@@ -6203,9 +6203,11 @@ def test_archive_json_and_finish_json_expose_git_add_reminder(tmp_path: Path) ->
     items = [i for i in payload["archived"] if i["id"] == uid]
     assert items, payload
     rel_dir = items[0]["path"]
+    rel_posix = str(rel_dir).replace("\\", "/")
     rem = items[0].get("git_add_reminder")
     assert isinstance(rem, dict), items[0]
-    assert rem.get("command") == f'git add -- "{rel_dir}"', rem
+    assert rem.get("path") == rel_posix, rem
+    assert rem.get("command") == f'git add -- "{rel_posix}"', rem
     assert any(f.endswith("notes.txt") for f in rem.get("files", [])), rem
 
     uid2 = "T-ARC2"
