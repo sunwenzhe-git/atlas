@@ -660,7 +660,7 @@ r1 的 A-m6 与 B-m7 都建议 `--record` / `--check` 带 `--installer install.p
 | 空目录探针 `bash install.sh --target /tmp/probe-iso2 --force` | rc=0 | `/private/tmp/iso-probe2.log` |
 | `python3 scripts/closeout_derive.py --diff-base c3f2a99`（隔离树） | rc=0；本轮改动 30 文件（atlas 自有 19 / 业务面 11）；自动 1、2；人工 3、5、7、13；WARN `patches/project-wiring/agent-pointer.md`（`gates.md:62` 已声明告警宇宙） | `/private/tmp/iso-derive2.log` |
 | `python3 scripts/atlas_defer.py report` | `总计 28｜open 10｜到期 0｜临期 0｜done 10｜dropped 8` | 隔离树实跑 |
-| `python3 scripts/changelog_guard.py` | 于实现提交后在主仓复核（range `origin/main..HEAD`）；提交前对 `5d5d412` 基线当时为 PASS（纯 chore 批） | 提交后记录 |
+| `python3 scripts/changelog_guard.py` | 提交后主仓复核：`PASS：range origin/main..HEAD（2 提交，触装配面 feat/fix 1 笔）——CHANGELOG.md [Unreleased] 有新增（CHANGELOG.md +1 行）`，rc=0（提交前对 `5d5d412` 基线当时为 PASS） | 提交后实跑 |
 
 ### 7.5 c 路落刀后独立代码审查与处置
 
@@ -704,7 +704,11 @@ r1 的 A-m6 与 B-m7 都建议 `--record` / `--check` 带 `--installer install.p
 
 - 本批无数据迁移、无 schema 变更、不改写用户产物；实现可逆。
 - 撤销步骤 = `git revert <golden提交sha> <实现提交sha>`（逆序：先撤 golden 重录再撤实现；只撤实现不回退 golden 会与本包摘要不一致），会在实现提交说明写明。
-- 提交锚：实现批 `<待回填>`；golden 增量 `<待回填>`（独立第二批，默认 `bash install.sh` 口径裸 `harness.py --record` 重录）；`duty-review/QUEUE.md` 落刀状态与 §7 回填由紧随的 docs 提交记录。
+- 落刀提交锚（2026-12-30，本地 `main`，未推送）：
+  - **实现批**：`fe21df4391aa337fbc8d42280baa81f9bdea4b6d`（`fix(workflow,review,report): 自感知上报四案（issue #157–#160，RFC-20261230-01）`，30 文件 = 26 个 ours 已跟踪文件 + RFC + REVIEW a/b/c；细分相对 `c3f2a99` 为 26 文件 `+1256/-91` + 4 新 proposals）。
+  - **golden 增量**：`684f3543c18cbf37d818de377fdd0c1e9d78487e`（`chore(installer): 重录本批装配载荷 golden 增量…`，4 文件：`fresh` / `update` / `guard-dirty` / `guard-untracked`；`installer` 字段保持 `["bash","<PKG>/install.sh"]` 不变；包摘要戳 `2f872bf8bb8bb865 → f9a482d6fb681a0c`）。在 `fe21df4` 干净临时 worktree 以默认口径裸 `harness.py --record`（不带 `--installer`）重录；重录前 `fe21df4` 裸 `--check` 为 4/8 FAIL（fresh/update/guard-dirty/guard-untracked，日志 `/private/tmp/golden-check-before.log`）；重录后在 `684f354` 干净临时 worktree 裸 `harness.py --check` → **8/8 PASS**（`全部场景与基线一致（8 个）`，rc=0，日志 `/private/tmp/golden-check-after.log`）。
+  - **回退命令**：`git revert 684f3543c18cbf37d818de377fdd0c1e9d78487e fe21df4391aa337fbc8d42280baa81f9bdea4b6d`（逆序：先撤 golden 再撤实现）。
+  - **收口记账**：`duty-review/QUEUE.md` 已按 README §3 经 `atlas_ledger.py append` 追加 RFC-20261230-01 落刀核销行并归位到「已拍待落刀」区（含两笔提交锚）；`atlas_defer.py report`：`open 10｜到期 0｜临期 0`；`atlas_check --fast` OK；`changelog_guard.py` PASS；本 §7 回填与 `QUEUE.md` 核销行由紧随的 docs 提交入库。
 
 ### 7.10 回 GitHub issue 与推送 / 发版
 
