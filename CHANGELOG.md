@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.7.0-beta.12] - 2026-12-30
 
 - fix(backflow,review,plan): 自感知上报五案（#163–#167，`RFC-20261230-02`，决策行 `DESIGN.md` D245）：① `bug_backflow` 仅对 `conflict.old` 非空与 `conflict.new` 非空统一词边界闭合（自由锚保留逐字），`field_value` 改三分支同引号配对 + span 级纯语法 tag 去噪，removed 弱 token 无可执行 hunk 按文档聚合 1 条 `no_text`（有可执行 hunk 并入 `adapter-proof`）；② `atlas_bug` 拆开分析/签字校验基线（不排除 `decision_paths`）与落盘 `record["source"]`（继续排除 `decision_paths`），消除双影响文档 `source_sha256` 漂移并守 M394/M427/M431；③ `atlas_review` 全链路（含 `_inherit_prior_scope`）透传 `active_task` 并接入 `declared_review_extras` 豁免，`_staged_paths` 改 `-z` 修复中文报告路径转义失配；④ `review-dispatch.json` 落盘 `required_files`/`required_kind`，`session` 消费 `cli.json` 先保 `selected[]` 必填再校 `required_files ⊆ completed[]` fail-fast exit 2（`review_artifact_incomplete`），旧登记平滑回落 `scope_stale`；⑤ `workflow_plan._ac_claim_skips` 保留句界分隔符（遇 `。；;\n` 停窗）、括号限定语内剥离多字否定动词（方案 E-1）、`不受…影响` 放宽至 `{0,24}`。升级注意：采纳仓先 `install.sh --update` / `atlas update` 刷新 `.atlas` 载荷。
 
