@@ -20,7 +20,7 @@
         "",
         "警告：未探测到任何平台 skill 目录，默认创建 .agents/skills/。",
         "  [WARN] 装配触点存在未跟踪项： .atlas/VERSION——git 对未跟踪触点无改动基线可保护，",
-        "         本副本（fixture-stamp）与当前源包（3336660e1cd8626d）不一致——覆盖自负。",
+        "         本副本（fixture-stamp）与当前源包（330cf38ee7258668）不一致——覆盖自负。",
         "         副本侧若有未回灌的本地改动，覆盖即丢失：先取差异回灌",
         "         （比对副本与源包目录）再刷新更稳。",
         "  资产根   : product",
@@ -186,7 +186,7 @@
       "product/e2e/cases"
     ],
     "files": {
-      ".atlas/MANIFEST.json": "b778579245008d3b1fed2249bf56042db68eb59c748afff3acd6701f83de4523",
+      ".atlas/MANIFEST.json": "173ebcabfac1f4120304ceb1f9539183ea0aa372fac3678058161d7fee9beea5",
       ".atlas/NOTICE": "fc64770183e62f3664bfde70662ceeaa525155208f775c517e4ba5ca6a67eccf",
       ".atlas/VERSION": "8b3b7fd1c341f4dead34efa777c99f2f75c9a2dd4ffa614cc2829c7e426480c8",
       ".atlas/_support/ac_coverage.py": "53361b24494d54c241a788a7b531d2fc7739db0bb6239e608cf436995bc30317",
@@ -302,7 +302,7 @@
       ".atlas/scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       ".atlas/shared/closeout.md": "097ef6ff1303f419b9cbd2a0d34db69288826431bd7d7485397c41a008bc7a93",
       ".atlas/shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      ".atlas/shared/gates.md": "76b0863f3429549a4d7d6e3504897350320c9ce75230e1394d6562d5d23b8158",
+      ".atlas/shared/gates.md": "fbfa539607c516cabf01a4e42d63cddb9dfbd1a548fa6cfb4dd25e0b7dbbd379",
       ".atlas/shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       ".atlas/shared/independent-review.md": "fea0a17b9d42aa240a5bc4ab260eb52dbda7179b80259556ee6b8315fad2c192",
       ".atlas/shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
@@ -351,7 +351,7 @@
       ".atlas/validators/validate_prd.py": "38579895b1bfc73813fa41d4e0f1fbd779764062f91758858e92f374fad67685",
       ".atlas/validators/validate_stack_profile.py": "2209cc8233b367da067487d2d1623163fdfbe9b760cac060e07327e789150e38",
       ".atlas/validators/validate_structure.py": "f17c089a38aa480172645fcad1454eb871607a25d59a6a934b78ae37d6b400ac",
-      ".atlas/validators/validate_task_card.py": "7254ea4c9455141fac83d198049f50a57fdb7130e2c2f775bee2646bd8c06c5c",
+      ".atlas/validators/validate_task_card.py": "af78e4af02e2cd49990382bb0b538b1859bcb0109dc12410f662a950e01ebe61",
       ".atlas/validators/validate_testids.py": "75249534516dc25bc269e1343669615c89af7859e0d1f1ec007c7727c4df41ef",
       ".atlas/validators/validate_walkthrough.py": "97d894538d39c32672f37b8f16fda4a8caf0a8729d1e48428a8777b5d3c55519",
       "AGENTS.md": "295f5c0108c5c7e33e4c71b19492ec6fa00c470bba828db54323baf500462391",
@@ -472,7 +472,7 @@
       "scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       "shared/closeout.md": "097ef6ff1303f419b9cbd2a0d34db69288826431bd7d7485397c41a008bc7a93",
       "shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      "shared/gates.md": "76b0863f3429549a4d7d6e3504897350320c9ce75230e1394d6562d5d23b8158",
+      "shared/gates.md": "fbfa539607c516cabf01a4e42d63cddb9dfbd1a548fa6cfb4dd25e0b7dbbd379",
       "shared/global-rules.md": "4ab0c6eab69c4a10b662250825271f1b3aab27bf0208f1ba2053594a3478eee2",
       "shared/independent-review.md": "fea0a17b9d42aa240a5bc4ab260eb52dbda7179b80259556ee6b8315fad2c192",
       "shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
@@ -531,7 +531,7 @@
       "validators/validate_prd.py": "38579895b1bfc73813fa41d4e0f1fbd779764062f91758858e92f374fad67685",
       "validators/validate_stack_profile.py": "2209cc8233b367da067487d2d1623163fdfbe9b760cac060e07327e789150e38",
       "validators/validate_structure.py": "f17c089a38aa480172645fcad1454eb871607a25d59a6a934b78ae37d6b400ac",
-      "validators/validate_task_card.py": "7254ea4c9455141fac83d198049f50a57fdb7130e2c2f775bee2646bd8c06c5c",
+      "validators/validate_task_card.py": "af78e4af02e2cd49990382bb0b538b1859bcb0109dc12410f662a950e01ebe61",
       "validators/validate_testids.py": "75249534516dc25bc269e1343669615c89af7859e0d1f1ec007c7727c4df41ef",
       "validators/validate_walkthrough.py": "97d894538d39c32672f37b8f16fda4a8caf0a8729d1e48428a8777b5d3c55519"
     }

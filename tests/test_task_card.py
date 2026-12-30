@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import subprocess
 import sys
 from datetime import date
@@ -445,3 +447,137 @@ def test_k_rename_tracking_follows_index(tmp_path: Path) -> None:
     root2 = new_repo(tmp_path / "unstaged")
     (root2 / ".atlas/tasks/01-x").rename(root2 / ".atlas/tasks/01-z")
     assert "card_untracked" in codes(root2)
+
+
+# —— solution.md 指针收窄批（RFC-20261229-02：指针仅跨仓成员卡必有，本地卡可选） ——
+
+
+def _local_card_no_pointer(tmp: Path, *,
+                           acceptance: str = "atlas-acceptance: AC-HOME-001",
+                           meta: dict | None = None,
+                           card_rel: str = CARD,
+                           confirmed: str | None = None) -> Path:
+    root = _domain_repo(tmp, acceptance=acceptance)
+    (root / POINTER).unlink()
+    target = root / card_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    body_confirmed = MINIMAL_CONFIRMED if confirmed is None else confirmed
+    target.write_text(acceptance + "\n\n" + body_confirmed, encoding="utf-8")
+    task_doc: dict = {"id": card_rel.split("/")[-2]}
+    if meta is not None:
+        task_doc["meta"] = meta
+    (target.parent / "task.json").write_text(
+        json.dumps(task_doc, ensure_ascii=False), encoding="utf-8")
+    if card_rel != CARD:
+        (root / CARD).unlink()
+    git(root, "add", "-A")
+    git(root, "-c", "user.email=a@b", "-c", "user.name=a",
+        "commit", "-qm", "local card without pointer")
+    return root
+
+
+def test_local_card_without_solution_pointer_passes(tmp_path: Path) -> None:
+    """M432：本地卡无 solution.md 免查钉——跨仓判别恒真即退回旧一刀切。"""
+    root = _local_card_no_pointer(tmp_path, meta={"requirement": "REQ-1"})
+    assert not (root / POINTER).exists()
+    assert codes(root) == []
+
+
+def test_local_archived_card_without_solution_pointer_passes(tmp_path: Path) -> None:
+    """归档本地卡同样适用指针豁免（active 与 archive 共用判据体）。"""
+    archived = ".atlas/tasks/archive/2026-12/01-old/prd.md"
+    root = _local_card_no_pointer(
+        tmp_path, card_rel=archived, meta={"member": "web"})
+    assert codes(root) == []
+
+
+def test_local_card_without_pointer_rejects_solution_ac(tmp_path: Path) -> None:
+    """本地卡无指针时右集为空，方案层 AC 仍按越界拒且只报这一码。"""
+    root = _local_card_no_pointer(
+        tmp_path, acceptance="atlas-acceptance: AC-SOLUTION-001", meta={})
+    errors, _ = card.validate(root, today=PASS_DATE)
+    assert [e["code"] for e in errors] == ["card_acceptance_out_of_scope"]
+
+
+def test_plan_generated_card_passes_validator_without_pointer(tmp_path: Path) -> None:
+    """真跑 atlas_workflow.py plan 建本地卡，补确认证据后无指针过任务卡门。"""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "init", "-q")
+    write(tmp_path, DOMAIN_FACTS,
+          "---\nprd_schema: 2\n---\n\n## 五、AC\n\n"
+          "| AC | 描述 |\n|---|---|\n| AC-HOME-001 | 页脚版本标识 |\n")
+    req_dir = "product/requirements/req-one"
+    write(tmp_path, f"{req_dir}/requirement.md",
+          "# 页脚版本标识\n\n**类型**：初始需求\n**状态**：已确认\n\n"
+          "实现 AC-HOME-001\n")
+    write(tmp_path, f"{req_dir}/items.md",
+          "# 需求条目表\n\n| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+          "| R-01 | — | — | 实现 AC-HOME-001 |\n\n条目总数：1\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.email=a@b", "-c", "user.name=a",
+        "commit", "-qm", "requirement")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    res = subprocess.run(
+        [sys.executable, str(PKG / "scripts" / "atlas_workflow.py"), "plan",
+         "--root", str(tmp_path), "--unit", "01-plan",
+         "--requirement", req_dir],
+        capture_output=True, text=True, env=env)
+    assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+    prd_files = list((tmp_path / ".atlas" / "tasks").glob("*/prd.md"))
+    assert len(prd_files) == 1
+    card_dir = prd_files[0].parent
+    assert {p.name for p in card_dir.iterdir()} == {
+        "coverage-matrix.md", "prd.md", "requirement-items.md", "task.json"}
+    assert not (card_dir / "solution.md").exists()
+    prd_path = card_dir / "prd.md"
+    prd = prd_path.read_text(encoding="utf-8")
+    assert "pending | N/A" in prd
+    prd_path.write_text(prd.replace("pending | N/A", "verified | src/a.py"),
+                        encoding="utf-8")
+    write(tmp_path, "src/a.py", "VALUE = 1\n")
+    git(tmp_path, "add", "-A")
+    errors, _ = card.validate(tmp_path, today=PASS_DATE)
+    assert errors == []
+
+
+def test_cross_repo_card_missing_pointer_still_fails(tmp_path: Path) -> None:
+    """M433：跨仓成员卡缺指针必报钉——跨仓判别恒假即失效。"""
+    meta = {"solution": "s1", "requirement": "R1", "member": "web"}
+    active_root = _local_card_no_pointer(tmp_path / "active", meta=meta)
+    assert "card_pointer_missing" in codes(active_root)
+    archived = ".atlas/tasks/archive/2026-12/01-old/prd.md"
+    arch_root = _local_card_no_pointer(tmp_path / "arch", card_rel=archived, meta=meta)
+    assert "card_pointer_missing" in codes(arch_root)
+
+
+def test_local_card_present_pointer_must_be_tracked(tmp_path: Path) -> None:
+    """本地卡自带指针存在分支不变：指针未 git add 仍单报指针未跟踪。"""
+    root = _local_card_no_pointer(tmp_path, meta={})
+    write(root, POINTER, "# 指针\n\n- acs: AC-HOME-001\n")
+    errors, _ = card.validate(root, today=PASS_DATE)
+    assert [e["code"] for e in errors] == ["card_untracked"]
+    assert any(e["code"] == "card_untracked" and "指针未被 git 跟踪" in e["message"]
+               for e in errors)
+
+
+def test_local_card_with_pointer_keeps_acs_rules(tmp_path: Path) -> None:
+    """本地卡自带已跟踪指针时，方案层 AC 越界与 none 右集判据保持原样。"""
+    root = _local_card_no_pointer(tmp_path, meta={})
+    write(root, POINTER, "# 指针\n\n- acs: AC-SOLUTION-001\n")
+    write(root, CARD, "atlas-acceptance: AC-SOLUTION-002\n\n" + MINIMAL_CONFIRMED)
+    _commit(root, "pointer acs rules")
+    assert "card_acceptance_out_of_scope" in codes(root)
+    write(root, CARD, "atlas-acceptance: none（reason=重构；owner=@a；due=2027-12-31）\n\n"
+          + MINIMAL_CONFIRMED)
+    _commit(root, "none illegal")
+    assert "card_none_illegal" in codes(root)
+
+
+def test_local_card_without_pointer_keeps_domain_and_confirmed_gates(tmp_path: Path) -> None:
+    """本地卡无指针不豁免域级 AC 真实性与 Confirmed 证据表判据。"""
+    absent_root = _local_card_no_pointer(
+        tmp_path / "absent", acceptance="atlas-acceptance: AC-HOME-987", meta={})
+    assert "card_acceptance_absent" in codes(absent_root)
+    no_conf_root = _local_card_no_pointer(
+        tmp_path / "noconf", meta={}, confirmed="## 六、Confirmed\n\n无表。\n")
+    assert "confirmed_columns_missing" in codes(no_conf_root)

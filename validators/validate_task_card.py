@@ -2,7 +2,7 @@
 """任务卡验收断言与 Confirmed 证据状态校验（RFC-20261111-03 §1.3 / §1.5 第 8 条）。
 
 只在成员仓跑：读 `.atlas/tasks/<ID>/prd.md`（含 `archive/<month>/<ID>/prd.md`），
-解析专用行 `atlas-acceptance:`，与同目录 `solution.md` 指针的 `acs:` 集合比较；
+解析专用行 `atlas-acceptance:`，与同目录 `solution.md` 指针（跨仓卡必有，本地卡可选）的 `acs:` 集合比较；
 并判卡内 `Confirmed` / `确认口径` 表的证据状态。
 
 不读父仓 PRD / crosswalk / 封条；不判 PRD 证据列（父仓 D 批）。
@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -65,6 +66,16 @@ def pointer_acs(card_dir: Path) -> list[str]:
     if not m:
         return []
     return [t.strip() for t in re.split(r"[,，、]", m.group(1)) if t.strip()]
+
+
+def _is_cross_repo_card(task_dir: Path) -> bool:
+    """跨仓成员卡判据：task.json 的 meta.solution 非空（与 requirement_card_gate 同源）。"""
+    try:
+        data = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    meta = data.get("meta") if isinstance(data, dict) else None
+    return isinstance(meta, dict) and bool(meta.get("solution"))
 
 
 def _prd_ac_tokens(root: Path) -> set[str]:
@@ -264,8 +275,9 @@ def validate(root: Path, today: date | None = None) -> tuple[list[dict], list[di
                            "message": f"任务卡未被 git 跟踪: {rel}"})
         pointer_rel = str((path.parent / "solution.md").relative_to(root))
         if not (path.parent / "solution.md").is_file():
-            errors.append({"code": "card_pointer_missing",
-                           "message": f"缺 solution.md 指针: {pointer_rel}"})
+            if _is_cross_repo_card(path.parent):
+                errors.append({"code": "card_pointer_missing",
+                               "message": f"缺 solution.md 指针: {pointer_rel}"})
             expected: list[str] = []
         else:
             if Path(pointer_rel).as_posix() not in tracked:
@@ -335,7 +347,6 @@ def main(argv: list[str] | None = None) -> int:
     for item in warnings:
         print(f"[WARN] {item['code']}: {item['message']}")
     if args.json:
-        import json
         print(json.dumps({"ok": not errors, "errors": errors,
                           "warnings": warnings}, ensure_ascii=False, indent=2))
     print(f"{len(errors)} error(s), {len(warnings)} warning(s)")
