@@ -538,14 +538,18 @@ def run(args: argparse.Namespace, root: Path) -> int:
             if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
                 raise BackflowError("决策文件 path 必须为非空 string", cause="bug_backflow_pending")
             decision_paths.add(item["path"])
-    analysis_artifacts = existing_artifacts | decision_paths
+    # 分析与签字校验基线不排除 decision_paths（避免隐藏目标文档上的 confirmed 影响导致
+    # 同一暂存区纯分析与决策重跑 source_sha256 漂移，RFC-20261230-02 子案 B / #164）；
+    # 落盘的 record["source"] 仍继续排除 decision_paths（含 no_text，因其仍会追加变更记录并
+    # 改变 index oid，守 M394 / validate_backflow）；allow_obsolete 保守维持不变（守 M427/M431）。
     analysis_source, _ = owned_source_snapshot(
-        root, req_root, mode, base, analysis_artifacts,
+        root, req_root, mode, base, existing_artifacts,
         exclude_prefixes=excludes, head=head_override)
-    impacts, conflicts = analyze_impact(root, req_root, analysis_source, analysis_artifacts)
+    impacts, conflicts = analyze_impact(root, req_root, analysis_source, existing_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
-    final_artifacts = analysis_artifacts | set(confirmed)
+    baseline_artifacts = existing_artifacts | set(confirmed)
+    final_artifacts = baseline_artifacts | decision_paths
     source, ownership_excluded = owned_source_snapshot(
         root, req_root, mode, base, final_artifacts,
         exclude_prefixes=excludes, head=head_override)
@@ -566,7 +570,6 @@ def run(args: argparse.Namespace, root: Path) -> int:
     refresh_hashes(record)
     replacements = []
     if args.decision_file:
-        baseline_artifacts = existing_artifacts | set(confirmed)
         decision_baseline, _ = owned_source_snapshot(
             root, req_root, mode, base, baseline_artifacts,
             exclude_prefixes=excludes, head=head_override)

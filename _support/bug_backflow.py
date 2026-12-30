@@ -41,8 +41,11 @@ IDENTIFIER_RES = (
     ("api", re.compile(r"[\"'`](/[A-Za-z0-9_{}?&=./:-]+)[\"'`]")),
     ("error", re.compile(r"\b(?:E|ERR)_[A-Z0-9_]{2,}\b")),
     ("field", re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[\"'`]")),
-    ("field_value", re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*[\"'`]([^\"'`]+)[\"'`]")),
+    # 三分支同引号匹配：避免反引号起点与字面量内部双引号跨段误配对截断（RFC-20261230-02 子案 A / #163）。
+    ("field_value", re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:\"([^\"]*)\"|'([^']*)'|`([^`]*)`)")),
 )
+# 反引号包裹的纯语法 tag 片段（不含具体语言/ORM/框架名，global-rules §1）。
+_TAG_SPAN_RE = re.compile(r"`[^`]*\b[a-z_][a-z0-9_]*:\"[^\"]*\"[^`]*`")
 # 强锚新增/删除均阻断；弱 token 只拦「代码删除且权威文档仍引用」，避免样式值/测试字面量/
 # 常见键名/全大写常量把单次变更放大成几十条机械冲突（RFC-20261223-05 §2.1）。
 HARD_IDENTIFIER_KINDS = frozenset(("testid", "ac", "e2e", "api", "error"))
@@ -641,6 +644,24 @@ def _diff_text(root: Path, mode: str, base: str | None,
     return "".join(parts)
 
 
+def _is_noisy_weak_value(value: str) -> bool:
+    """弱 token field_value 去噪：排除纯数字、单字符、无字母数字与复合字面量截断片段。"""
+    if len(value) < 2:
+        return True
+    if value[0] in "{[" or value.isdigit():
+        return True
+    return not any(ch.isalnum() for ch in value)
+
+
+def _in_tag_span(tag_spans: list[tuple[int, int]], start: int, end: int) -> bool:
+    return any(ts <= start and end <= te for ts, te in tag_spans)
+
+
+def _token_pattern(token: str) -> re.Pattern[str]:
+    """统一词边界匹配：`_occurrences` 与 `_apply_transaction` 共用同一口径（#163）。"""
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+
+
 def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[str, str]]]]:
     found: dict[str, dict[str, list[tuple[str, str]]]] = {kind: {} for kind, _ in IDENTIFIER_RES}
     current_file = ""
@@ -657,8 +678,22 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
             if not line.startswith("-") or line.startswith("---"):
                 continue
             line = line[1:]
+        tag_spans = [m.span() for m in _TAG_SPAN_RE.finditer(line)]
         for kind, regex in IDENTIFIER_RES:
-            for value in regex.findall(line):
+            is_weak = kind not in HARD_IDENTIFIER_KINDS
+            for match in regex.finditer(line):
+                if is_weak and tag_spans and _in_tag_span(tag_spans, match.start(), match.end()):
+                    continue
+                if kind == "field_value":
+                    value = match.group(1)
+                    if value is None:
+                        value = match.group(2)
+                    if value is None:
+                        value = match.group(3)
+                    if value is None or _is_noisy_weak_value(value):
+                        continue
+                else:
+                    value = match.group(1) if match.lastindex else match.group(0)
                 found[kind].setdefault(value, []).append((current_file, line.strip()))
     return found
 
@@ -679,7 +714,7 @@ def _occurrences(path: Path, token: str) -> list[int]:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
-    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    pattern = _token_pattern(token)
     return [index for index, line in enumerate(lines, 1) if pattern.search(line)]
 
 
@@ -803,6 +838,7 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
             "action": "confirmed",
         })
 
+    weak_removed_by_doc: dict[Path, tuple[int, list[str]]] = {}
     for token_kind, values in removed.items():
         for old, locations in values.items():
             if old in added[token_kind]:
@@ -815,11 +851,18 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
                 continue
             for path in docs:
                 lines = _occurrences(path, old)
-                if lines:
-                    kind = "e2e" if token_kind in ("testid", "e2e") else (
-                        "ac" if token_kind == "ac" else "prd")
-                    add_pending(path, lines[0], old, "",
-                                f"代码删除标识符 {old}，权威文档仍引用该值", kind)
+                if not lines:
+                    continue
+                if token_kind not in HARD_IDENTIFIER_KINDS:
+                    first_line, tokens = weak_removed_by_doc.get(path, (lines[0], []))
+                    if old not in tokens:
+                        tokens.append(old)
+                    weak_removed_by_doc[path] = (first_line, tokens)
+                    continue
+                kind = "e2e" if token_kind in ("testid", "e2e") else (
+                    "ac" if token_kind == "ac" else "prd")
+                add_pending(path, lines[0], old, "",
+                            f"代码删除标识符 {old}，权威文档仍引用该值", kind)
     for token_kind, values in added.items():
         for token, locations in values.items():
             if token in removed[token_kind]:
@@ -857,12 +900,24 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
     if executable_files:
         target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
         req_rel = req_root.resolve().relative_to(Path(root).resolve()).as_posix()
+        weak_tokens = sorted({tok for _, toks in weak_removed_by_doc.values() for tok in toks})
+        evidence_text = ("可执行 hunk：" + "、".join(executable_files)
+                         + "；无语言 adapter 等价证明")
+        if weak_tokens:
+            evidence_text += "；关联删除弱标识符：" + "、".join(weak_tokens)
         add_pending(target_doc, 1, "", "",
                     "可执行 hunk 无语言 adapter 等价证明，需要签字确认行为语义",
                     conflict_id=_stable_id("conflict", "adapter-proof", req_rel),
-                    evidence="可执行 hunk：" + "、".join(executable_files)
-                             + "；无语言 adapter 等价证明")
+                    evidence=evidence_text)
     else:
+        for path, (first_line, tokens) in sorted(
+                weak_removed_by_doc.items(), key=lambda item: item[0].relative_to(root).as_posix()):
+            rel = path.relative_to(root).as_posix()
+            add_pending(path, first_line, "", "",
+                        "代码删除弱标识符 " + "、".join(sorted(tokens))
+                        + "，请人工确认文档语义是否仍适用（无需逐字替换）",
+                        conflict_id=_stable_id("conflict", "weak-removed", rel),
+                        evidence=f"{rel}:{first_line}")
         impacts.extend(confirmed_impacts)
     if not impacts:
         target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
@@ -1026,9 +1081,17 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
                 continue
             if not decision["old"]:
                 raise BackflowError("决策 old 不能为空", cause="bug_backflow_pending")
-            if text.count(decision["old"]) != 1:
-                raise BackflowError(f"old 文本在 {rel} 中不是唯一出现", cause="bug_backflow_pending")
-            simulated[rel] = text.replace(decision["old"], decision["new"], 1)
+            if conflict is not None and conflict.get("old"):
+                # 标识符删除冲突：与 `_occurrences` 统一词边界口径（#163）。
+                old_pat = _token_pattern(decision["old"])
+                if len(old_pat.findall(text)) != 1:
+                    raise BackflowError(f"old 文本在 {rel} 中不是唯一出现", cause="bug_backflow_pending")
+                simulated[rel] = old_pat.sub(lambda _: decision["new"], text, count=1)
+            else:
+                # 代码新增冲突（conflict.old 为空）：审查者手选自由 Markdown 锚文本保持逐字匹配。
+                if text.count(decision["old"]) != 1:
+                    raise BackflowError(f"old 文本在 {rel} 中不是唯一出现", cause="bug_backflow_pending")
+                simulated[rel] = text.replace(decision["old"], decision["new"], 1)
         after_hashes: dict[str, str] = {}
         documents: list[dict] = []
         replacement_paths = {item["path"] for item in replacements}
@@ -1066,9 +1129,9 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
                 continue
             path = root / conflict["path"]
             text = path.read_text(encoding="utf-8")
-            if conflict.get("old") and conflict["old"] in text:
+            if conflict.get("old") and _token_pattern(conflict["old"]).search(text):
                 raise BackflowError(f"冲突旧值仍存在：{conflict['path']}", cause="bug_backflow_pending")
-            if conflict.get("new") and conflict["new"] not in text:
+            if conflict.get("new") and not _token_pattern(conflict["new"]).search(text):
                 raise BackflowError(f"冲突新值未落入文档：{conflict['path']}", cause="bug_backflow_pending")
         record["documents"] = documents
         record["decisions"].extend(ordered_decisions)

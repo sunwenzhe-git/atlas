@@ -1562,6 +1562,177 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual([item["path"] for item in record["source"]["implementation_files"]],
                          ["lib/orphan.py", "src/service.py"])
 
+    def test_weak_removed_tokens_denoised_and_word_boundary_closure(self) -> None:
+        """M439（RFC-20261230-02 子案 A / #163）：
+        1) removed 弱 token（纯数字/反引号截断/反引号 tag）不产逐字替换冲突，同行正常字段不被误伤；
+        2) removed 弱 token 在无可执行 hunk 时按文档聚合为 1 条 no_text，有可执行 hunk 时并入 adapter-proof；
+        3) _apply_transaction 对 conflict.old 非空用词边界校验，自由锚（conflict.old==''）保持逐字匹配，
+           conflict.new 同步词边界；注入退回 text.count / in text ⇒ 本用例红。"""
+        diff_text = (
+            "diff --git a/src/service.go b/src/service.go\n"
+            "--- a/src/service.go\n"
+            "+++ b/src/service.go\n"
+            "-CPULimit: \"1\",\n"
+            "-Params: `{\"k\":\"v\"}`\n"
+            "-Meta: `{k:\"v\"}`\n"
+            "-type X struct { F string `json:\"region\"` }\n"
+            "-mode: \"strict\" `json:\"mode\"`\n"
+            "-E_OLD = \"x\"\n"
+        )
+        found = backflow._identifiers(diff_text, added=False)
+        self.assertNotIn("1", found["field_value"])
+        self.assertNotIn("{", found["field_value"])
+        self.assertNotIn("{k:", found["field_value"])
+        self.assertNotIn("region", found["field_value"])
+        self.assertNotIn("json", found["field"])
+        # 同行反引号外的正常字段不被误伤
+        self.assertIn("strict", found["field_value"])
+        self.assertIn("E_OLD", found["error"])
+
+        # 无可执行 hunk 时，removed 弱 token 按目标文档聚合为 1 条 no_text
+        prd_rel = "product/facts/weak-facts.md"
+        self._write(prd_rel, "# Weak\n\nstrict 与 anotherWeak\n")
+        req_root = self._prepare_bug(code="# placeholder\n")
+        self._write("src/data.txt", "# mode: \"strict\"\n# alt: \"anotherWeak\"\n")
+        git(self.root, "add", "--", "src/data.txt", prd_rel)
+        git(self.root, "commit", "-qm", "weak data")
+        self._write("src/data.txt", "# removed\n")
+        git(self.root, "add", "--", "src/data.txt")
+        snap = backflow.source_snapshot(self.root, "staged", None, set())
+        _impacts, conflicts = backflow.analyze_impact(self.root, req_root, snap, set())
+        weak_conflicts = [c for c in conflicts if c["path"] == prd_rel]
+        self.assertEqual(len(weak_conflicts), 1, conflicts)
+        self.assertEqual((weak_conflicts[0]["old"], weak_conflicts[0]["new"]), ("", ""))
+        self.assertIn("strict", weak_conflicts[0]["reason"])
+        self.assertIn("anotherWeak", weak_conflicts[0]["reason"])
+
+        # 独立构造 old="1" 冲突测词边界闭合（文档含 1001、2026-12-29 与独立 token 1）
+        # 以及自由锚（conflict.old==""）逐字匹配与 conflict.new 词边界防绕过
+        def _prep_rec(conflicts_list: list[dict], impact_list: list[dict]) -> dict:
+            rec = records.read_record(req_root)
+            rec["root_cause"] = "测试闭合"
+            rec["source"] = snap
+            rec["decisions"] = []
+            rec["documents"] = []
+            rec["conflicts"] = conflicts_list
+            rec["impact"] = impact_list
+            return rec
+
+        doc_rel = "product/facts/boundary-facts.md"
+        self._write(doc_rel, "# Boundary\n\n编号 1001 日期 2026-12-29 等级 1\n")
+        doc_sha = hashlib.sha256((self.root / doc_rel).read_bytes()).hexdigest()
+        record = _prep_rec(
+            [{"id": "conflict-one", "path": doc_rel, "old": "1", "new": "",
+              "reason": "test", "status": "open"}],
+            [{"id": "impact-one", "conflict_id": "conflict-one",
+              "kind": "prd", "target": f"{doc_rel}#L3", "evidence": "e",
+              "action": "pending"}],
+        )
+        d_one = [{"id": "dec-one", "conflict_id": "conflict-one", "path": doc_rel,
+                  "old_sha256": doc_sha, "old": "1", "new": "2",
+                  "by": "reviewer", "at": FIXED_AT, "conclusion": "已更新"}]
+        backflow._apply_transaction(self.root, req_root, record, d_one, [], include_structure=False)
+        after_text = (self.root / doc_rel).read_text(encoding="utf-8")
+        self.assertIn("1001", after_text)
+        self.assertIn("2026-12-29", after_text)
+        self.assertIn("等级 2", after_text)
+
+        # conflict.new="E_FOO" 不得靠 "E_FOO_BAR" 子串蒙混闭合
+        doc2_rel = "product/facts/new-boundary.md"
+        self._write(doc2_rel, "# New\n\n占位符\n")
+        doc2_sha = hashlib.sha256((self.root / doc2_rel).read_bytes()).hexdigest()
+        record2 = _prep_rec(
+            [{"id": "conflict-new", "path": doc2_rel, "old": "", "new": "E_FOO",
+              "reason": "test", "status": "open"}],
+            [{"id": "impact-new", "conflict_id": "conflict-new",
+              "kind": "prd", "target": f"{doc2_rel}#L3", "evidence": "e",
+              "action": "pending"}],
+        )
+        d_new = [{"id": "dec-new", "conflict_id": "conflict-new", "path": doc2_rel,
+                  "old_sha256": doc2_sha, "old": "占位符", "new": "E_FOO_BAR",
+                  "by": "reviewer", "at": FIXED_AT, "conclusion": "bad"}]
+        with self.assertRaises(backflow.BackflowError) as ctx:
+            backflow._apply_transaction(self.root, req_root, record2, d_new, [], include_structure=False)
+        self.assertIn("新值未落入", str(ctx.exception))
+
+        # 自由锚（conflict.old==""）仍支持相邻字母数字逐字匹配
+        doc3_rel = "product/facts/free-anchor.md"
+        self._write(doc3_rel, "# Free\n\n新增字段foo\n")
+        doc3_sha = hashlib.sha256((self.root / doc3_rel).read_bytes()).hexdigest()
+        record3 = _prep_rec(
+            [{"id": "conflict-free", "path": doc3_rel, "old": "", "new": "E_OK",
+              "reason": "test", "status": "open"}],
+            [{"id": "impact-free", "conflict_id": "conflict-free",
+              "kind": "prd", "target": f"{doc3_rel}#L3", "evidence": "e",
+              "action": "pending"}],
+        )
+        d_free = [{"id": "dec-free", "conflict_id": "conflict-free", "path": doc3_rel,
+                   "old_sha256": doc3_sha, "old": "新增字段", "new": "E_OK 新增字段",
+                   "by": "reviewer", "at": FIXED_AT, "conclusion": "ok"}]
+        backflow._apply_transaction(self.root, req_root, record3, d_free, [], include_structure=False)
+        self.assertIn("E_OK 新增字段foo", (self.root / doc3_rel).read_text(encoding="utf-8"))
+
+        # 两次独立 E_OLD 仍拒绝
+        doc4_rel = "product/facts/dup-old.md"
+        self._write(doc4_rel, "# Dup\n\nE_OLD 和 E_OLD\n")
+        doc4_sha = hashlib.sha256((self.root / doc4_rel).read_bytes()).hexdigest()
+        record4 = _prep_rec(
+            [{"id": "conflict-dup", "path": doc4_rel, "old": "E_OLD",
+              "new": "", "reason": "test", "status": "open"}],
+            [{"id": "impact-dup", "conflict_id": "conflict-dup",
+              "kind": "prd", "target": f"{doc4_rel}#L3", "evidence": "e",
+              "action": "pending"}],
+        )
+        d_dup = [{"id": "dec-dup", "conflict_id": "conflict-dup", "path": doc4_rel,
+                  "old_sha256": doc4_sha, "old": "E_OLD", "new": "已删",
+                  "by": "reviewer", "at": FIXED_AT, "conclusion": "dup"}]
+        with self.assertRaises(backflow.BackflowError) as ctx2:
+            backflow._apply_transaction(self.root, req_root, record4, d_dup, [], include_structure=False)
+        self.assertIn("不是唯一出现", str(ctx2.exception))
+
+    def test_decision_baseline_stable_when_doc_has_confirmed_and_pending(self) -> None:
+        """M440（RFC-20261230-02 子案 B / #164）：暂存文档同时含 confirmed 标识符与 pending
+        移除冲突时，纯分析 source_sha256 与带 --decision-file 重跑的 decision_baseline 恒等；
+        恢复 analysis_artifacts = existing_artifacts | decision_paths ⇒ 本用例红。"""
+        doc_rel = "product/facts/dual-facts.md"
+        self._write(doc_rel, "# Dual\n\nE_KEEP E_DROP\n# E_DROP\n")
+        self._write("src/notes.md", "# baseline\n")
+        git(self.root, "add", "--", doc_rel, "src/notes.md")
+        git(self.root, "commit", "-qm", "dual baseline")
+        req_root = self._prepare_bug(code="# placeholder\n")
+        # 仅非可执行改动（comment）：新增 # E_KEEP（命中文档 ⇒ confirmed）、删除 # E_DROP（⇒ pending）
+        # src/notes.md 保留一个非可执行变更，使排除 doc_rel 后 implementation_files 仍非空。
+        self._write(doc_rel, "# Dual\n\nE_KEEP E_DROP\n# E_KEEP\n")
+        self._write("src/notes.md", "# updated comment\n")
+        git(self.root, "add", "--", doc_rel, "src/notes.md")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "注释清理")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        record = records.read_record(req_root)
+        self.assertTrue(any(i.get("action") == "confirmed" and i["target"].startswith(doc_rel)
+                            for i in record["impact"]), record["impact"])
+        drop_conflict = next(c for c in record["conflicts"] if c["old"] == "E_DROP" and c["path"] == doc_rel)
+        doc_sha = hashlib.sha256((self.root / doc_rel).read_bytes()).hexdigest()
+        decision_path = Path(self.temp.name) / "dual-decision.json"
+        decision_path.write_text(json.dumps({
+            "bug": BUG_ID,
+            "source_sha256": record["source"]["sha256"],
+            "decisions": [{
+                "id": "decision-dual-1", "conflict_id": drop_conflict["id"], "path": doc_rel,
+                "old_sha256": doc_sha, "old": "E_DROP", "new": "已确认移除",
+                "by": "reviewer", "at": FIXED_AT, "conclusion": "文档与实现一致",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        applied, applied_out = self._run_bug(
+            "run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "注释清理",
+            "--decision-file", str(decision_path))
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        self.assertEqual(applied_out["backflow_status"], "applied", applied_out)
+        # 落盘后的 record["source"] 排除了 doc_rel，与 validate_backflow 一致
+        git(self.root, "add", "--", doc_rel, str((req_root / "record.json").relative_to(self.root)))
+        task = {"id": BUG_ID, "requirement_root": f"product/requirements/{BUG_ID}"}
+        check = backflow.validate_backflow(self.root, task)
+        self.assertEqual(check["findings"], [], check)
+
 
 if __name__ == "__main__":
     unittest.main()

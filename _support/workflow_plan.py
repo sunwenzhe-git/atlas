@@ -563,7 +563,7 @@ AC_INVARIANT_PHRASES = (
 # - 字符类排除全部切句符与顿号（`window` 用 `，` 连接分句），上限 8 字 ⇒ 无 ReDoS、不跨分句；
 # - `不做任何修改` / `不在本次修改范围` 等带修饰语的否定句整段吞掉。
 AC_INVARIANT_EXTRA_PATTERNS = (
-    r"不受[^。；;，,、\n]{0,8}?影响",
+    r"不受[^。；;，,、\n]{0,24}?影响",
     r"不[做作](?:任何)?(?:修改|改动|变更)",
     r"不在(?:本卡|本次|当前)?(?:修改|改动|变更)?范围",
     r"非(?:本卡|本次|当前)?范围",
@@ -594,23 +594,45 @@ _AC_CLAIM_VERB_RE = re.compile("|".join(
     r"(?<![不做])修改" if verb == "修改" else verb
     for verb in sorted(AC_CLAIM_VERBS, key=len, reverse=True)))
 _AC_CLAUSE_RE = re.compile(r"[^。；;，,\n]+")
+_AC_CLAUSE_WITH_SEP_RE = re.compile(r"([^。；;，,\n]+)([。；;，,\n]*)")
+_AC_SENTENCE_SEPS = frozenset("。；;\n")
+# 方案 E-1（RFC-20261230-02 子案 E / #167）：多字「不+认领动词」仅用于括号限定语内的剥离，
+# 守住括号外既有断言（如「仅作参考，不新增任何处理逻辑」）；单字动词不通配。
+_AC_NEGATED_CLAIM_RE = re.compile(
+    r"不(?:" + "|".join(
+        sorted((v for v in AC_CLAIM_VERBS if len(v) >= 2), key=len, reverse=True)
+    ) + r")"
+)
+_AC_PAREN_RE = re.compile(r"（[^（）]*）|\([^()]*\)")
+
+
+def _strip_ac_non_claims(window: str) -> str:
+    """先剥离触发短语，再仅在括号限定语内剥离多字否定认领动词（trigger 优先）。"""
+    stripped = _AC_INVARIANT_RE.sub("", window)
+    return _AC_PAREN_RE.sub(lambda m: _AC_NEGATED_CLAIM_RE.sub("", m.group(0)), stripped)
 
 
 def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
     """返回被判为不变 / 非范围 / 参照否定声明、不该认领的 AC：`[{ac, line, snippet}]`。
 
-    切分：按 `。；;，,` 与换行切分句，`|` 不切（表格里 AC 单元格与描述单元格同窗）。
-    **AC 归属窗口** = 含该 AC 的分句 + 其后连续不含候选 AC 的分句（遇到下一个含候选
-    AC 的分句即停）。窗口命中否定短语（字面词表或有界正则）∧ 剥离命中段后不命中
-    肯定认领动词 ⇒ 不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：`task.json.acs`
-    缩水会缩小 finish 的 E2E 红门检查范围）。
+    切分：按 `。；;，,` 与换行切分句并保留分隔符流，`|` 不切（表格里 AC 单元格与描述
+    单元格同窗）；空白分句的句界分隔符回并到前一条保留分句，绝不丢失句界。
+    **AC 归属窗口** = 含该 AC 的分句 + 其后连续不含候选 AC 且未跨句界（`。；;\n`）的
+    逗号级分句。窗口命中否定短语（字面词表或有界正则）∧ 剥离命中段（及括号内多字
+    否定动词）后不命中肯定认领动词 ⇒ 不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：
+    `task.json.acs` 缩水会缩小 finish 的 E2E 红门检查范围）。
     """
     present = [ac for ac in candidates if _ac_present(ac, text)]
     if not present:
         return []
-    clauses = [(m.start(), m.group(0).strip()) for m in _AC_CLAUSE_RE.finditer(text)
-               if m.group(0).strip()]
-    tokens_in = [[ac for ac in present if _ac_present(ac, clause)] for _, clause in clauses]
+    clauses: list[list] = []
+    for m in _AC_CLAUSE_WITH_SEP_RE.finditer(text):
+        body, sep = m.group(1).strip(), m.group(2)
+        if body:
+            clauses.append([m.start(), body, sep])
+        elif clauses and sep:
+            clauses[-1][2] += sep
+    tokens_in = [[ac for ac in present if _ac_present(ac, clause)] for _, clause, _ in clauses]
     skipped: list[dict] = []
     for ac in present:
         first_skipped: tuple[int, str] | None = None
@@ -619,15 +641,17 @@ def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
             if ac not in tokens:
                 continue
             end = index + 1
-            while end < len(clauses) and not tokens_in[end]:
+            while (end < len(clauses)
+                   and not tokens_in[end]
+                   and not any(ch in clauses[end - 1][2] for ch in _AC_SENTENCE_SEPS)):
                 end += 1
-            window = "，".join(clause for _, clause in clauses[index:end])
+            window = "，".join(clause for _, clause, _ in clauses[index:end])
             if not _AC_INVARIANT_RE.search(window) or _AC_CLAIM_VERB_RE.search(
-                    _AC_INVARIANT_RE.sub("", window)):
+                    _strip_ac_non_claims(window)):
                 claimed = True
                 break
             if first_skipped is None:
-                first_skipped = clauses[index]
+                first_skipped = (clauses[index][0], clauses[index][1])
         if not claimed and first_skipped is not None:
             start, clause = first_skipped
             skipped.append({"ac": ac, "line": text.count("\n", 0, start) + 1,

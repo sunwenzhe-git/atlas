@@ -465,10 +465,9 @@ def test_round2_incremental_review_inherits_unchanged_scope(tmp_path: Path) -> N
 
 
 def test_round2_changed_unreviewed_staged_file_still_stale(tmp_path: Path) -> None:
-    """继承只按「当前内容 == 前轮记录」放行：轮间被改且本轮未审的暂存文件
-    仍判 scope_stale（增量复审不给未复审变化开洞）。"""
-    from _support.workflow_finish import check_task_review_passed
-
+    """M442（RFC-20261230-02 子案 D / #166）：round ≥ 2 轮间被改且本轮未审的暂存文件
+    在消费 `cli.json` 转换前即被 fail-fast 拦截（exit 2 / review_artifact_incomplete），
+    不生成 PASS 报告、不归档 `cli.json`、不耗 round；摘除 missing 校验 ⇒ 本用例红。"""
     root = make_project(tmp_path, impl_review=False)
     init_git(root)
     stage(root, "src/a.ts", "export const a = 2\n")
@@ -480,14 +479,52 @@ def test_round2_changed_unreviewed_staged_file_still_stale(tmp_path: Path) -> No
     stage(root, "src/a.ts", "export const a = 3\n")
     stage(root, "src/b.ts", "export const b = 2\n")  # b.ts 也变了，但本轮只审 a.ts
     run(root, "--unit", "U", "--staged", "--round", "2")
+    dispatch = json.loads((d / "review-dispatch.json").read_text(encoding="utf-8"))
+    assert dispatch["required_kind"] == "incremental_must"
+    assert dispatch["required_files"] == ["src/a.ts", "src/b.ts"], dispatch
+    (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
+    wf_res = tmp_path / "wf.json"
+
+    p = run(root, "--unit", "U", "--staged", "--round", "2", "--_workflow-result", str(wf_res))
+
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert json.loads(wf_res.read_text(encoding="utf-8"))["cause"] == "review_artifact_incomplete"
+    assert "src/b.ts" in (p.stdout + p.stderr)
+    assert not (d / "findings" / "U.r2.json").is_file()
+    assert (d / "cli.json").is_file()
+    assert not list((d / "cli.stale").glob("U-r2-*.json"))
+
+    # 原地补齐后同 round 复跑通过
+    (d / "cli.json").write_text(json.dumps(_two_file_session_review()), encoding="utf-8")
+    p2 = run(root, "--unit", "U", "--staged", "--round", "2")
+    assert p2.returncode == 0, p2.stdout + p2.stderr
+    assert json.loads((d / "review.json").read_text(encoding="utf-8"))["status"] == "PASS"
+
+
+def test_legacy_dispatch_without_required_files_falls_back_to_scope_stale(tmp_path: Path) -> None:
+    """兼容旧派工登记：缺 required_files 快照时不崩，仍由封口门 scope_stale 兜底。"""
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    stage(root, "src/a.ts", "export const a = 2\n")
+    stage(root, "src/b.ts", "export const b = 1\n")
+    run(root, "--unit", "U", "--staged", "--round", "1")
+    d = report_dir(root)
+    dispatch_file = d / "review-dispatch.json"
+    dispatch = json.loads(dispatch_file.read_text(encoding="utf-8"))
+    dispatch.pop("required_files", None)
+    dispatch.pop("required_kind", None)
+    dispatch_file.write_text(json.dumps(dispatch), encoding="utf-8")
     (d / "cli.json").write_text(json.dumps(SESSION_REVIEW), encoding="utf-8")
 
-    p = run(root, "--unit", "U", "--staged", "--round", "2")
+    p = run(root, "--unit", "U", "--staged", "--round", "1")
 
-    assert p.returncode == 0, p.stdout + p.stderr  # 报告本身有效（缺口归 verify 判）
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "旧派工登记缺 required_files" in (p.stdout + p.stderr)
     passed, why, cause = check_task_review_passed(root.resolve(), "U")
     assert (passed, cause) == (False, "scope_stale"), why
-    assert "src/b.ts" in why  # 缺口点名：b.ts 变了却没进本轮实审集
+    assert "src/b.ts" in why
 
 
 def test_session_range_binding_follows_commit_pair(tmp_path: Path) -> None:
@@ -1390,3 +1427,75 @@ def test_staged_dispatch_chain_with_full_selection_passes_scope_gate(tmp_path: P
     assert {"server/a.py", "server/b.py"} <= paths, paths
     ok, why = _scope_matches(root.resolve(), review)
     assert ok, why
+
+
+def test_staged_candidates_exempt_declared_review_extras(tmp_path: Path) -> None:
+    """M441（RFC-20261230-02 子案 C / #165）：变更/缺陷卡下 `_staged_candidates` 与
+    `_inherit_prior_scope` 均剔除 `declared_review_extras`；损坏 record.json 安全回落。"""
+    from _support.bug_record import new_record, write_record
+
+    mod = _load_review_module()
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    base_dir = root / "product" / "requirements" / "demo"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "requirement.md").write_text(
+        "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n", encoding="utf-8")
+    (base_dir / "items.md").write_text(
+        "| ID | 原文 |\n|---|---|\n| R-01 | 初始条目 |\n", encoding="utf-8")
+    req_rel = "product/requirements/demo/bugs/BUG-20261230-01"
+    req_dir = root / req_rel
+    req_dir.mkdir(parents=True, exist_ok=True)
+    report_rel = f"{req_rel}/work/缺陷报告.md"
+    (req_dir / "work").mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        "# Bug\n\n**类型**：缺陷\n**关联需求**：demo#R-01\n**状态**：已确认\n", encoding="utf-8")
+    (req_dir / "items.md").write_text("# items\n", encoding="utf-8")
+    report_body = "# report\n"
+    (root / report_rel).write_text(report_body, encoding="utf-8")
+    import hashlib
+    report_sha = hashlib.sha256(report_body.encode("utf-8")).hexdigest()
+    rec = new_record("BUG-20261230-01", "demo#R-01", "test", report_sha,
+                     report_path="work/缺陷报告.md", source_mode="staged")
+    write_record(req_dir, rec, root=root)
+    extras = [
+        f"{req_rel}/requirement.md",
+        f"{req_rel}/items.md",
+        f"{req_rel}/record.json",
+        report_rel,
+    ]
+    for rel in extras:
+        stage(root, rel, (root / rel).read_text(encoding="utf-8"))
+    (root / "server").mkdir(parents=True, exist_ok=True)
+    stage(root, "server/app.py", "x = 1\n")
+    task = {"id": "T-BUG", "requirement_root": req_rel}
+
+    # active_task=None ⇒ 保持旧行为（含回推产物）
+    assert "server/app.py" in mod._staged_candidates(root)
+    assert f"{req_rel}/record.json" in mod._staged_candidates(root)
+    # active_task 传入 ⇒ 剔除全部回推登记豁免产物
+    cands = mod._staged_candidates(root, active_task=task)
+    assert cands == ["server/app.py"], cands
+
+    # 损坏 record.json ⇒ 安全回落为空豁免（fail-closed）
+    (req_dir / "record.json").write_text("{broken json", encoding="utf-8")
+    cands_broken = mod._staged_candidates(root, active_task=task)
+    assert f"{req_rel}/record.json" in cands_broken, cands_broken
+
+
+def test_load_dispatch_validates_required_files_shape(tmp_path: Path) -> None:
+    """load_dispatch 显式校验 required_files 类型并支持空列表（round ≥ 2 全可继承）。"""
+    mod = _load_review_module()
+    d = tmp_path / "out"
+    d.mkdir()
+    cand = {"mode": "staged", "sha256": "a" * 64, "base": "HEAD", "head": "INDEX", "files": []}
+    mod.write_dispatch(d, "U", 2, cand, required_files=[], required_kind="incremental_must")
+    loaded = mod.load_dispatch(d)
+    assert loaded is not None and loaded["required_files"] == []
+    # 畸形 required_files（字符串 / 空元素）⇒ 视为未绑定 None
+    bad = dict(loaded, required_files="src/a.ts")
+    (d / "review-dispatch.json").write_text(json.dumps(bad), encoding="utf-8")
+    assert mod.load_dispatch(d) is None
+    bad2 = dict(loaded, required_files=["src/a.ts", ""])
+    (d / "review-dispatch.json").write_text(json.dumps(bad2), encoding="utf-8")
+    assert mod.load_dispatch(d) is None

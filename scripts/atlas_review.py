@@ -257,13 +257,15 @@ def _load_convention_rules_text(root: Path) -> list[str]:
 
 
 _STAGED_SCOPE_RULE_FALLBACK = (
-    "`--staged` 审查的应审集 = 暂存面的全部候选文件（非豁免口径：剔除审查产物目录与 `.atlas/tasks/` 卡面，"
-    "含其他卡 `paths` 内的暂存文件）：round 1 将候选全部列入 `manifest.coverage.selected[]` 与 `completed[]`；"
-    "round ≥ 2 按派工「本轮必审」清单列入 `selected[]` 与 `completed[]`，自动继承条目交由审查编排并入封口、"
-    "不重复写入本轮 `selected[]`/`completed[]`。任务卡 `paths` 外的暂存文件提示只用于审查焦点三问与 `checks[]` "
-    "核对归属/越界，不是免审清单；未纳入实审且未被封口豁免的暂存文件仍由 verify/finish 的 `scope_stale` "
-    "fail-closed 兜底。派工单（session）按上述分轮口径给出候选/清单指引，自动背景（cli）附本口径原文并在"
-    "「范围边界」节列出 `paths` 外暂存候选（CLI 实审面仍以其 `--staged` diff 全集为准）。"
+    "`--staged` 审查的应审集 = 暂存面的全部候选文件（非豁免口径：剔除审查产物目录、`.atlas/tasks/` 卡面"
+    "与回推登记豁免产物（`declared_review_extras`），含其他卡 `paths` 内的暂存文件）：round 1 将候选全部列入 "
+    "`manifest.coverage.selected[]` 与 `completed[]`；round ≥ 2 按派工「本轮必审」清单列入 `selected[]` 与 "
+    "`completed[]`，自动继承条目交由审查编排并入封口、不重复写入本轮 `selected[]`/`completed[]`。"
+    "任务卡 `paths` 外的暂存文件提示只用于审查焦点三问与 `checks[]` 核对归属/越界，不是免审清单；"
+    "`session` 执行器在消费 `cli.json` 前校验派工登记的 `required_files ⊆ completed[]`，缺失即退回（exit 2），"
+    "旧派工缺快照时仍由 verify/finish 的 `scope_stale` fail-closed 兜底。派工单（session）按上述分轮口径"
+    "给出候选/清单指引，自动背景（cli）附本口径原文并在「范围边界」节列出 `paths` 外暂存候选"
+    "（CLI 实审面仍以其 `--staged` diff 全集为准）。"
 )
 
 
@@ -622,7 +624,9 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
                          inputs_dir: Path | None, cli_json: Path, agent_dir: Path,
                          root: Path, trees: list[dict] | None = None, *,
                          scope_candidates: list[str] | None = None,
-                         task_paths: list[str] | None = None) -> Path:
+                         task_paths: list[str] | None = None,
+                         active_task: dict | None = None,
+                         incremental_plan: dict | None = None) -> Path:
     """会话执行器派工包：给 fresh-context 子代理的指针清单 + 产出骨架（单源内联三问与越界清单）。"""
     mode = "暂存区（HEAD..INDEX）" if args.staged else f"{args.ref_from}..{args.ref_to}"
     reviews_prefix, _ = review_artifact_prefixes(root)
@@ -657,8 +661,10 @@ def write_review_request(unit: str, args: argparse.Namespace, background: Path,
     if getattr(args, "round", 1) >= 2:
         head_ref = "INDEX" if args.staged else args.ref_to
         hash_source = "index" if args.staged else "worktree"
-        plan_ = _incremental_breakdown(root, agent_dir, unit, args.round,
-                                       hash_source=hash_source, head_ref=head_ref, trees=trees)
+        plan_ = incremental_plan if incremental_plan is not None else _incremental_breakdown(
+            root, agent_dir, unit, args.round,
+            hash_source=hash_source, head_ref=head_ref, trees=trees,
+            active_task=active_task)
         must = "、".join(f"`{p}`" for p in plan_["must_review"]) or "（无——暂存面全部可继承）"
         inh = "、".join(f"`{p}`（round {r}）"
                         for p, r in sorted(plan_["inheritable"].items())) or "（无）"
@@ -896,13 +902,21 @@ def candidate_fingerprint(root: Path, args: argparse.Namespace,
     return range_candidate(root, args.ref_from, args.ref_to, trees)
 
 
-def write_dispatch(outdir: Path, unit: str, round_no: int, candidate: dict) -> Path:
+def write_dispatch(outdir: Path, unit: str, round_no: int, candidate: dict, *,
+                   required_files: list[str] | None = None,
+                   required_kind: str | None = None) -> Path:
     """落派工登记：子代理产物只对这一组 (unit, round, 候选) 有效。"""
     target = outdir / DISPATCH_FILE
-    scope_core.atomic_write_json(target, {
+    payload = {
         "schema_version": 1, "unit": unit, "round": round_no,
         "dispatched_at": scope_core.now_iso(), "packet": "review-request.md",
-        "candidate": candidate})
+        "candidate": candidate}
+    if required_files is not None:
+        payload["required_files"] = sorted(
+            p.replace("\\", "/") for p in required_files if isinstance(p, str) and p.strip())
+    if required_kind is not None:
+        payload["required_kind"] = required_kind
+    scope_core.atomic_write_json(target, payload)
     return target
 
 
@@ -916,6 +930,11 @@ def load_dispatch(outdir: Path) -> dict | None:
     if (not isinstance(candidate, dict) or not isinstance(candidate.get("sha256"), str)
             or not isinstance(data.get("unit"), str) or type(data.get("round")) is not int):
         return None
+    if "required_files" in data:
+        req = data["required_files"]
+        if not isinstance(req, list) or any(not isinstance(p, str) or not p.strip() for p in req):
+            return None
+        data["required_files"] = sorted(p.strip().replace("\\", "/") for p in req)
     return data
 
 
@@ -995,10 +1014,11 @@ def _staged_paths(root: Path, trees: list[dict] | None = None) -> list[str]:
     if trees and len(trees) > 1:
         return sorted(change_set.staged_files(root, trees))
     try:
-        pr = subprocess.run(["git", "diff", "--cached", "--name-only", "--no-renames"],
-                            cwd=str(root), capture_output=True, text=True, timeout=15)
+        pr = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"],
+                            cwd=str(root), capture_output=True, timeout=15)
         if pr.returncode == 0:
-            return sorted({ln.strip().replace("\\", "/") for ln in pr.stdout.splitlines() if ln.strip()})
+            return sorted({p.decode("utf-8", errors="surrogateescape").replace("\\", "/")
+                           for p in pr.stdout.split(b"\0") if p})
     except (OSError, subprocess.SubprocessError):
         pass
     return []
@@ -1038,10 +1058,16 @@ def _prior_findings_focus(outdir: Path, unit: str, round_no: int) -> list[str]:
     return sorted(paths)
 
 
-def _staged_candidates(root: Path, trees: list[dict] | None = None) -> list[str]:
-    """增量继承 / 派工候选口径：暂存面剔除审查产物目录与根相对 `.atlas/tasks/`（同 finish 封口门豁免面）。"""
+def _staged_candidates(root: Path, trees: list[dict] | None = None, *,
+                       active_task: dict | None = None) -> list[str]:
+    """增量继承 / 派工候选口径：暂存面剔除审查产物目录、根相对 `.atlas/tasks/` 与回推豁免产物。"""
     exempt = (*review_artifact_prefixes(root), TASK_CARD_PREFIX)
-    return [p for p in _staged_paths(root, trees) if not p.startswith(exempt)]
+    extra_exempt: set[str] = set()
+    if active_task is not None:
+        from _support.workflow_finish import declared_review_extras
+        extra_exempt = declared_review_extras(root, active_task)
+    return [p for p in _staged_paths(root, trees)
+            if not p.startswith(exempt) and p not in extra_exempt]
 
 
 def _latest_prior_entries(outdir: Path, unit: str, round_no: int) -> dict[str, tuple[int, dict]]:
@@ -1057,7 +1083,8 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
                          reviewed: list[str], *, hash_source: str,
                          head_ref: str | None,
                          trees: list[dict] | None = None,
-                         staged: list[str] | None = None) -> dict[str, int]:
+                         staged: list[str] | None = None,
+                         active_task: dict | None = None) -> dict[str, int]:
     """round ≥ 2 继承「前轮已审且当前未变化」的暂存条目（issue #112）。
 
     增量复审只审上轮问题文件 ⇒ 本轮 v4 封口若只记实审集，未变化的暂存文件会在
@@ -1069,7 +1096,8 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
     """
     if round_no < 2:
         return {}
-    candidates = set(staged if staged is not None else _staged_candidates(root, trees))
+    candidates = set(staged if staged is not None
+                     else _staged_candidates(root, trees, active_task=active_task))
     if not candidates:
         return {}
     inherited: dict[str, int] = {}
@@ -1104,7 +1132,8 @@ def _inherit_prior_scope(root: Path, outdir: Path, unit: str, round_no: int,
 
 def _incremental_breakdown(root: Path, outdir: Path, unit: str, round_no: int, *,
                            hash_source: str, head_ref: str | None,
-                           trees: list[dict] | None = None) -> dict:
+                           trees: list[dict] | None = None,
+                           active_task: dict | None = None) -> dict:
     """round ≥ 2 派工时的增量覆盖清单（issue #112）：必审缺口 / 可继承 / 上轮焦点。
 
     必审 = 当前暂存面中「无前轮未变化记录」的路径（新增或轮间已变化）——这些
@@ -1115,10 +1144,11 @@ def _incremental_breakdown(root: Path, outdir: Path, unit: str, round_no: int, *
     breakdown = {"must_review": [], "inheritable": {}, "focus": []}
     if round_no < 2:
         return breakdown
-    candidates = _staged_candidates(root, trees)
+    candidates = _staged_candidates(root, trees, active_task=active_task)
     inheritable = _inherit_prior_scope(root, outdir, unit, round_no, [],
                                        hash_source=hash_source, head_ref=head_ref,
-                                       trees=trees, staged=candidates)
+                                       trees=trees, staged=candidates,
+                                       active_task=active_task)
     breakdown["must_review"] = sorted(set(candidates) - set(inheritable))
     breakdown["inheritable"] = inheritable
     breakdown["focus"] = _prior_findings_focus(outdir, unit, round_no)
@@ -1446,7 +1476,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
         else:
             inputs_dir = run_inputs(root, outdir, args.inputs)
             scope_candidates = (
-                _staged_candidates(root, pinned_trees) if args.staged
+                _staged_candidates(root, pinned_trees, active_task=active_task) if args.staged
                 else _range_changed_files(root, args.ref_from, args.ref_to)
             )
             bg = build_background(root, outdir, args.unit, args, inputs_dir,
@@ -1508,7 +1538,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
             return die(f"候选指纹不可得，不派工：{exc}")  # 落盘前判，不留半截派工产物
         inputs_dir = run_inputs(root, outdir, args.inputs)
         scope_candidates = (
-            _staged_candidates(root, pinned_trees) if args.staged
+            _staged_candidates(root, pinned_trees, active_task=active_task) if args.staged
             else _range_changed_files(root, args.ref_from, args.ref_to)
         )
         bg = build_background(root, outdir, args.unit, args, inputs_dir,
@@ -1529,7 +1559,30 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
             stale = binding_mismatch(binding, args.unit, args.round, candidate)
             if stale is None:
                 selected = receipt_paths("selected")
-                expected = args.expected_files if args.expected_files is not None else len(selected)
+                if not selected and args.expected_files is None:
+                    return typed_failure(
+                        "review_artifact_incomplete",
+                        die("会话审查缺 manifest.coverage.selected[]（应审 N 不可得）；"
+                            "请按派工包补全或显式传 --expected-files"))
+                req_files = binding.get("required_files") if isinstance(binding, dict) else None
+                if args.staged and isinstance(req_files, list):
+                    completed_paths = receipt_paths("completed")
+                    if req_files:
+                        missing = sorted(set(req_files) - set(completed_paths))
+                        if missing:
+                            return typed_failure(
+                                "review_artifact_incomplete",
+                                die(f"会话审查未覆盖派工要求的全部应审文件（缺失 {len(missing)} 个）："
+                                    + "、".join(missing)
+                                    + "；请在同一 round 原地补审并更新 cli.json 的 "
+                                    "manifest.coverage.selected[]/completed[] 后复跑"
+                                    "（不消耗 round、不归档 cli.json）"))
+                    expected = (args.expected_files if args.expected_files is not None
+                                else max(len(selected), len(req_files)))
+                else:
+                    if args.staged:
+                        info("INFO: 旧派工登记缺 required_files 快照，仍由封口门 scope_stale 兜底")
+                    expected = args.expected_files if args.expected_files is not None else len(selected)
                 if not expected:
                     return typed_failure(
                         "review_artifact_incomplete",
@@ -1550,10 +1603,26 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
                 info(f"INFO: 不消费旧 {cli_json.name}——{stale}；已归档 {archived}，"
                      f"须按当前候选重新审查")
         if not cli_json.is_file():
+            incremental_plan = None
+            required_files = None
+            required_kind = None
+            if args.staged:
+                if args.round >= 2:
+                    incremental_plan = _incremental_breakdown(
+                        root, outdir, args.unit, args.round,
+                        hash_source="index", head_ref="INDEX", trees=pinned_trees,
+                        active_task=active_task)
+                    required_files = incremental_plan["must_review"]
+                    required_kind = "incremental_must"
+                else:
+                    required_files = list(scope_candidates)
+                    required_kind = "staged_all"
             packet = write_review_request(
                 args.unit, args, bg, inputs_dir, cli_json, outdir, root, pinned_trees,
-                scope_candidates=scope_candidates, task_paths=task_paths)
-            write_dispatch(outdir, args.unit, args.round, candidate)
+                scope_candidates=scope_candidates, task_paths=task_paths,
+                active_task=active_task, incremental_plan=incremental_plan)
+            write_dispatch(outdir, args.unit, args.round, candidate,
+                           required_files=required_files, required_kind=required_kind)
             steps.append({"name": "session_review", "status": "PENDING", "detail": str(packet)})
             rerun = f"atlas review --unit {args.unit}"
             rerun += " --staged" if args.staged else f" --from {args.ref_from} --to {args.ref_to}"
@@ -1596,7 +1665,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
             hash_source = "index" if args.staged else "worktree"
             inherited = _inherit_prior_scope(root, outdir, args.unit, args.round, reviewed,
                                               hash_source=hash_source, head_ref=head_ref,
-                                              trees=pinned_trees)
+                                              trees=pinned_trees, active_task=active_task)
             manifest = scope_core.build_manifest(
                 root, sorted(set(reviewed) | set(inherited)),
                 trees=pinned_trees, pin_refs=False, hash_source=hash_source,
