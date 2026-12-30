@@ -328,7 +328,7 @@ r2 冻结哈希 `81cf510af1f19332`。A 路复评「修后通过」（r1 闭合 1
 
 ## 7. 落刀批记录（2026-12-29 → 2026-12-30）
 
-> 落刀分支 `fix/issues-152-155-multi-card-ownership`，两笔提交（§7.6），**未 push**（维护者授权提交原话「可以提，给你权限」，未授权推送 / 发版 / 关 issue）。本节回填 §4 / §4.5 的实跑输出，并记录落刀期间的方案增补与独立审查处置；r3 正文除两处带标注的更正（§2.1-D-2 残余声明、§2.3 漂移方向）外零改动。
+> 落刀在 `main`：提交见 §7.6，**未 push**（维护者授权提交原话「可以提，给你权限」，未授权推送 / 发版 / 关 issue）。**落位更正（2026-12-30）**：最初提交在分支 `fix/issues-152-155-multi-card-ownership`，维护者原话「为什么不直接提交到main分支，我是创建者不需要走pr」——已快进并入本地 `main` 并删除分支；远端 `main` 无分支保护，推送不经 PR。本节回填 §4 / §4.5 的实跑输出，并记录落刀期间的方案增补与独立审查处置；r3 正文除两处带标注的更正（§2.1-D-2 残余声明、§2.3 漂移方向）外零改动。
 
 ### 7.1 验证命令与结果
 
@@ -462,9 +462,11 @@ A2 的读法：归档报告早于「文件模式锚」契约，原样对拍只�
 | 提交 | 内容 |
 |---|---|
 | `f422d83` | `fix(workflow,bug): 多卡归属与增量入口六缺陷（#152–#155，RFC-20261229-01）`——实现 + 测试 + 契约 / 提示面 + 联动夹具 + RFC / REVIEW |
-| `cf01e57` | `chore(installer): 重录装配 golden（指针段与包摘要随 RFC-20261229-01 更新）`——在该提交的临时 worktree 里 `harness.py --record`，behavior 面零变化 |
+| `cf01e57` | `chore(installer): 重录装配 golden（包随 RFC-20261229-01 更新）`——在该提交的临时 worktree 里 `harness.py --record`；behavior 面除输出里内嵌的源包摘要行外零变化 |
+| `444330d` | `chore(closeout): 落刀收口`——§7.6 提交号回填 + `QUEUE.md` 落刀完成行 |
+| （本行所在提交） | 落位更正：三笔提交快进并入 `main` 后的本段与 `QUEUE.md` 落位更正行 |
 
-**风险档**：高（改流水线核心规则 + `shared/*.md` / `rings/*/reference.md`）。可逆性确认：代码与契约可一步 `git revert cf01e57 f422d83`；**数据面不能一步 revert**，撤销步骤如下。
+**风险档**：高（改流水线核心规则 + `shared/*.md` / `rings/*/reference.md`）。可逆性确认：代码与契约可一步 `git revert cf01e57 f422d83`（纯文档的 `444330d` 及之后两笔不必撤）；**数据面不能一步 revert**，撤销步骤如下。
 
 1. `git revert cf01e57 f422d83`（先 golden 后实现），重跑 `install.sh --update` 让采纳仓装配回旧版。
 2. **含 `obsolete` 冲突的 `record.json` 必须先清理，否则旧版判该节点记录非法**（HEAD 版脚本实跑：`show` 报 `conflicts[0].status 非法`，`run` 报 `bug_backflow_invalid`——fail-closed，不会静默放行，但该节点的 verify / finish 被卡）。在装配旧版之后、对每个采纳仓执行：
