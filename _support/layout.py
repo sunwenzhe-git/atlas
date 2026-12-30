@@ -65,6 +65,8 @@ LEGACY_PRD_GLOBAL = "prd.md"
 FACTS_SUFFIX = "-facts.md"
 LEGACY_PRD_SUFFIX = "-prd.md"
 FACTS_README = "README.md"
+# 任务卡面（流程产物）的项目根相对前缀；带尾斜杠——`.atlas/tasks.json` 这类同前缀文件不算卡面。
+TASK_CARD_PREFIX = ".atlas/tasks/"
 
 
 def _fact_asset_names(path: Path) -> set[str]:

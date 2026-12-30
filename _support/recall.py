@@ -9,7 +9,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from _support.workflow_plan import PlanError, _infer_domains, atomic_write_json
+from _support.workflow_plan import PlanError, atomic_write_json, resolve_ac_domains
 
 SNAPSHOT_FILE = "prediction-snapshot.json"
 MANIFEST_FILE = "dispatch-manifest.json"
@@ -413,7 +413,8 @@ def build_dispatch_manifest(root: Path, task: dict, scope_paths: list[str] | Non
     root = root.resolve()
     paths = sorted({str(p) for p in (scope_paths or []) if str(p).strip()})
     declared = {str(d) for d in (task.get("affected_domains") or []) if str(d).strip()}
-    ac_domains = set(_infer_domains(task.get("acs") or []))
+    # 与 plan 落卡同源：取 AC 定义所在域文件的真实 slug，不按编号中段猜（RFC-20261229-01 子案 D）。
+    ac_domains = set(resolve_ac_domains(root, [str(ac) for ac in (task.get("acs") or [])]))
     path_domains, warnings = _path_domains(root, paths)
     fras_paths, fras_by_file, invalid_rows = _read_fras(root)
     fras_domains: set[str] = set()

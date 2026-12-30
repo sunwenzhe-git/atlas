@@ -114,6 +114,7 @@
 
 ## 已拍待落刀（拍板→落刀工单；主键 = RFC 号；状态闭集：待落 / 已落 / 已撤；>14 天未落 ⇒ 注「已过期」移归档区；核销 = 追加行、末行生效——行格式单源 = duty-review/README.md §3）
 
+- RFC-20261229-01｜已拍 2026-12-29（原话「合理就行」；提交授权原话「可以提，给你权限」）｜落刀状态：待落
 - RFC-20261227-01｜已拍 2026-12-27（原话「那就全部按你推荐的来」）｜落刀状态：待落
 - RFC-20261227-01｜落刀状态：已落｜落刀提交 `9e6ff12`（实现 + 契约 + 测试 + 夹具 + 锚 + CHANGELOG）＋ `5714957`（golden 重录，8/8 PASS）｜回填 = 本批 proposals（RFC §8 落刀记录 / ANALYSIS-20261227-01、-02 / REVIEW-20261227-01-a、-b）；Q5 更正 = §10.5 按域审查指引「契约有、实现无、使用零」→ 同批接线（background 列 `REVIEW-*.md` 指针；契约补注入规则）
 - RFC-20261220-03｜已拍 2026-12-20（原话「按你推荐的来」）｜落刀状态：待落
@@ -282,3 +283,6 @@
 - RFC-20261228-01 / RFC-20261228-02（issue #150 / #151）｜拍板 2026-12-28（原话「可以，暂时没有要调整的，你做吧」）｜落刀状态：执行中｜处置 = 两份均按 r2（双评已通过）落刀；#150 移除自动追加变更节改为显式重写 + 来源哈希/AC 覆盖核验，#151 新增 solution requirement change|bug|close + source.mode=solution + solution check 父需求增量校验。
 - RFC-20261228-01 / RFC-20261228-02｜拍板 2026-12-28（原话「可以，落吧」）｜落刀状态：执行中｜处置 = 按 r2 双评收敛方案落刀（#150 base 需求显式重写 + 规范化 sha256/AC 覆盖核验；#151 solution 层父需求增量 change|bug|close + source.mode=solution + solution check 谱系校验）。
 - RFC-20261228-01 / RFC-20261228-02｜落刀完成 2026-12-28｜状态：工作树已全绿（待指示提交/推/发版与关闭 #150/#151）｜验证：ATLAS_TEST_ENV=macos 全量 3432 passed / 10 skipped / 14 subtests passed、atlas_check --fast OK、test_install_selfcheck PASS、空目录探针 exit 0、atlas_defer 到期 0/临期 0。
+- 观察行出室（升室核销）2026-12-30：「finish 暂存任务卡」（原观察行 owner @sunwenzhe｜补验期限 2027-01-31）的升室判据已被 issue #152 实测命中 ⇒ 由 `RFC-20261229-01` 子案 A 落刀承接（卡面 `.atlas/tasks/**` 进暂存面不再被判 `scope_stale`，多出的产品代码仍判红；M428 / M429），本行出室。
+- **`RFC-20261229-01` 子案 A（单案修复·无留出集）**：owner @sunwenzhe｜补验期限 2027-01-31｜升室判据 = 任一真实采纳仓出现「卡面放行后产品代码漏审且 verify PASS」实证 ≥1 例｜出室判据 = 升室或至期零实例归档｜车道：慢车道｜残留风险：真实多卡交错下「finish 归档索引迁移 + 未暂存卡面 + 审查产物」的组合形态无独立留出集，靠守恒钉兜底；步骤 3 为维护者委托 agent 在 atlas-playground 复核（门函数层），未跑完整 verify→finish 链路。
+- **solution 成员卡落卡仍按 AC 编号中段猜域、按纯 token 推导成员 AC**（`_support/solution_task.py::_infer_domains` / `derive_member_acs`；`RFC-20261229-01` 独立审查 m3）：owner @sunwenzhe｜补验期限 2027-01-31｜升室判据 = 出现成员卡 `affected_domains` 与 AC 定义域文件不一致、或「AC-X 语义不变」被成员卡认领，且下游（派工 / 事实写回 / E2E 红门）据其误判 ≥1 例｜出室判据 = 把 D-1 / D-2 口径延伸到 solution 成员卡流程（另立 RFC）或至期零实例归档｜车道：慢车道

@@ -1091,6 +1091,477 @@ class BugBackflowTests(unittest.TestCase):
         self.assertEqual(output["cause"], "bug_backflow_invalid")
         self.assertIn("未关联既有需求", output["message"])
 
+    # ── RFC-20261229-01 子案 C：旧 open 冲突清账（issue #153 第 2 处）──
+
+    def _stale_conflict_fixture(self) -> tuple[Path, dict, dict, dict]:
+        """两标识符冲突 + adapter；撤出 E_TIMEOUT 的触发改动（代码恢复引用）。"""
+        req_root, _payload, decision_path = self._decision_fixture(("E_LOGIN", "E_TIMEOUT"))
+        record = records.read_record(req_root)
+        stale = next(c for c in record["conflicts"] if c["old"] == "E_TIMEOUT")
+        kept = next(c for c in record["conflicts"] if c["old"] == "E_LOGIN")
+        adapter = next(c for c in record["conflicts"] if "adapter" in c["reason"])
+        self._write("src/service.py", 'VALUE_0 = "changed-0"\nVALUE_1 = "E_TIMEOUT"\n')
+        self._stage_full_oids("src/service.py")
+        return req_root, decision_path, record, {"stale": stale, "kept": kept, "adapter": adapter}
+
+    def _decisions_for(self, req_root: Path, record: dict, *conflicts: dict) -> dict:
+        requirement_bytes = (req_root / "requirement.md").read_bytes()
+        decisions = []
+        for index, conflict in enumerate(conflicts, 1):
+            no_text = not conflict["old"] and not conflict["new"]
+            decisions.append({
+                "id": f"decision-{index}", "conflict_id": conflict["id"], "path": REQUIREMENT_REL,
+                "old_sha256": hashlib.sha256(requirement_bytes).hexdigest(),
+                "old": "" if no_text else conflict["old"],
+                "new": "" if no_text else "已确认移除",
+                "by": "reviewer", "at": FIXED_AT, "conclusion": "行为语义已人工确认",
+            })
+        return {"bug": BUG_ID, "source_sha256": record["source"]["sha256"], "decisions": decisions}
+
+    def test_stale_open_conflict_becomes_obsolete_on_analysis_rerun(self) -> None:
+        """M426（RFC-20261229-01 子案 C 事务层）：注入 = 恢复 `_apply_transaction` 全量刷
+        `resolved` ⇒ 本用例红（obsolete 条目被刷成 resolved 缺 decision，事务回滚）。"""
+        req_root, decision_path, _record, ids = self._stale_conflict_fixture()
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        by_id = {c["id"]: c["status"] for c in records.read_record(req_root)["conflicts"]}
+        self.assertEqual(by_id[ids["stale"]["id"]], "obsolete", by_id)
+        self.assertEqual(by_id[ids["kept"]["id"]], "open", by_id)
+        self.assertEqual(by_id[ids["adapter"]["id"]], "open", by_id)
+        self.assertNotIn(ids["stale"]["id"], {c["id"] for c in out["conflicts"]})
+        record = records.read_record(req_root)
+        decision_path.write_text(json.dumps(
+            self._decisions_for(req_root, record, ids["kept"], ids["adapter"]), ensure_ascii=False),
+            encoding="utf-8")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除",
+                                    "--decision-file", str(decision_path), "--auto-stage")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out["backflow_status"], "applied")
+        by_id = {c["id"]: c["status"] for c in records.read_record(req_root)["conflicts"]}
+        self.assertEqual(by_id[ids["stale"]["id"]], "obsolete", by_id)
+        self.assertEqual(by_id[ids["kept"]["id"]], "resolved", by_id)
+        self.assertEqual(by_id[ids["adapter"]["id"]], "resolved", by_id)
+        check = backflow.validate_backflow(self.root, {"requirement_root": f"product/requirements/{BUG_ID}"})
+        self.assertEqual(check["findings"], [], check)
+
+    def test_withdrawing_all_triggers_persists_obsolete_on_empty_staging(self) -> None:
+        """回归钉（C 落刀后的真实形态变体，非 Red First）：触发改动全部撤出、暂存面清空 ⇒
+        旧 open 转 obsolete 并随 needs_decision 落盘；暂存面为空自身产一条新的 open
+        （改动未命中 spec paths）——「零 open ∧ 无可确认文档」按 `analyze_impact` 结构不可达。"""
+        req_root, _payload, _decision_path = self._decision_fixture(("E_LOGIN",))
+        before = records.read_record(req_root)
+        self.assertEqual(before["backflow_status"], "needs_decision")
+        git(self.root, "restore", "--staged", "src/service.py")
+        git(self.root, "checkout", "--", "src/service.py")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        after = records.read_record(req_root)
+        self.assertEqual(after["backflow_status"], "needs_decision")
+        by_id = {c["id"]: c for c in after["conflicts"]}
+        for conflict in before["conflicts"]:
+            self.assertEqual(by_id[conflict["id"]]["status"], "obsolete", conflict["id"])
+        still_open = [c for c in after["conflicts"] if c["status"] == "open"]
+        self.assertEqual(len(still_open), 1, after["conflicts"])
+        self.assertIn("未命中 spec paths", still_open[0]["reason"])
+        self.assertEqual({c["id"] for c in out["conflicts"]}, {still_open[0]["id"]})
+
+    def test_uncovered_conflict_error_points_to_analysis_rerun(self) -> None:
+        req_root, decision_path, _record, ids = self._stale_conflict_fixture()
+        self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        record = records.read_record(req_root)
+        decision_path.write_text(json.dumps(
+            self._decisions_for(req_root, record, ids["kept"]), ensure_ascii=False), encoding="utf-8")
+        before = file_state(self.root)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除",
+                                    "--decision-file", str(decision_path))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(ids["adapter"]["id"], out["message"])
+        self.assertNotIn(ids["stale"]["id"], out["message"])
+        self.assertIn("先不带 --decision-file", out["message"])
+        self.assertEqual(file_state(self.root), before, "rejected decision changed repository files")
+
+    def test_decision_run_with_stale_baseline_writes_nothing_and_keeps_open(self) -> None:
+        """带决策文件的跑不转 obsolete、不落盘：撤出触发文件后直接用旧基线的决策文件 ⇒ 零写入，盘上旧 open 原样。"""
+        req_root, decision_path, record, ids = self._stale_conflict_fixture()
+        decision_path.write_text(json.dumps(
+            self._decisions_for(req_root, record, ids["kept"], ids["adapter"]), ensure_ascii=False),
+            encoding="utf-8")
+        before = file_state(self.root)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除",
+                                    "--decision-file", str(decision_path))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out["cause"], "bug_backflow_pending")
+        self.assertEqual(file_state(self.root), before, "rejected decision changed repository files")
+        by_id = {c["id"]: c["status"] for c in records.read_record(req_root)["conflicts"]}
+        self.assertEqual(by_id[ids["stale"]["id"]], "open", by_id)
+
+    def test_reappearing_conflict_returns_to_open(self) -> None:
+        req_root, _decision_path, _record, ids = self._stale_conflict_fixture()
+        self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        by_id = {c["id"]: c["status"] for c in records.read_record(req_root)["conflicts"]}
+        self.assertEqual(by_id[ids["stale"]["id"]], "obsolete", by_id)
+        self._write("src/service.py", 'VALUE_0 = "changed-0"\nVALUE_1 = "changed-1"\n')
+        self._stage_full_oids("src/service.py")
+        self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        by_id = {c["id"]: c["status"] for c in records.read_record(req_root)["conflicts"]}
+        self.assertEqual(by_id[ids["stale"]["id"]], "open", by_id)
+
+    def test_merge_conflicts_marks_obsolete_only_on_analysis_run(self) -> None:
+        """M427（RFC-20261229-01 子案 C 合并层）：注入 = 合并层去掉 `allow_obsolete`
+        守卫（带决策文件也转 obsolete）⇒ 本用例红（签字目标文档被排除出分析快照时真冲突被误清）。"""
+        previous = [
+            {"id": "conflict-a", "status": "open", "old": "A"},
+            {"id": "conflict-b", "status": "open", "old": "B"},
+            {"id": "conflict-c", "status": "resolved", "old": "C"},
+        ]
+        current = [{"id": "conflict-a", "status": "open", "old": "A"}]
+        analysis = backflow.merge_conflicts(previous, current, same=False, allow_obsolete=True)
+        self.assertEqual({c["id"]: c["status"] for c in analysis},
+                         {"conflict-a": "open", "conflict-b": "obsolete", "conflict-c": "resolved"})
+        decision = backflow.merge_conflicts(previous, current, same=False, allow_obsolete=False)
+        self.assertEqual({c["id"]: c["status"] for c in decision},
+                         {"conflict-a": "open", "conflict-b": "open", "conflict-c": "resolved"})
+        self.assertEqual(backflow.merge_conflicts([], [], same=True, allow_obsolete=True), [])
+
+    def test_decision_run_never_waives_opens_raised_by_signing_target_document(self) -> None:
+        """M431（RFC-20261229-01 子案 C 的决策守卫；独立审查留出案 C(c)）：签字目标文档自身在
+        暂存 diff 里、引发多条 open，决策只覆盖其中一条且 `path` 指向该文档 ⇒ 直接带决策文件
+        重跑必须拒绝：其余 open 保持 open（不转 obsolete）、不落 applied、文件零改动。
+        注入 = CLI 接线改成恒转 obsolete（`allow_obsolete=True`）⇒ 本用例红（落到 applied）。"""
+        doc = "product/facts/auth-facts.md"
+        self._write(doc, "# auth-facts\n\n| AC ID | 断言 |\n|---|---|\n| AC-AUTH-001 | x |\n\n"
+                          "引用 E_DUP1 与 E_DUP2\n# 删除行 E_DUP1\n# 删除行 E_DUP2\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "auth facts")
+        req_root = self._prepare_bug(requirement_extra="\n文档引用 E_CONFIRM\n")
+        self._write(doc, "# auth-facts\n\n| AC ID | 断言 |\n|---|---|\n| AC-AUTH-001 | x |\n\n引用 E_DUP1 与 E_DUP2\n")
+        self._write("src/notes.md", "# E_CONFIRM\n")
+        git(self.root, "add", "--", doc, "src/notes.md")
+        result, _out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        record = records.read_record(req_root)
+        opens = {c["old"]: c for c in record["conflicts"] if c["status"] == "open" and c["path"] == doc}
+        self.assertEqual(set(opens), {"E_DUP1", "E_DUP2"}, record["conflicts"])
+        decision_path = Path(self.temp.name) / "decisions-cc.json"
+        decision_path.write_text(json.dumps({
+            "bug": BUG_ID, "source_sha256": record["source"]["sha256"],
+            "decisions": [{
+                "id": "decision-1", "conflict_id": opens["E_DUP1"]["id"], "path": doc,
+                "old_sha256": hashlib.sha256((self.root / doc).read_bytes()).hexdigest(),
+                "old": "E_DUP1", "new": "已确认移除", "by": "reviewer", "at": FIXED_AT,
+                "conclusion": "行为语义已人工确认"}]}, ensure_ascii=False), encoding="utf-8")
+        before = file_state(self.root)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "标识符已移除",
+                                    "--decision-file", str(decision_path))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out["status"], "error", out)
+        self.assertIn("决策未覆盖全部 conflict", out["message"])
+        self.assertIn("先不带 --decision-file 重跑一次分析", out["message"])
+        self.assertEqual(file_state(self.root), before, "rejected decision changed repository files")
+        after = records.read_record(req_root)
+        self.assertEqual(after["backflow_status"], "needs_decision")
+        self.assertEqual({c["id"]: c["status"] for c in after["conflicts"]},
+                         {c["id"]: c["status"] for c in record["conflicts"]})
+        self.assertNotIn("obsolete", {c["status"] for c in after["conflicts"]})
+
+    def test_withdrawing_document_trigger_marks_obsolete_and_applies(self) -> None:
+        """独立审查留出案 C_H1：触发源是 facts 文档 diff 的两条 open，撤出该文档后只剩确认型
+        diff ⇒ 重跑落 `applied`，两条旧 open 均 `obsolete`（修复前：rc1「needs_decision 必须至少有
+        一个 pending impact」且两条仍 open）。"""
+        doc = "product/facts/auth-facts.md"
+        self._write(doc, "# auth-facts\n\n| AC ID | 断言 |\n|---|---|\n| AC-AUTH-001 | x |\n\n"
+                          "引用 E_DUP1 与 E_DUP2\n# 删除行 E_DUP1\n# 删除行 E_DUP2\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "auth facts")
+        req_root = self._prepare_bug(requirement_extra="\n文档引用 E_CONFIRM\n")
+        self._write(doc, "# auth-facts\n\n| AC ID | 断言 |\n|---|---|\n| AC-AUTH-001 | x |\n\n引用 E_DUP1 与 E_DUP2\n")
+        self._write("src/notes.md", "# E_CONFIRM\n")
+        git(self.root, "add", "--", doc, "src/notes.md")
+        result, _out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        stale_ids = {c["id"] for c in records.read_record(req_root)["conflicts"] if c["status"] == "open"}
+        self.assertEqual(len(stale_ids), 2)
+        git(self.root, "restore", "--staged", doc)
+        git(self.root, "checkout", "--", doc)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "标识符已移除",
+                                    "--auto-stage")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out["backflow_status"], "applied", out)
+        after = records.read_record(req_root)
+        self.assertEqual({c["id"] for c in after["conflicts"] if c["status"] == "obsolete"}, stale_ids)
+        self.assertFalse(any(c["status"] == "open" for c in after["conflicts"]), after["conflicts"])
+        self.assertEqual([item["path"] for item in after["source"]["implementation_files"]], ["src/notes.md"])
+
+    def test_resolved_conflict_survives_same_source_rerun(self) -> None:
+        previous = [
+            {"id": "conflict-a", "status": "resolved", "old": "A"},
+            {"id": "conflict-b", "status": "obsolete", "old": "B"},
+        ]
+        current = [
+            {"id": "conflict-a", "status": "open", "old": "A"},
+            {"id": "conflict-b", "status": "open", "old": "B"},
+        ]
+        merged = backflow.merge_conflicts(previous, current, same=True, allow_obsolete=True)
+        self.assertEqual({c["id"]: c["status"] for c in merged},
+                         {"conflict-a": "resolved", "conflict-b": "open"})
+
+    # ── RFC-20261229-01 子案 E：`--unit` 口径对齐（issue #155 第 1 处）──
+
+    def _run_cli(self, script: str, *args: str) -> tuple[subprocess.CompletedProcess, dict]:
+        result = subprocess.run(
+            [sys.executable, str(PKG_ROOT / "scripts" / script),
+             "--root", str(self.root), "--json", *args],
+            capture_output=True, text=True, timeout=120,
+        )
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            self.fail(f"{script} did not return JSON: rc={result.returncode}\n{result.stdout}\n{result.stderr}")
+        return result, payload
+
+    def _new_node_args(self) -> tuple[str, ...]:
+        report = self.root / "work" / "报告.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("现象：新建节点\n", encoding="utf-8")
+        return ("--requirement", RELATED, "--report", str(report), "--stage", "prod", "--dry-run")
+
+    def test_unit_pointing_at_base_with_requirement_gets_new_node_guidance(self) -> None:
+        """`--unit` 传既有 base（类型 = 初始需求）且带新建参数 ⇒ 引导读新节点编号，不是类型错。"""
+        result, out = self._run_bug("run", "--unit", "baseline", *self._new_node_args())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(out["cause"], "bug_backflow_invalid")
+        self.assertIn("不是可回推的变更/缺陷节点", out["message"])
+        self.assertIn("新节点编号", out["message"])
+        self.assertIn("BUG-YYYYMMDD-NN", out["message"])
+        self.assertIn("初始需求", out["message"])
+
+    def test_unit_pointing_at_base_without_type_shows_initial_requirement(self) -> None:
+        self._write("product/requirements/notype/requirement.md", "# 无类型字段的需求\n\n**状态**：已确认\n")
+        result, out = self._run_bug("run", "--unit", "notype", *self._new_node_args())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("类型 = 初始需求", out["message"])
+
+    def test_base_without_new_node_arguments_keeps_type_error(self) -> None:
+        """守恒：不带 `--requirement` 时类型门报错原文不变（不是新建意图）。"""
+        result, out = self._run_bug("run", "--unit", "baseline", "--dry-run")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("requirement.md 类型必须为需求变更或缺陷", out["message"])
+        self.assertNotIn("新节点编号", out["message"])
+
+    def test_legacy_top_level_change_node_backflows_with_requirement_and_stage(self) -> None:
+        """守恒：旧顶层变更节点带 `--requirement` / `--stage` 是合法回推，不受防呆影响。"""
+        req_root = self.root / "product" / "requirements" / "legacy-chg"
+        (req_root / "work").mkdir(parents=True)
+        report = "现象：变更请求\n"
+        (req_root / records.REPORT_PATHS["需求变更"]).write_text(report, encoding="utf-8")
+        (req_root / "requirement.md").write_text(
+            f"# 变更 legacy-chg\n\n**类型**：需求变更\n**关联需求**：{RELATED}\n**状态**：候选\n",
+            encoding="utf-8", newline="\n")
+        records.write_record(req_root, records.new_record(
+            "legacy-chg", RELATED, "prod", hashlib.sha256(report.encode()).hexdigest(),
+            records.REPORT_PATHS["需求变更"]))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "legacy change node")
+        self._write("src/service.py", "def calculate():\n    return 2\n")
+        self._stage_full_oids("src/service.py")
+        result, out = self._run_bug(
+            "run", "--unit", "legacy-chg", "--requirement", RELATED, "--stage", "integration",
+            "--from", "staged", "--dry-run")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out["status"], "conflict")
+        self.assertNotIn("新节点编号", json.dumps(out, ensure_ascii=False))
+
+    def test_kind_prefix_mismatch_hint_is_directional(self) -> None:
+        """编号前缀与入口默认 kind 不匹配 ⇒ 提示指向正确入口，两个方向各一句。"""
+        args = self._new_node_args()
+        result, out = self._run_cli("atlas_change.py", "run", "--unit", "BUG-20260103-01", *args)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("须为 CHG-YYYYMMDD-NN", out["message"])
+        self.assertIn("`BUG-` 对应缺陷", out["message"])
+        self.assertIn("atlas bug", out["message"])
+        result, out = self._run_bug("run", "--unit", "CHG-20260103-01", *args)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("须为 BUG-YYYYMMDD-NN", out["message"])
+        self.assertIn("`CHG-` 对应需求变更", out["message"])
+        self.assertIn("atlas change", out["message"])
+
+    def test_matching_kind_prefix_previews_new_node(self) -> None:
+        """守恒：编号与 kind 匹配时照常 preview。"""
+        result, out = self._run_cli("atlas_change.py", "run", "--unit", "CHG-20260103-01", *self._new_node_args())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out["status"], "preview")
+        self.assertTrue(out["would_create"])
+
+    # ── RFC-20261229-01 子案 B：回推快照按卡归属（issue #153 第 1 处）──
+
+    def _write_card(self, unit: str, requirement_root: str | None, paths: list[str] | None,
+                    *, archived: bool = False) -> None:
+        card = (self.root / ".atlas" / "tasks" / "archive" / "2026-12" / unit) if archived \
+            else (self.root / ".atlas" / "tasks" / unit)
+        card.mkdir(parents=True, exist_ok=True)
+        data = {"id": unit, "title": unit, "status": "completed" if archived else "in_progress",
+                "depends_on": []}
+        if requirement_root is not None:
+            data["requirement_root"] = requirement_root
+        if paths is not None:
+            data["paths"] = paths
+        (card / "task.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def _multi_card_fixture(self, *, self_paths: list[str] | None = None,
+                            other_paths: tuple[str, ...] = ("server/",),
+                            self_card: bool = True, archived_old: bool = False,
+                            orphan: bool = False) -> tuple[Path, Path]:
+        """本节点缺陷 + 另一卡文件 server/other.py（新路由）；可选无主文件与归档卡。"""
+        req_root, _payload, decision_path = self._decision_fixture(("E_LOGIN",))
+        self._write("server/other.py", 'ROUTE = "/api/other-thing"\n')
+        staged = ["server/other.py"]
+        if orphan:
+            self._write("lib/orphan.py", 'ROUTE = "/api/orphan"\n')
+            staged.append("lib/orphan.py")
+        self._stage_full_oids(*staged)
+        if self_card:
+            self._write_card("T-SELF", f"product/requirements/{BUG_ID}", self_paths)
+        self._write_card("T-OTHER", "product/requirements/other-req", list(other_paths))
+        if archived_old:
+            self._write_card("T-OLD", "product/requirements/old-req", ["lib/"], archived=True)
+        return req_root, decision_path
+
+    def _impl_paths(self, req_root: Path) -> list[str]:
+        return [item["path"] for item in records.read_record(req_root)["source"]["implementation_files"]]
+
+    def test_backflow_excludes_paths_claimed_by_other_active_cards(self) -> None:
+        """M430（RFC-20261229-01 子案 B）：注入 = 摘掉归属过滤 ⇒ 本用例红（另一卡文件
+        回到本节点视野，其路由标识符再次生成本节点确认稿的 open 冲突）。无主文件留视野。"""
+        req_root, _decision_path = self._multi_card_fixture(self_paths=["src/"], orphan=True)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"])
+        news = {c["new"] for c in out["conflicts"]}
+        self.assertNotIn("/api/other-thing", news)
+        self.assertIn("/api/orphan", news)
+        self.assertEqual(self._impl_paths(req_root), ["lib/orphan.py", "src/service.py"])
+
+    def test_backflow_keeps_paths_claimed_only_by_archived_cards(self) -> None:
+        req_root, _decision_path = self._multi_card_fixture(
+            self_paths=["src/"], archived_old=True, orphan=True)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"])
+        self.assertIn("/api/orphan", {c["new"] for c in out["conflicts"]})
+
+    def test_backflow_keeps_overlapping_claimed_paths_in_own_view(self) -> None:
+        req_root, _decision_path = self._multi_card_fixture(
+            self_paths=["src/"], other_paths=("server/", "src/service.py"))
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"])
+        self.assertIn("src/service.py", self._impl_paths(req_root))
+
+    def _assert_full_view(self, **fixture: object) -> None:
+        req_root, _decision_path = self._multi_card_fixture(**fixture)  # type: ignore[arg-type]
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(out.get("out_of_scope_staged"), [], out)
+        self.assertIn("/api/other-thing", {c["new"] for c in out["conflicts"]})
+
+    def test_backflow_without_own_card_paths_keeps_full_view(self) -> None:
+        self._assert_full_view(self_paths=None)
+
+    def test_backflow_with_empty_own_card_paths_keeps_full_view(self) -> None:
+        self._assert_full_view(self_paths=[])
+
+    def test_backflow_without_own_card_keeps_full_view(self) -> None:
+        self._assert_full_view(self_card=False)
+
+    def test_backflow_filtered_record_passes_validate_and_rerun_is_idempotent(self) -> None:
+        req_root, decision_path = self._multi_card_fixture(self_paths=["src/"])
+        self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        record = records.read_record(req_root)
+        decision_path.write_text(json.dumps(
+            self._decisions_for(req_root, record, *record["conflicts"]), ensure_ascii=False),
+            encoding="utf-8")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除",
+                                    "--decision-file", str(decision_path), "--auto-stage")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out["backflow_status"], "applied")
+        check = backflow.validate_backflow(self.root, {"requirement_root": f"product/requirements/{BUG_ID}"})
+        self.assertEqual(check["findings"], [], check)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(out.get("unchanged"), out)
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"])
+
+    def test_source_equivalent_applies_ownership_filter_to_record_side(self) -> None:
+        other = {"path": "server/other.py", "old_oid": "a", "new_oid": "b",
+                 "old_mode": "100644", "new_mode": "100644", "obj_type": "blob"}
+        own = {"path": "src/service.py", "old_oid": "c", "new_oid": "d",
+               "old_mode": "100644", "new_mode": "100644", "obj_type": "blob"}
+        record_source = {"mode": "staged", "base": "HEAD", "head": "WORKTREE",
+                         "implementation_files": [other, own]}
+        snapshot = {"mode": "staged", "base": "HEAD", "head": "WORKTREE",
+                    "implementation_files": [own]}
+        self.assertFalse(backflow.source_equivalent(record_source, snapshot, ()))
+        self.assertTrue(backflow.source_equivalent(record_source, snapshot, (),
+                                                  ownership_excluded={"server/other.py"}))
+        self.assertFalse(backflow.source_equivalent(record_source, snapshot, (),
+                                                   ownership_excluded={"lib/x.py"}))
+
+    def test_backflow_ignores_other_card_symlink_in_staging(self) -> None:
+        """其它卡暂存的 symlink 不炸本节点回推：排除集在非 blob 拒绝之前生效。
+
+        夹具首轮分析已置 needs_decision；本轮视野与首轮一致 ⇒ 走 unchanged（rc 0）。
+        """
+        req_root, _decision_path = self._multi_card_fixture(self_paths=["src/"])
+        link = self.root / "server" / "other.py"
+        link.unlink()
+        link.symlink_to("../baseline.txt")
+        git(self.root, "add", "server/other.py")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertIn(out["status"], ("ok", "conflict"), result.stdout + result.stderr)
+        self.assertNotIn("非 blob", result.stdout + result.stderr)
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"])
+
+    # ── 独立审查留出案回填（RFC-20261229-01 §4.5 · B 闭族三案）──
+
+    def test_backflow_other_card_wildcard_claims_every_unowned_path(self) -> None:
+        """其它卡 `paths: ["**"]`：无主文件也被它认领 ⇒ 全部出视野（无主路径留视野的安全阀只在
+        「没有卡认领」时成立）。"""
+        req_root, _decision_path = self._multi_card_fixture(self_paths=["src/"], other_paths=("**",), orphan=True)
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        # 夹具首轮分析只暂存了 src/；全排除后视野与首轮一致 ⇒ 可能走 unchanged 幂等分支（rc 0）
+        self.assertIn(result.returncode, (0, 2), result.stdout + result.stderr)
+        self.assertEqual(out.get("out_of_scope_staged"), ["lib/orphan.py", "server/other.py"], out)
+        self.assertNotIn("/api/other-thing", {c["new"] for c in out.get("conflicts", [])})
+        self.assertEqual(self._impl_paths(req_root), ["src/service.py"])
+
+    def test_backflow_multiple_own_cards_union_their_paths(self) -> None:
+        """同一节点两张关联卡：`paths` 取并集作本卡视野（lib/ 归 T-SELF-2，留视野）。"""
+        req_root, _decision_path = self._multi_card_fixture(self_card=False, orphan=True)
+        self._write_card("T-SELF-1", f"product/requirements/{BUG_ID}", ["src/"])
+        self._write_card("T-SELF-2", f"product/requirements/{BUG_ID}", ["lib/"])
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"], out)
+        self.assertEqual(self._impl_paths(req_root), ["lib/orphan.py", "src/service.py"])
+
+    def test_backflow_archived_node_with_logical_card_root(self) -> None:
+        """需求节点本身归档（`archive/2026-12/<node>`）、活跃卡 `requirement_root` 仍写活跃逻辑
+        形态 ⇒ 经归档回落与逻辑根归一仍认作本卡，归属过滤照常生效。"""
+        req_root, _decision_path = self._multi_card_fixture(self_card=False, orphan=True)
+        self._write_card("T-SELF", f"product/requirements/{BUG_ID}", ["src/"])
+        arch = self.root / "product" / "requirements" / "archive" / "2026-12"
+        arch.mkdir(parents=True)
+        # 归档提交只含需求节点：代码文件先退出暂存面，归档后再重新暂存（否则被一并提交 ⇒ 暂存面变空）
+        git(self.root, "restore", "--staged", "--", "server/other.py", "lib/orphan.py", "src/service.py")
+        shutil.move(str(req_root), str(arch / BUG_ID))
+        git(self.root, "add", "product/requirements")
+        git(self.root, "commit", "-qm", "archive node")
+        git(self.root, "add", "--", "server/other.py", "lib/orphan.py", "src/service.py")
+        result, out = self._run_bug("run", "--unit", BUG_ID, "--from", "staged", "--root-cause", "错误标识符已移除")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(out.get("out_of_scope_staged"), ["server/other.py"], out)
+        self.assertNotIn("/api/other-thing", {c["new"] for c in out["conflicts"]})
+        record = records.read_record(arch / BUG_ID)
+        self.assertEqual([item["path"] for item in record["source"]["implementation_files"]],
+                         ["lib/orphan.py", "src/service.py"])
+
 
 if __name__ == "__main__":
     unittest.main()

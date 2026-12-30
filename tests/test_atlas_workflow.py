@@ -1125,6 +1125,339 @@ def test_scope_still_flags_missing_when_content_differs(tmp_path: Path) -> None:
     assert "实审文件未暂存" in why or "内容已变" in why
 
 
+def _card_scope_repo(tmp_path: Path, *, reviewed: list[str],
+                     staged: list[str]) -> tuple[Path, dict]:
+    """git 宿主 + 一张最小卡面；按 `reviewed` 生成 v4 实审集、按 `staged` 暂存。"""
+    from _support import review_scope_core as scope_core
+    root = _git_repo(tmp_path)
+    (root / "app.txt").write_text("v1", encoding="utf-8")
+    (root / "other.txt").write_text("o1", encoding="utf-8")
+    _commit_all(root, "base")
+    # 卡面在基线提交之后创建：`git add` 才会把它放进暂存面（HEAD 无差异的文件不产生条目）
+    card = root / ".atlas" / "tasks" / "T-CARD"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text('{"id": "T-CARD"}\n', encoding="utf-8")
+    (card / "prd.md").write_text("# prd\n", encoding="utf-8")
+    (root / "app.txt").write_text("v2", encoding="utf-8")
+    (root / "other.txt").write_text("o2", encoding="utf-8")
+    subprocess.run(["git", "add", "--", *staged], cwd=root, check=True)
+    staged_now = subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=root,
+                                capture_output=True, text=True, check=True).stdout.split()
+    assert sorted(staged_now) == sorted(staged), staged_now
+    manifest = scope_core.build_manifest(root, reviewed, hash_source="index")
+    data = {"schema_version": 4, "review_scope": {
+        "sha256": manifest["scope_sha256"], "hash_source": "index", "files": manifest["files"]}}
+    return root, data
+
+
+CARD = [".atlas/tasks/T-CARD/task.json", ".atlas/tasks/T-CARD/prd.md"]
+
+
+def test_scope_allows_staged_task_card_products(tmp_path: Path) -> None:
+    """M428 / M429（RFC-20261229-01 子案 A，issue #152）：卡面 `.atlas/tasks/**` 是流程产物，
+    进暂存面不判 scope_stale。M428 注入 = 摘掉 `_scope_matches` 的卡面分类 ⇒ 卡面回
+    `extra_other` ⇒ 红；M429 注入 = 尾部放行条件退回 `if not parts and extra_bug` ⇒
+    仅多出卡面、无回推 allowed_extra 时落到「整体摘要不一致」catch-all ⇒ 红。"""
+    from _support.workflow_finish import _scope_matches
+    root, data = _card_scope_repo(
+        tmp_path, reviewed=["app.txt"], staged=["app.txt", *CARD])
+    ok, why = _scope_matches(root, data)
+    assert ok, why
+    assert "整体摘要不一致" not in why
+
+
+def test_scope_still_flags_unreviewed_product_code_alongside_cards(tmp_path: Path) -> None:
+    """守恒：卡面放行不吞产品代码漏审——另一份产品代码暂存但未审仍判 scope_stale。"""
+    from _support.workflow_finish import _scope_matches
+    root, data = _card_scope_repo(
+        tmp_path, reviewed=["app.txt"], staged=["app.txt", "other.txt", *CARD])
+    ok, why = _scope_matches(root, data)
+    assert not ok
+    assert "other.txt" in why and "非审查产物路径" in why
+    assert ".atlas/tasks/" not in why
+
+
+def test_scope_card_prefix_requires_trailing_slash(tmp_path: Path) -> None:
+    """钉尾斜杠：`.atlas/tasks.json` 这类同前缀文件不是卡面，仍按未审路径拦截。"""
+    from _support.workflow_finish import _scope_matches
+    root = _git_repo(tmp_path)
+    (root / "app.txt").write_text("v1", encoding="utf-8")
+    (root / ".atlas" / "tasks.json").parent.mkdir(parents=True)
+    (root / ".atlas" / "tasks.json").write_text("{}\n", encoding="utf-8")
+    _commit_all(root, "base")
+    (root / "app.txt").write_text("v2", encoding="utf-8")
+    (root / ".atlas" / "tasks.json").write_text('{"x": 1}\n', encoding="utf-8")
+    subprocess.run(["git", "add", "--", "app.txt", ".atlas/tasks.json"], cwd=root, check=True)
+    from _support import review_scope_core as scope_core
+    manifest = scope_core.build_manifest(root, ["app.txt"], hash_source="index")
+    data = {"schema_version": 4, "review_scope": {
+        "sha256": manifest["scope_sha256"], "hash_source": "index", "files": manifest["files"]}}
+    ok, why = _scope_matches(root, data)
+    assert not ok
+    assert ".atlas/tasks.json" in why
+
+
+def test_scope_drift_agrees_with_finish_gate_on_staged_cards(tmp_path: Path) -> None:
+    """progress 的内容封口对「暂存面仅多出卡面」与 finish 同判：未漂移。"""
+    from _support import workflow_progress as wp
+    root, data = _card_scope_repo(
+        tmp_path, reviewed=["app.txt"], staged=["app.txt", *CARD])
+    drift, why = wp._scope_drift(root, data["review_scope"], ["app.txt", *CARD], set())
+    assert (drift, why) == (False, "")
+    (tmp_path / "with-unreviewed").mkdir()
+    root, data = _card_scope_repo(
+        tmp_path / "with-unreviewed", reviewed=["app.txt"],
+        staged=["app.txt", "other.txt", *CARD])
+    drift, why = wp._scope_drift(root, data["review_scope"], ["app.txt", "other.txt", *CARD], set())
+    assert drift is True and "other.txt" in why
+
+
+# ── RFC-20261229-01 子案 D（issue #154）：AC 认领按分句窗口判定；域 slug 以机器行 / 域文件为准 ──
+
+AAA_FACTS = ("# 域 aaa-bbb\n\n| AC ID | 验收断言 |\n|---|---|\n"
+             "| AC-AAA-001 | 登录失败不得继续 |\n")
+
+
+def _plan_with_body(tmp_path: Path, body: str, *,
+                    metadata: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess, dict, dict]:
+    root = make_clean_project(tmp_path)
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+    make_requirement_root(root, status="已确认", metadata=metadata, body=["## Scope", body])
+    proc = run(root, "plan", "--unit", "T-D", "--requirement",
+               "product/requirements/demo-req", "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json").read_text(encoding="utf-8"))
+    return proc, task, json.loads(proc.stdout)
+
+
+def test_plan_skips_invariant_declaration_ac(tmp_path: Path) -> None:
+    """确认稿只写「AC-X 语义不变，本卡不改」⇒ 不认领；`skipped_acs` 结构化可见（行号 + 片段）
+    + stderr WARN；不写入 task.json（不称持久）。"""
+    proc, task, payload = _plan_with_body(tmp_path, "AC-AAA-001 语义不变，本卡不改")
+    assert task["acs"] == []
+    assert "skipped_acs" not in task
+    assert [item["ac"] for item in payload["skipped_acs"]] == ["AC-AAA-001"]
+    assert payload["skipped_acs"][0]["line"] == 5
+    assert "语义不变" in payload["skipped_acs"][0]["snippet"]
+    assert "AC-AAA-001" in proc.stderr and "不变声明" in proc.stderr
+
+
+@pytest.mark.parametrize("body, claimed, skipped", [
+    # 肯定认领动词 ⇒ 认领（含动词的不变声明也认领 = 现状，宁多认不漏认）
+    ("修改既有 AC-AAA-001 的校验规则", ["AC-AAA-001"], []),
+    ("保持 AC-AAA-001 兼容但修改超时", ["AC-AAA-001"], []),
+    ("AC-AAA-001 的不变量校验，本卡实现", ["AC-AAA-001"], []),
+    ("AC-AAA-001 行为不变，仅调整超时上限", ["AC-AAA-001"], []),
+    ("AC-AAA-001 行为不变（仅重构内部实现）", ["AC-AAA-001"], []),
+    ("AC-AAA-001 语义不变；另：本卡修改 AC-AAA-001 的超时", ["AC-AAA-001"], []),
+    ("沿用 AC-AAA-001", ["AC-AAA-001"], []),
+    ("保持 AC-AAA-001", ["AC-AAA-001"], []),
+    ("AC-AAA-001 不变量校验", ["AC-AAA-001"], []),
+    # 精确不变短语 ∧ 剥离后无动词 ⇒ 不认领
+    ("AC-AAA-001 不做修改", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 保持不变", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 不变", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 非本卡范围", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 不在范围内", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 不受影响", [], ["AC-AAA-001"]),
+    # `|` 不切分：表格里 AC 单元格与「语义不变」描述单元格同窗
+    ("| AC-AAA-001 | 语义不变，非本卡范围 |", [], ["AC-AAA-001"]),
+    # 窗口止于下一个含候选 AC 的分句：两个 AC 互不串扰
+    ("修改 AC-AAA-001，不影响 AC-HOME-001", ["AC-AAA-001"], ["AC-HOME-001"]),
+    ("AC-HOME-001 语义不变，本卡实现 AC-AAA-001 重试", ["AC-AAA-001"], ["AC-HOME-001"]),
+    # 落刀批 fresh-context 审查 M1：不变短语后接常见修改表达（改为 / 补上 / 换成 / 只调 /
+    # 更新 / 引号内旧文案）⇒ 认领；闭集漏词 = 误跳 = `task.json.acs` 缩水
+    ("AC-AAA-001 语义不变，仅把超时上限改为 5s。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 行为不变，只在错误响应里补上 retry_after 字段。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 语义不变，返回值从对象换成数组。", ["AC-AAA-001"], []),
+    ("把 AC-AAA-001 的文案从『保持不变』改成『已更新』。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 语义不变，本卡不改其断言，只调阈值。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 行为不变，仅更新文案。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 语义不变，本卡接入新的重试策略。", ["AC-AAA-001"], []),
+    ("AC-AAA-001 保持不变，但本卡移除了它的降级分支。", ["AC-AAA-001"], []),
+    # 纯不变声明 + 同样是否定语气的尾句 ⇒ 仍不认领
+    ("AC-AAA-001 语义不变，本卡不改。", [], ["AC-AAA-001"]),
+    ("AC-AAA-001 行为不变，不在本卡范围。", [], ["AC-AAA-001"]),
+])
+def test_plan_ac_claim_window_rule(tmp_path: Path, body: str,
+                                  claimed: list[str], skipped: list[str]) -> None:
+    _proc, task, payload = _plan_with_body(tmp_path, body)
+    assert task["acs"] == claimed
+    assert [item["ac"] for item in payload["skipped_acs"]] == skipped
+
+
+def test_ac_claim_closed_sets_are_code_constants() -> None:
+    """两个闭集以代码常量为唯一真相源；钉住关键样本。裸「不变」带后视条件（结尾 / 右括号），
+    「不变量 / 不变式」不算不变短语。否定语气由流程保证（先剥离不变短语再查动词），不由
+    正则自身保证——词集含单字「改 / 调」时单看正则必然命中「不修改」。"""
+    from _support.workflow_plan import (
+        AC_CLAIM_VERBS, AC_INVARIANT_PHRASES, _AC_CLAIM_VERB_RE, _AC_INVARIANT_RE,
+    )
+    for phrase in ("语义不变", "行为不变", "逻辑不变", "保持不变", "维持不变",
+                   "保持原样", "维持原状", "不做修改", "不修改", "不改动", "不改",
+                   "非本卡范围", "非范围", "不在本卡", "不在范围", "范围外",
+                   "不涉及", "不受影响", "不影响"):
+        assert phrase in AC_INVARIANT_PHRASES, phrase
+    for verb in ("实现", "修改", "新增", "支持", "满足", "覆盖", "完成", "交付", "重构", "重写",
+                 "优化", "调整", "修复", "变更", "扩展", "微调", "收紧", "放宽", "缩短", "延长",
+                 "减少", "增加", "替换", "删除",
+                 # 落刀批审查 M1 扩入的常见修改表达
+                 "改为", "改成", "补上", "换成", "更新", "移除", "启用", "取消", "调", "改"):
+        assert verb in AC_CLAIM_VERBS, verb
+    assert len(set(AC_INVARIANT_PHRASES)) == len(AC_INVARIANT_PHRASES)
+    assert len(set(AC_CLAIM_VERBS)) == len(AC_CLAIM_VERBS)
+    assert _AC_INVARIANT_RE.search("AC-X 不变")
+    assert _AC_INVARIANT_RE.search("（AC-X 不变）")
+    assert not _AC_INVARIANT_RE.search("AC-X 不变量校验")
+    assert not _AC_INVARIANT_RE.search("AC-X 不变式")
+    assert not _AC_INVARIANT_RE.search("沿用 AC-X")
+    # 否定语气经「先剥离不变短语」消解；「做修改」（本卡做修改）本身是肯定认领，不排除
+    for negation in ("不修改", "不做修改", "不改", "不改动"):
+        assert not _AC_CLAIM_VERB_RE.search(_AC_INVARIANT_RE.sub("", negation)), negation
+    assert _AC_CLAIM_VERB_RE.search("改为 5s") and _AC_CLAIM_VERB_RE.search("只调阈值")
+
+
+def test_plan_domains_follow_machine_row_when_present(tmp_path: Path) -> None:
+    """机器行键在有值 ⇒ 以机器行为准（顿号切分），不被 AC 反查覆盖。"""
+    _proc, task, _payload = _plan_with_body(
+        tmp_path, "实现 AC-AAA-001", metadata={"affected_domains": "zzz、yyy"})
+    assert task["affected_domains"] == ["zzz", "yyy"]
+
+
+def test_plan_domains_declared_empty_is_not_looked_up(tmp_path: Path) -> None:
+    """机器行键在值空 = 已声明空 ⇒ `[]`，不反查。"""
+    proc, task, _payload = _plan_with_body(
+        tmp_path, "实现 AC-AAA-001", metadata={"affected_domains": ""})
+    assert task["affected_domains"] == []
+    assert "反推" not in proc.stderr
+
+
+def test_plan_domains_missing_row_uses_defining_facts_file(tmp_path: Path) -> None:
+    """机器行键缺 ⇒ 按 AC 定义所在 `<slug>-facts.md` 反查真实 slug 作建议值 + WARN
+    （修复前取编号中段 ⇒ `["aaa"]`）。"""
+    proc, task, _payload = _plan_with_body(tmp_path, "实现 AC-AAA-001")
+    assert task["affected_domains"] == ["aaa-bbb"]
+    assert "建议值" in proc.stderr and "aaa-bbb" in proc.stderr
+
+
+@pytest.mark.parametrize("rel", ["README.md", "archive/old-facts.md", "notes.md"])
+def test_plan_domain_lookup_only_accepts_direct_facts_files(tmp_path: Path, rel: str) -> None:
+    """反查限 facts 根直属的 `<slug>-facts.md`：README / 子目录 / 非 facts 命名不算域文件 ⇒
+    AC 仍可认领，但域 `[]` + WARN。"""
+    root = make_clean_project(tmp_path)
+    path = root / "product" / "facts" / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("| AC ID | 验收断言 |\n|---|---|\n| AC-ODD-001 | 旧断言 |\n", encoding="utf-8")
+    make_requirement_root(root, status="已确认", body=["## Scope", "实现 AC-ODD-001"])
+    proc = run(root, "plan", "--unit", "T-D", "--requirement",
+               "product/requirements/demo-req", "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json").read_text(encoding="utf-8"))
+    assert task["acs"] == ["AC-ODD-001"]
+    assert task["affected_domains"] == []
+    assert "AC-ODD-001" in proc.stderr and "无法反查" in proc.stderr
+
+
+def test_dispatch_manifest_ac_domains_share_plan_lookup(tmp_path: Path) -> None:
+    """`recall.py` 的 `domains.ac` / `domains.union` 与 plan 同源：取 AC 定义所在域文件的真实
+    slug，不再把编号中段（`aaa`）写进派工清单。"""
+    from _support import recall
+    root = make_clean_project(tmp_path)
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+    manifest = recall.build_dispatch_manifest(
+        root, {"id": "T-R", "acs": ["AC-AAA-001", "AC-HOME-001"], "affected_domains": []},
+        [], {"status": "not_ready"}, "")
+    assert manifest["domains"]["ac"] == ["aaa-bbb", "home"]
+    assert manifest["domains"]["union"] == ["aaa-bbb", "home"]
+
+
+def test_plan_split_skips_invariant_declaration_in_items(tmp_path: Path) -> None:
+    """split 路径同窗判定：组内 `items.md` 原文写「AC-X 语义不变」⇒ 该组卡 acs 不含 AC-X 且进
+    `skipped_acs`；`_warn_unclaimed_acs` 不再对被跳过的 AC 报「未被任何组认领」。"""
+    root = make_clean_project(tmp_path)
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+    req = make_split_root(root, item_ids=("R-01", "R-02"),
+                          item_texts={"R-01": "实现 AC-HOME-001", "R-02": "AC-AAA-001 语义不变"},
+                          body=["## Scope", "AC-AAA-001 语义不变"])
+    write_split(req, [("G1", "R-01", "—", "步骤一"), ("G2", "R-02", "—", "步骤二")])
+    proc = run(root, "plan", "--unit", "T-S", "--requirement",
+               req.relative_to(root).as_posix(), "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    tasks_dir = root / ".atlas" / "tasks"
+    assert json.loads((tasks_dir / "T-S-01" / "task.json").read_text(encoding="utf-8"))["acs"] == ["AC-HOME-001"]
+    assert json.loads((tasks_dir / "T-S-02" / "task.json").read_text(encoding="utf-8"))["acs"] == []
+    assert [item["ac"] for item in json.loads(proc.stdout)["skipped_acs"]] == ["AC-AAA-001"]
+    assert "未被任何组认领" not in proc.stderr
+
+
+def test_plan_split_body_invariant_does_not_list_claimed_ac(tmp_path: Path) -> None:
+    """落刀批独立审查 m1：组标题已认领 AC-X 时，正文里的「AC-X 语义不变」不再把它列进
+    `skipped_acs`、也不报「未计入本卡 acs」（否则结构化信号与 `task.acs` 自相矛盾）。"""
+    root = make_clean_project(tmp_path)
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+    req = make_split_root(root, item_ids=("R-01",), item_texts={"R-01": "条目原文 R-01"},
+                          body=["## Scope", "AC-AAA-001 语义不变"])
+    write_split(req, [("G1", "R-01", "—", "实现 AC-AAA-001")])
+    proc = run(root, "plan", "--unit", "T-S3", "--requirement",
+               req.relative_to(root).as_posix(), "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert json.loads(proc.stdout)["skipped_acs"] == []
+    assert "不变声明" not in proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-S3" / "task.json").read_text(encoding="utf-8"))
+    assert task["acs"] == ["AC-AAA-001"]
+
+
+def test_plan_domain_lookup_follows_symlinked_facts_root(tmp_path: Path) -> None:
+    """落刀批独立审查 m2：facts 根是项目内的符号链接时，直属 `<slug>-facts.md` 照常反查
+    （「直属」按真实路径判，两侧同 resolve）。"""
+    root = make_clean_project(tmp_path)
+    real = tmp_path / "real-facts"
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+    (root / "product" / "facts").rename(real)
+    (root / "product" / "facts").symlink_to(real, target_is_directory=True)
+    _proc, task, _payload = _plan_with_body(tmp_path, "实现 AC-AAA-001")
+    assert task["affected_domains"] == ["aaa-bbb"]
+
+
+def test_plan_domain_lookup_rejects_facts_root_escaping_project(tmp_path: Path) -> None:
+    """守恒：facts 根经符号链接逃出项目根 ⇒ 反查按 fail-closed 落空（`[]` + WARN），不会把外部域文件
+    当作直属域文件（布局层本身不拒这种 facts 根，`plan` 仍 rc 0）。"""
+    import shutil
+    import tempfile
+    root = make_clean_project(tmp_path)
+    outside = Path(tempfile.mkdtemp(prefix="atlas-outside-facts-"))
+    try:
+        (outside / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
+        (root / "product" / "facts").rename(tmp_path / "old-facts")
+        (root / "product" / "facts").symlink_to(outside, target_is_directory=True)
+        make_requirement_root(root, status="已确认", body=["## Scope", "实现 AC-AAA-001"])
+        proc = run(root, "plan", "--unit", "T-D", "--requirement",
+                   "product/requirements/demo-req", "--json")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json").read_text(encoding="utf-8"))
+        assert task["acs"] == ["AC-AAA-001"]
+        assert task["affected_domains"] == []
+        assert "无法反查" in proc.stderr
+    finally:
+        (root / "product" / "facts").unlink()
+        shutil.rmtree(outside, ignore_errors=True)
+
+
+def test_sync_changes_accepts_logical_increment_form(tmp_path: Path) -> None:
+    """子案 F 补钉（独立审查 m4）：写操作入口 `sync-changes` 与 plan 共用解析，
+    `--requirement <base>/changes/<ID>` 两段逻辑形态可解析到所属 base。"""
+    root = make_clean_project(tmp_path)
+    make_requirement_root(root, status="已确认")
+    make_requirement_root(root, slug="demo-req/changes/CHG-20261202-01",
+                          kind="需求变更", related="demo-req#R-01", item_ids=("R-09",))
+    for ref in ("demo-req/changes/CHG-20261202-01", "CHG-20261202-01"):
+        proc = run(root, "sync-changes", "--requirement", ref, "--json")
+        assert proc.returncode == 0, (ref, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        assert payload["base"] == "demo-req", payload
+        assert [row["change_id"] for row in payload["changes"]] == ["CHG-20261202-01"]
+
+
 @pytest.mark.parametrize("verb,blocker", [("archive", "lock"), ("finish", "lock"), ("archive", "ignore")])
 def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: str, blocker: str) -> None:
     root = make_clean_project(_git_repo(tmp_path))
@@ -1669,6 +2002,86 @@ def test_archived_increment_node_resolves_and_falls_back(tmp_path: Path) -> None
     assert resolve_requirement_root(root, ref) == archived_node.resolve()
     assert logical_requirement_root_ref(root, archived_node) == (
         "product/requirements/demo-req/changes/CHG-20261202-01")
+
+
+def _increment_nodes(root: Path) -> tuple[Path, Path]:
+    """base + 一个缺陷节点 + 一个变更节点（RFC-20261229-01 子案 F 夹具）。"""
+    from _support.workflow_plan import resolve_requirement_argument  # noqa: F401
+    make_requirement_root(root)
+    make_requirement_root(root, slug="demo-req/bugs/BUG-20261202-01",
+                          kind="缺陷", related="demo-req#R-01")
+    make_requirement_root(root, slug="demo-req/changes/CHG-20261202-01",
+                          kind="需求变更", related="demo-req#R-01")
+    reqs = root / "product" / "requirements"
+    return (reqs / "demo-req" / "bugs" / "BUG-20261202-01").resolve(), \
+        (reqs / "demo-req" / "changes" / "CHG-20261202-01").resolve()
+
+
+def test_requirement_argument_accepts_requirements_root_relative_forms(tmp_path: Path) -> None:
+    """`<base>/<container>/<ID>` 与 `archive/<YYYY-MM>/<base-slug>` 是仓内既有引用形态
+    （`_increment_destination` 接受它作 `--unit`），四个 `--requirement` 入口共用本解析（RFC-20261229-01 子案 F）。"""
+    import shutil
+
+    from _support.workflow_plan import resolve_requirement_argument
+    root = make_clean_project(tmp_path)
+    bug_node, chg_node = _increment_nodes(root)
+    req_root, state, _cands = resolve_requirement_argument(root, "demo-req/bugs/BUG-20261202-01")
+    assert (req_root, state) == (bug_node, "ok")
+    req_root, state, _cands = resolve_requirement_argument(root, "demo-req/changes/CHG-20261202-01")
+    assert (req_root, state) == (chg_node, "ok")
+    archive = root / "product" / "requirements" / "archive" / "2026-12"
+    archive.mkdir(parents=True)
+    shutil.move(str(root / "product" / "requirements" / "demo-req"), str(archive / "demo-req"))
+    req_root, state, _cands = resolve_requirement_argument(root, "archive/2026-12/demo-req")
+    assert (req_root, state) == ((archive / "demo-req").resolve(), "ok")
+
+
+def test_plan_requirement_root_relative_increment_dir_resolves(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    _increment_nodes(root)
+    p = run(root, "plan", "--unit", "T-01", "--requirement", "demo-req/bugs/BUG-20261202-01", "--dry-run")
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_requirement_argument_decoy_dir_at_root_falls_back_to_logical(tmp_path: Path) -> None:
+    """项目根下同名干扰目录（含 requirement.md）不得遮蔽资产根内的真落点：直判实体过布局校验才早退。"""
+    from _support.workflow_plan import resolve_requirement_argument
+    root = make_clean_project(tmp_path)
+    bug_node, _chg_node = _increment_nodes(root)
+    decoy = root / "demo-req" / "bugs" / "BUG-20261202-01"
+    decoy.mkdir(parents=True)
+    (decoy / "requirement.md").write_text("# 干扰目录\n", encoding="utf-8")
+    req_root, state, _cands = resolve_requirement_argument(root, "demo-req/bugs/BUG-20261202-01")
+    assert (req_root, state) == (bug_node, "ok")
+    assert req_root != decoy.resolve()
+
+
+def test_plan_requirement_layout_error_still_dies_without_fallback(tmp_path: Path) -> None:
+    """守恒：布局损坏（requirements 经 symlink 逃逸）时逻辑形态回落不得把它变成 fail-open。"""
+    import shutil
+
+    root = make_clean_project(tmp_path)
+    _increment_nodes(root)
+    outside = tmp_path / "outside"
+    shutil.move(str(root / "product" / "requirements"), str(outside))
+    (root / "product" / "requirements").symlink_to(outside, target_is_directory=True)
+    p = run(root, "plan", "--unit", "T-01", "--requirement", "demo-req/bugs/BUG-20261202-01", "--dry-run")
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-01").exists()
+
+
+def test_plan_requirement_separator_error_keeps_requirement_hint(tmp_path: Path) -> None:
+    """含路径分隔符的引用解析失败：不再挂「直填文本已退役」归因，但保留建落点指引。"""
+    root = make_clean_project(tmp_path)
+    p = run(root, "plan", "--unit", "T-01", "--requirement", "no-such/bugs/BUG-20261202-01", "--dry-run")
+    assert p.returncode == 2, p.stdout + p.stderr
+    err = p.stdout + p.stderr
+    assert "需求落点引用无法解析" in err
+    assert "已退役" not in err
+    assert "先运行 `atlas workflow requirement" in err
+    p = run(root, "plan", "--unit", "T-01", "--requirement", "just some text", "--dry-run")
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "已退役" in p.stdout + p.stderr
 
 
 def test_plan_requirement_root_mode_points_not_copies(tmp_path: Path) -> None:
@@ -3201,11 +3614,13 @@ def test_finish_closeout_rejects_cross_root_claim(tmp_path: Path) -> None:
 
 
 def test_plan_keeps_slash_text_direct_mode(tmp_path: Path) -> None:
-    """M241 反转（RFC-20261222-01）：含斜杠文本同样不是需求落点 ⇒ exit 2。"""
+    """M241 反转（RFC-20261222-01）：含斜杠文本同样不是需求落点 ⇒ exit 2。
+    报错口径随 RFC-20261229-01 子案 F：含分隔符的引用不挂「已退役」归因，但保留建落点指引。"""
     root = make_clean_project(tmp_path)
     p = run(root, "plan", "--unit", "T-41", "--requirement", "实现 /api/users 接口")
     assert p.returncode == 2
-    assert "无法解析" in p.stderr and "已退役" in p.stderr
+    assert "无法解析" in p.stderr and "已退役" not in p.stderr
+    assert "先运行 `atlas workflow requirement" in p.stderr
 
 
 def test_load_tasks_rejects_non_string_id(tmp_path: Path) -> None:

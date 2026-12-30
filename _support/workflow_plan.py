@@ -427,7 +427,8 @@ def _reject_dependency_line(text: str) -> None:
 
 def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
                           split: dict | None = None,
-                          root_mode: bool = False) -> list[dict]:
+                          root_mode: bool = False,
+                          skipped_acs: list[dict] | None = None) -> list[dict]:
     """将需求文本解析为结构化的任务单元列表 (Task DAG)。
 
     RFC-20261221-02：
@@ -443,6 +444,9 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
     - depends_on: 前置依赖任务 ID 列表
     - affected_domains: 涉及的业务域
     - details: 任务详细说明
+
+    `skipped_acs`（RFC-20261229-01 子案 D）：传入列表则收集被判为不变声明、未认领的
+    AC（`[{ac, line, snippet}]`），供 plan JSON 透出；不写入 task.json。
     """
     if not UNIT_RE.fullmatch(unit):
         raise PlanError(f"unit「{unit}」含有不合法字符")
@@ -453,7 +457,11 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
             raise PlanError("需求文本为空，无法进行任务分解")
         _reject_dependency_line(text)
         known_acs = scan_known_acs(root)
-        mentioned_acs = _mentioned_acs(text, known_acs)
+        skipped: list[dict] = []
+        mentioned_acs = _mentioned_acs(text, known_acs, skipped=skipped)
+        _warn_skipped_acs(skipped)
+        if skipped_acs is not None:
+            skipped_acs.extend(skipped)
         title = _heading_title(text) or unit
         details = text
         item_acs = mentioned_acs
@@ -462,7 +470,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
             "title": title,
             "acs": item_acs,
             "depends_on": [],
-            "affected_domains": _infer_domains(item_acs),
+            "affected_domains": _card_affected_domains(root, item_acs, requirement_text),
             "details": details,
         }
         return [single_task]
@@ -483,6 +491,7 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
         return unit if len(groups) == 1 else f"{unit}-{idx_by_gid[gid]:02d}"
 
     flagged: set[str] = set()
+    skipped: list[dict] = []
     tasks: list[dict] = []
     for g in groups:
         title_tokens = set(AC_LOOSE_RE.findall(g["title"]))
@@ -500,21 +509,36 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
                 print(f"WARN（拆分声明）: 方案层 AC {tok}（来自 {src}）不自动计入 split 组卡 acs"
                       "（需 solution.md acs: 投影声明）", file=sys.stderr)
         source_text = g["title"] + "\n" + item_text
-        item_acs = [tok for tok in _mentioned_acs(source_text, known_acs)
+        group_skipped: list[dict] = []
+        item_acs = [tok for tok in _mentioned_acs(source_text, known_acs, skipped=group_skipped)
                     if AC_DOMAIN_CARD_RE.fullmatch(tok) and tok not in flagged]
+        for item in group_skipped:
+            # split 提取源是「组标题 + items.md 原文列」的拼接文本：行号相对该拼接源。
+            skipped.append({**item, "group": g["id"]})
         tasks.append({
             "id": _card_id(g["id"]),
             "title": g["title"],
             "acs": item_acs,
             "depends_on": [_card_id(d) for d in g["depends_on"]],
-            "affected_domains": _infer_domains(item_acs),
+            "affected_domains": _card_affected_domains(root, item_acs, requirement_text),
             "details": "",
             "split_group": g["id"],
             "split_entries": list(g["entries"]),
         })
     _check_group_acyclic(tasks)
+    # 正文里的不变声明不经组认领：同样不进「未被任何组认领」的口径矛盾 WARN；已被某个组
+    # 认领的 AC 不重复列进 skipped（否则 `skipped_acs` 与 `task.acs` 自相矛盾——落刀批审查 m1）。
+    claimed_acs = {ac for t in tasks for ac in t["acs"]}
+    seen = {item["ac"] for item in skipped}
+    for item in _ac_claim_skips(text, known_acs):
+        if item["ac"] not in seen and item["ac"] not in claimed_acs:
+            seen.add(item["ac"])
+            skipped.append(item)
+    _warn_skipped_acs(skipped)
+    if skipped_acs is not None:
+        skipped_acs.extend(skipped)
     _warn_unclaimed_acs(known_acs, text, [ac for t in tasks for ac in t["acs"]],
-                        excluded=flagged)
+                        excluded=flagged | {item["ac"] for item in skipped})
     return tasks
 
 
@@ -524,8 +548,104 @@ def _ac_present(ac: str, text: str) -> bool:
                      text) is not None
 
 
-def _mentioned_acs(text: str, candidates: list[str]) -> list[str]:
-    return [ac for ac in candidates if _ac_present(ac, text)]
+# AC 认领判定的两个闭集（RFC-20261229-01 子案 D-2）——代码常量是唯一真相源；
+# `rings/facts/reference.md` §12.3 只写规则与常量指针，不抄词表。
+AC_INVARIANT_PHRASES = (
+    "语义不变", "行为不变", "逻辑不变", "保持不变", "维持不变",
+    "保持原样", "维持原状", "不做修改", "不修改", "不改动", "不改",
+    "非本卡范围", "非范围", "不在本卡", "不在范围", "范围外",
+    "不涉及", "不受影响", "不影响",
+)
+AC_CLAIM_VERBS = (
+    "实现", "修改", "新增", "支持", "满足", "覆盖", "完成", "交付", "重构", "重写",
+    "优化", "调整", "修复", "变更", "扩展", "微调", "收紧", "放宽", "缩短", "延长",
+    "减少", "增加", "替换", "删除",
+    # 落刀批 fresh-context 审查 M1：r3 词集漏掉常见修改 / 替换 / 删改 / 开关表达，
+    # 「AC-X 语义不变，仅把超时上限改为 5s」这类真实认领句被误跳（= acs 缩水）。
+    # 宁多认不漏认：多收只会多认领（回到修复前的行为），漏收才会缩小 E2E 红门范围。
+    "改为", "改成", "变为", "变成", "改变", "换为", "换成", "换回", "补上", "补充",
+    "补齐", "引入", "接入", "升级", "提升", "迁移", "移动", "合并", "并入", "整合",
+    "拆分", "拆成", "重命名", "改名", "移除", "去掉", "去除", "撤销", "清理", "修正",
+    "修订", "更正", "纠正", "更新", "更改", "启用", "开启", "禁用", "关闭", "切换",
+    "下线", "上线", "取消", "添加", "追加", "加上", "改造", "重做",
+    # 单字：覆盖「只调阈值 / 加一个字段 / 删掉 / 换个写法 / 补字段 / 拆开」等省略式
+    "调", "改", "换", "删", "补", "加", "拆",
+)
+# 裸「不变」须后接结尾 / 右括号（分句内分隔符已被切掉），排除「不变量 / 不变式」。
+_AC_INVARIANT_RE = re.compile("|".join(
+    sorted((*AC_INVARIANT_PHRASES, r"不变(?=$|[)）\]】])"), key=len, reverse=True)))
+# 「修改」负向后行同时排除「不」与「做」；长词优先于单字（先剥离不变短语再查动词）。
+_AC_CLAIM_VERB_RE = re.compile("|".join(
+    r"(?<![不做])修改" if verb == "修改" else verb
+    for verb in sorted(AC_CLAIM_VERBS, key=len, reverse=True)))
+_AC_CLAUSE_RE = re.compile(r"[^。；;，,\n]+")
+
+
+def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
+    """返回被判为不变声明、不该认领的 AC：`[{ac, line, snippet}]`。
+
+    切分：按 `。；;，,` 与换行切分句，`|` 不切（表格里 AC 单元格与描述单元格同窗）。
+    **AC 归属窗口** = 含该 AC 的分句 + 其后连续不含候选 AC 的分句（遇到下一个含候选
+    AC 的分句即停）。窗口命中精确不变短语 ∧ 剥离全部不变短语后不命中肯定认领动词 ⇒
+    不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：`task.json.acs` 缩水会缩小
+    finish 的 E2E 红门检查范围）。
+    """
+    present = [ac for ac in candidates if _ac_present(ac, text)]
+    if not present:
+        return []
+    clauses = [(m.start(), m.group(0).strip()) for m in _AC_CLAUSE_RE.finditer(text)
+               if m.group(0).strip()]
+    tokens_in = [[ac for ac in present if _ac_present(ac, clause)] for _, clause in clauses]
+    skipped: list[dict] = []
+    for ac in present:
+        first_skipped: tuple[int, str] | None = None
+        claimed = False
+        for index, tokens in enumerate(tokens_in):
+            if ac not in tokens:
+                continue
+            end = index + 1
+            while end < len(clauses) and not tokens_in[end]:
+                end += 1
+            window = "，".join(clause for _, clause in clauses[index:end])
+            if not _AC_INVARIANT_RE.search(window) or _AC_CLAIM_VERB_RE.search(
+                    _AC_INVARIANT_RE.sub("", window)):
+                claimed = True
+                break
+            if first_skipped is None:
+                first_skipped = clauses[index]
+        if not claimed and first_skipped is not None:
+            start, clause = first_skipped
+            skipped.append({"ac": ac, "line": text.count("\n", 0, start) + 1,
+                            "snippet": clause[:80]})
+    return skipped
+
+
+def _warn_skipped_acs(skipped: list[dict]) -> None:
+    """被跳过的 AC 提及 ⇒ stderr WARN（可见信号；不写入 task.json）。
+
+    split 组来源（带 `group`）的行号相对「组标题 + items.md 原文列」拼接源；正文来源相对需求落点。
+    """
+    for item in skipped:
+        if item.get("group"):
+            where = f"组 {item['group']} 第 {item['line']} 行（行号相对「组标题 + items.md 原文列」拼接源）"
+            source = "split 提取源"
+        else:
+            where = f"第 {item['line']} 行"
+            source = "需求落点"
+        print(f"WARN（AC 认领）: {item['ac']} 的提及被判为不变声明，未计入本卡 acs："
+              f"{where}「{item['snippet']}」（{source}）；"
+              f"若本卡确需认领，请把认领单独写一行（如「实现 {item['ac']} …」）",
+              file=sys.stderr)
+
+
+def _mentioned_acs(text: str, candidates: list[str], *,
+                   skipped: list[dict] | None = None) -> list[str]:
+    """需求文本认领的 AC：分句窗口判定（`_ac_claim_skips`），不变声明不认领。"""
+    skips = _ac_claim_skips(text, candidates)
+    if skipped is not None:
+        skipped.extend(skips)
+    skip_ids = {item["ac"] for item in skips}
+    return [ac for ac in candidates if ac not in skip_ids and _ac_present(ac, text)]
 
 
 def _warn_unclaimed_acs(known_acs, requirement_text: str,
@@ -545,14 +665,69 @@ def _warn_unclaimed_acs(known_acs, requirement_text: str,
               file=sys.stderr)
 
 
-def _infer_domains(acs: list[str]) -> list[str]:
-    """从 AC 命名规则（如 AC-HOME-001）反推域编码。"""
-    domains = set()
+def resolve_ac_domains(root: Path, acs: list[str]) -> list[str]:
+    """按 AC 定义所在域文件反查真实域 slug（RFC-20261229-01 子案 D-1）。
+
+    只认 `facts_dir` **直属**的 `<slug>-facts.md`；`README.md`、子目录、legacy `prd/`
+    来源不算域文件——反查不到的 AC 不产 slug 并 stderr WARN。plan 落卡与
+    `_support/recall.py` 的派工清单同用本函数，不再按 AC 编号中段猜域。
+
+    「直属」按**真实路径**判（两侧都 resolve）：facts 根本身是项目内的符号链接时照常反查
+    （落刀批审查 m2）；事实根或域文件经符号链接逃出项目根 ⇒ 不算直属（fail-closed）。
+    """
+    root = Path(root).resolve()
+    if not acs:
+        return []
+    try:
+        lay = load_layout(root)
+        facts_real = lay.facts_dir.resolve()
+        facts_real.relative_to(root)  # 事实根须在项目内
+    except (LayoutError, OSError, ValueError):
+        lay = None
+        facts_real = None
+    known = scan_known_acs(root)
+    domains: set[str] = set()
+    unresolved: list[str] = []
     for ac in acs:
-        parts = ac.split("-")
-        if len(parts) >= 3:
-            domains.add(parts[1].lower())
+        source = Path(known.get(ac) or "")
+        match = re.fullmatch(r"(.+)-facts\.md", source.name)
+        try:
+            direct = lay is not None and match and (root / source).resolve().parent == facts_real
+        except OSError:
+            direct = False
+        if direct:
+            domains.add(match.group(1))
+        else:
+            unresolved.append(ac)
+    if unresolved:
+        print("WARN（AC 域反查）: AC 定义不在 facts 根直属的 `<slug>-facts.md`，无法反查域 slug："
+              + "、".join(unresolved)
+              + "；请在 **affected_domains**：机器行显式声明", file=sys.stderr)
     return sorted(domains)
+
+
+def _fences_stripped(text: str) -> str:
+    """围栏剥离；围栏未闭合时按原文取值（围栏错误的 die 归 `read_requirement_fields` 的调用面）。"""
+    try:
+        return strip_fences(text)
+    except PlanError:
+        return text
+
+
+def _card_affected_domains(root: Path, acs: list[str], requirement_text: str) -> list[str]:
+    """任务卡 `affected_domains` 取值：域归属以机器行为准，反查只作带 WARN 的建议默认值。
+
+    机器行键在有值 ⇒ 机器行（顿号 / 逗号切分）；键在值空 ⇒ 已声明空 `[]`，不反查；
+    键缺 ⇒ `resolve_ac_domains` 反查 + WARN「建议值」；反查不到 ⇒ `[]`。
+    """
+    raw = _requirement_fields_from_text(_fences_stripped(requirement_text)).get("affected_domains")
+    if raw is not None:
+        return _parse_domain_list(raw)
+    domains = resolve_ac_domains(root, acs)
+    if domains:
+        print("WARN（AC 域反推）: 机器行缺 **affected_domains**：，由 AC 定义所在域反推"
+              "（建议值）：" + "、".join(domains) + "；请在机器行显式确认", file=sys.stderr)
+    return domains
 
 
 def render_prd_markdown(task: dict) -> str:
@@ -712,7 +887,12 @@ def read_requirement_fields(req_root: Path) -> dict[str, str]:
     doc = Path(req_root) / REQUIREMENT_DOC_FILE
     if not doc.is_file() or doc.is_symlink():
         return {}
-    text = strip_fences(doc.read_text(encoding="utf-8", errors="replace"))
+    return _requirement_fields_from_text(
+        strip_fences(doc.read_text(encoding="utf-8", errors="replace")))
+
+
+def _requirement_fields_from_text(text: str) -> dict[str, str]:
+    """围栏已剥离的确认稿文本 ⇒ 首部元数据键值（`read_requirement_fields` 的文本形态）。"""
     fields: dict[str, str] = {}
     for key in REQUIREMENT_FIELD_KEYS:
         # `[ \t]` 不跨行：`\s*` 会吞掉换行、让空值行捕获到下一行内容（坑三
@@ -1507,6 +1687,18 @@ def resolve_requirement_ref(root: Path, ref: str | Path) -> Path | None:
         return None
 
 
+def _legal_requirement_root(root: Path, target: Path) -> bool:
+    """直判实体是否位于合法布局内。
+
+    `LayoutError`（requirements / archive 经 symlink 逃逸等）原样抛出由调用方 fail-closed——
+    吞掉会把「布局非法」退化成「无法解析」，丢诊断信息。只把 OSError 当不合法继续下行。
+    """
+    try:
+        return resolve_requirement_root(root, target) is not None
+    except OSError:
+        return False
+
+
 def resolve_requirement_argument(root: Path, ref: str | Path) -> tuple[Path | None, str, list[Path]]:
     """解析 `--requirement` 入参：实体路径 / 裸 slug / 裸 CHG-id / BUG-id（D211）。
 
@@ -1524,7 +1716,9 @@ def resolve_requirement_argument(root: Path, ref: str | Path) -> tuple[Path | No
     if not candidate.is_absolute():
         candidate = root / candidate
     direct = detect_requirement_root(candidate)
-    if direct is not None:
+    # 直判实体须过布局校验才早退（RFC-20261229-01 子案 F）：项目根下的同名干扰目录
+    # （含 requirement.md）不得遮蔽资产根内的真落点，布局非法时继续下行。
+    if direct is not None and _legal_requirement_root(root, direct):
         return direct, "ok", [direct]
     # 逻辑路径 / 归档回落（旧 detect 的 root 分支语义，D211）：路径型引用解析失败
     # 仍由调用方按 path_like 报错，不退成直填。
@@ -1534,6 +1728,15 @@ def resolve_requirement_argument(root: Path, ref: str | Path) -> tuple[Path | No
         resolved = None
     if resolved is not None:
         return resolved, "ok", [resolved]
+    # requirements 根相对的逻辑形态（RFC-20261229-01 子案 F）：<base>/<container>/<ID>、
+    # archive/<YYYY-MM>/<base-slug>（三段）与归档增量（五段）——形状校验由
+    # resolve_requirement_root 原生承担，这里不双写形状清单。
+    try:
+        logical = resolve_requirement_root(root, _requirements_base(root) / text)
+    except (LayoutError, OSError):
+        logical = None
+    if logical is not None:
+        return logical, "ok", [logical]
     if "/" in text or "\\" in text or BARE_REF_RE.fullmatch(text) is None:
         return None, "absent", []
     hits: list[Path] = []

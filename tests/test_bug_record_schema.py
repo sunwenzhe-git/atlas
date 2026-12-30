@@ -122,7 +122,8 @@ def test_schema_ready_requires_implementation_and_resolved_state() -> None:
     then = ready["then"]["properties"]
     assert then["impact"]["minItems"] == 1
     assert then["documents"]["minItems"] == 1
-    assert then["conflicts"]["items"]["properties"]["status"]["const"] == "resolved"
+    # RFC-20261229-01 子案 C：ready/applied 态冲突只能是 resolved 或 obsolete（本轮未再产出的旧 open 留痕）
+    assert then["conflicts"]["items"]["properties"]["status"].get("enum") == ["resolved", "obsolete"]
     impl_gate = next(item for item in SCHEMA["allOf"]
                      if item.get("if", {}).get("properties", {}).get("source", {}).get("properties", {}).get("mode", {}).get("enum") == ["staged", "range"])
     assert impl_gate["then"]["properties"]["source"]["properties"]["implementation_files"]["minItems"] == 1

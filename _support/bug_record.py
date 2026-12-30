@@ -20,7 +20,8 @@ BACKFLOW_STATUSES = ("pending", "needs_decision", "ready", "applied", "not_appli
 STAGES = ("prod", "integration", "test")
 IMPACT_KINDS = ("prd", "ac", "e2e", "spec")
 IMPACT_ACTIONS = ("update", "confirmed", "pending")
-CONFLICT_STATUSES = ("open", "resolved")
+# obsolete（RFC-20261229-01 子案 C）：分析跑本轮未再产出的旧 open，留痕不签字、不是 open。
+CONFLICT_STATUSES = ("open", "resolved", "obsolete")
 HISTORY_EVENTS = ("bootstrap", "analysis", "decision_applied", "validated", "linked")
 SOURCE_MODES = ("staged", "range", "solution")
 OBJECT_TYPES = ("blob", "symlink", "commit", "unknown")

@@ -71,7 +71,7 @@
           "old": {"type": "string"},
           "new": {"type": "string"},
           "reason": {"type": "string", "minLength": 1},
-          "status": {"enum": ["open", "resolved"]}
+          "status": {"enum": ["open", "resolved", "obsolete"]}
         }
       }
     },
@@ -206,7 +206,7 @@
           "root_cause": {"minLength": 1},
           "impact": {"minItems": 1, "items": {"properties": {"action": {"enum": ["update", "confirmed"]}}}},
           "documents": {"minItems": 1},
-          "conflicts": {"items": {"properties": {"status": {"const": "resolved"}}}}
+          "conflicts": {"items": {"properties": {"status": {"enum": ["resolved", "obsolete"]}}}}
         }
       }
     },

@@ -9,7 +9,7 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 
 1. **确认 canonical 落点**
    - 已有任务卡：读取 `task.json.requirement_root`，确认 `requirement.md` 类型为 `需求变更` 或 `缺陷`。
-   - 新建落点：运行 `atlas change --unit <slug> --requirement <base#R-NN> --report <报告.md> --stage prod|integration|test`。
+   - 新建落点：`--unit` 传**新节点编号**，父落点由 `--requirement` 推导——缺陷 `atlas bug --unit <BUG-YYYYMMDD-NN> --requirement <base#R-NN> --report <报告.md> --stage prod|integration|test`，需求变更 `atlas change --unit <CHG-YYYYMMDD-NN> …`；回推既有变更/缺陷节点时 `--unit` 传其节点编号或路径。
    - `需求变更` 证据住 `work/变更请求.md` 或落点根 `变更请求.md`；`缺陷` 证据住 `work/缺陷报告.md` 或落点根 `缺陷报告.md`（同类型二选一，并存判歧义）；两者都必须有根级 `record.json`。
 
 2. **实现并暂存**
@@ -32,12 +32,12 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
 
 ## 无父级缺陷路由
 
-口头报的历史缺陷若无父级需求条目（`atlas change --unit <落点slug> …` 报「落点不存在」时）：
+口头报的历史缺陷若无父级需求条目可挂（没有能传给 `--requirement` 的 `<base#R-NN>`）：
 
 - **不建变更/缺陷落点**：台账必须锚定既有需求，无父级就不建变更/缺陷节点与 `record.json`。
 - **自建初始需求落点当父级**：`atlas workflow requirement --slug <slug> --text <缺陷应有行为；报告原文可进正文>` → 置 `**状态**：已确认` → `atlas workflow plan --unit <任务卡ID> --requirement <落点>`；走同一条独立审查 verify/finish 门，审查与收口一分不少。
 - `requirement` 落点不落 `record.json` / `缺陷报告.md` / `变更请求.md`（含 `work/` 同名）：报告文件存在时只给 `WARN（缺陷意图）`（不阻断）；`record.json` 仍按类型非法 FAIL。报告原文可进 `requirement.md` 正文或 `work/` 其它文件名。
-- 两个 `--unit` 记号不同：`atlas change` 的 `--unit` 是落点 slug，`atlas workflow plan` 的 `--unit` 是任务卡 ID，不要把 slug 直接当卡 ID。
+- 两个 `--unit` 记号不同：`atlas change` / `atlas bug` 的 `--unit` 是**增量节点编号**（新建传 `BUG-YYYYMMDD-NN` / `CHG-YYYYMMDD-NN`，回推传既有节点编号或路径），`atlas workflow plan` 的 `--unit` 是任务卡 ID，不要混用。
 
 ## 查询与兼容
 

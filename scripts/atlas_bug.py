@@ -16,8 +16,9 @@ if str(HERE.parent) not in sys.path:
 
 from _support.bug_backflow import (
     BackflowError, _apply_transaction, _run, analyze_impact, artifact_paths, bootstrap_defect,
-    dedupe_findings, fingerprint_excludes, resolve_defect_root, run_validators, source_equivalent,
-    source_snapshot, staged_paths, strict_requirement_fields, validate_backflow,
+    dedupe_findings, fingerprint_excludes, merge_conflicts, owned_source_snapshot,
+    resolve_defect_root, run_validators, source_equivalent, staged_paths,
+    strict_requirement_fields, validate_backflow,
 )
 from _support.bug_record import (
     BugRecordError, RECORD_FILE, REPORT_PATH_CHOICES, append_history, dedupe_key_for,
@@ -47,6 +48,13 @@ def _error(exc: Exception, as_json: bool) -> int:
     else:
         print(f"ERROR: {exc}", file=sys.stderr)
     return exit_code_for(cause)
+
+
+def _warn_out_of_scope(paths: list[str], as_json: bool) -> None:
+    """其它活跃卡独占声明的暂存路径已出本节点视野（RFC-20261229-01 子案 B）。"""
+    if paths and not as_json:
+        print("警告：以下暂存文件由其它活跃任务卡声明、未命中本卡 paths，"
+              "已排除出本节点回推视野：" + "、".join(paths), file=sys.stderr)
 
 
 def _mode_and_base(root: Path, value: str | None) -> tuple[str, str | None]:
@@ -170,8 +178,10 @@ def _decision_replacements(root: Path, req_root: Path, record: dict,
     open_ids = {key for key, item in conflict_items.items() if item.get("status") == "open"}
     missing = sorted(open_ids - covered)
     if missing:
-        raise BackflowError("决策未覆盖全部 conflict：" + "、".join(missing),
-                            cause="bug_backflow_pending")
+        raise BackflowError(
+            "决策未覆盖全部 conflict：" + "、".join(missing)
+            + "；若其中有本轮已不再产生的旧冲突，先不带 --decision-file 重跑一次分析",
+            cause="bug_backflow_pending")
     return replacements
 
 
@@ -316,7 +326,10 @@ def run(args: argparse.Namespace, root: Path) -> int:
         return 0
 
     if not args.unit:
-        raise BackflowError("必须提供 --unit <slug>", cause="bug_backflow_missing")
+        raise BackflowError(
+            "必须提供 --unit（回推既有变更/缺陷节点：节点编号 / 落点 slug / 路径；"
+            "新建增量节点：新节点编号 BUG-YYYYMMDD-NN 或 CHG-YYYYMMDD-NN，父落点由 --requirement 推导）",
+            cause="bug_backflow_missing")
     req_root = resolve_defect_root(root, args.unit)
     if (req_root is None
             and any(pattern.fullmatch(args.unit) for pattern in NODE_ID_PATTERNS.values())):
@@ -338,8 +351,10 @@ def run(args: argparse.Namespace, root: Path) -> int:
         kind = getattr(args, "kind", None) or "缺陷"
         if action != "run" or not args.requirement or not args.report or not args.stage:
             raise BackflowError(
-                "落点不存在；有父级需求走 --requirement <slug#R-NN> --report <path> "
-                "--stage <prod|integration|test>（此处 --unit 为落点 slug）；"
+                "落点不存在；新建增量节点：--unit 传新节点编号（缺陷 BUG-YYYYMMDD-NN / "
+                "需求变更 CHG-YYYYMMDD-NN）+ --requirement <slug#R-NN> --report <path> "
+                "--stage <prod|integration|test>，父落点由 --requirement 推导；"
+                "回推既有变更/缺陷节点：--unit 传其节点编号或路径；"
                 "无父级需求的历史遗留缺陷不建变更/缺陷落点、不建 record.json（台账必须锚定需求）："
                 "先运行 `atlas workflow requirement --slug <slug> --text <缺陷应有行为；报告原文可进正文>` "
                 "建自身初始需求落点并置 **状态**：已确认，再 `atlas workflow plan --unit <任务卡ID> "
@@ -374,6 +389,16 @@ def run(args: argparse.Namespace, root: Path) -> int:
     fields, field_findings = strict_requirement_fields(req_root)
     declared = fields.get("类型")
     if field_findings or declared not in REPORT_PATH_CHOICES:
+        if (not field_findings and args.requirement and action == "run"):
+            # 新建意图（带了 --requirement）却把 --unit 指到 base：读新节点编号，不给绕圈指引
+            # （RFC-20261229-01 子案 E）。旧顶层变更/缺陷节点类型合法，不进此分支。
+            raise BackflowError(
+                f"--unit 指向既有需求 {req_root.resolve().relative_to(root.resolve()).as_posix()}"
+                f"（类型 = {declared or '初始需求'}），不是可回推的变更/缺陷节点；"
+                "新建增量节点请把 --unit 改为新节点编号（缺陷 BUG-YYYYMMDD-NN / "
+                "需求变更 CHG-YYYYMMDD-NN），父落点由 --requirement 推导；"
+                "回推既有变更/缺陷节点请传其节点编号或路径",
+                cause="bug_backflow_invalid")
         raise BackflowError("；".join(field_findings or ["requirement.md 类型必须为需求变更或缺陷"]),
                             cause="bug_backflow_invalid")
     if args.requirement and fields.get("关联需求") != args.requirement:
@@ -462,16 +487,20 @@ def run(args: argparse.Namespace, root: Path) -> int:
         mode = "solution"
     excludes = fingerprint_excludes(root, req_root)
     existing_artifacts = artifact_paths(root, req_root, record)
-    source = source_snapshot(root, mode, base, existing_artifacts,
-                             exclude_prefixes=excludes, head=head_override, req_root=req_root)
+    source, ownership_excluded = owned_source_snapshot(
+        root, req_root, mode, base, existing_artifacts,
+        exclude_prefixes=excludes, head=head_override)
+    out_of_scope = sorted(ownership_excluded)
+    _warn_out_of_scope(out_of_scope, args.json)
 
-    def _same_source(snapshot: dict) -> bool:
+    def _same_source(snapshot: dict, owned_out: set[str]) -> bool:
         return (snapshot["sha256"] == record["source"]["sha256"]
-                or source_equivalent(record["source"], snapshot, excludes))
+                or source_equivalent(record["source"], snapshot, excludes,
+                                     ownership_excluded=owned_out))
 
     fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
     if (record.get("backflow_status") == "applied"
-            and _same_source(source) and not fresh["findings"]):
+            and _same_source(source, ownership_excluded) and not fresh["findings"]):
         if args.decision_file:
             replacements = _decision_replacements(
                 root, req_root, record, record["source"]["sha256"], Path(args.decision_file))
@@ -485,7 +514,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
         if changed and not args.dry_run:
             write_record(req_root, record, root=root)
         payload = {"status": "ok", "unchanged": not changed, "unit": args.unit,
-                   "bug": args.unit, "source_sha256": record["source"]["sha256"]}
+                   "bug": args.unit, "source_sha256": record["source"]["sha256"],
+                   "out_of_scope_staged": out_of_scope}
         if args.commit or args.pr:
             payload["links"] = record["links"]
         _emit(payload, args.json)
@@ -509,29 +539,26 @@ def run(args: argparse.Namespace, root: Path) -> int:
                 raise BackflowError("决策文件 path 必须为非空 string", cause="bug_backflow_pending")
             decision_paths.add(item["path"])
     analysis_artifacts = existing_artifacts | decision_paths
-    analysis_source = source_snapshot(root, mode, base, analysis_artifacts,
-                                      exclude_prefixes=excludes, head=head_override, req_root=req_root)
+    analysis_source, _ = owned_source_snapshot(
+        root, req_root, mode, base, analysis_artifacts,
+        exclude_prefixes=excludes, head=head_override)
     impacts, conflicts = analyze_impact(root, req_root, analysis_source, analysis_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
     final_artifacts = analysis_artifacts | set(confirmed)
-    source = source_snapshot(root, mode, base, final_artifacts,
-                             exclude_prefixes=excludes, head=head_override, req_root=req_root)
-    same = _same_source(source)
-    merged = {item.get("id"): dict(item) for item in (record.get("conflicts") or [])
-              if isinstance(item, dict)}
-    for item in conflicts:
-        prior = merged.get(item["id"])
-        if (prior and prior.get("status") == "resolved" and same
-                and item.get("status") == "open"):
-            continue
-        merged[item["id"]] = dict(item)
-    record["conflicts"] = [merged[key] for key in sorted(merged)]
+    source, ownership_excluded = owned_source_snapshot(
+        root, req_root, mode, base, final_artifacts,
+        exclude_prefixes=excludes, head=head_override)
+    same = _same_source(source, ownership_excluded)
+    record["conflicts"] = merge_conflicts(
+        record.get("conflicts") or [], conflicts, same=same,
+        allow_obsolete=not args.decision_file)
     if same:
+        status_by_id = {item.get("id"): item.get("status") for item in record["conflicts"]}
         for item in impacts:
             conflict_id = item.get("conflict_id")
             if (item.get("action") == "pending" and conflict_id
-                    and merged.get(conflict_id, {}).get("status") == "resolved"):
+                    and status_by_id.get(conflict_id) == "resolved"):
                 item["action"] = "update"
     if args.root_cause is not None:
         record["root_cause"] = args.root_cause
@@ -540,8 +567,9 @@ def run(args: argparse.Namespace, root: Path) -> int:
     replacements = []
     if args.decision_file:
         baseline_artifacts = existing_artifacts | set(confirmed)
-        decision_baseline = source_snapshot(root, mode, base, baseline_artifacts,
-                                            exclude_prefixes=excludes, head=head_override, req_root=req_root)
+        decision_baseline, _ = owned_source_snapshot(
+            root, req_root, mode, base, baseline_artifacts,
+            exclude_prefixes=excludes, head=head_override)
         replacements = _decision_replacements(root, req_root, record,
                                               decision_baseline["sha256"],
                                               Path(args.decision_file))
@@ -550,7 +578,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
     if args.dry_run:
         _emit({"status": "conflict" if open_conflicts and not replacements else "ok",
                "unit": args.unit, "bug": args.unit, "source": source, "impacts": impacts,
-               "conflicts": open_conflicts, "would_update": sorted(final_artifacts)}, args.json)
+               "conflicts": open_conflicts, "would_update": sorted(final_artifacts),
+               "out_of_scope_staged": out_of_scope}, args.json)
         return 2 if open_conflicts and not replacements else 0
 
     if open_conflicts and not replacements:
@@ -561,7 +590,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
                      and previous_root_cause == record.get("root_cause"))
         if unchanged:
             _emit({"status": "ok", "unchanged": True, "unit": args.unit, "bug": args.unit,
-                   "source_sha256": source["sha256"]}, args.json)
+                   "source_sha256": source["sha256"], "out_of_scope_staged": out_of_scope}, args.json)
             return 0
         record["backflow_status"] = "needs_decision"
         append_history(record, "analysis", source_sha256=source["sha256"],
@@ -569,6 +598,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
         write_record(req_root, record, root=root)
         _emit({"status": "conflict", "cause": "bug_backflow_pending",
                "unit": args.unit, "bug": args.unit, "conflicts": open_conflicts,
+               "out_of_scope_staged": out_of_scope,
                "record": (req_root / RECORD_FILE).relative_to(root).as_posix()}, args.json)
         return 2
     if not str(record.get("root_cause") or "").strip():
@@ -593,6 +623,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
            "backflow_status": record["backflow_status"], "stage": record["stage"],
            "stage_source": stage_source, "source_sha256": record["source"]["sha256"],
            "changed_documents": [item["path"] for item in record["documents"]],
+           "out_of_scope_staged": out_of_scope,
            "validators": results}, args.json)
     return 0
 

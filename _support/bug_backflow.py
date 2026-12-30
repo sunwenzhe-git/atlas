@@ -24,11 +24,11 @@ from _support.bug_record import (
 from _support.layout import LayoutError, load_layout
 from _support.semver import parse as parse_semver
 from _support.siblings import load_module
-from _support.workflow_context import select_specs
+from _support.workflow_context import hit_path, select_specs
 from _support.workflow_plan import (
     INCREMENT_CONTAINERS, NODE_ID_PATTERNS, PlanError, REQUIREMENT_DOC_FILE,
     REQUIREMENT_RELATED_RE, REQUIREMENT_TYPES, _requirement_item_exists,
-    load_tasks, read_requirement_fields,
+    load_tasks, logical_requirement_root_ref, read_requirement_fields,
     requirement_lineage_base, requirement_lineage_nodes, requirement_relation_findings,
     requirement_type,
     resolve_related_requirement, resolve_requirement_ref, strip_fences,
@@ -162,8 +162,14 @@ def _increment_destination(root: Path, slug: str, target: Path,
         node_id = slug
     if NODE_ID_PATTERNS[container].fullmatch(node_id) is None:
         pattern = "CHG-YYYYMMDD-NN" if container == "changes" else "BUG-YYYYMMDD-NN"
+        other = "bugs" if container == "changes" else "changes"
+        hint = ""
+        if NODE_ID_PATTERNS[other].fullmatch(node_id) is not None:
+            # 编号前缀对应另一种类型：指到正确入口（RFC-20261229-01 子案 E）
+            hint = ("；`BUG-` 对应缺陷：用 `atlas bug` 或 `--kind 缺陷`" if container == "changes"
+                    else "；`CHG-` 对应需求变更：用 `atlas change` 或 `--kind 需求变更`")
         raise BackflowError(
-            f"增量节点编号非法：{node_id!r}（须为 {pattern}）",
+            f"增量节点编号非法：{node_id!r}（须为 {pattern}）{hint}",
             cause="bug_backflow_missing")
     parent = base / container
     if parent.is_symlink():
@@ -360,8 +366,64 @@ def fingerprint_excludes(root: Path, req_root: Path) -> tuple[str, ...]:
     return tuple(prefix for prefix in (*PROCESS_ARTIFACT_PREFIXES, req_rel) if prefix)
 
 
+def ownership_exclusion(root: Path, req_root: Path, staged_paths: list[str]) -> set[str]:
+    """其它活跃卡独占声明的暂存路径（RFC-20261229-01 子案 B）。
+
+    逐文件口径：命中任一**其它活跃卡**的 `paths` 且未命中**本节点卡**的 `paths` 才出视野。
+    本节点无活跃卡、或本卡未声明 `paths` ⇒ 不过滤（视野保持全集）；本卡与其它卡同时
+    命中的路径留在本节点视野；卡面 / 布局读不出来 ⇒ 不过滤。
+    """
+    try:
+        logical = logical_requirement_root_ref(root, req_root)
+        own: set[str] = set()
+        others: list[str] = []
+        for task in load_tasks(root / ".atlas" / "tasks"):
+            patterns = [p for p in (task.get("paths") or []) if isinstance(p, str) and p.strip()]
+            owner = str(task.get("requirement_root") or "")
+            try:
+                owner = logical_requirement_root_ref(root, root / owner) if owner else ""
+            except (LayoutError, PlanError, OSError, ValueError):
+                pass
+            if owner == logical:
+                own.update(patterns)
+            else:
+                others.extend(patterns)
+        if not own:
+            return set()
+    except (LayoutError, PlanError, OSError, ValueError):
+        return set()
+    return {path for path in staged_paths
+            if any(hit_path(path, glob) for glob in others)
+            and not any(hit_path(path, glob) for glob in own)}
+
+
+def owned_source_snapshot(root: Path, req_root: Path, mode: str, base: str | None,
+                          artifact_paths: set[str], *, trees: list[dict] | None = None,
+                          exclude_prefixes: tuple[str, ...] | None = None,
+                          head: str | None = None) -> tuple[dict, set[str]]:
+    """按卡归属收窄的实现快照：返回 (快照, 出视野的其它卡路径)。
+
+    排除集在 `source_snapshot` 的非 blob 拒绝之前生效——其它卡暂存的 symlink /
+    子模块不炸本节点回推。solution 模式只看方案层文档，不涉及归属，原样透传。
+    """
+    if mode == "solution":
+        return source_snapshot(root, mode, base, artifact_paths, trees=trees,
+                               exclude_prefixes=exclude_prefixes, head=head,
+                               req_root=req_root), set()
+    excluded = tuple(exclude_prefixes or ())
+    probe = _raw_entries(root, mode, base, trees, head=head)
+    staged = [entry["path"] for entry in probe
+              if entry["path"] not in artifact_paths
+              and not _excluded_implementation(entry["path"], excluded)]
+    ownership_excluded = ownership_exclusion(root, req_root, staged)
+    snapshot = source_snapshot(root, mode, base, set(artifact_paths) | ownership_excluded,
+                               trees=trees, exclude_prefixes=excluded, head=head)
+    return snapshot, ownership_excluded
+
+
 def source_equivalent(record_source: dict, snapshot: dict,
-                      exclude_prefixes: tuple[str, ...]) -> bool:
+                      exclude_prefixes: tuple[str, ...], *,
+                      ownership_excluded: set[str] | None = None) -> bool:
     if any(record_source.get(key) != snapshot.get(key) for key in ("mode", "base", "head")):
         return False
     if record_source.get("mode") == "solution":
@@ -378,8 +440,10 @@ def source_equivalent(record_source: dict, snapshot: dict,
             for item in items if isinstance(item, dict)
         )
 
+    owned_out = ownership_excluded or set()
     recorded = [item for item in record_source.get("implementation_files", [])
                 if isinstance(item, dict)
+                and str(item.get("path", "")) not in owned_out
                 and not _excluded_implementation(str(item.get("path", "")), exclude_prefixes)]
     return identity(recorded) == identity(snapshot.get("implementation_files", []))
 
@@ -622,6 +686,32 @@ def _occurrences(path: Path, token: str) -> list[int]:
 def _stable_id(prefix: str, *values: str) -> str:
     raw = "\0".join(values).encode("utf-8")
     return f"{prefix}-{hashlib.sha256(raw).hexdigest()[:12]}"
+
+
+def merge_conflicts(previous: list[dict], current: list[dict], *, same: bool,
+                    allow_obsolete: bool) -> list[dict]:
+    """旧 `conflicts` 与本轮产出合并（RFC-20261223-05 §2.2 + RFC-20261229-01 子案 C）。
+
+    - 同 ID 且旧为 `resolved`、源未变、本轮为 `open` ⇒ 保留既有签字；
+    - `allow_obsolete`（仅无决策文件的分析跑）：旧 `open` 本轮未再产出 ⇒ 置 `obsolete`
+      留痕。带决策文件的跑**不转**——那一跑的分析快照排除了签字目标文档
+      （`analysis_artifacts |= decision_paths`），「本轮没出现」不等于「已失效」；
+    - 本轮重新出现的条目覆盖回 `open`（旧状态非 `resolved` 不走保留分支）。
+    """
+    merged = {item.get("id"): dict(item) for item in (previous or []) if isinstance(item, dict)}
+    current_ids = set()
+    for item in current or []:
+        current_ids.add(item["id"])
+        prior = merged.get(item["id"])
+        if (prior and prior.get("status") == "resolved" and same
+                and item.get("status") == "open"):
+            continue
+        merged[item["id"]] = dict(item)
+    if allow_obsolete:
+        for item in merged.values():
+            if item.get("status") == "open" and item.get("id") not in current_ids:
+                item["status"] = "obsolete"
+    return [merged[key] for key in sorted(merged)]
 
 
 def analyze_impact(root: Path, req_root: Path, source: dict,
@@ -982,7 +1072,10 @@ def _apply_transaction(root: Path, req_root: Path, record: dict,
                 raise BackflowError(f"冲突新值未落入文档：{conflict['path']}", cause="bug_backflow_pending")
         record["documents"] = documents
         record["decisions"].extend(ordered_decisions)
-        record["conflicts"] = [{**item, "status": "resolved"} for item in record["conflicts"]]
+        # 只把本轮签字覆盖的 open 置 resolved；obsolete（留痕）与既有 resolved 原样保留
+        # （RFC-20261229-01 子案 C：全量刷 resolved 会让 obsolete 缺 decision 而整体回滚）。
+        record["conflicts"] = [{**item, "status": "resolved"} if item.get("status") == "open" else item
+                               for item in record["conflicts"]]
         record["impact"] = [{**item, "action": "update" if item.get("conflict_id") else "confirmed"}
                             for item in record["impact"]]
         record["backflow_status"] = "ready"
@@ -1250,14 +1343,15 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None, *
                 and isinstance(scope_obj.get("trees"), list):
             trees = scope_obj["trees"]
     try:
-        snapshot = source_snapshot(root, "staged", None,
-                                   artifacts - legacy_implementation_artifacts,
-                                   trees=trees, exclude_prefixes=excludes)
+        snapshot, ownership_excluded = owned_source_snapshot(
+            root, req_root, "staged", None, artifacts - legacy_implementation_artifacts,
+            trees=trees, exclude_prefixes=excludes)
     except BackflowError as exc:
         return {"applicable": True, "findings": [str(exc)], "warnings": [],
                 "cause": exc.cause, "artifacts": {}}
     if (snapshot["sha256"] != record["source"]["sha256"]
-            and not source_equivalent(record["source"], snapshot, excludes)):
+            and not source_equivalent(record["source"], snapshot, excludes,
+                                      ownership_excluded=ownership_excluded)):
         return {"applicable": True, "findings": ["实现 diff 已变化，回推记录过期"],
                 "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
     findings.extend(index_worktree_findings(root, snapshot, artifacts))

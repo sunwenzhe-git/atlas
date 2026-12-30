@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from _support import review_scope_core as scope_core
-from _support.layout import review_artifact_prefixes
+from _support.layout import TASK_CARD_PREFIX, review_artifact_prefixes
 from _support.workflow_context import hit_path
 from _support.workflow_finish import (
     MODE_UNPROVEN_WHY, _scope_mode_unproven, declared_review_extras, read_delivery,
@@ -325,7 +325,9 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
             changed.append(p)
     prefixes = review_artifact_prefixes(root)
     extra_review = [q for q in extra if q.startswith(prefixes)]
-    extra_other = [q for q in extra if not q.startswith(prefixes) and q not in allowed_extra]
+    # 与封口门同口径（RFC-20261229-01 子案 A）：任务卡面是流程产物，不算漂移
+    extra_other = [q for q in extra if not q.startswith(prefixes)
+                   and q not in allowed_extra and not q.startswith(TASK_CARD_PREFIX)]
     # 未进暂存面的实审文件：tracked 且与 HEAD 无差异的文件 `git add` 不产生条目——其内容仍
     # 等于实审记录才算满足；读不到（未 tracked / 已取消暂存）即「未暂存」。
     still_missing = []

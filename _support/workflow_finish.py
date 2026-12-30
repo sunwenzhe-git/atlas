@@ -30,7 +30,8 @@ from _support.bug_backflow import declared_artifacts, validate_backflow
 from _support.e2e_index_core import MAIN_COLUMNS, status_reason_presence_issue, status_vocab_issues
 from _support.governance_io import atomic_write_bytes
 from _support.guarded_continuation import WriteLock, WriteLockError, fsync_dir
-from _support.layout import Layout, LayoutError, load_layout, review_artifact_prefixes
+from _support.layout import (
+    Layout, LayoutError, TASK_CARD_PREFIX, load_layout, review_artifact_prefixes)
 from _support.prd_tables import section_text
 from _support.review_policy import validate_report_data, validate_v2_report_fields
 from _support.siblings import load_module
@@ -333,7 +334,12 @@ def _scope_matches(root: Path, data: dict, *,
     prefixes = review_artifact_prefixes(root)
     extra_review = [q for q in extra if q.startswith(prefixes)]
     extra_bug = [q for q in extra if q in (allowed_extra or set())]
-    extra_other = [q for q in extra if not q.startswith(prefixes) and q not in (allowed_extra or set())]
+    # 任务卡面是流程产物（RFC-20261229-01 子案 A）：审查者不审它，新鲜度门对 `.atlas/`
+    # 早已豁免；放行只改「卡面可与代码同提交」，产品代码的覆盖要求不动（extra_other 仍红）。
+    # 多树成员路径形如 `<member>/.atlas/tasks/...` 不命中根相对前缀，保守保持红。
+    extra_card = [q for q in extra if q.startswith(TASK_CARD_PREFIX)]
+    extra_other = [q for q in extra if not q.startswith(prefixes)
+                   and q not in (allowed_extra or set()) and not q.startswith(TASK_CARD_PREFIX)]
     # 未改动的 tracked 文件进不了暂存面（`git add` 不产生条目）：索引/工作树与 HEAD
     # 无差异且内容摘要与实审记录一致 ⇒ 视为满足。v2 的已提交删除同样靠按树重建判定。
     still_missing = []
@@ -372,7 +378,8 @@ def _scope_matches(root: Path, data: dict, *,
                      + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
     if _scope_mode_unproven(scope):
         parts.append(MODE_UNPROVEN_WHY)
-    if not parts and extra_bug:
+    if not parts and (extra_bug or extra_card):
+        # 差额只有合法产物（回推白名单 ∪ 任务卡面）⇒ 放行
         return True, ""
     if not parts and absorbed:
         # 差额全部来自「tracked 且与 HEAD 无差异」的实审文件（不可能进暂存面）⇒ 放行

@@ -351,11 +351,18 @@ def _resolve_plan_requirement(root: Path, raw_req: str) -> tuple[Path | None, st
             requirement_prefix = f"{assets_rel}/requirements/"
         except (LayoutError, ValueError):
             requirement_prefix = "product/requirements/"
+        # 含分隔符 / 路径前缀的引用：解析已试过实体路径与 requirements 根相对形态，
+        # 不再挂「直填文本已退役」归因，但保留建落点指引（RFC-20261229-01 子案 F）。
         path_like = (Path(ref_text).is_absolute()
+                     or "/" in ref_text or "\\" in ref_text
                      or ref_text.startswith("requirements/")
                      or ref_text.startswith(requirement_prefix))
         if path_like:
-            return None, f"需求落点引用无法解析：{raw_req}"
+            return None, (
+                f"需求落点引用无法解析：{raw_req}"
+                "（已查：实体路径 / requirements 根相对路径 / 裸 slug / 裸节点 ID）；"
+                "先运行 `atlas workflow requirement --slug <slug> --text <文本>` 建需求落点，"
+                "置 **状态**：已确认 后再运行 plan --requirement <落点>")
         return None, (
             f"需求落点引用无法解析：{raw_req}（需求直填文本/普通文件通道已退役）；"
             "先运行 `atlas workflow requirement --slug <slug> --text <文本>` 建需求落点，"
@@ -460,9 +467,10 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
             "（solution 成员卡运行 `atlas solution task create --requirement <REQ> --apply`）",
             code=2)
 
+    skipped_acs: list[dict] = []
     try:
         tasks = decompose_requirement(root, req_text, args.unit, split=split,
-                                      root_mode=True)
+                                      root_mode=True, skipped_acs=skipped_acs)
     except PlanError as exc:
         return die(str(exc))
 
@@ -589,6 +597,8 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
                          "split_source": ("split_file" if split is not None
                                           else "requirement"),
                          "orphans": orphans, "archived_skipped": archived_skipped,
+                         # 被判为不变声明、未认领的 AC 提及（RFC-20261229-01 子案 D-2）
+                         "skipped_acs": skipped_acs,
                          "requirement": requirement_change_package_summary(root, req_root)}
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -2477,7 +2487,7 @@ def main() -> int:
     p_plan = sub.add_parser("plan", help="根据需求分解任务并生成任务卡 (Task Cards)", parents=[common])
     p_plan.add_argument("--unit", required=True, help="大任务标识")
     p_plan.add_argument("--requirement",
-                        help="需求落点（必填；实体目录 / requirement.md / 逻辑 slug / 裸 CHG-id/BUG-id / 唯一归档回落；普通文本或普通文件 exit 2）")
+                        help="需求落点（必填；实体目录 / requirement.md / 逻辑 slug / 裸 CHG-id/BUG-id / requirements 根相对形态 <base>/bugs|changes/<ID> / 唯一归档回落；普通文本或普通文件 exit 2）")
     p_plan.add_argument("--prune-orphans", action="store_true",
                         help="删除本轮不再生成的纯机器骨架 todo 孤儿卡（默认只报告；在途/含人工产物/跨需求卡始终保留）")
     p_plan.add_argument("--paths", nargs="+", default=None,
