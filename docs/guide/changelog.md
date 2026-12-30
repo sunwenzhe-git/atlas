@@ -6,6 +6,11 @@
 
 ---
 
+## [v0.7.0-beta.11] - 2026-12-30
+
+- fix(tooling,docs): 2026-12-30 月复盘预防三项——`preflight` 在改测试/平台夹具/账本/判据面时自动并入 `tests/test_sync_artifacts.py`（只读 `--check`）做联动税检查、`tests/ci_smoke.list` 加 4 个 Windows 换行/写盘回归节点；`shared/closeout.md` 与 `duty-review/README.md` 去掉手抄的「同根归纳」计数并澄清 `atlas report` 自动建的 issue 仍入对照池；`DESIGN.md` 新增 D243/D244（发版批次化/tag↔npm 账实核对、观察室超限整理规则，规则面无新门）。
+- fix(workflow,review,report): 自感知上报四案（#157–#160，`RFC-20261230-01`，决策行 `DESIGN.md` D242）：① `--staged` 派工单「审查范围」按 round 列出全部暂存候选（剔审查产物与 `.atlas/tasks/`）并要求纳入 `selected[]`/`completed[]`，round ≥ 2 指向本轮必审、继承条目不重复写入；契约 §10.1 新增 `--staged 应审口径` 单源正文；agent-pointer 写准同树交错三前提与 worktree/严格串行主推荐；② `plan` AC 认领补 9 个参照短语与有界否定正则（回归基准 / 充分修饰的否定句不认领，动词闭集与窗口机制不动；残余误跳仍走 `skipped_acs` + WARN）；③ `finish`/`archive` 归档后对未暂存/未跟踪账本输出 `git add -- "<归档目录>"` 提醒（不自动暂存）；`worktree merge` 合并前采 `atlas_check --fast` 基线，仅本次合并新引入/加重的失败判退出 1 并给撤销提示，合并前已存在且签名未变的存量失败逐条列出但不退出 1、不给撤销建议；④ `atlas report` 增 `--offline` / `--dry-run` / `--json` / `--sync-offline <文件>`：默认凭据链加 `GIT_TERMINAL_PROMPT=0`，默认上云失败仅落本地退出 1、显式离线/预览退出 0、参数/文件/落盘错退出 2，离线文件首行带完整标题/kind/trigger 元数据头，补传成功回写 `synced` 防重复投递。升级注意：采纳仓先 `install.sh --update` / `atlas update` 刷新 `.atlas` 载荷并重跑接线刷新 AGENTS.md 指针块后生效。
+
 ## [v0.7.0-beta.10] - 2026-12-30
 
 - fix(workflow): 多卡归属与增量入口六缺陷（#152–#155，`RFC-20261229-01`）：① finish / progress 的内容封口对暂存面里的卡面产物 `.atlas/tasks/**` 放行，多出的产品代码仍判 `scope_stale`；② 需求变更 / 缺陷回推的实现快照按卡归属收窄——命中其它活跃卡 `paths` 且未命中本卡 `paths` 的暂存路径出视野（stderr WARN + JSON `out_of_scope_staged`，`validate_backflow` 同口径，无主路径留视野）；③ 不带 `--decision-file` 的分析跑把本轮未再产出的旧 `open` 冲突标 `obsolete`（留痕不签字），事务落盘只刷本轮签字的 `open`，`record.json` schema 的 `conflicts[].status` 增 `obsolete`；④ `plan` 的 AC 认领按分句窗口判定——「精确不变短语 ∧ 无肯定认领动词」的提及不认领（JSON `skipped_acs` + WARN），`affected_domains` 以机器行为准、键缺时按 AC 定义所在 `<slug>-facts.md` 反查作建议值（`plan` 落卡与派工清单 `domains.ac` 同源，不再按 AC 编号中段猜域；solution 成员卡 `task create` 路径未在本批收敛，已挂观察行）；⑤ `atlas change` / `atlas bug` 的 `--unit` 文案与报错统一为「新建传新节点编号（`BUG-` / `CHG-YYYYMMDD-NN`），回推传既有节点编号或路径」，`--unit` 指向既有需求时在类型门给引导；⑥ `plan --requirement` 认 `<base>/bugs|changes/<ID>` 两段逻辑形态。
