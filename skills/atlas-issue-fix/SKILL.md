@@ -28,6 +28,8 @@ description: >
 
 1. **是不是已修 / 已有裁决**
    - `git log --oneline -20 -- <相关路径>`；查 `proposals/`、`duty-review/QUEUE.md`、`duty-review/bugs.md`。
+   - 续报先核对原 issue、修复提交和原 RFC 理由：用修复版重放反例，区分同案重投、修法偏离原意和新边界。不能仅凭「复验」字样判重复。
+   - 源仓新缺陷按 `duty-review/README.md` §4 入库。流水线上报先查重、脱敏并核实投递授权；新报走 `atlas report`，已有离线记录只用 `atlas report --sync-offline <文件>`，不把队列文件当正文重投。
    - 已修且出库：回 issue 给提交/发版锚，不重做。
    - 想推翻已落裁决：先给旧行号 + 新证据（DR1），否则进废案区。
 2. **改动面车道（先定这个，优先于问题类型）**
@@ -57,7 +59,7 @@ description: >
 1. 在 `proposals/` 写 `RFC-YYYYMMDD-NN-<slug>.md`（编号取现有最大号顺延）。至少包含：
    - 现象与取证（file:line / 命令输出 / issue 引文，不写产品业务上下文）；
    - 决策与取舍（含最强反方 + 证伪条件）；
-   - 改动面清单、验收断言、兼容性影响；
+   - 改动面清单、验收断言、兼容性影响；从触发形态查写入者、读取者、独立计算者，沿调用链找同一行为的其他实现。原表逐项写「入口/输入 → 应同或应异 → 同修或不适用的理由 → 验证」，未命中写检索范围。新增名单须说明为何不能复用既有判据。
    - 门类 RFC（新增门/WARN 升 FAIL）按 `RFC-20261223-03` 附 `research/decisions/` 决议记录；
      非门类写「不适用（非门类）」。
 2. 派 **A/B 两路 fresh-context 独立评审**（只读不改）：
@@ -86,13 +88,16 @@ description: >
 6. 修改者不得靠既有「判不立项/维持现状」旧裁决挡维护者本次明确诉求；但设计冲突仍须
    先走 §2 的方案评审。
 
+7. **提交前独立复验**（重报修复或慢车道缺陷修复，纯文案除外）：复用实现审查中的 fresh-context 只读审查者；无现有审查时由非作者独立复核。重放原触发形态和另一个入口或失败点，判据类附真实样本@commit 和应判不中的反例。
+   - 原报告每个根因一行：输入、预期、实际、差异解释与残留。残留未清或无法验证不得收口，修正后只重跑受影响项，逐轮追加结果。本案残留不另建单，独立新案来源按 `shared/global-rules.md` §15。
+
 ## 3. 快车道 / 小修：Red First + 最小 diff
 
 1. **复现**：给出稳定复现的命令/输入/环境；复现不了就回 issue 补证据，不猜。
 2. **先红测试**：写一条必红断言（`shared/closeout.md` 步骤 4 A 档）。红必须是断言失败，
    不是导入/收集/夹具错误。
 3. **纵向切片**：一条行为 → 一条红断言 → 最小实现到绿 → 下一条；切片内只跑目标测试子集。
-4. **最小 diff**：不顺手重构无关代码；空值/边界/特殊字符兜底。
+4. **最小 diff**：同一行为的兄弟实例不算无关重构，逐项核对并守住授权范围；空值/边界/特殊字符兜底。
 5. **回归范围与 bug 台账**：
    - 查调用方与相邻门；逃逸缺陷必须补可复现回归或 M 系列变异钉。
    - 新流水线缺陷按环登记进 `duty-review/bugs.md`（经 `atlas_ledger.py append`，带日期/状态/
@@ -109,10 +114,8 @@ description: >
   `rm -rf /tmp/probe && mkdir -p /tmp/probe && bash install.sh --target /tmp/probe --force`。
 - 新增 skill：`tests/test_install_selfcheck.py::NON_RING_SKILLS` 加名；`shared/gates.md`
   白名单文案同行改；`docs/map/index.md` 的 skills 计数锚同步；`SKILL.md` 字符数 < 20000；
-  installer golden 按「先落本批提交 → 在该提交的临时 worktree 里
-  `harness.py --record` → golden 作第二批提交」录制；预期动 `fresh.json`/`update.json`/
-  `dry-run-fresh.json` 与 `guard-dirty`/`guard-untracked` 的包文件哈希（新增 skill 与
-  `shared/gates.md` 文案变会改载荷）；出现这些之外的差异即烤入并行 WIP，作废重录。
+  改装配载荷时按「本批提交 → 该提交的干净 worktree 隔离录制候选 → 人工核准后单独提交快照」对账。
+  用 `proposals/RFC-20261103-04-installer-golden/harness.py --check` 核对八场景；行为变化不得靠重录掩盖。
 - 门判据改动：按 `shared/global-rules.md` §6 做四段变异证明（基线 GREEN → 注入 RED →
   逐字节还原 → GREEN），并在 `shared/gates.md` 登记 M 编号。
 
@@ -125,7 +128,7 @@ description: >
 3. 步骤 2 装配面核对：selfcheck + 空目录探针；改了副本面再对账。
 4. 步骤 5 回灌：触装配面的 `feat`/`fix` 批在 `CHANGELOG.md` `[Unreleased]` 至少一行；纯
    `docs`/`test`/`chore` 批豁免（`shared/closeout.md` 批次 changelog 规则；guard 目前 shadow）。
-5. 步骤 7 提交：只 `git add` 本批文件；提交信息写交付面（做了什么/判据/取证），不写会话
+5. 步骤 7 提交：重报修复与慢车道缺陷修复（纯文案除外）先核对 §2 的复验结论；只 `git add` 本批文件；提交信息写交付面（做了什么/判据/取证），不写会话
    被否方案；RFC 状态回填只放在后续提交（避免 amend 自指）。
 6. 步骤 13 清账：`python3 scripts/atlas_defer.py report`；存在到期 open 项不得宣称收口完成。
 7. 回 issue：给证据、提交/发版锚；引用真实编号（`#N` / `M*` / `D*`），不造编号；可关闭时按

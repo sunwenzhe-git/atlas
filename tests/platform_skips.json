@@ -2,7 +2,7 @@
   "baselines": {
     "macos": {
       "accepted_skips": 12,
-      "collected": 3606,
+      "collected": 3685,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -16,7 +16,7 @@
     },
     "ubuntu-posix": {
       "accepted_skips": 12,
-      "collected": 3606,
+      "collected": 3685,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -30,7 +30,7 @@
     },
     "windows-git-bash": {
       "accepted_skips": 27,
-      "collected": 3606,
+      "collected": 3685,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -46,7 +46,7 @@
     },
     "windows-native": {
       "accepted_skips": 32,
-      "collected": 3606,
+      "collected": 3685,
       "raw_01e74c0_collected": 3405,
       "triggered_runtime_guards": [
         "tests/test_ablation_guard_corpus.py::test_corpus_runs_against_host",
@@ -1384,6 +1384,7 @@
     "tests/test_shared_kernel.py",
     "tests/test_skill_apply.py",
     "tests/test_skill_atlas_ablate.py",
+    "tests/test_skill_atlas_issue_fix.py",
     "tests/test_skill_e2e.py",
     "tests/test_skill_frontmatter.py",
     "tests/test_skill_onegate.py",

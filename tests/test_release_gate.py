@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import io
+import json
 import os
+import shutil
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -561,6 +565,7 @@ def test_cmd_publish_only_runs_full_ci_gate_and_tags_head_sha(monkeypatch, tmp_p
     (tmp_path / "package.json").write_text(json.dumps({"version": "0.9.0-beta.1"}), encoding="utf-8")
     monkeypatch.setattr(release, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(release, "sync_guide_mirror", lambda *a, **k: False)
+    monkeypatch.setattr(release, "run_golden_preflight", lambda *a, **k: None)
     seen_cmds: list[object] = []
     seen_gate: list[tuple[str, str]] = []
 
@@ -693,6 +698,7 @@ def test_cmd_release_rejects_dirty_worktree_before_tests_and_sync(monkeypatch, c
     monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.2")
     monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: calls.__setitem__("proxy", calls["proxy"] + 1) or True)
     monkeypatch.setattr(release, "check_release_commit_scope", lambda *a, **k: None)
+    monkeypatch.setattr(release, "run_golden_preflight", lambda *a, **k: None)
     monkeypatch.setattr(release, "run_test_suite", lambda *a, **k: calls.__setitem__("tests", calls["tests"] + 1))
     monkeypatch.setattr(release, "sync_version_files", lambda *a, **k: (calls.__setitem__("sync", calls["sync"] + 1), ["README.md"])[1])
 
@@ -775,6 +781,7 @@ def test_skip_local_preflight_short_circuits_before_last_tag_and_enforces_mutex(
     monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.3")
     monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: True)
     monkeypatch.setattr(release, "check_release_commit_scope", lambda *a, **k: None)
+    monkeypatch.setattr(release, "run_golden_preflight", lambda *a, **k: None)
     monkeypatch.setattr(release, "sync_version_files", lambda *a, **k: [])
     monkeypatch.setattr(
         release, "run_version_sensitive_tests",
@@ -795,3 +802,393 @@ def test_skip_local_preflight_short_circuits_before_last_tag_and_enforces_mutex(
     monkeypatch.setattr(release, "verify_npm_live", lambda *a, **k: True)
     release.cmd_release(auto=True, dry_run=False, skip_local_preflight=True)
     assert v_called == 1 and ci_called == 1
+
+
+# ── G/P8：发版前装配快照只读前置 ─────────────────────────────────────────────
+
+GOLDEN_REL = "proposals/RFC-20261103-04-installer-golden"
+FIXTURE_HARNESS = """#!/usr/bin/env python3
+import argparse
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+
+def _load_real():
+    path = Path(__file__).with_name("_real_harness.py")
+    spec = importlib.util.spec_from_file_location("_fixture_real_harness", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+compare_split = _load_real().compare_split
+SCENARIOS = ("fresh", "update", "dry-run-fresh", "guard-dirty",
+             "guard-untracked", "ablation-active", "invalid-config", "missing-layout")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--record", action="store_true")
+    ap.add_argument("--golden-dir", required=True)
+    args = ap.parse_args()
+    if not args.record:
+        return 2
+    out = Path(args.golden_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for name in SCENARIOS:
+        line = ("         本副本（fixture-stamp）与当前源包（<SOURCE_DIGEST>）不一致——覆盖自负。"
+                if name == "guard-untracked" else f"ok {name}")
+        data = {
+            "scenario": name,
+            "installer": ["python", "<PKG>/mini_installer.py"],
+            "runs": [{"args": ["--target", "<ROOT>"], "exit": 0, "output": [line]}],
+            "tree": {"files": {"a.txt": "a" * 64}, "dirs": ["."]},
+        }
+        (out / f"{name}.json").write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\\n",
+            encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"""
+
+
+@pytest.fixture(scope="module")
+def golden_repo(tmp_path_factory):
+    """跨平台最小确定性 Python 录制器夹具（不调 bash、不依赖 git archive/真仓）。"""
+    root = tmp_path_factory.mktemp("golden-fixture-repo")
+    rel_dir = root / GOLDEN_REL
+    rel_dir.mkdir(parents=True)
+    (rel_dir / "harness.py").write_text(FIXTURE_HARNESS, encoding="utf-8")
+    # 真实 compare_split 实现来自仓内 harness.py 单源
+    shutil.copy2(PKG_ROOT / GOLDEN_REL / "harness.py", rel_dir / "_real_harness.py")
+    subprocess.run(
+        [sys.executable, str(rel_dir / "harness.py"), "--record",
+         "--golden-dir", str(rel_dir)],
+        cwd=root, check=True, capture_output=True,
+    )
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "config", "user.name", "t")
+    _git(root, "config", "core.autocrlf", "false")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "init")
+    return root
+
+
+def _clone_golden_repo(src: Path, tmp_path: Path) -> Path:
+    dest = tmp_path / "repo"
+    subprocess.run(["git", "clone", "-q", str(src), str(dest)], check=True, capture_output=True)
+    _git(dest, "config", "user.email", "t@example.com")
+    _git(dest, "config", "user.name", "t")
+    _git(dest, "config", "core.autocrlf", "false")
+    return dest
+
+
+def _worktree_count(repo: Path) -> int:
+    out = _git(repo, "worktree", "list", "--porcelain")
+    return sum(1 for line in out.splitlines() if line.startswith("worktree "))
+
+
+def _mut_candidate(cand: Path, label: str) -> None:
+    def edit(name: str, mutate) -> None:
+        path = cand / f"{name}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        mutate(data)
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    if label == "hash":
+        edit("fresh", lambda d: d["tree"]["files"].__setitem__(
+            next(iter(d["tree"]["files"])), "0" * 64))
+    elif label == "exit":
+        edit("fresh", lambda d: d["runs"][0].update(exit=1))
+    elif label == "output":
+        edit("fresh", lambda d: d["runs"][0]["output"].__setitem__(
+            0, d["runs"][0]["output"][0] + " DRIFT"))
+    elif label == "guard-digest":
+        edit("guard-untracked", lambda d: d["runs"][0].__setitem__(
+            "output", [ln.replace("<SOURCE_DIGEST>", "0123456789abcdef")
+                       for ln in d["runs"][0]["output"]]))
+    elif label == "scenario":
+        edit("fresh", lambda d: d.__setitem__("scenario", "drift"))
+    elif label == "installer":
+        edit("fresh", lambda d: d["installer"].__setitem__(1, "<PKG>/other.py"))
+    elif label == "extra-key":
+        edit("fresh", lambda d: d.__setitem__("extra", True))
+    elif label == "run-keys":
+        edit("fresh", lambda d: d["runs"][0].pop("args"))
+    elif label == "dirs":
+        edit("fresh", lambda d: d["tree"]["dirs"].append("extra-dir"))
+    elif label == "mixed":
+        edit("fresh", lambda d: (
+            d["runs"][0]["output"].__setitem__(0, d["runs"][0]["output"][0] + " X"),
+            d["tree"]["files"].__setitem__(next(iter(d["tree"]["files"])), "0" * 64)))
+    elif label == "missing":
+        (cand / "update.json").unlink()
+    else:
+        raise AssertionError(label)
+
+
+def _install_fake_record(monkeypatch, golden_repo: Path, label: str | None = None) -> None:
+    src = golden_repo / GOLDEN_REL
+
+    def record(worktree, candidate_dir) -> None:
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        for path in src.glob("*.json"):
+            shutil.copy2(path, candidate_dir / path.name)
+        if label is not None:
+            _mut_candidate(candidate_dir, label)
+
+    monkeypatch.setattr(release, "_record_golden_candidate", record)
+
+
+def test_golden_preflight_clean_passes_and_keeps_other_worktrees(golden_repo, tmp_path) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    other = tmp_path / "other-worktree"
+    _git(repo, "worktree", "add", "--detach", str(other), "HEAD")
+    release.run_golden_preflight(root=repo)
+    assert other.is_dir()
+    assert _git(repo, "status", "--porcelain").strip() == ""
+    assert _worktree_count(repo) == 2
+
+
+def test_golden_preflight_aborts_on_recorder_nonzero(golden_repo, tmp_path) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    (repo / GOLDEN_REL / "harness.py").write_text("import sys\nsys.exit(7)\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "broken recorder")
+    with pytest.raises(release.GoldenPreflightError, match="exit 7"):
+        release.run_golden_preflight(root=repo)
+    assert _worktree_count(repo) == 1
+
+
+def test_golden_preflight_rejects_real_candidate_hash_change(golden_repo, tmp_path, monkeypatch) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    original = release._record_golden_candidate
+    changed: dict[str, str] = {}
+
+    def record(worktree, candidate_dir) -> None:
+        original(worktree, candidate_dir)
+        path = candidate_dir / "fresh.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rel = sorted(data["tree"]["files"])[0]
+        data["tree"]["files"][rel] = "0" * 64
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        changed["rel"] = rel
+
+    monkeypatch.setattr(release, "_record_golden_candidate", record)
+    with pytest.raises(release.GoldenPreflightError) as excinfo:
+        release.run_golden_preflight(root=repo)
+    msg = str(excinfo.value)
+    assert "fresh.json" in msg and changed["rel"] in msg
+    assert "载荷面差异" in msg
+    assert _git(repo, "rev-parse", "HEAD").strip() in msg
+    assert "--export-golden-candidate" in msg and "diff -ru" in msg
+    assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize(
+    "label,needle",
+    [
+        ("hash", "载荷面差异"),
+        ("output", "行为面差异"),
+        ("guard-digest", "guard-untracked.json"),
+        ("scenario", "其他结构差异"),
+        ("installer", "其他结构差异"),
+        ("extra-key", "其他结构差异"),
+        ("run-keys", "其他结构差异"),
+        ("dirs", "载荷面差异"),
+        ("mixed", "混合差异（行为+载荷）"),
+        ("missing", "候选快照不可用"),
+    ],
+)
+def test_golden_preflight_rejects_full_structure_differences(
+    golden_repo, tmp_path, monkeypatch, label, needle
+) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    # 行为面要分别验输出文本和退出码，不让其一的差异掩盖另一项漏判。
+    for variant in (("output", "exit") if label == "output" else (label,)):
+        _install_fake_record(monkeypatch, golden_repo, variant)
+        with pytest.raises(release.GoldenPreflightError) as excinfo:
+            release.run_golden_preflight(root=repo)
+        msg = str(excinfo.value)
+        assert needle in msg, msg[:500]
+        assert "完整结构差异（未截断）" in msg or variant == "missing"
+        assert _worktree_count(repo) == 1
+
+
+@pytest.mark.parametrize("kind", ["worktree", "index", "head"])
+def test_golden_preflight_detects_concurrent_drift(golden_repo, tmp_path, monkeypatch, kind) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    src = golden_repo / GOLDEN_REL
+
+    def record(worktree, candidate_dir) -> None:
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        for path in src.glob("*.json"):
+            shutil.copy2(path, candidate_dir / path.name)
+        (repo / "drift.txt").write_text("x\n", encoding="utf-8")
+        if kind in ("index", "head"):
+            _git(repo, "add", "drift.txt")
+        if kind == "head":
+            _git(repo, "commit", "-qm", "drift")
+
+    monkeypatch.setattr(release, "_record_golden_candidate", record)
+    with pytest.raises(RuntimeError, match="并发变化"):
+        release.run_golden_preflight(root=repo)
+    assert _worktree_count(repo) == 1
+
+
+def test_golden_preflight_refuses_force_removing_foreign_worktree_changes(
+    golden_repo, tmp_path, monkeypatch
+) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    other = tmp_path / "other-worktree"
+    _git(repo, "worktree", "add", "--detach", str(other), "HEAD")
+    src = golden_repo / GOLDEN_REL
+    captured: dict[str, Path] = {}
+
+    def record(worktree, candidate_dir) -> None:
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        for path in src.glob("*.json"):
+            shutil.copy2(path, candidate_dir / path.name)
+        captured["tree"] = Path(worktree)
+        (Path(worktree) / "foreign.txt").write_text("x\n", encoding="utf-8")
+
+    monkeypatch.setattr(release, "_record_golden_candidate", record)
+    with pytest.raises(RuntimeError, match="清理失败|拒绝强删"):
+        release.run_golden_preflight(root=repo)
+    assert captured["tree"].exists()
+    assert other.is_dir()
+    shutil.rmtree(captured["tree"].parent, ignore_errors=True)
+
+
+def test_golden_export_candidate_fresh_empty_and_no_workspace_write(
+    golden_repo, tmp_path, monkeypatch
+) -> None:
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    _install_fake_record(monkeypatch, golden_repo)
+    dest = tmp_path / "exported-candidate"
+    out = release.export_golden_candidate(dest, root=repo)
+    assert out == dest
+    assert sorted(p.name for p in dest.iterdir()) == sorted(
+        f"{name}.json" for name in release.GOLDEN_SCENARIO_NAMES)
+    for name in release.GOLDEN_SCENARIO_NAMES:
+        assert (dest / f"{name}.json").read_bytes() == (
+            golden_repo / GOLDEN_REL / f"{name}.json").read_bytes()
+    assert _git(repo, "status", "--porcelain").strip() == ""
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    with pytest.raises(RuntimeError, match="全新空目录"):
+        release.export_golden_candidate(dest, root=repo)
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == before
+    with pytest.raises(RuntimeError, match="工作区"):
+        release.export_golden_candidate(repo / "exported", root=repo)
+    with pytest.raises(RuntimeError, match="完整小写十六进制"):
+        release.export_golden_candidate(tmp_path / "bad", root=repo, base_sha="--help")
+    with pytest.raises(release.GoldenPreflightError, match="干净工作区"):
+        (repo / "dirty.txt").write_text("x\n", encoding="utf-8")
+        release.export_golden_candidate(tmp_path / "dirty", root=repo)
+
+
+def test_golden_preview_check_and_status_do_not_record(monkeypatch, capsys) -> None:
+    calls = {"preflight": 0, "sync": 0}
+    monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.2")
+    monkeypatch.setattr(release, "_check_clean_worktree_for_release", lambda *a, **k: [])
+    monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: True)
+    monkeypatch.setattr(release, "check_release_commit_scope", lambda *a, **k: None)
+    monkeypatch.setattr(release, "run_golden_preflight",
+                        lambda *a, **k: calls.__setitem__("preflight", calls["preflight"] + 1))
+    monkeypatch.setattr(release, "run_test_suite", lambda *a, **k: None)
+    monkeypatch.setattr(release, "sync_version_files",
+                        lambda *a, **k: calls.__setitem__("sync", calls["sync"] + 1) or [])
+    release.cmd_release(auto=True, dry_run=True)
+    assert calls["preflight"] == 0 and calls["sync"] == 1
+    assert "DRY RUN 检查全部通过" in capsys.readouterr().out
+    seen: dict = {}
+    monkeypatch.setattr(release, "cmd_release", lambda **kw: seen.update(kw))
+    monkeypatch.setattr(sys, "argv", ["release.py", "--check"])
+    release.main()
+    assert seen.get("dry_run") is True
+    assert calls["preflight"] == 0
+    assert "run_golden_preflight" not in inspect.getsource(release.cmd_status)
+
+
+def test_golden_preflight_blocks_release_and_publish_only_before_writes(monkeypatch, tmp_path) -> None:
+    """M461：正式发版与 --publish-only 共用前置，差异必须在测试/写版本/镜像/push 前拒发。"""
+    class _Res:
+        returncode = 0
+        stderr = ""
+
+        def __init__(self, stdout: str = "") -> None:
+            self.stdout = stdout
+
+    calls = {"order": [], "tests": 0, "sync": 0, "sensitive": 0, "ci": 0, "publish": 0}
+
+    def fake_run_cmd(cmd, **kw):  # noqa: ARG001
+        if cmd == ["git", "status", "--porcelain", "-z"]:
+            return _Res("")
+        if cmd == "git status -s":
+            return _Res("")
+        if cmd == "git rev-parse HEAD":
+            return _Res("a" * 40 + "\n")
+        return _Res("")
+
+    monkeypatch.setattr(release, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.2")
+    monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: True)
+    monkeypatch.setattr(release, "check_release_commit_scope",
+                        lambda *a, **k: calls["order"].append("scope"))
+
+    def fake_preflight(*a, **k):
+        calls["order"].append("golden")
+        raise release.GoldenPreflightError("golden mismatch")
+
+    monkeypatch.setattr(release, "run_golden_preflight", fake_preflight)
+    monkeypatch.setattr(release, "run_test_suite",
+                        lambda *a, **k: calls.__setitem__("tests", calls["tests"] + 1))
+    monkeypatch.setattr(release, "sync_version_files",
+                        lambda *a, **k: calls.__setitem__("sync", calls["sync"] + 1) or [])
+    monkeypatch.setattr(release, "run_version_sensitive_tests",
+                        lambda: calls.__setitem__("sensitive", calls["sensitive"] + 1))
+    monkeypatch.setattr(release, "run_release_full_ci_and_wait",
+                        lambda *a, **k: calls.__setitem__("ci", calls["ci"] + 1) or "1")
+    monkeypatch.setattr(release, "verify_npm_live",
+                        lambda *a, **k: calls.__setitem__("publish", calls["publish"] + 1) or True)
+    with pytest.raises(release.GoldenPreflightError, match="golden mismatch"):
+        release.cmd_release(auto=True, dry_run=False)
+    assert calls["order"] == ["scope", "golden"]
+    assert all(calls[k] == 0 for k in ("tests", "sync", "sensitive", "ci", "publish"))
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"version": "0.9.0-beta.1"}), encoding="utf-8")
+    monkeypatch.setattr(release, "ROOT_DIR", tmp_path)
+    pub: dict[str, int] = {"mirror": 0, "gate": 0}
+
+    def fake_pub_cmd(cmd, **kw):  # noqa: ARG001
+        if cmd == "git status --porcelain":
+            return _Res("")
+        if cmd == "git rev-parse HEAD":
+            return _Res("b" * 40 + "\n")
+        if cmd == "git rev-list --count origin/main..HEAD":
+            return _Res("0\n")
+        return _Res("")
+
+    monkeypatch.setattr(release, "run_cmd", fake_pub_cmd)
+    monkeypatch.setattr(release, "sync_guide_mirror",
+                        lambda *a, **k: pub.__setitem__("mirror", pub["mirror"] + 1) or False)
+    monkeypatch.setattr(release, "run_release_full_ci_and_wait",
+                        lambda *a, **k: pub.__setitem__("gate", pub["gate"] + 1) or "1")
+    with pytest.raises(release.GoldenPreflightError, match="golden mismatch"):
+        release.cmd_publish_only("0.9.0-beta.1")
+    assert pub == {"mirror": 0, "gate": 0}

@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import email.utils
+import importlib.util
 import io
 import json
 import os
@@ -37,6 +39,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -110,6 +113,16 @@ REQUIRED_WORKFLOW_PUSH_RUNS: tuple[tuple[str, str], ...] = (
     (".github/workflows/tests.yml", "push"),
     (".github/workflows/deploy.yml", "push"),
 )
+
+# RFC-20261231-03 G/P8：发版前只读检查装配快照候选（隔离 detached worktree 录制）。
+GOLDEN_SNAPSHOT_DIR_REL = Path("proposals") / "RFC-20261103-04-installer-golden"
+GOLDEN_HARNESS_REL = GOLDEN_SNAPSHOT_DIR_REL / "harness.py"
+GOLDEN_SCENARIO_NAMES = ("fresh", "update", "dry-run-fresh", "guard-dirty",
+                         "guard-untracked", "ablation-active", "invalid-config", "missing-layout")
+
+
+class GoldenPreflightError(RuntimeError):
+    """发版前装配快照只读前置失败（基线缺失/不一致/录制或清理异常）。"""
 
 
 def get_ci_poll_timeout_sec() -> int:
@@ -1102,6 +1115,201 @@ def sync_guide_mirror(root: Path = ROOT_DIR) -> bool:
     return True
 
 
+def _git_bytes(root: Path, *args: str) -> bytes:
+    p = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} 失败（code {p.returncode}）："
+                           + (p.stderr or p.stdout).decode("utf-8", "replace").strip())
+    return p.stdout
+
+
+def _repo_state(root: Path) -> tuple[str, bytes, bytes]:
+    """(HEAD, 索引, 工作区) 快照；前置前后不等即并发变化。"""
+    return (
+        _git_bytes(root, "rev-parse", "--verify", "HEAD").decode().strip(),
+        _git_bytes(root, "ls-files", "-s", "-z"),
+        _git_bytes(root, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
+    )
+
+
+def _resolve_sha(root: Path, ref: str | None) -> str:
+    if ref is not None and not re.fullmatch(r"[0-9a-f]{40,64}", ref):
+        raise RuntimeError(f"--golden-base 必须是完整小写十六进制提交 SHA：{ref!r}")
+    spec = ref if ref is not None else "HEAD"
+    return _git_bytes(root, "rev-parse", "--verify", "--end-of-options",
+                      f"{spec}^{{commit}}").decode().strip()
+
+
+def _golden_from_git(root: Path, sha: str) -> dict[str, dict]:
+    base = f"{sha}:{GOLDEN_SNAPSHOT_DIR_REL.as_posix()}"
+    out: dict[str, dict] = {}
+    for name in GOLDEN_SCENARIO_NAMES:
+        try:
+            out[name] = json.loads(_git_bytes(root, "show", f"{base}/{name}.json"))
+        except Exception as exc:  # noqa: BLE001
+            raise GoldenPreflightError(f"基线快照 {name}.json 不可读：{exc}") from exc
+    return out
+
+
+def _golden_from_dir(candidate_dir: Path) -> dict[str, dict]:
+    candidate_dir = Path(candidate_dir)
+    expected = {f"{name}.json" for name in GOLDEN_SCENARIO_NAMES}
+    entries = {p.name for p in candidate_dir.iterdir()} if candidate_dir.is_dir() else set()
+    if entries != expected:
+        raise GoldenPreflightError(
+            f"候选快照文件集合不符：缺 {sorted(expected - entries)} 多 {sorted(entries - expected)}")
+    return {n: json.loads((candidate_dir / f"{n}.json").read_bytes()) for n in GOLDEN_SCENARIO_NAMES}
+
+
+def _reconcile_golden(candidate: dict[str, dict], baseline: dict[str, dict], harness_mod) -> list[str]:
+    """完整结构等式判据；compare_split 只提供分类，不充当放行白名单。"""
+    problems: list[str] = []
+    for name in GOLDEN_SCENARIO_NAMES:
+        expected, actual = baseline[name], candidate[name]
+        expected_text = json.dumps(expected, ensure_ascii=False, sort_keys=True, indent=1)
+        actual_text = json.dumps(actual, ensure_ascii=False, sort_keys=True, indent=1)
+        if expected_text == actual_text:
+            continue
+        split = harness_mod.compare_split(expected, actual)
+        behavior, payload = split.get("behavior") or [], split.get("payload") or []
+        kind = ("混合差异（行为+载荷）" if behavior and payload else "行为面差异" if behavior
+                else "载荷面差异" if payload else "其他结构差异")
+        diff = "\n".join(difflib.unified_diff(
+            expected_text.splitlines(), actual_text.splitlines(), "基线", "候选", lineterm=""))
+        rel = f"{GOLDEN_SNAPSHOT_DIR_REL.as_posix()}/{name}.json"
+        problems.append(f"场景 {name}（{rel}）compare_split 分类：{kind}\n完整结构差异（未截断）：\n{diff}")
+    return problems
+
+
+def _golden_failure(sha: str, problems: list[str]) -> str:
+    return (f"装配快照与基线不一致（基线 SHA {sha}；拒绝继续，不写工作区、不自动重录）：\n"
+            + "\n".join(problems)
+            + "\n可重跑的隔离录制与比对命令：\n"
+            + f"  python3 scripts/release.py --export-golden-candidate <全新空目录> --golden-base {sha}\n"
+            + f"  diff -ru --exclude=harness.py --exclude=__pycache__ {GOLDEN_SNAPSHOT_DIR_REL.as_posix()} <该目录>\n"
+            + f"基线快照路径：{GOLDEN_SNAPSHOT_DIR_REL.as_posix()}/")
+
+
+def _load_golden_harness(path: Path):
+    if not path.is_file():
+        raise GoldenPreflightError(f"装配快照前置环境错误：缺 {path}")
+    old = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("_atlas_release_golden_harness", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("importlib spec 加载失败")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception as exc:  # noqa: BLE001
+        raise GoldenPreflightError(f"装配快照前置环境错误：无法加载 {path}：{exc}") from exc
+    finally:
+        sys.dont_write_bytecode = old
+
+
+def _record_golden_candidate(worktree: Path, candidate_dir: Path) -> None:
+    harness = worktree / GOLDEN_HARNESS_REL
+    if not harness.is_file() or sys.version_info < (3, 10):
+        raise GoldenPreflightError("装配快照前置环境错误：缺 harness 或需要受支持的 Python ≥ 3.10 解释器")
+    p = subprocess.run(
+        [sys.executable, str(harness), "--record", "--golden-dir", str(candidate_dir)],
+        cwd=worktree, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-20:])
+        raise GoldenPreflightError(f"装配快照隔离录制失败（exit {p.returncode}）：\n{tail}")
+
+
+def _remove_golden_worktree(root: Path, worktree: Path) -> str | None:
+    st = subprocess.run(
+        ["git", "-C", str(worktree), "status", "--porcelain=v1", "-z",
+         "--untracked-files=all", "--ignored=matching"], capture_output=True)
+    if st.returncode or st.stdout:
+        return f"worktree {worktree} 非干净或状态异常，拒绝强删：{st.stdout.decode('utf-8', 'replace')!r}"
+    p = subprocess.run(["git", "-C", str(root), "worktree", "remove", str(worktree)], capture_output=True)
+    return None if not p.returncode else f"worktree remove 失败：{p.stderr.decode('utf-8', 'replace').strip()}"
+
+
+def _with_isolated_golden(root: Path, base_sha: str | None, inspect):
+    root = Path(root)
+    state0 = _repo_state(root)
+    if state0[2]:
+        raise GoldenPreflightError("装配快照前置要求干净工作区（固定提交 SHA）")
+    sha = state0[0] if base_sha is None else _resolve_sha(root, base_sha)
+    tmp = Path(tempfile.mkdtemp(prefix="atlas-release-golden-"))
+    tree, cand = tmp / "worktree", tmp / "candidate"
+    created, err, result, cleanup = False, None, None, None
+    try:
+        _git_bytes(root, "worktree", "add", "--detach", str(tree), sha)
+        created = True
+        _record_golden_candidate(tree, cand)
+        result = inspect(tree, cand, sha)
+    except BaseException as exc:  # noqa: BLE001
+        err = exc
+    finally:
+        cleanup = _remove_golden_worktree(root, tree) if created else None
+        if cleanup is None:
+            shutil.rmtree(tmp, ignore_errors=True)
+    extras: list[str] = []
+    if _repo_state(root) != state0:
+        extras.append("装配快照前置期间检测到并发变化（HEAD/索引/工作区）")
+    if cleanup is not None:
+        extras.append(f"装配快照 worktree 清理失败：{cleanup}（现场保留：{tmp}）")
+    if extras:
+        raise RuntimeError("\n".join(([str(err)] if err is not None else []) + extras)) from err
+    if err is not None:
+        raise err
+    return result
+
+
+def run_golden_preflight(root: Path = ROOT_DIR) -> None:
+    """发版只读前置：隔离 detached worktree 录制全部 8 场景并与基线严格对账。"""
+    root = Path(root)
+
+    def inspect(_tree: Path, candidate: Path, sha: str) -> None:
+        baseline = _golden_from_git(root, sha)
+        harness_mod = _load_golden_harness(_tree / GOLDEN_HARNESS_REL)
+        try:
+            problems = _reconcile_golden(_golden_from_dir(candidate), baseline, harness_mod)
+        except Exception as exc:  # noqa: BLE001
+            problems = [f"候选快照不可用：{exc}"]
+        if problems:
+            raise GoldenPreflightError(_golden_failure(sha, problems))
+
+    _with_isolated_golden(root, None, inspect)
+
+
+def _check_golden_export_dest(dest: Path, root: Path) -> None:
+    if dest.resolve() == root.resolve() or root.resolve() in dest.resolve().parents:
+        raise RuntimeError(f"候选导出目标不得位于工作区：{dest}")
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        raise RuntimeError(f"候选导出目标必须是全新空目录：{dest}")
+
+
+def export_golden_candidate(dest: str | Path, root: Path = ROOT_DIR,
+                            base_sha: str | None = None) -> Path:
+    """显式把隔离录制的 8 个候选快照导出到全新空目录（不写工作区）。"""
+    root, dest = Path(root), Path(dest)
+    _check_golden_export_dest(dest, root)
+
+    def inspect(_tree: Path, cand: Path, _sha: str) -> dict[str, bytes]:
+        _golden_from_dir(cand)
+        return {n: (cand / f"{n}.json").read_bytes() for n in GOLDEN_SCENARIO_NAMES}
+
+    files = _with_isolated_golden(root, base_sha, inspect)
+    _check_golden_export_dest(dest, root)
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        for name, raw in files.items():
+            with open(dest / f"{name}.json", "xb") as fh:
+                fh.write(raw)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"候选导出失败（已创建部分保留在 {dest}）：{exc}") from exc
+    return dest
+
+
 def cmd_publish_only(raw_version: str) -> None:
     """CI 红后修复的续跑入口：校验版本与工作树 → 等 CI 全绿 → 打 tag / Release / npm。"""
     version = raw_version.lstrip("v")
@@ -1110,6 +1318,10 @@ def cmd_publish_only(raw_version: str) -> None:
         raise RuntimeError(f"package.json 版本 {pkg_version} ≠ 目标 {version}，拒绝续跑。")
     if run_cmd("git status --porcelain", check=False).stdout.strip():
         raise RuntimeError("工作树不干净，先提交/清理后再续跑。")
+    # 装配快照只读前置：写镜像与 push 之前，固定干净提交 SHA 在隔离 worktree 对账。
+    print("⏳ 正在检查装配快照基线（隔离 worktree 只读前置）...")
+    run_golden_preflight()
+    print("  ✅ 装配快照基线一致（8/8）")
     # 发版后若又补了根 CHANGELOG（常见于 CI 红修复），镜像会漂移并让 CI 红；
     # 这里自动重生成并单独提交，避免同一类失败再阻断一次发布。
     if sync_guide_mirror():
@@ -1557,6 +1769,13 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     # 1.5 发版提交白名单（复盘 R5）：HEAD 若是预制发版 chore，先于测试门禁查夹带
     check_release_commit_scope()
 
+    # 1.6 装配快照只读前置（RFC-20261231-03 G/P8）：正式发版（含 --auto）在预制提交
+    #     核查后、版本写入前运行；--check/--dry-run 不录制、不写。
+    if not dry_run:
+        print("\n⏳ 正在检查装配快照基线（隔离 worktree 只读前置）...")
+        run_golden_preflight()
+        print("  ✅ 装配快照基线一致（8/8）")
+
     # 2. 测试门禁（默认按上一个发布 tag 的批次改动挑测试；--full-tests 强制全量）
     run_test_suite(full=full_tests, skip_preflight=skip_local_preflight)
 
@@ -1662,7 +1881,18 @@ def main() -> None:
                         help="CI 红后修复续跑：按已提交版本等 CI 全绿后打 tag/Release/publish")
     parser.add_argument("--local-publish", action="store_true",
                         help="旧通道：本机直接 npm publish（需 npm 登录/令牌）；缺省走 tag 触发的 OIDC 工作流")
+    parser.add_argument("--export-golden-candidate", metavar="DIR", default=None,
+                        help="显式导出隔离录制的装配快照候选到全新空目录（不写工作区）")
+    parser.add_argument("--golden-base", default=None,
+                        help="候选导出绑定的基线提交（完整小写 SHA；默认 HEAD）")
     args = parser.parse_args()
+
+    if args.golden_base is not None and not args.export_golden_candidate:
+        parser.error("--golden-base 仅与 --export-golden-candidate 搭配")
+    if args.export_golden_candidate:
+        out_dir = export_golden_candidate(args.export_golden_candidate, base_sha=args.golden_base)
+        print(f"✅ 已导出装配快照候选：{out_dir}")
+        return
 
     if args.status:
         cmd_status()

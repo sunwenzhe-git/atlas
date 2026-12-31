@@ -1,7 +1,6 @@
 ---
 name: 流水线缺陷反馈与设计改进提案
 about: 汇报使用 Atlas 时碰到的流水线设计缺陷、门禁误报或改进建议（只写设计问题，不含业务上下文）
-title: "[Proposal]: "
 labels: ["proposal", "triage"]
 assignees: ""
 ---

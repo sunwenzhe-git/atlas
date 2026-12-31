@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+- fix(workflow,report): 单卡可在确认稿中显式区分认领和参照的 AC，旧稿和拆卡保留原判据；报告拒绝空前缀标题，独立复验来源与用户上报分列。源仓修复流程补同根检索、跨入口核对和提交前复验（`RFC-20261231-03`）。
+- test(ci,release): 回推报告测试检查换行与摘要一致性，Windows 原生环境加跑改动测试，正式发布前隔离核对装配快照；源包摘要先验真再归一，异常不自动改写基线（`RFC-20261231-03`）。
 - fix(workflow,plan): 自感知上报三案归档指引与快照条目隔离（#183–#185，`RFC-20261231-05`，决策行 `DESIGN.md` D249，扩展 M450/M451）：① `workflow verify` 命中已归档 `completed` 卡时，单仓合格活跃根（初始需求且已确认/已拆/已收口）改给裸 `<slug>#R-NN` 的完整 `atlas change` 与 `atlas bug` `--dry-run` 命令（`"<path>"` 兼容空格），跨仓卡（`meta.solution` 非空或根类型 `跨仓子需求`）只给父仓 `atlas solution requirement change`/`bug` 指引（替代误写的 `create`，模板经真实 CLI 预览 rc=0，本地目录前缀与占位路径照抄报错已修）；候选/已归档根/非规范路径/链接别名/已删节点/损坏 meta 只给核对提示，退出码 2、`no_task_card` 与原 `finish` 重试指引不变。② `requirement --from-file`/`--text` 与共用条目提取入口对前导 `fact_snapshot` 的完整映射行（含生产 `路径 @ 短提交 sha256:...` 格式）不再计入 `items.md` 条目号，提取副本去一个前导 BOM，块外同形正文不误删，确认稿与已有落点保持不变。升级注意：成员仓 `跨仓子需求` 本地手工 `atlas change` 未新增硬拦截，跨仓增量请按指引回父仓执行。
 - perf(release,preflight,ci): 发版链路提速（`RFC-20261231-04`，决策行 `DESIGN.md` D248）：① `scripts/release.py` 将脏树检查前置到代理提示、测试与版本同步之前（`git status --porcelain -z` 列表命令、禁 `.strip()`、处理 `R`/`C` 双 token；前置 `frozenset()` 全树须净，保留同步后 `mod_set` 复查）；② 新增 `--skip-local-preflight`（与 `--full-tests` 互斥并在 `_last_release_tag()` 前早返回，保留 `test_canonical_consistency.py`、版本敏感复检与远端三轨全量 CI 发版闸）；③ `scripts/preflight.py` 命中 ≥4 文件默认走 `tests/run_parallel.py --root <root> ... *selected`（支持 `--serial`/`--jobs >= 1`，透传 `rc == 2`）；④ `tests/run_parallel.py` 按 `v0.7.0-beta.13` `junit.xml` 刷新 `FILE_WEIGHTS`（保留低权重快文件、回退封顶 `15.0s`）并为 `test_atlas_workflow.py` 开启 4 分片；⑤ `.github/scripts/pytest_dispatch.py` 升级自包含 `FILE_RUNTIME_WEIGHTS` 加权 LPT 分片，`.github/workflows/tests.yml` Windows 两轨 `--shards 3 → 4`（POSIX 维持 `2`）。
 

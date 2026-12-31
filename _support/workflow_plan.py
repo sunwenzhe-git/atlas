@@ -428,7 +428,8 @@ def _reject_dependency_line(text: str) -> None:
 def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
                           split: dict | None = None,
                           root_mode: bool = False,
-                          skipped_acs: list[dict] | None = None) -> list[dict]:
+                          skipped_acs: list[dict] | None = None,
+                          explicit_ac_out: list[bool] | None = None) -> list[dict]:
     """将需求文本解析为结构化的任务单元列表 (Task DAG)。
 
     RFC-20261221-02：
@@ -447,6 +448,8 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
 
     `skipped_acs`（RFC-20261229-01 子案 D）：传入列表则收集被判为不变声明、未认领的
     AC（`[{ac, line, snippet}]`），供 plan JSON 透出；不写入 task.json。
+    `explicit_ac_out`（RFC-20261231-03 子案 H）：可选单元素结果列表，显式声明模式
+    写 True、旧启发式/split 写 False（可被调用方复用，避免重复解析）。
     """
     if not UNIT_RE.fullmatch(unit):
         raise PlanError(f"unit「{unit}」含有不合法字符")
@@ -457,7 +460,38 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
             raise PlanError("需求文本为空，无法进行任务分解")
         _reject_dependency_line(text)
         known_acs = scan_known_acs(root)
+        declaration = parse_ac_declarations(requirement_text, known_acs)
+        if declaration is not None:
+            # 显式声明模式（RFC-20261231-03 子案 H）：只认声明，不跑旧词表启发式。
+            claims = declaration["claims"]
+            explicit_skipped: list[dict] = []
+            for ac in declaration["references"]:
+                explicit_skipped.append({
+                    "ac": ac,
+                    "line": declaration["reference_line"],
+                    "snippet": declaration["reference_snippet"][:80],
+                })
+                print(
+                    f"提示（AC 声明）: 第 {declaration['reference_line']} 行"
+                    f"「**{AC_REFERENCE_FIELD}**：」声明 {ac} 仅作参照、未计入本卡 acs",
+                    file=sys.stderr)
+            if skipped_acs is not None:
+                skipped_acs.extend(explicit_skipped)
+            title = _heading_title(text) or unit
+            if explicit_ac_out is not None:
+                explicit_ac_out.append(True)
+            return [{
+                "id": unit,
+                "title": title,
+                "acs": claims,
+                "depends_on": [],
+                "affected_domains": _card_affected_domains(
+                    root, claims, requirement_text),
+                "details": text,
+            }]
         skipped: list[dict] = []
+        if explicit_ac_out is not None:
+            explicit_ac_out.append(False)
         mentioned_acs = _mentioned_acs(text, known_acs, skipped=skipped)
         _warn_skipped_acs(skipped)
         if skipped_acs is not None:
@@ -476,6 +510,16 @@ def decompose_requirement(root: Path, requirement_text: str, unit: str, *,
         return [single_task]
 
     known_acs = scan_known_acs(root)
+    declaration_entries = _ac_declaration_entries(requirement_text)
+    if declaration_entries:
+        first = declaration_entries[0]
+        raise PlanError(
+            f"需求确认稿第 {first['line']} 行含显式 AC 声明（「**{first['key']}**：」），"
+            "与 split.md 拆分声明冲突：全局声明不会自动分配给各拆卡组。请二选一："
+            "删除单卡声明行（拆卡继续在组标题或引用条目 items.md 原文列声明 AC），"
+            "或删除 split.md 改用单卡显式声明")
+    if explicit_ac_out is not None:
+        explicit_ac_out.append(False)
     groups = split["groups"]
     items_map = split["items"]
     referenced: set[str] = set()
@@ -914,6 +958,201 @@ def strip_fences(text: str, *, require_closed: bool = False, card: bool = False)
     if require_closed and fence_char is not None:
         raise PlanError("Markdown 代码围栏未闭合，无法安全判断章节边界")
     return "\n".join(out)
+
+
+# ── 单卡显式 AC 声明（RFC-20261231-03 子案 H / P5）──
+# 新键只从「首个 H1 后、首个正文小节前连续元数据区」读取，不进 REQUIREMENT_FIELD_KEYS
+# （避免正文/围栏示例开模式，也不截断旧 fact_snapshot 段）。
+AC_CLAIM_FIELD = "认领 AC"
+AC_REFERENCE_FIELD = "参照 AC"
+AC_DECLARATION_FIELD_KEYS = (AC_CLAIM_FIELD, AC_REFERENCE_FIELD)
+_AC_DECL_H1_RE = re.compile(r"^#[ \t]+\S")
+_AC_DECL_HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S")
+_AC_DECL_META_RE = re.compile(r"^\*\*([^*]+)\*\*[：:]")
+
+
+def _requirement_ac_declaration_region(
+        text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """返回 `(元数据区行, 正文行)`，均按去围栏后 1-based 行号。
+
+    数据区边界：首个 H1 之后、首个正文小节（ATX 标题）之前；只收连续元数据行
+    （`**key**：`、HTML 注释、fact_snapshot 映射续行、空行），遇普通正文即停。
+    围栏由 `strip_fences` 剥离为等行号空行，示例不能开模式。
+    """
+    try:
+        cleaned = strip_fences(text)
+    except PlanError:
+        cleaned = text
+    if cleaned.startswith("\ufeff"):
+        cleaned = cleaned[1:]
+    lines = cleaned.splitlines()
+    h1_idx = next((i for i, ln in enumerate(lines) if _AC_DECL_H1_RE.match(ln)), None)
+    if h1_idx is None:
+        return [], [(i + 1, ln) for i, ln in enumerate(lines)]
+    region: list[tuple[int, str]] = []
+    i = h1_idx + 1
+    snapshot_mode = False
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped:
+            region.append((i + 1, line))
+            snapshot_mode = False
+            i += 1
+            continue
+        if _AC_DECL_HEADING_RE.match(line):
+            break
+        if stripped.startswith("<!--"):
+            region.append((i + 1, ""))
+            if "-->" not in stripped:
+                i += 1
+                while i < len(lines):
+                    region.append((i + 1, ""))
+                    if "-->" in lines[i]:
+                        i += 1
+                        break
+                    i += 1
+            else:
+                i += 1
+            snapshot_mode = False
+            continue
+        match = _AC_DECL_META_RE.match(line)
+        if match:
+            region.append((i + 1, line))
+            snapshot_mode = match.group(1).strip() == "fact_snapshot"
+            i += 1
+            continue
+        if snapshot_mode and ("sha256:" in line or "：" in line or ":" in line):
+            region.append((i + 1, line))
+            i += 1
+            continue
+        break
+    region_nos = {no for no, _ in region}
+    body = [(idx + 1, ln) for idx, ln in enumerate(lines)
+            if idx != h1_idx and (idx + 1) not in region_nos]
+    return region, body
+
+
+def _ac_entries_from_region(region: list[tuple[int, str]]) -> list[dict]:
+    entries: list[dict] = []
+    for line_no, line in region:
+        match = _AC_DECL_META_RE.match(line)
+        if not match:
+            continue
+        key = match.group(1).strip()
+        if key not in AC_DECLARATION_FIELD_KEYS:
+            continue
+        entries.append({"key": key, "value": line[match.end():].strip(),
+                        "line": line_no, "raw": line.strip()})
+    return entries
+
+
+def _ac_declaration_entries(text: str) -> list[dict]:
+    """从元数据区取 `**认领 AC**` / `**参照 AC**` 原始条目（保序，含重复行）。"""
+    region, _ = _requirement_ac_declaration_region(text)
+    return _ac_entries_from_region(region)
+
+
+def _parse_ac_declaration_value(entry: dict, known_acs: dict[str, str]) -> list[str]:
+    key, value, line_no = entry["key"], entry["value"], entry["line"]
+    if value == "":
+        hint = (f"建议零认领写「**{AC_CLAIM_FIELD}**：无」" if key == AC_CLAIM_FIELD
+                else "建议无需参照时省略该行；空值不合法")
+        raise PlanError(f"确认稿第 {line_no} 行「**{key}**：」空值（值为空）；{hint}")
+    tokens: list[str] = []
+    for part in re.split(r"[,，]", value):
+        tok = part.strip()
+        if not tok:
+            raise PlanError(
+                f"确认稿第 {line_no} 行「**{key}**：」存在空项；建议按中英文逗号分隔 AC，"
+                "勿留多余逗号或空项")
+        tokens.append(tok)
+    if "无" in tokens:
+        if len(tokens) != 1:
+            raise PlanError(
+                f"确认稿第 {line_no} 行「**{key}**：」的「无」不得与其他 AC 混写"
+                "（禁止「无」混写）；建议全不声明只写「无」")
+        return []
+    deduped: list[str] = []
+    for tok in tokens:
+        if tok not in deduped:
+            deduped.append(tok)
+    for tok in deduped:
+        if AC_PLAN_CARD_RE.fullmatch(tok):
+            raise PlanError(
+                f"确认稿第 {line_no} 行「**{key}**：」含方案层 AC「{tok}」；建议方案层 AC 沿用"
+                " solution.md acs: 专属投影，不得经此字段声明或降级")
+        if AC_DOMAIN_CARD_RE.fullmatch(tok) is None:
+            raise PlanError(
+                f"确认稿第 {line_no} 行「**{key}**：」的「{tok}」非已知域级 AC 词形"
+                "（须形如 AC-<DOMAIN>-NNN）；建议核对编号与分隔符（中英文逗号）后重填")
+        if tok not in known_acs:
+            raise PlanError(
+                f"确认稿第 {line_no} 行「**{key}**：」的「{tok}」不在产品事实/PRD 已知 AC 中"
+                "（未知 AC）；建议先定义该 AC 或改填已知编号")
+    return deduped
+
+
+def parse_ac_declarations(text: str, known_acs: dict[str, str]) -> dict | None:
+    """解析单卡显式 AC 声明；无任一新键 ⇒ None（走旧启发式）。
+
+    返回 `{claims, references, claim_line, reference_line, reference_snippet}`；
+    重键/缺认领键/空值/空项/无混写/非域级词形/方案层/未知/集合相交/正文漏覆盖
+    均抛 PlanError（带行号与建议）。
+    """
+    region, body_lines = _requirement_ac_declaration_region(text)
+    entries = _ac_entries_from_region(region)
+    if not entries:
+        return None
+    by_key: dict[str, list[dict]] = {}
+    for entry in entries:
+        by_key.setdefault(entry["key"], []).append(entry)
+    for key, items in by_key.items():
+        if len(items) > 1:
+            raise PlanError(
+                f"确认稿第 {items[1]['line']} 行「**{key}**：」重键：重复声明"
+                f"（首次在第 {items[0]['line']} 行）；建议只保留一行")
+    claim_entry = (by_key.get(AC_CLAIM_FIELD) or [None])[0]
+    ref_entry = (by_key.get(AC_REFERENCE_FIELD) or [None])[0]
+    if claim_entry is None:
+        assert ref_entry is not None
+        raise PlanError(
+            f"确认稿第 {ref_entry['line']} 行声明了「**{AC_REFERENCE_FIELD}**：」但缺少"
+            f"「**{AC_CLAIM_FIELD}**：」（认领键必有）；建议显式声明写出认领键，零认领写"
+            f"「**{AC_CLAIM_FIELD}**：无」")
+    claims = _parse_ac_declaration_value(claim_entry, known_acs)
+    references = (_parse_ac_declaration_value(ref_entry, known_acs)
+                  if ref_entry is not None else [])
+    ref_set = set(references)
+    for ac in claims:
+        if ac in ref_set:
+            raise PlanError(
+                f"确认稿第 {ref_entry['line']} 行：「{ac}」同时出现在"
+                f"「**{AC_CLAIM_FIELD}**」（第 {claim_entry['line']} 行）与"
+                f"「**{AC_REFERENCE_FIELD}**」（第 {ref_entry['line']} 行）"
+                "（集合相交）；建议同一 AC 只归入一栏，删去误写项")
+    covered = set(claims) | ref_set
+    uncovered: list[tuple[int, str]] = []
+    for ac in sorted(known_acs):
+        if AC_DOMAIN_CARD_RE.fullmatch(ac) is None or ac in covered:
+            continue
+        hit = next((no for no, ln in body_lines if _ac_present(ac, ln)), None)
+        if hit is not None:
+            uncovered.append((hit, ac))
+    if uncovered:
+        uncovered.sort()
+        detail = "；".join(f"第 {no} 行「{ac}」" for no, ac in uncovered)
+        raise PlanError(
+            f"确认稿正文已知候选未被「**{AC_CLAIM_FIELD}**」或"
+            f"「**{AC_REFERENCE_FIELD}**」任一栏覆盖：{detail}；建议补入声明行"
+            "（认领或仅参照）或移出正文")
+    return {
+        "claims": claims,
+        "references": references,
+        "claim_line": claim_entry["line"],
+        "reference_line": ref_entry["line"] if ref_entry is not None else 0,
+        "reference_snippet": ref_entry["raw"] if ref_entry is not None else "",
+    }
 
 
 def read_requirement_fields(req_root: Path) -> dict[str, str]:

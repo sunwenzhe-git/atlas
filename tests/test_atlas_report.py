@@ -53,6 +53,33 @@ def test_trigger_user_is_not_labelled_as_auto_detected() -> None:
     assert "自动感知归因" not in user and "漏认" in user, "用户触发的报告不得标成自动感知"
 
 
+def test_reverify_trigger_roundtrip(tmp_path, monkeypatch, capsys) -> None:
+    """M460：独立复验有单独来源，补传不改写来源、不泄露元数据头。"""
+    mod = load_mod()
+    body = mod.format_markdown("t", "bug", "c", "", "", "", trigger="reverify")
+    assert "提交前独立复验" in body and "漏认" not in body and "自动感知" not in body
+    rc, out, _ = _run_main(mod, monkeypatch, capsys, tmp_path, "--offline", "--json",
+                           "--trigger", "reverify", "--title", "复验发现新边界", "--conflict", "c")
+    assert rc == 0
+    path = Path(json.loads(out)["path"])
+    meta, saved = mod.read_offline_file(path)
+    assert meta["trigger"] == "reverify" and "提交前独立复验" in saved
+    monkeypatch.setattr(mod, "get_token", lambda: "test-token")
+    sent = []
+
+    def send(req, timeout):
+        from io import BytesIO
+        sent.append(json.loads(req.data))
+        return BytesIO(b'{"html_url":"https://example.invalid/1"}')
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", send)
+    rc, _, _ = _run_main(mod, monkeypatch, capsys, tmp_path, "--sync-offline", str(path))
+    assert rc == 0 and len(sent) == 1
+    assert sent[0]["title"] == "[design-conflict] 复验发现新边界"
+    assert sent[0]["body"] == saved and mod.META_PREFIX not in saved
+    assert mod.read_offline_file(path)[0]["trigger"] == "reverify"
+
+
 def test_cli_exposes_shape_and_no_business_context_field() -> None:
     """CLI 面：要的是**抽象触发形态**（`--shape`），不再有邀人填业务背景的 `--context`。"""
     res = subprocess.run([sys.executable, str(SCRIPT), "--help"],
@@ -175,6 +202,45 @@ def test_default_delivery_offline_fallback_returns_exit_1(tmp_path, monkeypatch,
     rc3, out3, _ = _run_main(mod, monkeypatch, capsys, tmp_path,
                              "--offline", "--title", "t", "--conflict", "c", "--json")
     assert rc3 == 0 and json.loads(out3)["offline_requested"] is True
+
+
+@pytest.mark.parametrize("title", ["  ", " [Proposal]:  ", "[bug] ", "[design-conflict]:", "[Proposal]：\n"])
+def test_invalid_title_rejected_before_credentials(tmp_path, monkeypatch, capsys, title) -> None:
+    """新报、预览、离线和补传共用标题判据，不触碰凭据或网络。"""
+    mod = load_mod()
+    calls = []
+    monkeypatch.setattr(mod, "get_token", lambda: calls.append("credential"))
+    monkeypatch.setattr(mod, "send_github_issue", lambda *a: calls.append("send"))
+    for flags in ((), ("--offline",), ("--dry-run",)):
+        with pytest.raises(SystemExit) as exc:
+            monkeypatch.setattr(sys, "argv", ["atlas_report", "--root", str(tmp_path), *flags,
+                                              "--title", title, "--conflict", "c"])
+            mod.main()
+        assert exc.value.code == 2 and "--title" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
+    queued = tmp_path / "invalid.md"
+    meta = {"delivery_status": "offline_pending", "title": title, "kind": "bug"}
+    original = (mod._format_offline_meta(meta) + "\nbody").encode()
+    queued.write_bytes(original)
+    rc, out, _ = _run_main(mod, monkeypatch, capsys, tmp_path,
+                           "--sync-offline", str(queued), "--json")
+    assert rc == 2 and json.loads(out)["delivery"] == "error"
+    assert queued.read_bytes() == original and calls == []
+
+
+def test_sync_offline_trigger_optional_but_not_arbitrary(tmp_path, monkeypatch, capsys) -> None:
+    mod = load_mod()
+    queued = tmp_path / "legacy.md"
+    meta = {"delivery_status": "offline_pending", "title": "短题", "kind": "bug"}
+    calls = []
+    monkeypatch.setattr(mod, "get_token", lambda: calls.append("credential"))
+    for bad in ("bogus", None, []):
+        raw = (mod._format_offline_meta({**meta, "trigger": bad}) + "\nlegacy").encode()
+        queued.write_bytes(raw)
+        rc, _, _ = _run_main(mod, monkeypatch, capsys, tmp_path, "--sync-offline", str(queued))
+        assert (rc, calls, queued.read_bytes()) == (2, [], raw)
+    queued.write_bytes((mod._format_offline_meta(meta) + "\nlegacy").encode())
+    assert mod.read_offline_file(queued) == (meta, "legacy")
 
 
 def test_sync_offline_uploads_once_and_marks_synced(tmp_path, monkeypatch, capsys) -> None:

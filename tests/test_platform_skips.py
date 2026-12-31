@@ -115,6 +115,196 @@ def _is_fixture_decorator(dec: ast.AST) -> bool:
     return "fixture" in s
 
 
+_REPORT_NEWLINE_MARK = "报告写盘换行"
+_NEW_RECORD = "_support.bug_record.new_record"
+_SHA = "hashlib.sha256"
+_CTRL = (
+    ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.If, ast.For, ast.AsyncFor,
+    ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match, getattr(ast, "TryStar", ast.Match),
+)
+
+def _utf8(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return value.lower().replace("_", "").replace("-", "") in {"utf8", "u8", "utf"}
+
+def _resolve(expr: ast.AST, aliases: dict[str, str]) -> str | None:
+    if not isinstance(expr, (ast.Name, ast.Attribute)):
+        return None
+    parts = ast.unparse(expr).split(".")
+    base = aliases.get(parts[0])
+    return ".".join([base, *parts[1:]]) if base else None
+
+def _nested_defs(stmts: list[ast.stmt]):
+    stack = list(reversed(stmts))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node
+        elif not isinstance(node, ast.Lambda):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+def _scope_info(stmts: list[ast.stmt], args: ast.arguments | None = None):
+    params = []
+    if args is not None:
+        params = [a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)]
+        params += [a.arg for a in (args.vararg, args.kwarg) if a]
+    imports, counts, shadowed = {}, {p: 1 for p in params}, set(params)
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            shadowed.add(node.name)
+            counts[node.name] = counts.get(node.name, 0) + 1
+            return
+        if isinstance(node, ast.Lambda):
+            return
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                if a.name == "*":
+                    continue
+                if isinstance(node, ast.Import):
+                    name = a.asname or a.name.split(".", 1)[0]
+                    path = a.name if a.asname else name
+                else:
+                    name = a.asname or a.name
+                    path = f"{node.module}.{a.name}" if node.module else a.name
+                counts[name] = counts.get(name, 0) + 1
+                imports[name] = path
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            shadowed.add(node.id)
+            counts[node.id] = counts.get(node.id, 0) + 1
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    for stmt in stmts:
+        visit(stmt)
+    return {k: v for k, v in imports.items() if k not in shadowed}, counts, shadowed
+
+def _literal_str(expr: ast.AST, use_idx: int, counts: dict[str, int],
+                 assigns: dict[str, tuple[int, ast.AST]]) -> str | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if not isinstance(expr, ast.Name) or counts.get(expr.id) != 1:
+        return None
+    got = assigns.get(expr.id)
+    if got and got[0] < use_idx and isinstance(got[1], ast.Constant) and isinstance(got[1].value, str):
+        return got[1].value
+    return None
+
+def _sha_bytes(expr: ast.AST, use_idx: int, aliases: dict[str, str],
+               counts: dict[str, int], assigns: dict[str, tuple[int, ast.AST]]) -> bytes | None:
+    if isinstance(expr, ast.Name):
+        got = assigns.get(expr.id) if counts.get(expr.id) == 1 else None
+        if not got or got[0] >= use_idx:
+            return None
+        use_idx, expr = got
+    if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+            and expr.func.attr == "hexdigest") or expr.args or expr.keywords:
+        return None
+    call = expr.func.value
+    if not (isinstance(call, ast.Call) and len(call.args) == 1 and not call.keywords
+            and not isinstance(call.args[0], ast.Starred) and _resolve(call.func, aliases) == _SHA):
+        return None
+    arg = call.args[0]
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, bytes):
+        return arg.value
+    if not (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute)
+            and arg.func.attr == "encode" and not arg.keywords and len(arg.args) <= 1):
+        return None
+    if arg.args and not (isinstance(arg.args[0], ast.Constant) and _utf8(arg.args[0].value)):
+        return None
+    text = _literal_str(arg.func.value, use_idx, counts, assigns)
+    return text.encode() if text is not None else None
+
+def _sha_arg(call: ast.Call) -> ast.AST | None:
+    if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+        return None
+    kw = {k.arg: k.value for k in call.keywords}
+    if "report_sha256" in kw:
+        return None if len(call.args) >= 4 else kw["report_sha256"]
+    return call.args[3] if len(call.args) >= 4 else None
+
+def _write_info(call: ast.Call):
+    if not (isinstance(call.func, ast.Attribute) and call.func.attr == "write_text"):
+        return None
+    if (any(isinstance(a, ast.Starred) for a in call.args) or len(call.args) > 4
+            or any(k.arg is None for k in call.keywords)):
+        return None
+    slots = ("data", "encoding", "errors", "newline")
+    vals = {slots[i]: arg for i, arg in enumerate(call.args)}
+    for k in call.keywords:
+        if k.arg not in slots or k.arg in vals:
+            return None
+        vals[k.arg] = k.value
+    if "data" not in vals:
+        return None
+    enc = vals.get("encoding")
+    nl = vals.get("newline", ast.Constant(value=None))
+    return (vals["data"], isinstance(enc, ast.Constant) and _utf8(enc.value),
+            isinstance(nl, ast.Constant) and nl.value is None)
+
+def _check_report_newline_hash(tree: ast.AST, rel: str, errors: list[str]) -> None:
+    seen: set[int] = set()
+
+    def visit(stmts: list[ast.stmt], inherited: dict[str, str], kind: str = "module",
+              args: ast.arguments | None = None) -> None:
+        imports, counts, shadowed = _scope_info(stmts, args)
+        aliases = {**inherited, **imports}
+        for name in shadowed:
+            aliases.pop(name, None)
+        assigns: dict[str, tuple[int, ast.AST]] = {}
+        writes: list[tuple[int, ast.Call]] = []
+        records: list[tuple[int, ast.Call]] = []
+        for idx, stmt in enumerate(stmts):
+            if isinstance(stmt, _CTRL):
+                continue
+            if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)):
+                assigns.setdefault(stmt.targets[0].id, (idx, stmt.value))
+            elif (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+                  and stmt.value is not None):
+                assigns.setdefault(stmt.target.id, (idx, stmt.value))
+            for call in ast.walk(stmt):
+                if isinstance(call, ast.Call):
+                    if isinstance(call.func, ast.Attribute) and call.func.attr == "write_text":
+                        writes.append((idx, call))
+                    if _resolve(call.func, aliases) == _NEW_RECORD:
+                        records.append((idx, call))
+        for idx, call in records:
+            if id(call) in seen:
+                continue
+            seen.add(id(call))
+            arg = _sha_arg(call)
+            if arg is None:
+                continue
+            digest = _sha_bytes(arg, idx, aliases, counts, assigns)
+            if digest is None or b"\n" not in digest:
+                continue
+            hits = []
+            for widx, wcall in writes:
+                info = _write_info(wcall)
+                if not info:
+                    continue
+                text = _literal_str(info[0], widx, counts, assigns)
+                if text is not None and text.encode() == digest:
+                    hits.append((wcall, info[1], info[2]))
+            if len(hits) == 1 and hits[0][1] and hits[0][2]:
+                wline = hits[0][0].lineno
+                errors.append(
+                    f"{rel}:{call.lineno} {_REPORT_NEWLINE_MARK}未固定 LF：new_record 的 report_sha256 "
+                    f"基于内存 UTF-8/LF 摘要，但同一直线代码块中唯一对应的 write_text（{rel}:{wline}）"
+                    f"使用默认换行；请改用 write_bytes(...) 或 write_text(..., "
+                    f"encoding='utf-8', newline='\\n') 配 read_bytes() 计算 sha256")
+        child_inherited = inherited if kind == "class" else aliases
+        for child in _nested_defs(stmts):
+            if isinstance(child, ast.ClassDef):
+                visit(child.body, child_inherited, "class")
+            else:
+                visit(child.body, child_inherited, "function", child.args)
+
+    visit(tree.body, {})
+
 def inspect_test_file_ast(path: Path, root: Path) -> tuple[list[SkipDecl], list[str], list[str]]:
     """Inspect a test file via AST.
 
@@ -268,6 +458,8 @@ def inspect_test_file_ast(path: Path, root: Path) -> tuple[list[SkipDecl], list[
                     for dec in c_stmt.decorator_list:
                         _handle_marker_list(dec, m_scope, "decorator", dec.lineno)
                     _scan_body_calls(c_stmt.body, m_scope, allow_skip_calls=(is_test or is_fix))
+
+    _check_report_newline_hash(tree, rel, errors)
 
     return decls, errors, xfails
 
@@ -542,7 +734,7 @@ def validate_manifest_and_repo(
 
 
 def test_real_repo_platform_skips_and_partition() -> None:
-    """校验真实仓库完整分区、AST 无裸平台条件/隐藏 helper skip、四环境 manifest 与 baselines 对账。"""
+    """M458（RFC-20261231-03 §4）：校验真实仓库完整分区、AST 卫生（含报告写盘换行）、四环境 manifest 与 baselines 对账。"""
     res = validate_manifest_and_repo(PKG_ROOT, check_live_collect=True)
     for env in VALID_ENV_LABELS:
         assert res["summary"][env]["accepted_skips"] >= 0
@@ -726,3 +918,84 @@ def test_meta_ast_rejects_helper_skip_bare_platform_and_narrow_guard(tmp_path: P
     assert "runtime_guard 禁止缩窄 expected_on" in joined
     assert any(d.source_kind == "param_mark" for d in decls)
     assert len(xfails) == 1
+
+
+def _crlf_hash_errors(path: Path, root: Path) -> list[str]:
+    return [e for e in inspect_test_file_ast(path, root)[1] if "报告写盘换行" in e]
+
+
+def _crlf_case(tmp_path: Path, name: str, raw: str, pre: str = "") -> tuple[Path, list[str]]:
+    path = tmp_path / f"test_{name}.py"
+    path.write_text(pre + raw.strip() + "\n", encoding="utf-8", newline="\n")
+    return path, _crlf_hash_errors(path, tmp_path)
+
+
+def test_crlf_hash_reports_historical_beta_shapes(tmp_path: Path) -> None:
+    """M457（RFC-20261231-03 §2.4 / §4）：回放 beta.10/.12/.13 原始报告摘要与写盘形状。"""
+    raw = r"""
+def f_beta10(req_root):
+    report = "现象：变更请求\n"
+    (req_root / records.REPORT_PATHS["需求变更"]).write_text(report, encoding="utf-8")
+    records.new_record("legacy-chg", "demo#R-01", "prod", hashlib.sha256(report.encode()).hexdigest())
+def f_beta12(tmp_path):
+    from _support.bug_record import new_record
+    report_body = "# report\n"; (tmp_path / "r.md").write_text(report_body, encoding="utf-8")
+    report_sha = hashlib.sha256(report_body.encode("utf-8")).hexdigest()
+    new_record("BUG-20261230-01", "demo#R-01", "test", report_sha)
+def f_beta13(tmp_path):
+    from _support.bug_record import new_record
+    (tmp_path / "r.md").write_text("# r1\n", encoding="utf-8")
+    new_record("BUG-20261231-01", "demo#R-01", "test", hashlib.sha256(b"# r1\n").hexdigest())
+"""
+    path, errs = _crlf_case(tmp_path, "beta", raw, "import hashlib\nfrom _support import bug_record as records\n")
+    lines = {i for i, s in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if "new_record(" in s}
+    assert len(errs) == 3 and {int(e.split()[0].split(":")[-1]) for e in errs} == lines, errs
+    assert all(k in e for e in errs for k in ("write_bytes", "read_bytes()", "newline='\\n'"))
+
+
+def test_crlf_hash_boundaries_aliases_order_and_scope(tmp_path):
+    positives = r"""
+from pathlib import Path
+import hashlib
+from _support.bug_record import new_record
+from _support.bug_record import new_record as nr
+import _support.bug_record as br
+def test_alias(tmp_path): b = "# a\n"; (tmp_path / "r").write_text(b, encoding="utf-8"); nr("a", "r", "t", hashlib.sha256(b.encode()).hexdigest())
+def test_order(tmp_path): r = "# order\n"; d = hashlib.sha256(r.encode()).hexdigest(); (tmp_path / "r").write_text(r, "utf-8", None, None); new_record("a", "r", "t", d)
+def test_kw(tmp_path): r = "# kw\n"; (tmp_path / "r").write_text(r, encoding="utf-8", newline=None); br.new_record("a", "r", "t", report_sha256=hashlib.sha256(r.encode("utf-8")).hexdigest())
+"""
+    assert len(_crlf_case(tmp_path, "pos", positives)[1]) == 3
+    negatives = r"""
+import hashlib
+from pathlib import Path
+from _support.bug_record import new_record
+def test_lf(tmp_path): r = "# s\n"; (tmp_path / "r").write_text(r, encoding="utf-8", newline="\n"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_empty(tmp_path): r = "# s\n"; (tmp_path / "r").write_text(r, encoding="utf-8", newline=""); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_pos_lf(tmp_path): r = "# s\n"; (tmp_path / "r").write_text(r, "utf-8", None, "\n"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_no_lf(tmp_path): r = "# no"; (tmp_path / "r").write_text(r, encoding="utf-8"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_read_bytes(tmp_path): r = "# b\n"; p = tmp_path / "r"; p.write_text(r, encoding="utf-8"); new_record("a", "r", "t", hashlib.sha256(p.read_bytes()).hexdigest())
+def test_nested(tmp_path):
+    r = "# n\n"; (tmp_path / "r").write_text(r, encoding="utf-8")
+    def inner(): new_record("a", "r", "t", hashlib.sha256(b"# n\n").hexdigest())
+    inner()
+def test_branch(tmp_path, flag=False):
+    r = "# br\n"
+    if flag: (tmp_path / "r").write_text(r, encoding="utf-8")
+    new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_reassign(tmp_path): r = "# re\n"; r = "# re\n"; (tmp_path / "r").write_text(r, encoding="utf-8"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_multi(tmp_path): r = "# m\n"; (tmp_path / "a").write_text(r, encoding="utf-8"); (tmp_path / "b").write_text(r, encoding="utf-8"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+def test_kwargs(tmp_path): r = "# k\n"; (tmp_path / "r").write_text(r, encoding="utf-8"); new_record("a", "r", "t", hashlib.sha256(r.encode()).hexdigest(), **{})
+def test_stream(tmp_path): r = "# st\n"; (tmp_path / "r").write_text(r, encoding="utf-8"); h = hashlib.sha256(); h.update(r.encode()); new_record("a", "r", "t", h.hexdigest())
+def test_late_digest(tmp_path): r = "# l\n"; (tmp_path / "r").write_text(r, encoding="utf-8"); new_record("a", "r", "t", d); d = hashlib.sha256(r.encode()).hexdigest()
+class C:
+    from _support.bug_record import new_record as inner
+    def test_m(self, tmp_path):
+        r = "# c\n"; (tmp_path / "r").write_text(r, encoding="utf-8")
+        inner("a", "r", "t", hashlib.sha256(r.encode()).hexdigest())
+"""
+    assert _crlf_case(tmp_path, "neg", negatives)[1] == []
+
+
+def test_crlf_hash_current_repo_legal_counterexamples_clean() -> None:
+    for rel in ("tests/test_assembly_surface.py", "tests/test_review_scope.py", "tests/test_workflow_progress.py"):
+        assert _crlf_hash_errors(PKG_ROOT / rel, PKG_ROOT) == [], rel

@@ -7,6 +7,10 @@
 用法：
   atlas workflow requirement --slug <slug> (--text <文本> | --from-file <文件>) [--title <标题>] [--dry-run] [--json]
   atlas workflow plan --unit <ID> --requirement <需求落点|slug> [--paths <glob...>]
+  （单卡可在确认稿元数据区显式写 `**认领 AC**：AC-AAA-001, ...`（零认领写 `无`）与
+   `**参照 AC**：AC-CCC-003`；无这两行保留旧启发式。split.md 仍用组标题与条目原文，
+   单组也走 split；新字段与 split 并用在写卡前报冲突。显式声明正文须全部覆盖、重跑
+   减少已认领项拒绝覆盖。）
   atlas workflow migrate-legacy [--unit <ID> | --all] [--slug <slug>] [--text <文本> | --from-file <文件>] [--apply] [--json]
   （无 split.md 时单卡默认；需求节点 split.md 表 `| 组 | 条目 | 依赖 | 标题 |` 拆组卡：
    ≥2 组 `<ID>-01..NN`、1 组 `<ID>`，条目只引用本节点 items.md 的 ID；孤儿卡默认只报告，
@@ -472,9 +476,11 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
             code=2)
 
     skipped_acs: list[dict] = []
+    explicit_ac_out: list[bool] = []
     try:
         tasks = decompose_requirement(root, req_text, args.unit, split=split,
-                                      root_mode=True, skipped_acs=skipped_acs)
+                                      root_mode=True, skipped_acs=skipped_acs,
+                                      explicit_ac_out=explicit_ac_out)
     except PlanError as exc:
         return die(str(exc))
 
@@ -570,6 +576,27 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
             if t["id"] in reserved_archive_ids:
                 return die(f"任务 ID {t['id']} 已存在于归档命名空间，禁止重建同 ID 活跃卡")
         to_create = tasks
+
+    if explicit_ac_out and explicit_ac_out[0]:
+        # 显式 AC 声明重跑保护（RFC-20261231-03 子案 H）：比现有同卡少任何已认领项
+        # 即拒绝覆盖并保留原卡（防止声明缩水缩小 finish 的 E2E 红门范围）。
+        # 边界：声明行缺失/被删除时按「无字段走旧行为」处理（旧启发式路径不触发本保护；
+        # 既有卡不自动迁移，声明丢失须人工核对）。
+        active_by_id = {t["id"]: t for t in existing_tasks if not t.get("_archived")}
+        for t in to_create:
+            prev = active_by_id.get(t["id"])
+            if prev is None or not isinstance(prev.get("acs"), list):
+                continue
+            old_acs = [str(a) for a in prev["acs"]]
+            new_acs = [str(a) for a in (t.get("acs") or [])]
+            new_set = set(new_acs)
+            missing = [ac for ac in old_acs if ac not in new_set]
+            if missing:
+                return die(
+                    f"任务卡 {t['id']} 重跑将减少已认领 AC（既有："
+                    f"{'、'.join(old_acs)}；本次：{'、'.join(new_acs) or '无'}；"
+                    f"缺少：{'、'.join(missing)}）：拒绝覆盖并保留原卡；"
+                    "请核对显式声明，按既有变更流程处理后再重跑", code=2)
 
     created: list[dict] = []
     for t in to_create:
@@ -2645,7 +2672,7 @@ def main() -> int:
     p_plan = sub.add_parser("plan", help="根据需求分解任务并生成任务卡 (Task Cards)", parents=[common])
     p_plan.add_argument("--unit", required=True, help="大任务标识")
     p_plan.add_argument("--requirement",
-                        help="需求落点（必填；实体目录 / requirement.md / 逻辑 slug / 裸 CHG-id/BUG-id / requirements 根相对形态 <base>/bugs|changes/<ID> / 唯一归档回落；普通文本或普通文件 exit 2）")
+                        help="需求落点（必填；实体目录 / requirement.md / 逻辑 slug / 裸 CHG-id/BUG-id / requirements 根相对形态 <base>/bugs|changes/<ID> / 唯一归档回落；普通文本或普通文件 exit 2；单卡可在确认稿元数据区用 **认领 AC**/**参照 AC** 显式声明）")
     p_plan.add_argument("--prune-orphans", action="store_true",
                         help="删除本轮不再生成的纯机器骨架 todo 孤儿卡（默认只报告；在途/含人工产物/跨需求卡始终保留）")
     p_plan.add_argument("--paths", nargs="+", default=None,
@@ -2726,7 +2753,7 @@ def main() -> int:
     p_run = sub.add_parser("run", help="串联闭环（Plan -> Dispatch -> Verify -> Finish；需先按派工单实现并暂存）", parents=[common])
     p_run.add_argument("--unit", required=True, help="大任务标识")
     p_run.add_argument("--requirement",
-                       help="需求落点（必填；只收需求落点；普通文本/普通文件 exit 2；落点含 split.md 时按声明拆组卡）")
+                       help="需求落点（必填；只收需求落点；普通文本/普通文件 exit 2；落点含 split.md 时按声明拆组卡；单卡可在确认稿元数据区用 **认领 AC**/**参照 AC** 显式声明）")
     p_run.add_argument("--prune-orphans", action="store_true",
                        help="删除本轮不再生成的纯机器骨架 todo 孤儿卡（默认只报告；在途/含人工产物/跨需求卡始终保留）")
     p_run.add_argument("--paths", nargs="+", default=None,

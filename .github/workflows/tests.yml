@@ -627,6 +627,14 @@ jobs:
           python .github/scripts/pytest_dispatch.py --run --mode smoke --smoke-list tests/ci_smoke.list --env windows-native --job "Windows native (PowerShell, no bash)"
           if ($LASTEXITCODE -ne 0) { throw "smoke run failed" }
 
+      - name: Run changed tests after smoke (windows-native)
+        if: inputs.baseline_mode != 'raw' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python .github/scripts/pytest_dispatch.py --run --mode selected --changed-tests --env windows-native --job "Windows changed tests (native)" --smoke-list tests/ci_smoke.list --out-dir "${{ runner.temp }}/changed-tests-windows-native"
+
       - name: Bare PowerShell init -> check -> update (dry-run stays zero-write)
         if: inputs.baseline_mode != 'raw' && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true')
         run: |
