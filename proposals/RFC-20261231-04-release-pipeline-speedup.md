@@ -2,7 +2,7 @@
 
 > 提案编号：`RFC-20261231-04`（r2，已闭环 r1 A/B 全部 findings）
 > 提案作者：@sunwenzhe（起草：agent）
-> 关联状态：**已双评（r1 A/B 均修后通过）· 维护者已授权落刀（「你这些优化时间的都一起给个方案，子agent评审完，就按你推荐的落，现在时间确实太慢了，不行」，已记 `duty-review/QUEUE.md`）**
+> 关联状态：**已双评（r2 A/B 均通过）· 已落刀（本地提交 `7cc8c58c`，待维护者确认推送；仓外 `SKILL.md` 已同步）**
 > 分诊：路径=慢车道方案｜改动面=慢车道（`scripts/release.py`、`scripts/preflight.py`、`.github/scripts/pytest_dispatch.py`、`.github/workflows/tests.yml`、`tests/run_parallel.py`）+ 快车道（仓外 `~/.agents/skills/project-release/SKILL.md`）｜依据=`v0.7.0-beta.13`（run `52917899839`）与 `v0.7.0-beta.14`（run `52930893243`）实测耗时与源码核验
 > 演进车道：**慢车道**（触 `scripts/`、`.github/workflows/`、`.github/scripts/`、`tests/run_parallel.py`）
 > 决议记录：**不适用（非门类）**——对照 `proposals/RFC-20261223-03-gate-admission-and-sunset-discipline.md` §2.1(a)，本提案不新增 `atlas_check` 门、不将 WARN 升为 FAIL、不弱化任何 CI 发版闸（三轨全量 CI、artifact/junit/skip-audit 校验、`REQUIRED_WORKFLOW_PUSH_RUNS` 与 `REQUIRED_CI_JOBS` 均原样保留）。
