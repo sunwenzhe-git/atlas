@@ -249,8 +249,71 @@ def _staleness_diagnosis(stale: dict, current: dict) -> tuple[str, str]:
             + "）：请重新审查（fresh review）后重跑 verify，再 finish", "review_worktree_stale")
 
 
+def _matches_post_write(root: Path, rel: str, entry: dict, recorded_item: object,
+                        scope: dict, allowed_post_writes: dict[str, str] | None) -> bool:
+    """独立核验锚后受控写面（RFC-20261231-02 子案 E / #179）：不依赖 `_entry_drift`。
+
+    逐项检查：64-hex 台账哈希、recorded_item 非空、hash_source ∈ {worktree, index}、
+    单树/根树、非 symlink 普通文件、HASH_SHA256、显式 git_mode 未漂移、内容哈希严格匹配
+    （index 源 CRLF clean filter 回退须 `_index_content_matches` 且盘字节 sha256 == expected）。
+    """
+    if not allowed_post_writes or not isinstance(recorded_item, dict):
+        return False
+    expected = allowed_post_writes.get(rel)
+    if not isinstance(expected, str) or len(expected) != 64:
+        return False
+    hash_source = scope.get("hash_source", "worktree")
+    if hash_source not in ("worktree", "index"):
+        return False
+    trees = _scope_trees(scope)
+    if trees:
+        try:
+            tree_root, _tree_rel = scope_core.split_tree_path(rel, trees)
+        except scope_core.ScopeError:
+            return False
+        if tree_root != ".":
+            return False
+    target = root / rel
+    if target.is_symlink() or not target.is_file():
+        return False
+    if entry.get("hash_mode") != scope_core.HASH_SHA256:
+        return False
+    # 显式核对 Git 文件模式（防止内容变化短路跳过 mode_changed）
+    if scope_core.GIT_MODE_KEY in recorded_item:
+        recorded_mode = recorded_item[scope_core.GIT_MODE_KEY]
+        entry_mode = entry.get(scope_core.GIT_MODE_KEY)
+        if entry_mode is not None and entry_mode != recorded_mode:
+            return False
+        if hash_source == "worktree" or entry_mode is None:
+            try:
+                idx_mode = scope_core._entry_git_mode(root, "index", None, rel)
+            except (OSError, scope_core.ScopeError, subprocess.SubprocessError):
+                return False
+            if idx_mode != recorded_mode:
+                return False
+    if entry.get("sha256") == expected:
+        return True
+    if hash_source == "index":
+        try:
+            from _support.fact_writeback import _index_content_matches, _index_entries
+            raw = target.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != expected:
+                return False
+            entries = _index_entries(root, [rel]).get(rel, [])
+            if not _index_content_matches(root, rel, entries, raw):
+                return False
+            if (scope_core.GIT_MODE_KEY in recorded_item
+                    and entries[0].mode != recorded_item[scope_core.GIT_MODE_KEY]):
+                return False
+            return True
+        except Exception:  # noqa: BLE001 —— 任一读错保守 fail-closed
+            return False
+    return False
+
+
 def _scope_matches(root: Path, data: dict, *,
-                   allowed_extra: set[str] | None = None) -> tuple[bool, str]:
+                   allowed_extra: set[str] | None = None,
+                   allowed_post_writes: dict[str, str] | None = None) -> tuple[bool, str]:
     """检查报告落盘后暂存区内容未被替换（v4 内容封口）。
 
     三分类诊断（2026-11-21，自进化 campaign T3 三撞实测）：extra（暂存面多出实审集
@@ -319,6 +382,7 @@ def _scope_matches(root: Path, data: dict, *,
     missing = sorted(set(recorded) - set(staged))
     changed = []
     mode_changed = []
+    post_write_matched = []
     for p in sorted(set(recorded) & set(staged)):
         try:
             m = _scope_rebuild(root, [p], scope)
@@ -328,7 +392,10 @@ def _scope_matches(root: Path, data: dict, *,
         entry = (m.get("files") or [{}])[0]
         kind = _entry_drift(entry, recorded_items[p])
         if kind == "content":
-            changed.append(p)
+            if _matches_post_write(root, p, entry, recorded_items.get(p), scope, allowed_post_writes):
+                post_write_matched.append(p)
+            else:
+                changed.append(p)
         elif kind == "mode" or _index_mode_drift(p, recorded_items[p], entry):
             mode_changed.append(p)
     prefixes = review_artifact_prefixes(root)
@@ -355,7 +422,10 @@ def _scope_matches(root: Path, data: dict, *,
         entry = (m.get("files") or [{}])[0]
         kind = _entry_drift(entry, recorded_items[p])
         if kind == "content":
-            changed.append(p)
+            if _matches_post_write(root, p, entry, recorded_items.get(p), scope, allowed_post_writes):
+                post_write_matched.append(p)
+            else:
+                changed.append(p)
         elif kind == "mode" or _index_mode_drift(p, recorded_items[p], entry):
             mode_changed.append(p)
     missing = still_missing
@@ -378,8 +448,8 @@ def _scope_matches(root: Path, data: dict, *,
                      + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
     if _scope_mode_unproven(scope):
         parts.append(MODE_UNPROVEN_WHY)
-    if not parts and (extra_bug or extra_card):
-        # 差额只有合法产物（回推白名单 ∪ 任务卡面）⇒ 放行
+    if not parts and (extra_bug or extra_card or post_write_matched):
+        # 差额只有合法产物（回推白名单 ∪ 任务卡面 ∪ 逐字节验真的锚后受控写面）⇒ 放行
         return True, ""
     if not parts and absorbed:
         # 差额全部来自「tracked 且与 HEAD 无差异」的实审文件（不可能进暂存面）⇒ 放行
@@ -399,6 +469,18 @@ def _attempt_written_extras(root: Path, task: dict) -> set[str]:
         return set(attempt_written_files(root, rel) or ())
     except Exception:  # noqa: BLE001 —— 台账不可得视为无写回暂存物
         return set()
+
+
+def _attempt_written_hashes(root: Path, task: dict) -> dict[str, str]:
+    """锚后受控写回文件的写后 sha256（RFC-20261231-02 子案 E / #179）。"""
+    rel = task.get("requirement_root")
+    if not isinstance(rel, str) or not rel.strip():
+        return {}
+    try:
+        from _support.fact_writeback import attempt_written_file_hashes
+        return dict(attempt_written_file_hashes(root, rel) or {})
+    except Exception:  # noqa: BLE001 —— 台账不可得视为无受控写回哈希
+        return {}
 
 
 def review_allowed_extras(root: Path, task: dict, backflow: dict | None = None) -> set[str]:
@@ -545,8 +627,41 @@ def reviewed_worktree_edits(root: Path, stale: object, *,
     return edited, unconfirmed
 
 
+def _staleness_post_write_only(root: Path, stale: dict, current: dict, scope: dict,
+                                 recorded_items: dict[str, dict],
+                                 allowed_post_writes: dict[str, str] | None) -> bool:
+    """`worktree_staleness` 全部差异是否都由受控锚后写回（逐字节 + git_mode）解释。"""
+    if not allowed_post_writes or not isinstance(scope, dict):
+        return False
+    if stale.get("trees") != current.get("trees"):
+        return False
+    if stale.get("excluded_prefixes") != current.get("excluded_prefixes"):
+        return False
+    if not (set(current.get("skipped_unsupported") or []) <= set(stale.get("skipped_unsupported") or [])):
+        return False
+    old_map = {f["path"]: f for f in (stale.get("files") or [])
+               if isinstance(f, dict) and isinstance(f.get("path"), str)}
+    cur_map = {f["path"]: f for f in (current.get("files") or [])
+               if isinstance(f, dict) and isinstance(f.get("path"), str)}
+    diff_paths = (set(old_map) ^ set(cur_map)) | {
+        p for p in (set(old_map) & set(cur_map))
+        if (old_map[p].get("sha256") != cur_map[p].get("sha256")
+            or old_map[p].get("hash_mode") != cur_map[p].get("hash_mode"))
+    }
+    if not diff_paths:
+        return False
+    for p in diff_paths:
+        cur_item = cur_map.get(p)
+        if cur_item is None:
+            return False
+        if not _matches_post_write(root, p, cur_item, recorded_items.get(p), scope, allowed_post_writes):
+            return False
+    return True
+
+
 def check_task_review_passed(root: Path, unit: str, *,
-                             bug_artifacts: set[str] | None = None) -> tuple[bool, str, str]:
+                             bug_artifacts: set[str] | None = None,
+                             allowed_post_writes: dict[str, str] | None = None) -> tuple[bool, str, str]:
     """检查指定任务是否已产出合规的 review.json 且未被拦截；返回 `(passed, reason, cause)`。
 
     `cause` 为 RFC-20261122-07 失败原因词表成员：报告缺失/未执行 ⇒ `no_review_report`
@@ -561,7 +676,8 @@ def check_task_review_passed(root: Path, unit: str, *,
     if not passed:
         return False, reason, "review_not_passed"
 
-    matched, why = _scope_matches(root, data, allowed_extra=bug_artifacts)
+    matched, why = _scope_matches(
+        root, data, allowed_extra=bug_artifacts, allowed_post_writes=allowed_post_writes)
     if not matched:
         return False, why, "scope_stale"
 
@@ -571,16 +687,30 @@ def check_task_review_passed(root: Path, unit: str, *,
     # 点名审后编辑（封口门已过 ⇒ 这些编辑不在暂存面），再按完整陈旧锚终判。
     stale = data.get("worktree_staleness")
     if isinstance(stale, dict) and stale.get("sha256"):
-        scope = data.get("review_scope")
-        trees = _scope_trees(scope) if isinstance(scope, dict) else None
+        scope = data.get("review_scope") if isinstance(data.get("review_scope"), dict) else {}
+        recorded_items = {
+            f.get("path"): f for f in (scope.get("files") or [])
+            if isinstance(f, dict) and isinstance(f.get("path"), str)
+        }
+        trees = _scope_trees(scope) if scope else None
         edited, _unconfirmed = reviewed_worktree_edits(root, stale, trees=trees)
+        if edited and allowed_post_writes:
+            remaining: list[str] = []
+            for p in edited:
+                cur, _skip = change_set.digest(root, [p])
+                cur_item = cur[0] if cur else {}
+                if not _matches_post_write(
+                        root, p, cur_item, recorded_items.get(p), scope, allowed_post_writes):
+                    remaining.append(p)
+            edited = remaining
         if edited:
             return False, ("审查后工作树又发生变化（审后未暂存编辑：" + " ".join(edited)
                            + "）：先核对暂存面——需保留的编辑 git add 后重新审查（fresh review）"
                            "并重跑 verify；不保留的 git restore 还原后再 finish"), \
                 "review_worktree_stale"
         current = change_set.worktree_staleness(root, unit, trees=trees)
-        if current.get("sha256") != stale.get("sha256"):
+        if current.get("sha256") != stale.get("sha256") and not _staleness_post_write_only(
+                root, stale, current, scope, recorded_items, allowed_post_writes):
             reason, cause = _staleness_diagnosis(stale, current)
             return False, reason, cause
 
@@ -1486,10 +1616,12 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
     # fw_artifacts 非空时沿 bug_artifacts 既有契约要求 v4 review_scope（legacy 报告
     # 重试 ⇒ 指引重新 verify，同缺陷收口口径）。
     fw_artifacts = _attempt_written_extras(root, task)
+    post_writes = _attempt_written_hashes(root, task)
     review_dir: str | None = None
     if bug_check["applicable"]:
         passed, reason, cause = check_task_review_passed(
-            root, t_id, bug_artifacts=bug_artifacts | fw_artifacts)
+            root, t_id, bug_artifacts=bug_artifacts | fw_artifacts,
+            allowed_post_writes=post_writes or None)
         if not passed:
             raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
         review_dir = reason
@@ -1505,7 +1637,8 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
                               cause=anchored["cause"])
     elif not force:
         passed, reason, cause = check_task_review_passed(
-            root, t_id, bug_artifacts=fw_artifacts or None)
+            root, t_id, bug_artifacts=fw_artifacts or None,
+            allowed_post_writes=post_writes or None)
         if not passed:
             raise FinishError(f"任务 {t_id} 无法收口：{reason}", cause=cause)
         review_dir = reason

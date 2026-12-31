@@ -2507,3 +2507,181 @@ def test_closeout_gate_lock_held_and_work_sha_drift_fail_closed(tmp_path: Path, 
     assert summary["writeback"] == "applied"
     assert summary["warnings"] == ["存量变更并入失败：CHG-OLD"]
     assert summary["post_review_writes"] == ["product/facts/demo-facts.md"]
+
+
+def test_post_review_writes_verified_by_sha_and_mode(tmp_path: Path, monkeypatch) -> None:
+    """M454（RFC-20261231-02 子案 E / #179）：域 facts 在 review_scope.files 与 worktree_staleness 内，
+    写回暂存后 `_scope_matches`、`check_task_review_passed` 与 `workflow_progress._scope_drift` 均通过；
+    手工改 1 字节或改文件模式（chmod +x）仍判 `scope_stale`；跨域同路径哈希冲突时剔除（fail-closed）；
+    另覆盖 CRLF `hash_source="index"` 回验。"""
+    import hashlib
+    import os
+    from _support import change_set, fact_writeback as fw, review_scope_core as scope_core
+    from _support import workflow_finish as wf, workflow_progress as wp
+
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir(exist_ok=True)
+    req_dir = _prepare_gate_fixture(root)
+    rel_req = req_dir.relative_to(root).as_posix()
+    facts_rel = "product/facts/demo-facts.md"
+    facts = root / facts_rel
+    src = root / "src" / "a.py"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text("x = 1\n", encoding="utf-8")
+    _commit_all(root)
+    # 暂存代码 + 域 facts，构造 v4 PASS 审查报告（含 review_scope 与 worktree_staleness）
+    src.write_text("x = 2\n", encoding="utf-8")
+    facts.write_text(facts.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", "src/a.py", facts_rel], cwd=root, check=True)
+    unit = "T-POST"
+    task_dir = root / ".atlas" / "tasks" / unit
+    task_dir.mkdir(parents=True, exist_ok=True)
+    task = {"id": unit, "status": "in_progress", "requirement_root": rel_req, "paths": ["src/a.py", facts_rel]}
+    (task_dir / "task.json").write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    manifest = scope_core.build_manifest(root, ["src/a.py", facts_rel], trees=["."],
+                                         hash_source="index", round_no=1)
+    staleness = change_set.worktree_staleness(root, unit, trees=manifest["trees"])
+    review_dir = root / "product" / "reviews" / f"2026-12-31-impl-review-{unit}"
+    review_dir.mkdir(parents=True, exist_ok=True)
+    (review_dir / "README.md").write_text("review\n", encoding="utf-8")
+    review_data = {
+        "schema_version": 4, "ok": True, "status": "PASS", "unit": unit, "round": 1,
+        "scope": "staged", "root": str(root), "expected": 2, "reviewed": 2,
+        "checks": [], "other": [],
+        "review_scope": {
+            "manifest": "scope-manifest.json",
+            "sha256": manifest["scope_sha256"], "schema_version": 2,
+            "hash_source": "index", "trees": manifest["trees"],
+            "files": manifest["files"],
+        },
+        "worktree_staleness": staleness,
+    }
+    (review_dir / "review.json").write_text(json.dumps(review_data, ensure_ascii=False), encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fw, "_differential_validate", lambda r, w: ([], []))
+        gate = fw.run_closeout_gate(root, rel_req)
+    assert gate["status"] == "applied", gate
+    # 隔离验证域 facts 豁免：将状态推进产生的 metadata_files（requirement.md）还原至 HEAD，
+    # 单独验证域 facts 在 review_scope.files 与 worktree_staleness 内的受控写回放行。
+    req_doc_rel = f"{rel_req}/requirement.md"
+    subprocess.run(["git", "restore", "--staged", "--worktree", "--", req_doc_rel], cwd=root, check=True)
+    post_writes = wf._attempt_written_hashes(root, task)
+    assert facts_rel in post_writes, post_writes
+    matched, why = wf._scope_matches(root, review_data, allowed_post_writes=post_writes)
+    assert matched, why
+    passed, reason, cause = wf.check_task_review_passed(
+        root, unit, allowed_post_writes=post_writes)
+    assert passed, (reason, cause)
+    drift, drift_why = wp._scope_drift(
+        root, review_data["review_scope"], ["src/a.py", facts_rel], set(),
+        staleness=staleness, allowed_post_writes=post_writes)
+    assert not drift, drift_why
+
+    # 改 1 字节并暂存 ⇒ scope_stale
+    orig_bytes = facts.read_bytes()
+    facts.write_bytes(orig_bytes + b"x")
+    subprocess.run(["git", "add", "--", facts_rel], cwd=root, check=True)
+    m_tamper, _ = wf._scope_matches(root, review_data, allowed_post_writes=post_writes)
+    assert not m_tamper
+    p_tamper, _, c_tamper = wf.check_task_review_passed(
+        root, unit, allowed_post_writes=post_writes)
+    assert not p_tamper and c_tamper == "scope_stale"
+
+    # 还原字节但篡改模式（100644 -> 100755 并暂存）⇒ 仍拒收
+    facts.write_bytes(orig_bytes)
+    os.chmod(facts, 0o755)
+    subprocess.run(["git", "update-index", "--chmod=+x", "--", facts_rel], cwd=root, check=True)
+    m_mode, _ = wf._scope_matches(root, review_data, allowed_post_writes=post_writes)
+    assert not m_mode
+    os.chmod(facts, 0o644)
+    subprocess.run(["git", "update-index", "--chmod=-x", "--", facts_rel], cwd=root, check=True)
+    subprocess.run(["git", "add", "--", facts_rel], cwd=root, check=True)
+
+    # CRLF clean-filter 回验（hash_source="index"：盘上 CRLF sha256 与台账一致且匹配 index blob）
+    subprocess.run(["git", "config", "core.autocrlf", "true"], cwd=root, check=True)
+    crlf_bytes = orig_bytes.replace(b"\n", b"\r\n")
+    facts.write_bytes(crlf_bytes)
+    subprocess.run(["git", "add", "--", facts_rel], cwd=root, check=True)
+    crlf_sha = hashlib.sha256(crlf_bytes).hexdigest()
+    crlf_matched, crlf_why = wf._scope_matches(
+        root, review_data, allowed_post_writes={facts_rel: crlf_sha})
+    assert crlf_matched, crlf_why
+
+    # 跨域同路径哈希冲突 ⇒ attempt_written_file_hashes 剔除（fail-closed）
+    fw.attempts_append(req_dir, {
+        "attempt_id": "conflict-attempt", "started_at": "2026-12-31T00:00:00Z",
+        "domains": {
+            "d1": {"status": "applied", "written_files_sha256": {facts_rel: "a" * 64}},
+            "d2": {"status": "applied", "written_files_sha256": {facts_rel: "b" * 64}},
+            "d3": {"status": "skipped", "written_files_sha256": {"other.md": "c" * 64}},
+        },
+    })
+    assert fw.attempt_written_file_hashes(root, rel_req) == {}
+
+
+def test_stage_rejects_preexisting_unstaged_hunk_and_recovers(tmp_path: Path) -> None:
+    """M455（RFC-20261231-02 子案 F / #180）：
+    1) 已跟踪域 facts 工作区含写回前他人未暂存 hunk 时，`_stage_with_retry` fail-closed 拒收，
+       index 不含他人 hunk、工作区保留他人改动且机器写入回滚；
+    2) 还原工作区与索引一致后重试成功，且 `stage_retry` 置 `pending: False`；
+    3) symlink/目录目标拒收，机器新建文件正常暂存；覆盖 `:1555` `sync_closed_changes_into_base` 脏文件拒收。"""
+    from _support import fact_writeback as fw
+
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir(exist_ok=True)
+    facts_rel = "product/facts/demo-facts.md"
+    facts = root / facts_rel
+    facts.parent.mkdir(parents=True, exist_ok=True)
+    base_bytes = b"# Demo\n\nline1\n"
+    facts.write_bytes(base_bytes)
+    req_dir = root / "product" / "requirements" / "demo-req"
+    req_dir.mkdir(parents=True, exist_ok=True)
+    _commit_all(root)
+
+    # 工作区先存在他人未暂存 hunk
+    dirty_bytes = base_bytes + b"<!-- other unstaged -->\n"
+    facts.write_bytes(dirty_bytes)
+    wb = fw._WritebackFiles()
+    wb.write(facts, dirty_bytes.decode("utf-8") + "<!-- machine row -->\n")
+    with pytest.raises(RuntimeError, match="不一致"):
+        fw._stage_with_retry(root, req_dir, "closeout", wb, [facts_rel])
+    idx_after = subprocess.check_output(["git", "show", f":{facts_rel}"], cwd=root)
+    assert idx_after == base_bytes, idx_after
+    assert facts.read_bytes() == dirty_bytes
+    assert fw._pending_stage_retry(req_dir, "closeout") is not None
+
+    # 还原工作区与索引一致后重试成功，stage_retry 归档 pending=False
+    facts.write_bytes(base_bytes)
+    wb2 = fw._WritebackFiles()
+    wb2.write(facts, base_bytes.decode("utf-8") + "<!-- machine row -->\n")
+    fw._stage_with_retry(root, req_dir, "closeout", wb2, [facts_rel])
+    assert b"machine row" in subprocess.check_output(["git", "show", f":{facts_rel}"], cwd=root)
+    assert fw._pending_stage_retry(req_dir, "closeout") is None
+
+    # 机器新建文件（before is None，未跟踪）正常暂存
+    new_rel = "product/facts/brand-new.md"
+    new_file = root / new_rel
+    wb_new = fw._WritebackFiles()
+    wb_new.write(new_file, "# brand new\n")
+    fw._stage_with_retry(root, req_dir, "closeout", wb_new, [new_rel])
+    assert subprocess.check_output(["git", "show", f":{new_rel}"], cwd=root) == b"# brand new\n"
+
+    # symlink 目标拒收
+    sym_rel = "product/facts/sym.md"
+    (root / sym_rel).symlink_to(facts)
+    wb_sym = fw._WritebackFiles()
+    with pytest.raises(RuntimeError, match="不一致"):
+        wb_sym.stage(root, [sym_rel])
+
+    # `:1555` sync_closed_changes_into_base 场景：直调 writeback.stage 含脏非 merge 文件同样拒收
+    base_dir = root / "product" / "requirements" / "b1"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "requirement.md").write_text("# B\n\n**类型**：初始需求\n**状态**：已收口\n", encoding="utf-8")
+    (base_dir / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
+    _commit_all(root)
+    facts.write_bytes(facts.read_bytes() + b"<!-- other dirty -->\n")
+    wb_sync = fw._WritebackFiles()
+    wb_sync.write(facts, facts.read_text(encoding="utf-8") + "<!-- sync -->\n")
+    with pytest.raises(RuntimeError, match="不一致"):
+        wb_sync.stage(root, [facts_rel], merge_files=[])

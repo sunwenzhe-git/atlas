@@ -33,8 +33,8 @@ from _support import review_scope_core as scope_core
 from _support.layout import TASK_CARD_PREFIX, review_artifact_prefixes
 from _support.workflow_context import hit_path
 from _support.workflow_finish import (
-    MODE_UNPROVEN_WHY, _scope_mode_unproven, declared_review_extras, read_delivery,
-    reviewed_worktree_edits, review_report_passed, review_report_state,
+    MODE_UNPROVEN_WHY, _attempt_written_hashes, _scope_mode_unproven, declared_review_extras,
+    read_delivery, reviewed_worktree_edits, review_report_passed, review_report_state,
     scan_review_rounds, staged_files,
 )
 from _support.workflow_plan import load_tasks
@@ -227,7 +227,8 @@ def _tree_of(path: str, trees: list[dict]) -> tuple[dict | None, str]:
 
 def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
                  allowed_extra: set[str], *, staleness: dict | None = None,
-                 notes: list[str] | None = None) -> tuple[bool, str]:
+                 notes: list[str] | None = None,
+                 allowed_post_writes: dict[str, str] | None = None) -> tuple[bool, str]:
     """内容封口的只读判断：与封口门 `_scope_matches` 同判据、同结论。
 
     索引 / 指定提交的 blob 走 `git show <SPEC>`，工作树走文件读，不触发白名单外 git
@@ -309,9 +310,29 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
                 return True, f"无法确认删除文件原文：{item['path']}"
             if current != item.get("base_sha256"):
                 return True, f"暂存删除的原文已变（{item['path']}）：须重新审查后重跑 verify"
+    def _matches_post_write_ro(rel: str, digest: str) -> bool:
+        if not allowed_post_writes or hash_source not in ("worktree", "index"):
+            return False
+        expected = allowed_post_writes.get(rel)
+        if not isinstance(expected, str) or len(expected) != 64:
+            return False
+        if trees:
+            tree, _tree_rel = _tree_of(rel, trees)
+            if tree is None or tree.get("root") != ".":
+                return False
+        target = root / rel
+        if target.is_symlink() or not target.is_file():
+            return False
+        if digest != expected:
+            return False
+        if notes is not None:
+            notes.append("受控写回文件模式（只读 git 白名单无模式读面，由 finish 终判）")
+        return True
+
     extra = sorted(staged_set - set(recorded))
     missing = sorted(set(recorded) - staged_set)
     changed: list[str] = []
+    post_write_matched: list[str] = []
     for p in sorted(set(recorded) & staged_set):
         current = _reviewed_digest(p)
         if current is None:
@@ -322,7 +343,10 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
             changed.append(p)  # 暂存了却读不到内容 ⇒ 与封口门同样按已变处理
             continue
         if current != recorded[p]:
-            changed.append(p)
+            if _matches_post_write_ro(p, current):
+                post_write_matched.append(p)
+            else:
+                changed.append(p)
     prefixes = review_artifact_prefixes(root)
     extra_review = [q for q in extra if q.startswith(prefixes)]
     # 与封口门同口径（RFC-20261229-01 子案 A）：任务卡面是流程产物，不算漂移
@@ -354,7 +378,10 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
                 still_missing.append(p)  # 未 tracked，或工作树已偏离 HEAD
                 continue
         if current != recorded[p]:
-            changed.append(p)
+            if _matches_post_write_ro(p, current):
+                post_write_matched.append(p)
+            else:
+                changed.append(p)
     parts = []
     if extra_review:
         parts.append("审查产物不得进暂存面：`git restore --staged "
@@ -377,8 +404,8 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
             if trees is not None and (hash_source in scope_core.GIT_SOURCES or any(
                     isinstance(f, dict) and scope_core.GIT_MODE_KEY in f for f in files)):
                 notes.append("Git 文件模式（只读 git 白名单无模式读面）")
-        if staged_set != set(recorded) or channel_denied:
-            return False, ""  # 差额只有合法产物 / 吸收的实审文件，或包装器未放行的降级
+        if staged_set != set(recorded) or channel_denied or post_write_matched:
+            return False, ""  # 差额只有合法产物 / 受控写回 / 吸收的实审文件，或包装器未放行的降级
         # 与封口门的整体摘要快速路径同判：路径集与内容逐项一致时，报告自洽即未漂移
         entries = {}
         for f in files:
@@ -479,13 +506,34 @@ def task_next_action(
         if passed:
             current_staged = _get_staged()
             notes: list[str] = []  # 只读探针读不到的面（标「未证实」，由 finish 终判）
+            post_writes = _attempt_written_hashes(root, task)
             drift, why = _scope_drift(root, report.get("review_scope"), current_staged,
                                       declared_review_extras(root, task), notes=notes,
-                                      staleness=report.get("worktree_staleness"))
+                                      staleness=report.get("worktree_staleness"),
+                                      allowed_post_writes=post_writes or None)
             if not drift:
                 # 审后编辑（与收口共享的只读比较）：封口门已过 ⇒ 这些编辑不在暂存面。
                 edited, unconfirmed = reviewed_worktree_edits(
                     root, report.get("worktree_staleness"), trees=report_trees)
+                if edited and post_writes:
+                    ro_scope = report.get("review_scope") if isinstance(report.get("review_scope"), dict) else {}
+                    ro_source = ro_scope.get("hash_source", "worktree")
+                    if ro_source in ("worktree", "index"):
+                        remaining = []
+                        for p in edited:
+                            target = root / p
+                            expected = post_writes.get(p)
+                            tree_ok = True
+                            if report_trees:
+                                tr, _trel = _tree_of(p, report_trees)
+                                tree_ok = tr is not None and tr.get("root") == "."
+                            if (tree_ok and isinstance(expected, str) and len(expected) == 64
+                                    and not target.is_symlink() and target.is_file()
+                                    and _worktree_digest(root, p) == expected):
+                                notes.append("受控写回文件模式（只读 git 白名单无模式读面，由 finish 终判）")
+                            else:
+                                remaining.append(p)
+                        edited = remaining
                 if edited:
                     return {**verify,
                             "summary": "审查已 PASS 但审后工作树有未暂存编辑（" + " ".join(edited)

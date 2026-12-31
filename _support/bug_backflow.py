@@ -396,9 +396,10 @@ def lineage_base_doc_excludes(root: Path, req_root: Path, *, mode: str = "staged
 
 
 def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -> set[str]:
-    """结构性排除非本节点的其它 `changes/<OTHER>/`、`bugs/<OTHER>/` 落点文件（#168）。
+    """结构性排除非本节点增量落点、子节点 `<base>/work/**` 与其它顶层 base 权威元数据（#168/#177/#178）。
 
-    独立于 `task.paths` 与 `load_tasks`，绝不匹配同级顶层需求目录（守 M388a/M388b）。
+    独立于 `task.paths` 与 `load_tasks`；绝不排除 `product/facts/**` 或其它顶层 base 的 `work/**`
+    （守 M388a/M388b/M431/C_H1/M440/M444）。
     """
     if not paths:
         return set()
@@ -408,12 +409,37 @@ def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -
         req_base_rel = load_layout(root_res).assets_root.relative_to(root_res).as_posix() + "/requirements"
     except (LayoutError, PlanError, OSError, ValueError):
         return set()
+    try:
+        base_dir = requirement_lineage_base(req_res)
+        own_base_work_prefix = (
+            base_dir.relative_to(root_res).as_posix() + "/work/"
+            if base_dir != req_res else None
+        )
+    except (LayoutError, PlanError, OSError, ValueError):
+        own_base_work_prefix = None
     containers = "|".join(re.escape(c) for c in INCREMENT_CONTAINERS)
-    pattern = re.compile(rf"^{re.escape(req_base_rel)}/[^/]+/(?:{containers})/[^/]+(?:/|$)")
+    inc_pattern = re.compile(rf"^{re.escape(req_base_rel)}/[^/]+/(?:{containers})/[^/]+(?:/|$)")
+    meta_files = "|".join(
+        re.escape(name) for name in (REQUIREMENT_DOC_FILE, REQUIREMENT_ROOT_ITEMS_FILE, RECORD_FILE))
+    top_meta_pattern = re.compile(rf"^{re.escape(req_base_rel)}/(?P<slug>[^/]+)/(?:{meta_files})$")
     excluded: set[str] = set()
     for raw in paths:
         norm = str(raw).replace("\\", "/")
-        match = pattern.match(norm)
+        if own_base_work_prefix and norm.startswith(own_base_work_prefix):
+            excluded.add(raw)
+            continue
+        meta_match = top_meta_pattern.match(norm)
+        if meta_match:
+            slug = meta_match.group("slug")
+            if slug != "archive":
+                try:
+                    node_dir = (root_res / req_base_rel / slug).resolve()
+                except (OSError, ValueError):
+                    continue
+                if node_dir != req_res:
+                    excluded.add(raw)
+            continue
+        match = inc_pattern.match(norm)
         if not match:
             continue
         node_rel = match.group(0).rstrip("/")
@@ -749,7 +775,7 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
         tag_spans = [m.span() for m in _TAG_SPAN_RE.finditer(line)]
         is_markdown = Path(current_file).suffix.lower() in MARKDOWN_DOC_SUFFIXES
         for kind, regex in IDENTIFIER_RES:
-            if is_markdown and kind == "api":
+            if is_markdown and kind in ("api", "ac"):
                 continue
             is_weak = kind not in HARD_IDENTIFIER_KINDS
             for match in regex.finditer(line):
@@ -948,6 +974,9 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
                     add_confirmed(path, lines[0], token, kind)
             if not matched:
                 if token_kind not in HARD_IDENTIFIER_KINDS:
+                    continue
+                if token_kind in ("ac", "error") and locations and all(
+                        Path(src).suffix.lower() in MARKDOWN_DOC_SUFFIXES for src, _ in locations):
                     continue
                 target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
                 add_pending(target_doc, 1, "", token,

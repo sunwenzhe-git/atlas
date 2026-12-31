@@ -83,6 +83,7 @@ from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month, delivery_summary, record_delivery,
     archive_context, _archive_index_edits,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
+    _attempt_written_hashes,
     _reindex_archived_card, archive_index_reminder, latest_review_dir, review_report_state
 )
 from _support import review_scope_core  # noqa: E402
@@ -289,7 +290,7 @@ def cmd_requirement(args: argparse.Namespace, root: Path) -> int:
         if not fpath.is_absolute():
             fpath = root / fpath
         try:
-            text = fpath.read_text(encoding="utf-8")
+            text = fpath.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeError) as exc:
             return die(f"需求文件不可读：{args.from_file}（{exc}）")
     else:
@@ -301,6 +302,9 @@ def cmd_requirement(args: argparse.Namespace, root: Path) -> int:
             refresh_index=not bool(getattr(args, "dry_run", False)))
     except PlanError as exc:
         return die(str(exc))
+    if result.get("stripped_header"):
+        detail = "；".join(f"{k}={raw!r}" for k, raw in result["stripped_header"])
+        print(f"INFO（首部归一化）: 已剥离正文前导重复行：{detail}", file=sys.stderr)
     if result.get("index_warn"):
         print(f"WARN（需求落点）: {result['index_warn']}", file=sys.stderr)
     if args.json:
@@ -1535,6 +1539,35 @@ def _group_hint_direct(tasks_root: Path, unit: str) -> str:
             "（`atlas workflow status` 逐卡给下一步命令）。")
 
 
+def _safe_archived_base_ref(root: Path, meta: object) -> str:
+    """从归档卡元数据安全推导逻辑 `<base>` 路径，任一异常回退占位 `<base>`（#175）。"""
+    if not isinstance(meta, dict):
+        return "<base>"
+    raw = meta.get("requirement_root")
+    if not isinstance(raw, str):
+        return "<base>"
+    val = raw.strip()
+    if (not val or val.startswith("-") or val.startswith("/") or val.startswith("\\")
+            or any(ch.isspace() or ord(ch) < 32 or ch in ";|&$`<>\"'()[]" for ch in val)):
+        return "<base>"
+    parts = val.replace("\\", "/").split("/")
+    if ".." in parts:
+        return "<base>"
+    try:
+        root_res = root.resolve()
+        cand = (root_res / val).resolve()
+        cand.relative_to(root_res)
+        base_dir = requirement_lineage_base(cand)
+        base_rel = base_dir.resolve().relative_to(root_res).as_posix()
+        norm_parts = base_rel.split("/")
+        # 已删除的变更/缺陷节点可能无法还原 base，直接回退占位避免把 changes/bugs 误作 base。
+        if "changes" in norm_parts or "bugs" in norm_parts:
+            return "<base>"
+        return base_rel
+    except (LayoutError, PlanError, OSError, ValueError):
+        return "<base>"
+
+
 def _verify_requirement_gate(args: argparse.Namespace, root: Path,
                              tasks_root: Path) -> int | None:
     """verify 顶部只读卡解析 + requirement 门（RFC-20261222-01）。
@@ -1550,18 +1583,35 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
             if archive_root.is_dir():
                 for cand in sorted(archive_root.glob(f"*/{args.unit}/task.json")):
                     if cand.is_file() and not cand.is_symlink():
+                        meta: object = None
                         try:
                             meta = json.loads(cand.read_text(encoding="utf-8"))
                             st = meta.get("status", "?") if isinstance(meta, dict) else "?"
                         except (OSError, UnicodeError, json.JSONDecodeError):
                             st = "unreadable"
                         rel = cand.parent.relative_to(root).as_posix()
-                        return _verify_paused(
-                            args, args.unit, "no_task_card",
+                        msg = (
                             f"任务卡 {args.unit} 已归档于 {rel}（status={st}），"
                             f"verify 仅面向活跃卡；若因事实写回未完成需重试，"
                             f"请直接重跑 atlas workflow finish --unit {args.unit}"
-                            "（切勿手工 mv 覆盖已存在目录）。")
+                            "（切勿手工 mv 覆盖已存在目录）"
+                        )
+                        if st == "completed":
+                            base_ref = _safe_archived_base_ref(root, meta)
+                            msg += (
+                                f"；若本需求已收口且需追加变更，请勿用 `atlas workflow requirement` "
+                                f"新建平级初始需求，改用 `atlas change --unit CHG-YYYYMMDD-NN "
+                                f"--requirement {base_ref}#R-NN --report <path> "
+                                f"--stage <prod|integration|test>`（将 `#R-NN` 换为实际条目 ID；"
+                                f"缺陷改用 `--unit BUG-YYYYMMDD-NN --kind 缺陷` 或 `atlas bug`）"
+                                f"在 `{base_ref}/changes/`（或 `bugs/`）下建增量节点后再走 "
+                                f"plan/dispatch/verify"
+                            )
+                            if (isinstance(meta, dict)
+                                    and isinstance(meta.get("meta"), dict)
+                                    and meta["meta"].get("solution")):
+                                msg += "（跨仓子需求请回父仓走 `atlas solution requirement create`）"
+                        return _verify_paused(args, args.unit, "no_task_card", msg + "。")
         return _verify_paused(
             args, args.unit, "no_task_card",
             f"任务卡不存在：{args.unit}。{_group_hint_direct(tasks_root, args.unit)}")
@@ -1725,10 +1775,12 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     # 返回 0，不再开新 round——旧行为 `_next_review_round` 恒取 max+1，PASS 后复跑
     # 会归档旧 cli.json 并要求重审。显式 `--round` 仍按用户指定走新轮。
     extras = review_allowed_extras(root, change_task) if change_task else set()
+    post_writes = _attempt_written_hashes(root, change_task) if change_task else {}
     reused = False
     if explicit_round is None:
         passed, review_dir, _ = check_task_review_passed(
-            root, args.unit, bug_artifacts=extras or None)
+            root, args.unit, bug_artifacts=extras or None,
+            allowed_post_writes=post_writes or None)
         # 仅当真有落盘的 review.json 才认幂等（`check_task_review_passed` 在测试里可能被
         # 替身恒 True——没有报告的「通过」不是已经审过的候选）。
         if passed and review_dir and (Path(review_dir) / "review.json").is_file():
@@ -1776,7 +1828,8 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
     # 缺口打到 stderr、不改退出码（升格 FAIL 另案）。
     # 落点模式（RFC-20261122-03）：逐卡对账之外再跑跨卡落点覆盖性与状态机对账。
     passed, review_dir, review_cause = check_task_review_passed(
-        root, args.unit, bug_artifacts=extras or None)
+        root, args.unit, bug_artifacts=extras or None,
+        allowed_post_writes=post_writes or None)
     if not passed:
         return pause(review_cause, review_dir)
     for finding in coverage_matrix_findings(task_dir):

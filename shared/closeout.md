@@ -57,7 +57,7 @@ python3 .atlas/scripts/atlas_check.py            # 一门一行；--fast 只跑�
 - **逐行读**，不只看退出码。
 - `SKIP` 是**一等结论**（未走到这一步 / 前置未声明），**不是通过**，必须带原因；`FAIL` 必须当场查因，或归入 `duty-review/bugs.md` 对应环段（写通道见 §0；住 Atlas 源仓，采纳仓没有该文件时随本轮收口记录留存）。
 - 判据来源：`shared/gates.md` §2 —— 一行一门，查什么 / **不查什么**都在表里。
-- **完成结论分列（2026-12-26；2026-12-31 补锚后受控写面）**：`finish` 的 `status=completed` 仅表示任务归档；`delivery.json`/`delivery` 另报 `requirement`（closed/pending/manual/blocked/not_applicable）、`writeback`、`index_permission` 与 `e2e_execution=unverified`（历史存量并入报错另列 `warnings`，锚后由 `run_closeout_gate` 确定性写回的域事实文件列 `post_review_writes`——属锚后受控机器写面，不与 `review_scope.files` 原始 sha256 混比）。索引 `PASS`、历史 `green`、`blocked` 或普通检查命令均不能推出当前候选已跑 E2E。真实写回冲突 exit 1、环境故障 exit 2，任务归档仍保留并给重跑指令；合法人工旁路/等待其他卡不误作故障。
+- **完成结论分列（2026-12-26；2026-12-31 补锚后受控写面）**：`finish` 的 `status=completed` 仅表示任务归档；`delivery.json`/`delivery` 另报 `requirement`（closed/pending/manual/blocked/not_applicable）、`writeback`、`index_permission` 与 `e2e_execution=unverified`（历史存量并入报错另列 `warnings`，锚后由 `run_closeout_gate` 确定性写回的域事实文件列 `post_review_writes`——属锚后受控机器写面，仅当暂存/盘字节逐字匹配 `apply-attempts.jsonl` 中当前 `applied` 域的 `written_files_sha256`（跨域同路径无冲突）且文件模式未漂移时，在 `_scope_matches`、`check_task_review_passed`（含 `worktree_staleness`）及 `workflow_progress._scope_drift` 中豁免，不与 `review_scope.files` 原始 sha256 混比；改 1 字节或权限位仍判 `scope_stale`）。索引 `PASS`、历史 `green`、`blocked` 或普通检查命令均不能推出当前候选已跑 E2E。真实写回冲突 exit 1、环境故障 exit 2，任务归档仍保留并给重跑指令；合法人工旁路/等待其他卡不误作故障。
 
 ### 步骤 2 — 装配面核对（改了包内件时）
 

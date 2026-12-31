@@ -1874,6 +1874,129 @@ class BugBackflowTests(unittest.TestCase):
         spec.loader.exec_module(mod)
         mod._decision_replacements(self.root, req_root, record, record["source"]["sha256"], decision_path)
 
+    def test_markdown_prose_skips_ac_error_added_and_own_base_work(self) -> None:
+        """M452（RFC-20261231-02 子案 C / #177）：
+        1) 子节点暂存自身 `<base>/work/notes.md` 被结构性排除（顶层 base 自身不受新分支影响）；
+        2) Markdown diff 在 `_identifiers` 跳过 `ac`，且 `analyze_impact` 对全 Markdown 来源的
+           `error`/`ac` 不产「代码新增行为标识符」冲突；代码文件新增 `ERR_DEMO_999` 仍阻断。"""
+        base_dir = self.root / "product" / "requirements" / "demo"
+        self._write("product/requirements/demo/requirement.md",
+                    "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write("product/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | 初始 |\n")
+        node = base_dir / "changes" / "CHG-20261231-10"
+        self._write("product/requirements/demo/changes/CHG-20261231-10/requirement.md",
+                    "# C\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-10/items.md", "# items\n")
+        self._write("docs/notes.md", "# notes\n")
+        self._write("src/app.py", "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "m452 base")
+
+        # _identifiers 对 Markdown 跳过 ac（保留 error 供 removed/confirmed）
+        md_diff = (
+            "diff --git a/docs/notes.md b/docs/notes.md\n"
+            "+++ b/docs/notes.md\n"
+            "+AC-DEMO-999 ERR_DEMO_999\n"
+        )
+        found = backflow._identifiers(md_diff, added=True)
+        self.assertNotIn("AC-DEMO-999", found["ac"])
+        self.assertIn("ERR_DEMO_999", found["error"])
+
+        # 子节点暂存自身 <base>/work/notes.md + docs/notes.md + src/app.py
+        self._write("product/requirements/demo/work/notes.md", "AC-DEMO-999 ERR_DEMO_999 `/api/demo/list`\n")
+        self._write("docs/notes.md", "# notes\n\nAC-DEMO-999 ERR_DEMO_999\n")
+        self._write("src/app.py", "x = 2\n")
+        git(self.root, "add", "--",
+            "product/requirements/demo/work/notes.md", "docs/notes.md", "src/app.py")
+        excl = backflow.fingerprint_excludes(self.root, node)
+        snap, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        paths = [item["path"] for item in snap["implementation_files"]]
+        self.assertNotIn("product/requirements/demo/work/notes.md", paths)
+        self.assertIn("docs/notes.md", paths)
+        _impacts, conflicts = backflow.analyze_impact(self.root, node, snap, set())
+        self.assertFalse(any("代码新增行为标识符 AC-DEMO-999" in c["reason"] for c in conflicts), conflicts)
+        self.assertFalse(any("代码新增行为标识符 ERR_DEMO_999" in c["reason"] for c in conflicts), conflicts)
+
+        # 顶层 base 自身调 other_increment_doc_excludes 不误排自身 <base>/work/
+        self.assertEqual(
+            backflow.other_increment_doc_excludes(
+                self.root, base_dir, ["product/requirements/demo/work/notes.md"]),
+            set(),
+        )
+
+        # 代码文件新增 ERR_DEMO_999 仍阻断
+        self._write("src/app.py", 'ERR = "ERR_DEMO_999"\n')
+        git(self.root, "add", "--", "src/app.py")
+        snap_py, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        _, conflicts_py = backflow.analyze_impact(self.root, node, snap_py, set())
+        self.assertTrue(any("代码新增行为标识符 ERR_DEMO_999" in c["reason"] for c in conflicts_py), conflicts_py)
+
+    def test_other_top_level_base_meta_excluded_from_backflow(self) -> None:
+        """M453（RFC-20261231-02 子案 D / #178）：暂存无关顶层 base 的 requirement.md / items.md /
+        record.json 与 legacy base/record.json 不改变节点 A 的 source.sha256，已签 resolved 冲突保持；
+        顶层 base 自身不误排自身文件；`product/facts/*.md` 与 `bug-login-2/work/notes.md` 仍计入。"""
+        base_dir = self.root / "product" / "requirements" / "demo"
+        self._write("product/requirements/demo/requirement.md",
+                    "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write("product/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | 初始 |\n")
+        node = base_dir / "changes" / "CHG-20261231-11"
+        self._write("product/requirements/demo/changes/CHG-20261231-11/requirement.md",
+                    "# C\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-11/items.md", "# items\n")
+        self._write("product/requirements/other/requirement.md",
+                    "# Other\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write("product/requirements/other/items.md", "# items\n")
+        self._write("product/facts/demo-facts.md", "# Demo facts\n")
+        self._write("src/app.py", "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "m453 base")
+
+        self._write("src/app.py", "x = 2\n")
+        git(self.root, "add", "--", "src/app.py")
+        excl = backflow.fingerprint_excludes(self.root, node)
+        snap1, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+
+        self._write("product/requirements/other/requirement.md",
+                    "# Other\n\n**类型**：初始需求\n**状态**：已确认\n\n变更。\n")
+        self._write("product/requirements/other/items.md", "# items\n\n| R-01 | x |\n")
+        self._write("product/requirements/other/record.json", "{}\n")
+        self._write("product/requirements/demo/record.json", "{}\n")
+        git(self.root, "add", "--",
+            "product/requirements/other/requirement.md",
+            "product/requirements/other/items.md",
+            "product/requirements/other/record.json",
+            "product/requirements/demo/record.json")
+        snap2, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        self.assertEqual(snap1["sha256"], snap2["sha256"])
+        merged = backflow.merge_conflicts(
+            [{"id": "c1", "status": "resolved"}], [{"id": "c1", "status": "open"}],
+            same=True, allow_obsolete=False,
+        )
+        self.assertEqual(merged[0]["status"], "resolved")
+
+        # 顶层 base 自身不误排自身权威文件
+        self.assertEqual(
+            backflow.other_increment_doc_excludes(
+                self.root, base_dir, [
+                    "product/requirements/demo/requirement.md",
+                    "product/requirements/demo/items.md",
+                    "product/requirements/demo/record.json",
+                ]),
+            set(),
+        )
+        # 守住 product/facts/*.md 与其它顶层 base work/notes.md
+        self._write("product/facts/demo-facts.md", "# Demo facts\n\nupdated\n")
+        self._write("product/requirements/bug-login-2/work/notes.md", "# sibling\n")
+        git(self.root, "add", "--",
+            "product/facts/demo-facts.md", "product/requirements/bug-login-2/work/notes.md")
+        snap3, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        self.assertNotEqual(snap1["sha256"], snap3["sha256"])
+        paths3 = [item["path"] for item in snap3["implementation_files"]]
+        self.assertIn("product/facts/demo-facts.md", paths3)
+        self.assertIn("product/requirements/bug-login-2/work/notes.md", paths3)
+
 
 if __name__ == "__main__":
     unittest.main()

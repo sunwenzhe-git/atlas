@@ -596,20 +596,20 @@ _AC_CLAIM_VERB_RE = re.compile("|".join(
 _AC_CLAUSE_RE = re.compile(r"[^。；;，,\n]+")
 _AC_CLAUSE_WITH_SEP_RE = re.compile(r"([^。；;，,\n]+)([。；;，,\n]*)")
 _AC_SENTENCE_SEPS = frozenset("。；;\n")
-# 方案 E-1（RFC-20261230-02 子案 E / #167）：多字「不+认领动词」仅用于括号限定语内的剥离，
-# 守住括号外既有断言（如「仅作参考，不新增任何处理逻辑」）；单字动词不通配。
+# RFC-20261231-02 子案 G（#181，DR1 修订 D245 子案 E）：多字「不+认领动词」对整个
+# 剥离触发词后的窗口生效（单字动词不通配，避免误剥；`不调` 等单字否定维持保守认领）。
+# 罕见双重否定（如「保持现状，但不代表不修改超时」）可能被跳过，依赖 `skipped_acs` 人工复核。
 _AC_NEGATED_CLAIM_RE = re.compile(
     r"不(?:" + "|".join(
         sorted((v for v in AC_CLAIM_VERBS if len(v) >= 2), key=len, reverse=True)
     ) + r")"
 )
-_AC_PAREN_RE = re.compile(r"（[^（）]*）|\([^()]*\)")
 
 
 def _strip_ac_non_claims(window: str) -> str:
-    """先剥离触发短语，再仅在括号限定语内剥离多字否定认领动词（trigger 优先）。"""
+    """先剥离触发短语，再在整个窗口内剥离多字否定认领动词（trigger 优先）。"""
     stripped = _AC_INVARIANT_RE.sub("", window)
-    return _AC_PAREN_RE.sub(lambda m: _AC_NEGATED_CLAIM_RE.sub("", m.group(0)), stripped)
+    return _AC_NEGATED_CLAIM_RE.sub("", stripped)
 
 
 def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
@@ -618,9 +618,10 @@ def _ac_claim_skips(text: str, candidates: list[str]) -> list[dict]:
     切分：按 `。；;，,` 与换行切分句并保留分隔符流，`|` 不切（表格里 AC 单元格与描述
     单元格同窗）；空白分句的句界分隔符回并到前一条保留分句，绝不丢失句界。
     **AC 归属窗口** = 含该 AC 的分句 + 其后连续不含候选 AC 且未跨句界（`。；;\n`）的
-    逗号级分句。窗口命中否定短语（字面词表或有界正则）∧ 剥离命中段（及括号内多字
-    否定动词）后不命中肯定认领动词 ⇒ 不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：
+    逗号级分句。窗口命中否定短语（字面词表或有界正则）∧ 剥离命中段与多字否定认领
+    动词后不命中肯定认领动词 ⇒ 不认领；同一 AC 任一窗口认领即认领（宁多认不漏认：
     `task.json.acs` 缩水会缩小 finish 的 E2E 红门检查范围）。
+    已知边界：单字否定（如「不调」）维持保守认领；罕见双重否定可能跳过，须复核 `skipped_acs`。
     """
     present = [ac for ac in candidates if _ac_present(ac, text)]
     if not present:
@@ -1343,10 +1344,91 @@ def render_requirement_items_md(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_LEADING_H1_RE = re.compile(r"^#[ \t]+\S")
+_LEADING_META_KEY_RE = re.compile(r"^\*\*([^*]+)\*\*[：:]")
+_LEADING_FENCE_RE = re.compile(r"^[ \t]*(?:```|~~~)")
+_LEADING_HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S")
+
+
+def strip_leading_requirement_header(
+    body: str,
+    *,
+    header_keys: frozenset[str] | set[str] = frozenset(("类型", "状态")),
+) -> tuple[str, list[tuple[str, str]]]:
+    """剥离正文前导的单个重复 H1 与固定头碰撞元数据行（RFC-20261231-02 子案 B / #176）。
+
+    返回 `(归一化后正文, [(标签, 原始行), ...])`；不扫正文深处、不丢非碰撞元数据行。
+    """
+    raw = str(body or "")
+    if not raw:
+        return "", []
+    lines = raw.splitlines()
+    idx = 0
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if idx >= len(lines) or _LEADING_FENCE_RE.match(lines[idx]):
+        return raw, []
+    stripped: list[tuple[str, str]] = []
+    start = idx
+    if _LEADING_H1_RE.match(lines[idx]):
+        stripped.append(("#", lines[idx]))
+        idx += 1
+        while idx < len(lines) and not lines[idx].strip():
+            idx += 1
+    kept_header: list[str] = []
+    saw_meta = False
+    while idx < len(lines):
+        line = lines[idx]
+        if not line.strip():
+            if saw_meta:
+                kept_header.append(line)
+            idx += 1
+            continue
+        match = _LEADING_META_KEY_RE.match(line)
+        if not match:
+            break
+        saw_meta = True
+        key = match.group(1).strip()
+        if key in header_keys:
+            stripped.append((key, line))
+            idx += 1
+            if key == "fact_snapshot":
+                # 仅在固定头确实渲染了 fact_snapshot 时连同其连续快照映射行一并剔除；
+                # 遇空行、围栏起始、ATX 标题、下一个键行或不含快照映射符号的正文即停。
+                while idx < len(lines):
+                    cont = lines[idx]
+                    if (not cont.strip() or _LEADING_FENCE_RE.match(cont)
+                            or _LEADING_HEADING_RE.match(cont)
+                            or _LEADING_META_KEY_RE.match(cont)):
+                        break
+                    if "sha256:" not in cont and "：" not in cont and ":" not in cont:
+                        break
+                    stripped.append((key, cont))
+                    idx += 1
+            continue
+        kept_header.append(line)
+        idx += 1
+    if not stripped:
+        return raw, []
+    while kept_header and not kept_header[-1].strip():
+        kept_header.pop()
+    tail = lines[idx:]
+    prefix = lines[:start] if start and not stripped else []
+    rebuilt: list[str] = []
+    rebuilt.extend(prefix)
+    if kept_header:
+        rebuilt.extend(kept_header)
+        if tail:
+            rebuilt.append("")
+    rebuilt.extend(tail)
+    return "\n".join(rebuilt), stripped
+
+
 def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
                            extra_fields: dict[str, str] | None = None) -> str:
     lines = [f"# {title}", "", f"**类型**：{kind}", f"**状态**：{status}"]
     extras = dict(extra_fields or {})
+    collision_keys = frozenset(("类型", "状态")) | frozenset(extras.keys())
     ordered: list[tuple[str, str]] = []
     if "fact_snapshot" in extras:
         ordered.append(("fact_snapshot", extras.pop("fact_snapshot")))
@@ -1359,7 +1441,9 @@ def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
         lines.append(f"**{key}**：{value_lines[0]}")
         lines.extend(value_lines[1:])
     lines += ["", "## 1. 背景与目标", ""]
-    body_text = str(body or "").rstrip("\n")
+    normalized_body, _ = strip_leading_requirement_header(
+        str(body or ""), header_keys=collision_keys)
+    body_text = normalized_body.rstrip("\n")
     if body_text:
         lines.extend(body_text.splitlines())
     lines.append("")
@@ -1476,12 +1560,17 @@ def create_requirement_root(root: Path, slug: str, *, text: str,
     entries = _extract_requirement_entries(text, allow_zero=allow_empty_items)
     resolved_title = (title or "").strip() or _heading_title(str(text or "")) or slug
     req_rel = target.relative_to(root).as_posix()
+    collision_keys = frozenset(("类型", "状态")) | frozenset((extra_fields or {}).keys())
+    _, stripped_header = strip_leading_requirement_header(
+        str(text or ""), header_keys=collision_keys)
     doc_text = render_requirement_doc(
         kind=kind, status=status, title=resolved_title, body=str(text or ""),
         extra_fields=extra_fields)
     items_text = render_requirement_items_md(entries)
     result = {"status": "ok", "slug": slug, "requirement_root": req_rel,
               "items": len(entries), "written": False}
+    if stripped_header:
+        result["stripped_header"] = stripped_header
     if dry_run:
         return result
     base.mkdir(parents=True, exist_ok=True)

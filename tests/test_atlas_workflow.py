@@ -1337,19 +1337,24 @@ def test_ac_claim_closed_sets_are_code_constants() -> None:
     ("AC-ITEM-001 不受影响，但需同步更新其文案", []),
     ("AC-ITEM-001 行为不变，仅调整超时上限", []),
     ("AC-ITEM-001 保持现状，新增一个可选字段", []),
-    ("AC-ITEM-001 仅作参考，不新增任何处理逻辑", []),
+    ("AC-ITEM-001 仅作参考，不新增任何处理逻辑", ["AC-ITEM-001"]),
     ("AC-ITEM-001 不受本次卡改动影响，但增加重试", []),
     ("把回归基准改为 AC-ITEM-001", []),
-    # M443（RFC-20261230-02 子案 E / #167，方案 E-1）：句界停止、空白分句分隔符回并、括号内否定剥离、长定语
+    # M443（RFC-20261230-02 子案 E / #167）& M456（RFC-20261231-02 子案 G / #181）：
+    # 句界停止、空白分句分隔符回并、全窗口多字否定剥离、长定语
     ("回归基准为既有 AC-ITEM-001。本次修改菜单样式。", ["AC-ITEM-001"]),
     ("回归基准为既有 AC-ITEM-001， ；本次修改菜单样式。", ["AC-ITEM-001"]),
     ("回归基准为既有 AC-ITEM-001， \n本次修改菜单样式。", ["AC-ITEM-001"]),
     ("回归基准为既有 AC-ITEM-001（菜单展开不切换会话）。", ["AC-ITEM-001"]),
     ("无新增或修改产品事实层 Rule/AC；回归基准为既有 AC-ITEM-001"
      "（按钮显隐、菜单展开不切换会话，均不受本次焦点调整影响）。", ["AC-ITEM-001"]),
-    # 守恒：无触发短语 / 括号内仍有真认领动词 ⇒ 仍认领
+    ("回归基准为既有 AC-ITEM-001，本次不切换会话、不新增参数", ["AC-ITEM-001"]),
+    ("以 AC-ITEM-001 为回归基准，本次不调整超时", ["AC-ITEM-001"]),
+    # 守恒：无触发短语 / 括号内外仍有真认领动词 ⇒ 仍认领
     ("AC-ITEM-001 不支持旧格式", []),
     ("回归基准为既有 AC-ITEM-001（不切换会话，而是修改超时上限）。", []),
+    ("回归基准为既有 AC-ITEM-001，不切换会话，而是修改超时上限。", []),
+    ("AC-ITEM-001 不新增参数，改为调整阈值。", []),
     ("本次修改 AC-ITEM-001 的超时上限为 5s。", []),
     ("AC-ITEM-001 行为不变，但新增可选字段。", []),
 ])
@@ -6323,3 +6328,113 @@ def test_finish_prechecks_change_merge_before_archive_and_verify_detects_archive
     assert vp.returncode == 2
     assert "已归档于" in vp.stderr and "atlas workflow finish --unit T-ARCH" in vp.stderr, vp.stderr
     assert "任务卡不存在" not in vp.stderr
+
+
+def test_verify_archived_completed_card_guides_atlas_change(tmp_path: Path) -> None:
+    """M450（RFC-20261231-02 子案 A / #175）：归档 `completed` 卡执行 `verify` 保持 rc=2，
+    保留 `finish` 重试指引并追加完整必填参数的 `atlas change` 增量入口指引；
+    脏 `requirement_root` 与已删变更节点安全回退 `<base>`；非 `completed` 卡不提示 `atlas change`。"""
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    base_dir = root / "product" / "requirements" / "demo"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "requirement.md").write_text(
+        "# Demo\n\n**类型**：初始需求\n**状态**：已收口\n", encoding="utf-8")
+    (base_dir / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
+    chg_dir = base_dir / "changes" / "CHG-20261231-01"
+    chg_dir.mkdir(parents=True, exist_ok=True)
+    (chg_dir / "requirement.md").write_text(
+        "# C\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已收口\n", encoding="utf-8")
+
+    arch_root = root / ".atlas" / "tasks" / "archive" / "2026-12"
+    for uid, payload in (
+        ("T-DONE", {"id": "T-DONE", "status": "completed",
+                    "requirement_root": "product/requirements/demo/changes/CHG-20261231-01"}),
+        ("T-DIRTY", {"id": "T-DIRTY", "status": "completed",
+                     "requirement_root": "product/requirements/demo; rm -rf /"}),
+        ("T-GONE", {"id": "T-GONE", "status": "completed",
+                    "requirement_root": "product/requirements/demo/changes/CHG-20990101-99"}),
+        ("T-SOL", {"id": "T-SOL", "status": "completed",
+                   "requirement_root": "product/requirements/demo",
+                   "meta": {"solution": "sol-demo"}}),
+        ("T-OPEN", {"id": "T-OPEN", "status": "in_progress",
+                    "requirement_root": "product/requirements/demo"}),
+    ):
+        d = arch_root / uid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "task.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    p_done = run(root, "verify", "--unit", "T-DONE")
+    assert p_done.returncode == 2
+    assert "已归档于" in p_done.stderr and "atlas workflow finish --unit T-DONE" in p_done.stderr
+    assert "atlas change --unit CHG-YYYYMMDD-NN --requirement product/requirements/demo#R-NN" in p_done.stderr
+    assert "--report <path>" in p_done.stderr and "--stage <prod|integration|test>" in p_done.stderr
+
+    p_dirty = run(root, "verify", "--unit", "T-DIRTY")
+    assert p_dirty.returncode == 2 and "rm -rf" not in p_dirty.stderr
+    assert "--requirement <base>#R-NN" in p_dirty.stderr
+
+    p_gone = run(root, "verify", "--unit", "T-GONE")
+    assert p_gone.returncode == 2 and "--requirement <base>#R-NN" in p_gone.stderr
+
+    p_sol = run(root, "verify", "--unit", "T-SOL")
+    assert p_sol.returncode == 2 and "atlas solution requirement create" in p_sol.stderr
+
+    p_open = run(root, "verify", "--unit", "T-OPEN")
+    assert p_open.returncode == 2 and "atlas change" not in p_open.stderr
+
+
+def test_requirement_from_file_strips_duplicate_header(tmp_path: Path) -> None:
+    """M451（RFC-20261231-02 子案 B / #176）：`--from-file`（含 UTF-8 BOM）传入自带前导 H1、
+    固定头碰撞键（含交错在非碰撞键之后的 `**状态**`）与围栏/深处示例时，产出仅保留单个 H1 与
+    单个 `**状态**`/`**类型**`、原地保留非碰撞键，stderr 打印剥离键值 INFO 且 `--json` 保持 5 键；
+    `render_requirement_doc` 碰撞 `fact_snapshot` 时整段剥离映射行且遇空行即停。"""
+    from _support.workflow_plan import render_requirement_doc, strip_fences
+
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    draft = root / "draft.md"
+    draft.write_bytes(
+        "\ufeff# 草稿标题\n\n"
+        "**类型**：需求变更\n"
+        "**affected_domains**：auth\n"
+        "**状态**：已确认\n\n"
+        "正文第一条要求。\n\n"
+        "```markdown\n# 围栏标题\n**状态**：已确认\n```\n\n"
+        "后文示例：**状态**：草稿\n".encode("utf-8")
+    )
+    proc = run(root, "requirement", "--slug", "hdr-demo", "--from-file", str(draft), "--json")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    payload = json.loads(proc.stdout)
+    assert set(payload.keys()) == {"status", "slug", "requirement_root", "items", "written"}
+    assert "INFO（首部归一化）" in proc.stderr and "已确认" in proc.stderr and "草稿标题" in proc.stderr
+    doc = (root / payload["requirement_root"] / "requirement.md").read_text(encoding="utf-8")
+    stripped_doc = strip_fences(doc)
+    assert len([ln for ln in stripped_doc.splitlines() if re.match(r"^# ", ln)]) == 1, doc
+    assert len([ln for ln in stripped_doc.splitlines() if re.match(r"^\*\*类型\*\*：", ln)]) == 1, doc
+    assert "**类型**：初始需求" in stripped_doc, doc
+    assert len([ln for ln in stripped_doc.splitlines() if re.match(r"^\*\*状态\*\*：", ln)]) == 1, doc
+    assert "**状态**：候选" in stripped_doc, doc
+    assert "**affected_domains**：auth" in stripped_doc, doc
+    assert "# 围栏标题" in doc and "后文示例：**状态**：草稿" in doc, doc
+
+    rendered = render_requirement_doc(
+        kind="初始需求", status="候选", title="新标题",
+        extra_fields={"fact_snapshot": "如下\ndemo：new sha256:" + "1" * 64},
+        body="# 旧标题\n**fact_snapshot**：如下\nold：x sha256:" + "0" * 64 + "\n\n真正文第一行。\n",
+    )
+    assert rendered.count("**fact_snapshot**：") == 1, rendered
+    assert "old：x sha256:" not in rendered and "真正文第一行。" in rendered, rendered
+    assert len([ln for ln in rendered.splitlines() if re.match(r"^# ", ln)]) == 1, rendered
+    # 未传入 fact_snapshot 碰撞键时保留草稿原样
+    kept = render_requirement_doc(
+        kind="初始需求", status="候选", title="新标题",
+        body="**fact_snapshot**：如下\ndemo：keep sha256:" + "2" * 64 + "\n\n正文。\n",
+    )
+    assert "demo：keep sha256:" in kept, kept
+    # 围栏起始块不剥离
+    fenced = render_requirement_doc(
+        kind="初始需求", status="候选", title="新标题",
+        body="```md\n# 示例\n**状态**：已确认\n```\n",
+    )
+    assert "```md\n# 示例\n**状态**：已确认\n```" in fenced, fenced

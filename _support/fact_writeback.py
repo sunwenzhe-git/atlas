@@ -67,7 +67,7 @@ def _file_sha256(path: Path) -> str | None:
 
 
 def _head_blob_sha256(root: Path, rel: str) -> str | None:
-    out = subprocess.run(["git", "show", f"HEAD:{rel}"], cwd=str(root),
+    out = subprocess.run(["git", "show", f"HEAD:./{rel}"], cwd=str(root),
                          capture_output=True, timeout=15)
     return _sha256(out.stdout) if out.returncode == 0 else None
 
@@ -231,21 +231,26 @@ class _WritebackFiles:
         index_before = self.index_before or {}
         dirty = []
         for rel in rels:
+            path = root / rel
+            if path not in self.changes and (path.is_symlink() or (path.exists() and not path.is_file())):
+                dirty.append(rel)
+                continue
             current_index = entries.get(rel, [])
             index_moved = current_index != index_before.get(rel, [])
-            if rel not in merge_files and rel not in preimages and not index_moved:
-                continue
-            path = root / rel
-            before = self.changes[path][0] if path in self.changes else path.read_bytes()
+            before = (self.changes[path][0] if path in self.changes
+                      else (path.read_bytes() if path.is_file() else None))
             retry_drift = rel in preimages and (
                 preimages[rel] != (_sha256(before) if before is not None else None)
                 or previous_index.get(rel) != [list(entry) for entry in current_index]
             )
             reconcile = retry_drift or index_moved
-            if (rel in merge_files or reconcile) and (
-                (reconcile and not current_index)
-                or not _index_content_matches(root, rel, current_index, before)
-            ):
+            # 与 register_fact_snapshot:673 同源：已跟踪/已暂存/HEAD 删索引目标首轮即校验
+            # worktree == index（防整文件 git add 卷入他人未暂存 hunk，RFC-20261231-02 子案 F / #180）。
+            if (rel not in merge_files and not reconcile
+                    and not current_index and _head_blob_sha256(root, rel) is None):
+                continue
+            if ((reconcile and not current_index)
+                    or not _index_content_matches(root, rel, current_index, before)):
                 dirty.append(rel)
         if dirty:
             raise RuntimeError("暂存目标的工作区与索引不一致（未暂存或独立暂存修改），请先核对并处理后重试："
@@ -782,6 +787,50 @@ def attempt_written_files(root: Path, req_root_rel: str) -> set[str]:
     for f in attempt.get("merged_files") or []:
         out.add(str(f))
     return out
+
+
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def attempt_written_file_hashes(root: Path, req_root_rel: str) -> dict[str, str]:
+    """当前（未 superseded）attempt 中已 applied 域的逐文件写回后 sha256（#179）。
+
+    仅收 `status == "applied"` 且值为 64 位小写 hex；同一相对路径跨域哈希冲突时剔除（fail-closed）。
+    """
+    root = Path(root).resolve()
+    try:
+        from _support.workflow_finish import normalize_requirement_ref, resolve_requirement_root
+        rel = normalize_requirement_ref(root, req_root_rel)
+        req_dir = resolve_requirement_root(root, rel)
+    except Exception:  # noqa: BLE001 —— 布局异常视为无受控写回哈希
+        return {}
+    if req_dir is None:
+        return {}
+    attempt = current_attempt(req_dir)
+    if not attempt:
+        return {}
+    hashes: dict[str, str] = {}
+    conflicts: set[str] = set()
+    for domain in (attempt.get("domains") or {}).values():
+        if not isinstance(domain, dict) or domain.get("status") != "applied":
+            continue
+        raw = domain.get("written_files_sha256")
+        if not isinstance(raw, dict):
+            continue
+        for f_rel, digest in raw.items():
+            if not isinstance(f_rel, str) or not f_rel or not isinstance(digest, str):
+                continue
+            if not _HEX64_RE.fullmatch(digest):
+                conflicts.add(f_rel)
+                continue
+            prev = hashes.get(f_rel)
+            if prev is not None and prev != digest:
+                conflicts.add(f_rel)
+                continue
+            hashes[f_rel] = digest
+    for f_rel in conflicts:
+        hashes.pop(f_rel, None)
+    return hashes
 
 
 # ───────────────────── D7：增量收口核验与并入 base（一份需求一份唯一事实）─────────────────
