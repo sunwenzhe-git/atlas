@@ -1523,9 +1523,9 @@ def test_staged_candidate_exempts_declared_review_extras_single_and_multi_tree(t
         "# Bug\n\n**类型**：缺陷\n**关联需求**：demo#R-01\n**状态**：已确认\n", encoding="utf-8")
     (req_dir / "items.md").write_text("# items\n", encoding="utf-8")
     report_rel = f"{req_rel}/work/缺陷报告.md"
-    (root / report_rel).write_text("# r1\n", encoding="utf-8")
+    (root / report_rel).write_text("# r1\n", encoding="utf-8", newline="\n")
     rec = new_record("BUG-20261231-01", "demo#R-01", "test",
-                     hashlib.sha256(b"# r1\n").hexdigest(),
+                     hashlib.sha256((root / report_rel).read_bytes()).hexdigest(),
                      report_path="work/缺陷报告.md", source_mode="staged")
     write_record(req_dir, rec, root=root)
     (root / "server").mkdir(parents=True, exist_ok=True)
