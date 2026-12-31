@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.7.0-beta.15] - 2026-12-31
 
 - test(ci,release): 修复 Windows CI 上 golden_preflight 测试组入口误报「要求干净工作区」（新钉 M470）：测试自造仓混有 LF/CRLF blob，`git clone` 未自带 `-c core.autocrlf=false` 时，Windows runner 全局 `autocrlf=true` 的初始检出把 LF 文件转成 CRLF 落盘，`_repo_state` 随即判脏；clone 现自带 local 配置，并以 `GIT_CONFIG_GLOBAL` 复刻 runner 环境的回归钉保证 POSIX/Windows 双平台可复现。
 - feat(workflow): `progress` 在进行中的任务卡上只读整理本节点领取条目原文、卡上验收标准定义、精确关联的 E2E 用例/分片及历史检查与审查报告路径；不推断条目与验收标准的对应，不把历史结果当成本次验收，`--json` 仅新增 `evidence` 字段。
