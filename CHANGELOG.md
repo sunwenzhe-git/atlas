@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+- fix(workflow,report): 单卡可在确认稿中显式区分认领和参照的 AC，旧稿和拆卡保留原判据；报告拒绝空前缀标题，独立复验来源与用户上报分列。源仓修复流程补同根检索、跨入口核对和提交前复验（`RFC-20261231-03`）。
+- test(ci,release): 回推报告测试检查换行与摘要一致性，Windows 原生环境加跑改动测试，正式发布前隔离核对装配快照；源包摘要先验真再归一，异常不自动改写基线（`RFC-20261231-03`）。
+
 - perf(release,preflight,ci): 发版链路提速（`RFC-20261231-04`，决策行 `DESIGN.md` D248）：① `scripts/release.py` 将脏树检查前置到代理提示、测试与版本同步之前（`git status --porcelain -z` 列表命令、禁 `.strip()`、处理 `R`/`C` 双 token；前置 `frozenset()` 全树须净，保留同步后 `mod_set` 复查）；② 新增 `--skip-local-preflight`（与 `--full-tests` 互斥并在 `_last_release_tag()` 前早返回，保留 `test_canonical_consistency.py`、版本敏感复检与远端三轨全量 CI 发版闸）；③ `scripts/preflight.py` 命中 ≥4 文件默认走 `tests/run_parallel.py --root <root> ... *selected`（支持 `--serial`/`--jobs >= 1`，透传 `rc == 2`）；④ `tests/run_parallel.py` 按 `v0.7.0-beta.13` `junit.xml` 刷新 `FILE_WEIGHTS`（保留低权重快文件、回退封顶 `15.0s`）并为 `test_atlas_workflow.py` 开启 4 分片；⑤ `.github/scripts/pytest_dispatch.py` 升级自包含 `FILE_RUNTIME_WEIGHTS` 加权 LPT 分片，`.github/workflows/tests.yml` Windows 两轨 `--shards 3 → 4`（POSIX 维持 `2`）。
 
 ---

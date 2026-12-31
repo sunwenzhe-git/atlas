@@ -47,6 +47,19 @@ DEFAULT_REPO = "sunwenzhe-git/atlas"
 KINDS = ("design-conflict", "rule-friction", "tool-semantic", "bug")
 META_PREFIX = "<!-- atlas-report: "
 META_SUFFIX = " -->"
+TRIGGER_SOURCES = {
+    "auto": "Agent 自动感知归因（§15 类别 1–3）",
+    "user": "用户显式要求上报（§15 类别 4 —— 本轮模型漏认）",
+    "reverify": "提交前独立复验（reverify）",
+}
+
+
+def _valid_title(title: object) -> bool:
+    """短标题合法，但单独的模板或类别前缀不算标题。"""
+    if not isinstance(title, str) or not title.strip():
+        return False
+    label = title.strip().rstrip(":：").rstrip().casefold()
+    return all(label != f"[{kind}]" for kind in (*KINDS, "proposal"))
 
 
 def get_token() -> str | None:
@@ -81,10 +94,7 @@ def get_token() -> str | None:
 def format_markdown(title: str, kind: str, conflict: str, shape: str, proposal: str, evidence: str,
                     trigger: str = "auto") -> str:
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # 来源必须如实：用户要求上报 ≠ 模型自己认出来（`global-rules.md` §15 类别 4 是**漏认**的
-    # 信号）。池子里的来源分布就是这条契约的体检表 —— 全 user 说明自动路径没在工作。
-    source = ("Agent 自动感知归因（§15 类别 1–3）" if trigger == "auto"
-              else "用户显式要求上报（§15 类别 4 —— 本轮模型漏认）")
+    source = TRIGGER_SOURCES[trigger]
     return f"""### 📌 流水线自感知上报 (Pipeline RFC)
 
 > **上报时间**：{now}  
@@ -119,6 +129,8 @@ def _format_offline_meta(meta: dict) -> str:
 
 def save_offline(root: Path, title: str, body: str, *, kind: str = "design-conflict",
                  trigger: str = "auto") -> Path:
+    if not _valid_title(title):
+        raise ValueError("无效的报告标题")
     out_dir = load_layout(root).reports_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^\w\-]+", "-", title.lower()).strip("-")[:40] or "report"
@@ -152,8 +164,11 @@ def read_offline_file(path: Path) -> tuple[dict, str]:
     title = meta.get("title")
     kind = meta.get("kind")
     status = meta.get("delivery_status")
-    if not (isinstance(title, str) and title.strip()
-            and isinstance(kind, str) and kind and kind in KINDS
+    if not _valid_title(title):
+        raise ValueError("离线文件元数据头字段非法：请核实并补全首行 title，再用 --sync-offline 补传")
+    if "trigger" in meta and (not isinstance(meta["trigger"], str) or meta["trigger"] not in TRIGGER_SOURCES):
+        raise ValueError("离线文件元数据头字段非法：trigger 不在可用来源中")
+    if not (isinstance(kind, str) and kind and kind in KINDS
             and isinstance(status, str) and status in ("offline_pending", "synced")):
         raise ValueError("离线文件元数据头字段非法（title/kind/delivery_status 不合闭集）")
     return meta, body
@@ -180,6 +195,8 @@ def mark_offline_synced(path: Path, issue_url: str) -> None:
 
 
 def send_github_issue(repo: str, token: str, title: str, kind: str, body: str) -> str:
+    if not _valid_title(title):
+        raise ValueError("无效的报告标题")
     url = f"https://api.github.com/repos/{repo}/issues"
     headers = {
         "Authorization": f"token {token}",
@@ -209,8 +226,8 @@ def main() -> int:
                         help="触发形态（抽象：什么形状的用法撞上它；不含产品名 / 业务名词 / 真实数据）")
     parser.add_argument("--proposal", default="", help="建议方案与权衡")
     parser.add_argument("--evidence", default="", help="atlas 侧客观输出：报错 / 规则 ID / 文件行")
-    parser.add_argument("--trigger", choices=("auto", "user"), default="auto",
-                        help="谁先发现的：auto = 模型自己认出来；user = 用户要求上报（§15 类别 4）")
+    parser.add_argument("--trigger", choices=tuple(TRIGGER_SOURCES), default="auto",
+                        help="来源：auto = 主动识别；user = 用户要求；reverify = 提交前独立复验")
     parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub 目标仓库 (默认: sunwenzhe-git/atlas)")
     parser.add_argument("--root", default=".", help="项目根目录")
     parser.add_argument("--offline", action="store_true",
@@ -229,8 +246,8 @@ def main() -> int:
     if len(modes) > 1:
         parser.error(f"模式互斥：{' / '.join(modes)} 只能选一个")
     if not args.sync_offline:
-        if not args.title or not str(args.title).strip():
-            parser.error("非 --sync-offline 模式下 --title 必填")
+        if not _valid_title(args.title):
+            parser.error("非 --sync-offline 模式下 --title 必填：请输入问题简述，不能只写类别前缀")
         if not args.conflict or not str(args.conflict).strip():
             parser.error("非 --sync-offline 模式下 --conflict 必填")
 

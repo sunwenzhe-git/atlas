@@ -6450,3 +6450,416 @@ def test_root_requirement_type_comment_explains_base_identity() -> None:
     assert "根需求（base）唯一事实身份" in root_doc and "请勿手工改写枚举" in root_doc
     chg_doc = render_requirement_doc(kind="需求变更", status="候选", title="变更", body="内容")
     assert "根需求（base）唯一事实身份" not in chg_doc
+
+
+# ── RFC-20261231-03 子案 H / P5：单卡显式 AC 声明（认领 AC / 参照 AC，M463–M465）──
+
+DECLARED_FACTS = (
+    "# 域 aaa-bbb\n\n| AC ID | 验收断言 |\n|---|---|\n"
+    "| AC-AAA-001 | 登录失败不得继续 |\n"
+    "| AC-AAA-002 | 登录超时提示 |\n"
+)
+
+
+def _declared_project(root: Path) -> Path:
+    root = make_clean_project(root)
+    (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(
+        DECLARED_FACTS, encoding="utf-8")
+    return root
+
+
+def _declared_req(root: Path, metadata_lines: list[str], body_lines: list[str], *,
+                  slug: str = "demo-req") -> Path:
+    """显式声明夹具：1=H1,2=空行,3=状态,4..=元数据行,随后空行/## Scope/正文。"""
+    req = make_requirement_root(root, slug=slug, status="已确认", metadata=None,
+                                body=["## Scope", "占位"])
+    lines = ["# 演示需求", "", "**状态**：已确认", *metadata_lines, "",
+             "## Scope", *body_lines, ""]
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(lines), encoding="utf-8")
+    return req
+
+
+def _plan_declared(root: Path, unit: str = "T-D") -> subprocess.CompletedProcess:
+    return run(root, "plan", "--unit", unit, "--requirement",
+               "product/requirements/demo-req", "--json")
+
+
+def test_declared_ac_explicit_mode_overrides_heuristic_and_propagates(tmp_path: Path) -> None:
+    """M463：显式声明优先于旧词表启发式（正文写「语义不变」仍按认领、写修改仍按参照）；
+    只把认领写入 task.json.acs，参照进 skipped_acs 并指向声明行，stderr 中性提示；
+    不新增卡字段；中文逗号/空白/保序去重；机器行 affected_domains 优先；prd 同步。"""
+    root = _declared_project(tmp_path)
+    _declared_req(root, [
+        "**认领 AC**： AC-AAA-002 ， AC-AAA-001, AC-AAA-002 ",
+        "**参照 AC**：AC-HOME-001",
+        "**affected_domains**：zzz",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], [
+        "AC-AAA-001 语义不变，本卡不改",
+        "实现 AC-HOME-001 的超时调整",
+    ])
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    payload = json.loads(proc.stdout)
+    task_dir = root / ".atlas" / "tasks" / "T-D"
+    task = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+    assert task["acs"] == ["AC-AAA-002", "AC-AAA-001"]
+    assert task["affected_domains"] == ["zzz"]
+    assert "skipped_acs" not in task and "认领 AC" not in task and "参照 AC" not in task
+    assert payload["skipped_acs"] == [{
+        "ac": "AC-HOME-001", "line": 5,
+        "snippet": "**参照 AC**：AC-HOME-001"}]
+    assert "AC-HOME-001" in proc.stderr and "参照" in proc.stderr
+    assert "未计入本卡 acs" in proc.stderr
+    assert "WARN（AC 认领）" not in proc.stderr and "不变声明" not in proc.stderr
+    prd = (task_dir / "prd.md").read_text(encoding="utf-8")
+    assert "atlas-acceptance: AC-AAA-002, AC-AAA-001" in prd
+    assert "AC-HOME-001" not in prd
+
+
+def test_declared_ac_zero_claim_and_reference_optional(tmp_path: Path) -> None:
+    """`**认领 AC**：无` = 零认领；参照键可省；显式模式按声明覆盖正文词表。"""
+    root = _declared_project(tmp_path)
+    _declared_req(root, [
+        "**认领 AC**：无",
+        "**affected_domains**：aaa-bbb",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["仅改文档，不触碰任何 AC"])
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json")
+                      .read_text(encoding="utf-8"))
+    assert task["acs"] == []
+    assert json.loads(proc.stdout)["skipped_acs"] == []
+
+    root2 = _declared_project(tmp_path / "with-ref")
+    _declared_req(root2, [
+        "**认领 AC**：无",
+        "**参照 AC**：AC-HOME-001",
+        "**affected_domains**：aaa-bbb",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["修改 AC-HOME-001 的超时"])
+    proc2 = _plan_declared(root2)
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    payload2 = json.loads(proc2.stdout)
+    task2 = json.loads((root2 / ".atlas" / "tasks" / "T-D" / "task.json")
+                       .read_text(encoding="utf-8"))
+    assert task2["acs"] == []
+    assert [item["ac"] for item in payload2["skipped_acs"]] == ["AC-HOME-001"]
+    assert payload2["skipped_acs"][0]["line"] == 5
+    assert "修改" not in proc2.stderr and "不变声明" not in proc2.stderr
+
+
+def test_declared_ac_metadata_scope_ignores_body_and_fenced_text(tmp_path: Path) -> None:
+    """新键只从首个 H1 后、首个正文小节前连续元数据区读取：围栏示例与 `## Scope`
+    内的声明行都不能开显式模式；旧单卡启发式/行号行为保持不变。"""
+    root = _declared_project(tmp_path)
+    req = make_requirement_root(root, slug="demo-req", status="已确认", metadata=None,
+                                body=["## Scope", "占位"])
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join([
+        "# 演示需求",
+        "**状态**：已确认",
+        "```md",
+        "**认领 AC**：AC-AAA-001",
+        "```",
+        "## Scope",
+        "**认领 AC**：AC-AAA-001",
+        "AC-HOME-001 语义不变",
+        "",
+    ]), encoding="utf-8")
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json")
+                      .read_text(encoding="utf-8"))
+    payload = json.loads(proc.stdout)
+    assert task["acs"] == ["AC-AAA-001"]
+    assert [item["ac"] for item in payload["skipped_acs"]] == ["AC-HOME-001"]
+    assert payload["skipped_acs"][0]["line"] == 8
+    assert "不变声明" in proc.stderr
+
+
+_DECLARED_BAD_CASES = [
+    ("missing_claim", ["**参照 AC**：AC-AAA-001"], ["实现 AC-AAA-001"],
+     4, ["第 4 行", "认领 AC", "无"]),
+    ("repeated_key", ["**认领 AC**：AC-AAA-001", "**认领 AC**：AC-AAA-002"],
+     ["实现 AC-AAA-001 AC-AAA-002"], 5, ["第 5 行", "重复"]),
+    ("empty_value", ["**认领 AC**："], ["仅文档"],
+     4, ["第 4 行", "值为空", "无"]),
+    ("empty_item", ["**认领 AC**：AC-AAA-001,, AC-AAA-002"],
+     ["实现 AC-AAA-001 AC-AAA-002"], 4, ["第 4 行", "空项"]),
+    ("trailing_empty_item", ["**认领 AC**：AC-AAA-001,"], ["实现 AC-AAA-001"],
+     4, ["第 4 行", "空项"]),
+    ("none_mixed", ["**认领 AC**：无, AC-AAA-001"], ["实现 AC-AAA-001"],
+     4, ["第 4 行", "混写"]),
+    ("unknown", ["**认领 AC**：AC-ZZZ-001"], ["仅文档"],
+     4, ["第 4 行", "未知", "AC-ZZZ-001"]),
+    ("plan_level", ["**认领 AC**：AC-SOLUTION-001"], ["仅文档"],
+     4, ["第 4 行", "方案层", "专属投影"]),
+    ("bad_form", ["**认领 AC**：AC-AAA-01"], ["仅文档"],
+     4, ["第 4 行", "词形", "AC-AAA-01"]),
+    ("intersection", ["**认领 AC**：AC-AAA-001", "**参照 AC**：AC-AAA-001"],
+     ["实现 AC-AAA-001"], 5, ["第 5 行", "同时出现", "AC-AAA-001"]),
+    ("uncovered_body", ["**认领 AC**：AC-AAA-001"],
+     ["AC-AAA-001 语义不变，本卡不改", "实现 AC-HOME-001"],
+     8, ["第 8 行", "AC-HOME-001", "覆盖", "建议"]),
+    ("uncovered_invariant_without_ref", ["**认领 AC**：无"],
+     ["AC-AAA-001 语义不变"], 7, ["第 7 行", "AC-AAA-001", "覆盖"]),
+    ("reference_unknown", ["**认领 AC**：无", "**参照 AC**：AC-ZZZ-001"],
+     ["仅文档"], 5, ["第 5 行", "未知", "AC-ZZZ-001"]),
+    ("reference_none_mixed", ["**认领 AC**：无", "**参照 AC**：无, AC-HOME-001"],
+     ["仅文档"], 5, ["第 5 行", "混写"]),
+]
+
+
+@pytest.mark.parametrize("case, metadata_lines, body_lines, line_no, needles",
+                         _DECLARED_BAD_CASES,
+                         ids=[c[0] for c in _DECLARED_BAD_CASES])
+def test_declared_ac_validation_errors_no_write(tmp_path: Path, case: str,
+                                                metadata_lines: list[str],
+                                                body_lines: list[str], line_no: int,
+                                                needles: list[str]) -> None:
+    """M464：重键/空值/空项/无混写/未知/非域级词形/方案层/集合相交/正文漏覆盖
+    均 PlanError exit 2，带行号与建议，且在写卡前失败（不产生任何任务卡）。"""
+    root = _declared_project(tmp_path)
+    _declared_req(root, metadata_lines, body_lines)
+    proc = _plan_declared(root)
+    assert proc.returncode == 2, (case, proc.stdout + proc.stderr)
+    text = proc.stdout + proc.stderr
+    assert "Traceback" not in text
+    for needle in needles:
+        assert needle in text, (case, needle, text)
+    assert not (root / ".atlas" / "tasks" / "T-D").exists()
+    assert not (root / ".atlas" / "tasks" / "T-D-01").exists()
+
+
+def test_declared_ac_html_comment_not_declaration(tmp_path: Path) -> None:
+    """多行 HTML 注释内的 `**认领 AC**` 行不是声明：不开显式模式、不算重复键。"""
+    root = _declared_project(tmp_path)
+    req = make_requirement_root(root, slug="demo-req", status="已确认", metadata=None,
+                                body=["## Scope", "占位"])
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join([
+        "# 演示需求",
+        "**状态**：已确认",
+        "<!--",
+        "**认领 AC**：AC-AAA-001",
+        "-->",
+        "## Scope",
+        "AC-HOME-001 语义不变",
+        "",
+    ]), encoding="utf-8")
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json")
+                      .read_text(encoding="utf-8"))
+    payload = json.loads(proc.stdout)
+    assert task["acs"] == ["AC-AAA-001"]
+    assert [item["ac"] for item in payload["skipped_acs"]] == ["AC-HOME-001"]
+    assert payload["skipped_acs"][0]["line"] == 7
+
+    root2 = _declared_project(tmp_path / "with-real")
+    req2 = make_requirement_root(root2, slug="demo-req", status="已确认", metadata=None,
+                                 body=["## Scope", "占位"])
+    (req2 / REQUIREMENT_DOC_FILE).write_text("\n".join([
+        "# 演示需求",
+        "**状态**：已确认",
+        "<!--",
+        "**认领 AC**：AC-AAA-001",
+        "-->",
+        "**认领 AC**：AC-AAA-002",
+        "## Scope",
+        "实现 AC-AAA-002",
+        "",
+    ]), encoding="utf-8")
+    proc2 = _plan_declared(root2)
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    task2 = json.loads((root2 / ".atlas" / "tasks" / "T-D" / "task.json")
+                       .read_text(encoding="utf-8"))
+    assert task2["acs"] == ["AC-AAA-002"]
+    assert json.loads(proc2.stdout)["skipped_acs"] == []
+
+
+def test_declared_ac_missing_fields_falls_back_to_old_heuristic_boundary(tmp_path: Path) -> None:
+    """边界（r3）：声明行缺失/删除后无字段走旧启发式，不触发显式模式缩水保护；
+    既有卡不自动迁移，声明丢失须人工核对。"""
+    root = _declared_project(tmp_path)
+    _declared_req(root, [
+        "**认领 AC**：AC-AAA-001, AC-HOME-001",
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["实现 AC-AAA-001 AC-HOME-001"])
+    first = _plan_declared(root, "T-BD")
+    assert first.returncode == 0, first.stdout + first.stderr
+    _declared_req(root, [
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["AC-AAA-001 语义不变"])
+    second = _plan_declared(root, "T-BD")
+    assert second.returncode == 0, second.stdout + second.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-BD" / "task.json")
+                      .read_text(encoding="utf-8"))
+    assert task["acs"] == []
+    assert [item["ac"] for item in json.loads(second.stdout)["skipped_acs"]] == [
+        "AC-AAA-001"]
+
+
+def test_declared_ac_split_conflict_no_write(tmp_path: Path) -> None:
+    """split.md 与单卡显式声明并用：写卡前报冲突并给迁移指引（单组也走 split）。"""
+    root = _declared_project(tmp_path)
+    req = _declared_req(root, [
+        "**认领 AC**：AC-AAA-001",
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["AC-AAA-001"])
+    write_split(req, [("G1", "R-01", "—", "组标题")])
+    proc = run(root, "plan", "--unit", "T-S", "--requirement",
+               "product/requirements/demo-req", "--json")
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "split.md" in proc.stderr and "冲突" in proc.stderr
+    assert "删除" in proc.stderr
+    assert not (root / ".atlas" / "tasks" / "T-S").exists()
+    assert not (root / ".atlas" / "tasks" / "T-S-01").exists()
+
+
+def test_declared_ac_rerun_shrink_rejected_preserves_card(tmp_path: Path) -> None:
+    """M465：重跑比现有同卡少任何已认领项 ⇒ 拒绝覆盖、保留原卡字节，提示核对与
+    既有变更流程；新增项（超集）不误拦。"""
+    root = _declared_project(tmp_path)
+    req = _declared_req(root, [
+        "**认领 AC**：AC-AAA-001, AC-HOME-001",
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["实现 AC-AAA-001 AC-HOME-001"])
+    first = _plan_declared(root, "T-SH")
+    assert first.returncode == 0, first.stdout + first.stderr
+    task_dir = root / ".atlas" / "tasks" / "T-SH"
+    original_json = (task_dir / "task.json").read_bytes()
+    original_prd = (task_dir / "prd.md").read_bytes()
+    assert json.loads(original_json)["acs"] == ["AC-AAA-001", "AC-HOME-001"]
+
+    _declared_req(root, [
+        "**认领 AC**：AC-AAA-001",
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["实现 AC-AAA-001"])
+    second = _plan_declared(root, "T-SH")
+    assert second.returncode == 2, second.stdout + second.stderr
+    assert "减少" in second.stderr and "保留原卡" in second.stderr
+    assert "变更流程" in second.stderr and "AC-HOME-001" in second.stderr
+    assert (task_dir / "task.json").read_bytes() == original_json
+    assert (task_dir / "prd.md").read_bytes() == original_prd
+
+    _declared_req(root, [
+        "**认领 AC**：AC-AAA-001, AC-HOME-001, AC-AAA-002",
+        "**affected_domains**：demo",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["实现 AC-AAA-001 AC-HOME-001"])
+    third = _plan_declared(root, "T-SH")
+    assert third.returncode == 0, third.stdout + third.stderr
+    updated = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+    assert updated["acs"] == ["AC-AAA-001", "AC-HOME-001", "AC-AAA-002"]
+
+
+def test_declared_ac_domains_explicit_priority_and_reverse_lookup(tmp_path: Path) -> None:
+    """显式声明路径：affected_domains 机器行优先；键缺时按认领 AC 定义所在域反查。"""
+    root = _declared_project(tmp_path)
+    _declared_req(root, [
+        "**认领 AC**：AC-AAA-001",
+        "**affected_domains**：zzz",
+        "**affects_global_fact**：否",
+        "**fact_snapshot**：无",
+    ], ["实现 AC-AAA-001"])
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json")
+                      .read_text(encoding="utf-8"))
+    assert task["affected_domains"] == ["zzz"]
+
+    root2 = _declared_project(tmp_path / "lookup")
+    _declared_req(root2, ["**认领 AC**：AC-AAA-001"], ["实现 AC-AAA-001"])
+    proc2 = _plan_declared(root2)
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    task2 = json.loads((root2 / ".atlas" / "tasks" / "T-D" / "task.json")
+                       .read_text(encoding="utf-8"))
+    assert task2["affected_domains"] == ["aaa-bbb"]
+    assert "建议值" in proc2.stderr and "aaa-bbb" in proc2.stderr
+
+
+def test_declared_ac_fields_compat_snapshot_and_no_body_promotion(tmp_path: Path) -> None:
+    """新键不入 REQUIREMENT_FIELD_KEYS / read_requirement_fields；不截断旧快照块；
+    render_requirement_doc / --from-file 不把正文里的声明提升为元数据。"""
+    from _support.workflow_plan import (
+        REQUIREMENT_FIELD_KEYS, _global_fact_snapshot_segment, read_requirement_fields,
+        render_requirement_doc, strip_fences,
+    )
+
+    assert len(REQUIREMENT_FIELD_KEYS) == 12
+    assert "认领 AC" not in REQUIREMENT_FIELD_KEYS
+    assert "参照 AC" not in REQUIREMENT_FIELD_KEYS
+
+    root = _declared_project(tmp_path)
+    doc_lines = [
+        "# 演示需求",
+        "**状态**：已确认",
+        "**affected_domains**：aaa-bbb",
+        "**affects_global_fact**：是",
+        "**fact_snapshot**：如下",
+        "**认领 AC**：AC-AAA-001",
+        "__global__ → 全局产品事实 sha256:" + "0" * 64,
+        "",
+        "## Scope",
+        "AC-AAA-001",
+        "",
+    ]
+    req = _declared_req(root, [], ["占位"])
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(doc_lines), encoding="utf-8")
+    fields = read_requirement_fields(req)
+    assert set(fields) == {"状态", "affected_domains", "affects_global_fact", "fact_snapshot"}
+    assert "认领 AC" not in fields and "参照 AC" not in fields
+    segment = _global_fact_snapshot_segment(strip_fences((req / REQUIREMENT_DOC_FILE)
+                                                         .read_text(encoding="utf-8")))
+    assert "__global__" in segment
+    proc = _plan_declared(root)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "__global__" not in proc.stderr
+    task = json.loads((root / ".atlas" / "tasks" / "T-D" / "task.json")
+                      .read_text(encoding="utf-8"))
+    assert task["acs"] == ["AC-AAA-001"]
+
+    rendered = render_requirement_doc(
+        kind="初始需求", status="候选", title="新标题",
+        body="**认领 AC**：AC-HOME-001\n\n正文。\n")
+    assert rendered.index("## 1. 背景与目标") < rendered.index("**认领 AC**：AC-HOME-001")
+
+    from_file_dir = tmp_path / "from-file"
+    from_file_dir.mkdir()
+    git_root = _git_repo(from_file_dir)
+    make_clean_project(git_root)
+    draft = git_root / "draft.md"
+    draft.write_text(
+        "# 草稿\n**状态**：已确认\n**认领 AC**：无\n## Scope\nAC-HOME-001 语义不变\n",
+        encoding="utf-8")
+    created = run(git_root, "requirement", "--slug", "fromfile", "--from-file",
+                  str(draft), "--json")
+    assert created.returncode == 0, created.stdout + created.stderr
+    doc_path = git_root / "product" / "requirements" / "fromfile" / "requirement.md"
+    doc_text = doc_path.read_text(encoding="utf-8").replace(
+        "**状态**：候选", "**状态**：已确认")
+    doc_path.write_text(doc_text, encoding="utf-8")
+    assert doc_text.index("## 1. 背景与目标") < doc_text.index("**认领 AC**：无")
+    planned = run(git_root, "plan", "--unit", "T-FF", "--requirement",
+                  "product/requirements/fromfile", "--json")
+    assert planned.returncode == 0, planned.stdout + planned.stderr
+    ff_task = json.loads((git_root / ".atlas" / "tasks" / "T-FF" / "task.json")
+                         .read_text(encoding="utf-8"))
+    assert ff_task["acs"] == []
+    assert [item["ac"] for item in json.loads(planned.stdout)["skipped_acs"]] == [
+        "AC-HOME-001"]

@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 HARNESS = (Path(__file__).resolve().parents[1]
            / "proposals" / "RFC-20261103-04-installer-golden" / "harness.py")
 
@@ -132,3 +134,85 @@ def test_compare_still_returns_merged_list() -> None:
     merged = mod.compare(expected, actual)
     assert isinstance(merged, list)
     assert len(merged) >= 2, merged
+
+
+# ── RFC-20261231-03 G/P8：guard-untracked 源包摘要验真与单行归一 ───────────────
+
+def _guard_run(line: str) -> list[dict]:
+    return [{"args": ["--update"], "exit": 0, "output": ["前文", line, "后文"]}]
+
+
+def test_guard_untracked_correct_digest_normalizes_single_line() -> None:
+    """恰一行完整提示、摘要与独立复算相等 ⇒ 只把该值换成标记。"""
+    mod = _load()
+    digest = "0123456789abcdef"
+    line = f"         本副本（fixture-stamp）与当前源包（{digest}）不一致——覆盖自负。"
+    runs = _guard_run(line)
+    mod.normalize_guard_untracked_run(runs, digest)
+    assert runs[0]["output"] == [
+        "前文",
+        "         本副本（fixture-stamp）与当前源包（<SOURCE_DIGEST>）不一致——覆盖自负。",
+        "后文",
+    ]
+
+
+def test_guard_untracked_source_digest_recomputed_from_pkg_digest(tmp_path: Path) -> None:
+    """摘要必须以 ctx.pkg 的 scripts/pkg_digest.py::digest 独立复算，而非取输出里的值。"""
+    mod = _load()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "pkg_digest.py").write_text(
+        "def digest(root):\n    return 'fedcba9876543210'\n", encoding="utf-8")
+    assert mod.source_digest_for_guard_untracked(tmp_path) == "fedcba9876543210"
+    assert not list(tmp_path.rglob("__pycache__"))
+
+
+def test_guard_untracked_wrong_digest_fails() -> None:
+    """M462 变异点：摘掉「捕获值 == 独立复算值」验真分支 ⇒ 错值被静默归一，本钉红。"""
+    mod = _load()
+    line = "         本副本（fixture-stamp）与当前源包（1111111111111111）不一致——覆盖自负。"
+    runs = _guard_run(line)
+    with pytest.raises(RuntimeError, match="独立复算"):
+        mod.normalize_guard_untracked_run(runs, "2222222222222222")
+    assert "1111111111111111" in runs[0]["output"][1]
+
+
+def test_guard_untracked_duplicate_line_fails() -> None:
+    mod = _load()
+    line = "         本副本（fixture-stamp）与当前源包（aaaaaaaaaaaaaaaa）不一致——覆盖自负。"
+    runs = [{"args": [], "exit": 0, "output": [line, line]}]
+    with pytest.raises(RuntimeError, match="重复"):
+        mod.normalize_guard_untracked_run(runs, "aaaaaaaaaaaaaaaa")
+
+
+def test_guard_untracked_missing_line_fails() -> None:
+    mod = _load()
+    runs = _guard_run("         不相关的输出")
+    with pytest.raises(RuntimeError, match="缺少"):
+        mod.normalize_guard_untracked_run(runs, "aaaaaaaaaaaaaaaa")
+
+
+def test_guard_untracked_rewording_or_format_change_fails() -> None:
+    mod = _load()
+    digest = "aaaaaaaaaaaaaaaa"
+    variants = [
+        f"         本副本（fixture-stamp）与当前源包（{digest}）不一致——请谨慎覆盖。",
+        f"        本副本（fixture-stamp）与当前源包（{digest}）不一致——覆盖自负。",
+        f"         本副本(fixture-stamp)与当前源包（{digest}）不一致——覆盖自负。",
+        f"         提示：本副本（fixture-stamp）与当前源包（{digest}）不一致——覆盖自负。",
+        f"         本副本（fixture-stamp）与当前源包（{digest}）不一致——覆盖自负。多余尾巴",
+        f"         本副本（fixture-stamp）与当前源包（{digest.upper()}）不一致——覆盖自负。",
+    ]
+    for line in variants:
+        with pytest.raises(RuntimeError, match="缺少"):
+            mod.normalize_guard_untracked_run(_guard_run(line), digest)
+
+
+def test_guard_untracked_other_scenario_output_is_not_rewritten() -> None:
+    """其他场景/普通 normalize_text 不改写摘要值（归一仅限 guard-untracked 验真后单行）。"""
+    mod = _load()
+    digest = "aaaaaaaaaaaaaaaa"
+    line = f"         本副本（fixture-stamp）与当前源包（{digest}）不一致——覆盖自负。"
+    text = mod.normalize_text(
+        line, SimpleNamespace(root=Path("/tmp/r"), pkg=Path("/tmp/p"), tmp=Path("/tmp")))
+    assert digest in text
+    assert "<SOURCE_DIGEST>" not in text

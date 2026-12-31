@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -52,6 +53,12 @@ ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2
 ISO_BYTES_RE = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 VER_RE = re.compile(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 STAMP_RE = re.compile(r"装配版本戳（[0-9a-f]{16}）")
+# guard-untracked 场景的唯一可变行：副本戳固定 fixture-stamp，源包摘要随 package.json
+# 版本与装配内容变化。只在完整行（含原缩进）恰好出现一次且与独立复算值逐字相等时归一。
+GUARD_UNTRACKED_LINE_RE = re.compile(
+    r"^ {9}本副本（fixture-stamp）与当前源包（(?P<digest>[0-9a-f]{16})）不一致——覆盖自负。$"
+)
+SOURCE_DIGEST_TOKEN = "<SOURCE_DIGEST>"
 
 MODIFY_PATCH = """diff --git a/a.txt b/a.txt
 --- a/a.txt
@@ -88,6 +95,8 @@ class Ctx:
             # （portability 批起要求 ≥3.10，按名首中失败不重试其他路径），机器相关红。
             # 钉 ATLAS_PYTHON = harness 自身解释器：走 install.sh 显式覆盖档，确定性恢复。
             "ATLAS_PYTHON": sys.executable,
+            # 防止安装器在源包 worktree / 场景树里落 __pycache__（隔离 worktree 必须保持干净）
+            "PYTHONDONTWRITEBYTECODE": "1",
             "GIT_COMMITTER_NAME": "golden",
             "GIT_COMMITTER_EMAIL": "golden@example.invalid",
         }
@@ -135,6 +144,75 @@ def normalize_text(text: str, ctx: Ctx) -> str:
     text = VER_RE.sub("<VERSION>", text)
     text = STAMP_RE.sub("装配版本戳（<DIGEST>）", text)
     return text
+
+
+def _load_pkg_digest_module(pkg: Path):
+    path = Path(pkg) / "scripts" / "pkg_digest.py"
+    if not path.is_file():
+        raise RuntimeError(f"guard-untracked: 无法独立复算源包摘要，缺 {path}")
+    old_dwb = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("_atlas_harness_pkg_digest", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"guard-untracked: 无法加载 scripts/pkg_digest.py（{path}）")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.dont_write_bytecode = old_dwb
+
+
+def source_digest_for_guard_untracked(pkg: Path) -> str:
+    """用 ctx.pkg 自带的 scripts/pkg_digest.py::digest 独立复算源包摘要。"""
+    mod = _load_pkg_digest_module(pkg)
+    try:
+        digest = mod.digest(Path(pkg))
+    except Exception as exc:  # noqa: BLE001 —— 环境/装配错误必须响亮中止
+        raise RuntimeError(f"guard-untracked: 独立复算源包摘要失败：{exc}") from exc
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{16}", digest):
+        raise RuntimeError(f"guard-untracked: 独立复算的源包摘要格式非法：{digest!r}")
+    return digest
+
+
+def normalize_guard_untracked_run(runs: list[dict], expected_digest: str) -> None:
+    """校验并归一转 guard-untracked 的源包摘要提示行。
+
+    只接受恰好一行完整文本（含 9 空格原缩进），且括号内摘要与独立复算值逐字相等；
+    缺行、重复、值不符、格式/上下文变化都直接失败。仅替换该行摘要为标记。
+    """
+    matches: list[tuple[int, int, re.Match[str]]] = []
+    for ri, run in enumerate(runs):
+        if not isinstance(run, dict) or not isinstance(run.get("output"), list):
+            raise RuntimeError(f"guard-untracked: run[{ri}].output 结构非法")
+        for li, line in enumerate(run["output"]):
+            if not isinstance(line, str):
+                raise RuntimeError(f"guard-untracked: run[{ri}].output[{li}] 非字符串")
+            m = GUARD_UNTRACKED_LINE_RE.fullmatch(line)
+            if m is not None:
+                matches.append((ri, li, m))
+    if not matches:
+        raise RuntimeError(
+            "guard-untracked: 缺少完整且含原缩进的源包摘要提示行"
+            "（期望恰一行「         本副本（fixture-stamp）与当前源包（16 位小写十六进制）不一致——覆盖自负。」）"
+        )
+    if len(matches) > 1:
+        raise RuntimeError(
+            f"guard-untracked: 源包摘要提示行重复出现 {len(matches)} 次（期望恰好一行）"
+        )
+    if not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{16}", expected_digest):
+        raise RuntimeError(f"guard-untracked: 独立复算的源包摘要格式非法：{expected_digest!r}")
+    ri, li, m = matches[0]
+    captured = m.group("digest")
+    if captured != expected_digest:
+        raise RuntimeError(
+            f"guard-untracked: 捕获源包摘要 {captured} 与 scripts/pkg_digest.py::digest "
+            f"独立复算 {expected_digest} 不一致"
+        )
+    line = runs[ri]["output"][li]
+    runs[ri]["output"][li] = (
+        line[: m.start("digest")] + SOURCE_DIGEST_TOKEN + line[m.end("digest") :]
+    )
 
 
 def _bytes_without_env(data: bytes, ctx: Ctx) -> bytes:
@@ -233,6 +311,7 @@ def sc_guard_untracked(ctx: Ctx) -> None:
     ctx.git_init(["AGENTS.md"])  # 有意不 add .atlas/
     ctx.run(["--update", "--target", str(ctx.root), "--no-skill", "--no-wiring"],
             expect=0)
+    normalize_guard_untracked_run(ctx.runs, source_digest_for_guard_untracked(ctx.pkg))
 
 
 def sc_ablation_active(ctx: Ctx) -> None:

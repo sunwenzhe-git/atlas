@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """DR4 **口径 B** 单源模块（`duty-review/families.py`）的形状钉 + 判定真值表 + 条目字段制式钉。
 
-**套件计数**：22 条 = 既有形状/真值表 4 + D154 字段制式 7 + **D155 日期越界 7** + **D156 指针行 1** + **JSON 机器段 3**
-（`duty-review/README.md` §2 的钉数与本文件一致；改任一钉同步改这里）。
+**套件计数**：见 `shared/gates.md` 派生用例数。覆盖形状/真值表、D154 字段制式、D155 日期越界、
+D156 指针行、JSON 机器段与开工归档指引。
 D156 的 1 条 = 留出验证指针行形状钉（正向：合规指针不改三值；反向：带日期改 `last_date`、带 `#NN` 改 `count`——反向用例即其反面包，不另配 M）。
 D155 的 7 条 = 越界两钉（日历非法 / 未来日期）+ 合法边界反面包 + 判别性补强 + **轮 2 复核补的三钉**：
 **判据级留出 = 归零路径**（全坏字段 + 零散文日期 ⇒ `last_date=""`，既有钉无一走到；pre 红 = verdict/`last_date`/`exact` 三层翻转）；
@@ -50,7 +50,8 @@ BUGS = PKG_ROOT / "duty-review" / "bugs.md"
 
 TODAY = datetime.date(2026, 11, 14)          # 冻结基准日（不随时钟漂）：合成夹具写死绝对日期（2026-10-17/20/25 等），
                                              # 推进基准日会让它们全部过期 ⇒ 只能靠「不写晚于基准日的字段日期」维持一致
-FROZEN_BASELINE = {                          # (案数上界, 最近日期, verdict) —— 现行 bugs.md 五段
+FROZEN_BASELINE = {                          # (案数上界, 最近日期, verdict) —— 现行 bugs.md 各段
+    "工作流 / 审查 / 回推 / 写回": (0, "", "案数不足"),
     # 2026-12-20 出库批：#15/#16/#8 出库、两条归纳行改写为「三案已出库」；三案行内散文日期随行删除
     #   ⇒ 上界仍 5（归纳行自带的 #15/#16/#8 计入上界）、最近日期空、族已静默
     "structure 事实抽取（适配器 / 事实区渲染 / 结构环）": (5, "", "族已静默"),
@@ -438,6 +439,23 @@ def test_cli_channel_delivers_shape_warn_on_stdout(tmp_path, capsys) -> None:
     )
     assert "WARN 条目字段形状" not in quiet_out, "合法日期在 CLI 轨上被误报"
     assert "升室候选" in quiet_out
+
+
+def test_case_injection_routes_to_real_family_headers() -> None:
+    """开工提示指向有归纳的真实分节，而非仅在 README 中出现模块名。"""
+    sections = _load().parse_sections(BUGS.read_text(encoding="utf-8"))
+    active = {s["name"] for s in sections if s["has_root"]}
+    guide = BUGS.with_name("README.md").read_text(encoding="utf-8")
+    sources = guide.split("## 4. 信号源", 1)[-1].split("## 5.", 1)[0]
+    for target, paths in {
+        "工作流 / 审查 / 回推 / 写回": ("workflow_*", "atlas_workflow", "atlas_review",
+                                   "atlas_bug", "bug_backflow", "fact_writeback"),
+        "自感知上报（§15 缺陷族）": ("atlas_report",),
+    }.items():
+        assert target in active
+        for path in paths:
+            matches = [line for line in sources.splitlines() if f"`{path}`" in line]
+            assert len(matches) == 1 and matches[0].endswith(f"→ `{target}`。"), path
 
 
 def test_current_real_file_baseline_frozen() -> None:

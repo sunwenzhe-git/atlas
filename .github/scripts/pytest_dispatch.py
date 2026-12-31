@@ -6,9 +6,11 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -35,6 +37,7 @@ FIXED_SKIP_KINDS = frozenset({
 })
 VALID_SKIP_KINDS = FIXED_SKIP_KINDS | frozenset({"runtime_guard"})
 SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+ZERO_SHA = "0" * 40
 MAX_SMOKE_NODES = 400
 
 ALLOWED_ZERO_ARG_FLAGS = frozenset({"-q", "-x"})
@@ -213,6 +216,156 @@ def count_collected(targets: list[str], root: Path) -> list[str]:
     ]
     return nodes
 
+
+def _run_git(root: Path, args: list[str]) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+    except OSError as exc:
+        raise DispatchError(f"git 调用失败：{exc}") from exc
+
+
+def _validate_git_changed_path(raw: str) -> str:
+    if not raw:
+        raise DispatchError("git 变更路径为空")
+    if "\0" in raw:
+        raise DispatchError(f"git 变更路径含空字符：{raw!r}")
+    norm = raw.replace("\\", "/")
+    if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
+        raise DispatchError(f"git 变更路径为绝对路径或盘符：{raw!r}")
+    if any(part == ".." for part in norm.split("/")):
+        raise DispatchError(f"git 变更路径含父级穿越：{raw!r}")
+    return norm
+
+
+def _is_changed_test_path(norm: str) -> bool:
+    parts = norm.split("/")
+    return (
+        len(parts) >= 2 and parts[0] == "tests"
+        and parts[-1].startswith("test_") and parts[-1].endswith(".py")
+    )
+
+
+def _validate_changed_test_file(root: Path, norm: str) -> str:
+    candidate = root / Path(*norm.split("/"))
+    try:
+        st = candidate.lstat()
+    except OSError as exc:
+        raise DispatchError(f"变更测试目标不存在或不可解析：{norm!r} ({exc})") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise DispatchError(f"变更测试目标为符号链接（拒绝）：{norm!r}")
+    if not stat.S_ISREG(st.st_mode):
+        raise DispatchError(f"变更测试目标不是普通文件（异常类型变化）：{norm!r}")
+    return _validate_test_target(norm, root, verify_nodeid=False)
+
+
+def _select_test_targets(root: Path, paths: list[str]) -> list[str]:
+    targets: set[str] = set()
+    for raw in paths:
+        norm = _validate_git_changed_path(raw)
+        if not _is_changed_test_path(norm):
+            continue
+        targets.add(_validate_changed_test_file(root, norm))
+    return sorted(targets)
+
+
+def _discover_head_test_files(root: Path) -> list[str]:
+    proc = _run_git(root, ["ls-tree", "-rz", "--name-only", "HEAD", "--", "tests/"])
+    if proc.returncode != 0:
+        detail = (proc.stdout + proc.stderr).strip()
+        raise DispatchError(f"git ls-tree 失败 (exit {proc.returncode})：{detail}")
+    paths = [p for p in proc.stdout.split("\0") if p]
+    return _select_test_targets(root, paths)
+
+
+def _smoke_whole_file_targets(smoke_path: Path, root: Path) -> set[str]:
+    if not smoke_path.is_file():
+        return set()
+    return {t for t in load_smoke_list(smoke_path, root) if "::" not in t}
+
+
+def _changed_test_targets(root: Path, base: str) -> list[str]:
+    proc = _run_git(
+        root,
+        ["diff", "--name-only", "-z", "--diff-filter=ACMRT",
+         "--find-renames", base, "HEAD", "--"],
+    )
+    if proc.returncode != 0:
+        detail = (proc.stdout + proc.stderr).strip()
+        raise DispatchError(f"git diff 失败 (exit {proc.returncode})：{detail}")
+    paths = [p for p in proc.stdout.split("\0") if p]
+    return _select_test_targets(root, paths)
+
+
+def _validated_sha(env: dict[str, str], key: str, label: str) -> str:
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        raise DispatchError(f"{label} 缺少环境变量 {key}")
+    if not SHA40_RE.fullmatch(raw):
+        raise DispatchError(f"{label} 必须为完整 40 位十六进制 SHA，收到：{raw!r}")
+    return raw.lower()
+
+
+def _resolve_changed_base(root: Path, env: dict[str, str]) -> tuple[str, str | None, str | None]:
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip()
+    if event_name == "push":
+        base = _validated_sha(env, "GITHUB_EVENT_BEFORE", "push before")
+        if base == ZERO_SHA:
+            return base, None, "push 首推 before 全零，退回 HEAD 下全部合格测试"
+    elif event_name == "pull_request":
+        base = _validated_sha(env, "GITHUB_PR_BASE_SHA", "pull_request base.sha")
+        if base == ZERO_SHA:
+            raise DispatchError("pull_request base.sha 不得为全零")
+    else:
+        raise DispatchError(f"changed-tests 仅支持 push/pull_request 事件，收到：{event_name!r}")
+    # 缺少对象或 push 改写历史时保守全选；Git 自身故障不能伪装成缺基点。
+    lookup = _run_git(root, ["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"])
+    if lookup.returncode == 1:
+        return base, None, f"{event_name} 旧基点不可达（{base}），退回 HEAD 下全部合格测试"
+    if lookup.returncode:
+        raise DispatchError(f"git rev-parse 失败：{lookup.stderr.strip()}")
+    mb = _run_git(root, ["merge-base", base, "HEAD"])
+    if mb.returncode == 1:
+        return base, None, (
+            f"{event_name} 基点与 HEAD 无 merge-base（{base}），退回 HEAD 下全部合格测试"
+        )
+    if mb.returncode != 0:
+        detail = (mb.stdout + mb.stderr).strip()
+        raise DispatchError(f"git merge-base 失败 (exit {mb.returncode})：{detail}")
+    merge_base = mb.stdout.strip().lower()
+    if not SHA40_RE.fullmatch(merge_base):
+        raise DispatchError(f"git merge-base 返回非法 SHA：{merge_base!r}")
+    if event_name == "push" and merge_base != base:
+        return base, None, f"push 旧基点不在 HEAD 祖先链（{base}），退回 HEAD 下全部合格测试"
+    return base, merge_base, None
+
+
+def select_changed_tests(root: Path, env: dict[str, str], *, smoke_list: Path | None = None) -> dict:
+    root = root.resolve()
+    head = _run_git(root, ["rev-parse", "--verify", "HEAD"])
+    head_sha = head.stdout.strip().lower()
+    if head.returncode != 0 or not SHA40_RE.fullmatch(head_sha):
+        detail = (head.stdout + head.stderr).strip()
+        raise DispatchError(f"git 调用失败（无法解析 HEAD）：{detail}")
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip()
+    requested_base, diff_base, fallback_reason = _resolve_changed_base(root, env)
+    if fallback_reason:
+        candidates = _discover_head_test_files(root)
+    else:
+        assert diff_base is not None
+        candidates = _changed_test_targets(root, diff_base)
+    smoke_path = smoke_list if smoke_list is not None else (root / "tests" / "ci_smoke.list")
+    whole_smoke = _smoke_whole_file_targets(smoke_path, root)
+    return {
+        "event": event_name,
+        "base": requested_base,
+        "diff_base": diff_base,
+        "fallback_reason": fallback_reason,
+        "files": [f for f in candidates if f not in whole_smoke],
+        "deduped_files": [f for f in candidates if f in whole_smoke],
+    }
 
 def check_smoke_list_budget(path: Path, root: Path, *, max_nodes: int = MAX_SMOKE_NODES) -> tuple[list[str], list[str]]:
     targets = load_smoke_list(path, root)
@@ -719,11 +872,18 @@ def run_pytest_with_audit(
     expr_value: str | None = None,
     baseline_mode: str = "normal",
     files: list[str] | None = None,
+    event_selection: dict | None = None,
 ) -> int:
     if mode not in ("full", "smoke", "selected"):
         raise DispatchError(f"非法 --mode={mode!r}")
     if env_label not in VALID_ENV_LABELS:
         raise DispatchError(f"非法 --env={env_label!r}")
+    if event_selection is not None:
+        if mode != "selected":
+            raise DispatchError("event_selection 仅支持 selected 模式")
+        if expr_value is not None or expr_env:
+            raise DispatchError("changed-tests 事件选集与 --expr/--expr-env 互斥")
+    started = time.monotonic()
 
     if mode == "full":
         pytest_args = [*(files or ["tests/"]), "-q"]
@@ -732,11 +892,18 @@ def run_pytest_with_audit(
         targets, _ = check_smoke_list_budget(smoke_path, root)
         pytest_args = [*targets, "-q"]
     else:
-        raw_expr = expr_value if expr_value is not None else os.environ.get(expr_env or "", "")
-        if not raw_expr.strip():
-            print(f"selected 模式表达式为空，跳过执行（mode={mode}, env={env_label}）")
-            return 0
-        pytest_args = parse_pytest_expr(raw_expr, root, verify_nodeid=True)
+        if event_selection is not None:
+            event_targets = list(event_selection.get("files") or [])
+            if not event_targets:
+                raise DispatchError("changed-tests 非空执行收到空目标列表")
+            count_collected(event_targets, root)
+            pytest_args = [*event_targets, "-q"]
+        else:
+            raw_expr = expr_value if expr_value is not None else os.environ.get(expr_env or "", "")
+            if not raw_expr.strip():
+                print(f"selected 模式表达式为空，跳过执行（mode={mode}, env={env_label}）")
+                return 0
+            pytest_args = parse_pytest_expr(raw_expr, root, verify_nodeid=True)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     junit_path = out_dir / "junit.xml"
@@ -772,6 +939,7 @@ def run_pytest_with_audit(
             audit_passed = False
             audit_errors = [str(exc)]
 
+    elapsed = time.monotonic() - started
     marker = {
         "mode": mode,
         "job": job_name,
@@ -787,6 +955,18 @@ def run_pytest_with_audit(
         "audit_errors": audit_errors,
         "pytest_exit_code": rc,
     }
+    if event_selection is not None:
+        marker.update({
+            "selection": "changed_tests",
+            "base": event_selection.get("base"),
+            "diff_base": event_selection.get("diff_base"),
+            "fallback_reason": event_selection.get("fallback_reason"),
+            "changed_files": list(event_selection.get("files") or []),
+            "deduped_files": list(event_selection.get("deduped_files") or []),
+            "duration_seconds": round(elapsed, 3),
+            "smoke_budget": MAX_SMOKE_NODES,
+            "exceeds_smoke_budget": audit_data["collected_count"] > MAX_SMOKE_NODES,
+        })
     marker_path = out_dir / _marker_filename(mode, head_sha)
     _atomic_write_json(marker_path, marker)
 
@@ -794,11 +974,61 @@ def run_pytest_with_audit(
         print("skip audit 失败：", file=sys.stderr)
         for err in audit_errors:
             print(f"  - {err}", file=sys.stderr)
+    if event_selection is not None:
+        print(
+            f"changed-tests summary：base={event_selection.get('base')} "
+            f"files={len(event_selection.get('files') or [])} "
+            f"nodes={audit_data['collected_count']} elapsed={elapsed:.2f}s "
+            f"pytest_rc={rc} audit_passed={audit_passed}"
+        )
+        if audit_data["collected_count"] > MAX_SMOKE_NODES:
+            print(
+                f"WARNING: changed-tests collected {audit_data['collected_count']} nodes > "
+                f"smoke budget {MAX_SMOKE_NODES}; selected mode does not truncate",
+                file=sys.stderr,
+            )
     if rc != 0:
         return rc
     if baseline_mode != "raw" and not audit_passed:
         return 1
     return 0
+
+
+def run_changed_tests(
+    *,
+    root: Path,
+    env: dict[str, str],
+    env_label: str,
+    job_name: str,
+    out_dir: Path,
+    smoke_list: Path | None = None,
+    baseline_mode: str = "normal",
+) -> int:
+    started = time.monotonic()
+    selection = select_changed_tests(root, env, smoke_list=smoke_list)
+    if selection["fallback_reason"]:
+        print(f"WARNING: {selection['fallback_reason']}", file=sys.stderr)
+    print(
+        f"changed-tests：event={selection['event']} base={selection['base']} "
+        f"diff_base={selection['diff_base'] or 'ALL-HEAD'}"
+    )
+    if selection["deduped_files"]:
+        print(
+            f"changed-tests：已在 smoke 整文件覆盖，去重 {len(selection['deduped_files'])} 个："
+            + ", ".join(selection["deduped_files"])
+        )
+    if not selection["files"]:
+        elapsed = time.monotonic() - started
+        print(
+            f"changed-tests 空集：base={selection['base']} files=0 nodes=0 "
+            f"elapsed={elapsed:.2f}s"
+        )
+        return 0
+    print("changed-tests files：\n" + "\n".join(f"  {rel}" for rel in selection["files"]))
+    return run_pytest_with_audit(
+        root=root, mode="selected", env_label=env_label, job_name=job_name,
+        out_dir=out_dir, baseline_mode=baseline_mode, event_selection=selection,
+    )
 
 
 def check_marker_and_junit(*, root: Path, mode: str, out_dir: Path) -> None:
@@ -836,6 +1066,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", default="")
     ap.add_argument("--expr-env", default="")
     ap.add_argument("--expr", default=None)
+    ap.add_argument("--changed-tests", action="store_true",
+                    help="selected 模式按 push/pull_request 事件与 Git 变更选集测试文件")
     ap.add_argument("--baseline-mode", default=os.environ.get("INPUT_BASELINE_MODE") or "normal")
     ap.add_argument("--audit-check", nargs=2, metavar=("ENV_LABEL", "SKIP_AUDIT_JSON"))
     ap.add_argument("--collected", default=None)
@@ -853,6 +1085,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        if args.changed_tests and not args.run:
+            raise DispatchError("--changed-tests 仅与 --run 一起使用")
         if args.validate_inputs:
             validate_inputs(dict(os.environ), root, check_head=args.check_head)
             print("dispatch inputs 校验通过")
@@ -884,6 +1118,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"marker & junit 校验通过 ({args.mode})")
             return 0
         if args.run:
+            if args.changed_tests:
+                if args.mode != "selected":
+                    raise DispatchError("--changed-tests 仅支持 --mode selected")
+                if args.expr is not None or args.expr_env:
+                    raise DispatchError("--changed-tests 与 --expr/--expr-env 互斥")
+                if not args.out_dir:
+                    raise DispatchError("--changed-tests 必须指定独立 --out-dir")
+                default_out = Path(
+                    os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()
+                ).resolve()
+                if out_dir.resolve() == default_out:
+                    raise DispatchError("--changed-tests 的 --out-dir 不得与 smoke 默认目录相同")
+                if args.shard_files or args.shards != 1:
+                    raise DispatchError("--changed-tests 不支持分片参数")
+                env_label = args.env or os.environ.get("ATLAS_TEST_ENV", "")
+                return run_changed_tests(
+                    root=root,
+                    env=dict(os.environ),
+                    env_label=env_label,
+                    job_name=args.job,
+                    out_dir=out_dir,
+                    smoke_list=Path(args.smoke_list) if args.smoke_list else None,
+                    baseline_mode=args.baseline_mode,
+                )
             smoke_path = Path(args.smoke_list) if args.smoke_list else None
             files: list[str] | None = None
             if args.shard_files:
