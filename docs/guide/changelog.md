@@ -6,6 +6,12 @@
 
 ---
 
+## [v0.7.0-beta.13] - 2026-12-31
+
+- fix(backflow,review,workflow,writeback): 自感知上报七案（#168–#174，`RFC-20261231-01`，决策行 `DESIGN.md` D246）：① `bug_backflow` 新增 `other_increment_doc_excludes` 结构性排除其它 `changes/<OTHER>/`、`bugs/<OTHER>/` 落点文件（不碰顶层同级，守 M388a/M388b），`_identifiers` 仅对 Markdown（不含 `.txt`）跳过 `api` 正则（守 M431/C_H1/M439/M440），`executable_files` 跳过非代码文档后缀；② 新增精确 `lineage_base_doc_excludes` 排除子节点 lineage base 的 `requirement.md`/`items.md`（全链路接入快照/`source_equivalent`/`validate_backflow`/`validate_review_anchor`/`atlas_bug`），`_normalize_change_doc_for_sha` 仅剥离 `_bump_version_and_change` 自动生成的固定格式回推表格行（含全自动新建空节表头），base 并入提示默认指引裸 marker（兼容 `sha256:`）；③ `atlas_review.staged_candidate`（单树与多树 `full_rel`）及 `candidate_fingerprint` 透传 `active_task` 共用 `declared_review_extras` 豁免（`workflow_verify.check_candidate` 维持全暂存口径）；④ `run_closeout_gate` 补 `WriteLock` + `_lock_held`（`atlas_workflow.py` 与 `atlas_continue.py` 均透传持锁态防自锁死）、落盘前 `work_sha` 漂移 fail-closed、`historical_sync_errors`/`delivery.warnings` 独立透出与 `post_review_writes` 锚后受控写面声明；⑤ `atlas_bug` 报错（保留完整连续子串）与 `--from` help 补 `--from staged` 口径说明，保留 `obsolete` 重现回 `open` 契约；⑥ 抽出复用前置 skip 判定的只读 `precheck_change_merge` 在 `finish_task` 归档前拦截（`base_merge_unstaged` 归 uncharged exit 2 `bug_backflow_unstaged`，内容冲突留 exit 1 `fact_writeback_conflict`），`verify` 直扫归档区给出准确状态与重试指引（禁手工 `mv` 嵌套）。升级注意：采纳仓刷新 `.atlas` 后，若旧在途 `review-dispatch.json` 暂存了豁免文件，首次复跑将合法触发一次 `cli.stale/` 归档重派工。
+
+---
+
 ## [v0.7.0-beta.12] - 2026-12-30
 
 - fix(backflow,review,plan): 自感知上报五案（#163–#167，`RFC-20261230-02`，决策行 `DESIGN.md` D245）：① `bug_backflow` 仅对 `conflict.old` 非空与 `conflict.new` 非空统一词边界闭合（自由锚保留逐字），`field_value` 改三分支同引号配对 + span 级纯语法 tag 去噪，removed 弱 token 无可执行 hunk 按文档聚合 1 条 `no_text`（有可执行 hunk 并入 `adapter-proof`）；② `atlas_bug` 拆开分析/签字校验基线（不排除 `decision_paths`）与落盘 `record["source"]`（继续排除 `decision_paths`），消除双影响文档 `source_sha256` 漂移并守 M394/M427/M431；③ `atlas_review` 全链路（含 `_inherit_prior_scope`）透传 `active_task` 并接入 `declared_review_extras` 豁免，`_staged_paths` 改 `-z` 修复中文报告路径转义失配；④ `review-dispatch.json` 落盘 `required_files`/`required_kind`，`session` 消费 `cli.json` 先保 `selected[]` 必填再校 `required_files ⊆ completed[]` fail-fast exit 2（`review_artifact_incomplete`），旧登记平滑回落 `scope_stale`；⑤ `workflow_plan._ac_claim_skips` 保留句界分隔符（遇 `。；;\n` 停窗）、括号限定语内剥离多字否定动词（方案 E-1）、`不受…影响` 放宽至 `{0,24}`。升级注意：采纳仓先 `install.sh --update` / `atlas update` 刷新 `.atlas` 载荷。
