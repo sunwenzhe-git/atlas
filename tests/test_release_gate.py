@@ -884,7 +884,8 @@ def golden_repo(tmp_path_factory):
 
 def _clone_golden_repo(src: Path, tmp_path: Path) -> Path:
     dest = tmp_path / "repo"
-    subprocess.run(["git", "clone", "-q", str(src), str(dest)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", "-c", "core.autocrlf=false", str(src), str(dest)],
+                   check=True, capture_output=True)
     _git(dest, "config", "user.email", "t@example.com")
     _git(dest, "config", "user.name", "t")
     _git(dest, "config", "core.autocrlf", "false")
@@ -894,6 +895,22 @@ def _clone_golden_repo(src: Path, tmp_path: Path) -> Path:
 def _worktree_count(repo: Path) -> int:
     out = _git(repo, "worktree", "list", "--porcelain")
     return sum(1 for line in out.splitlines() if line.startswith("worktree "))
+
+
+def test_clone_golden_repo_clean_under_global_autocrlf_true(
+        golden_repo, tmp_path, monkeypatch) -> None:
+    """M470（RFC-20261231-06）：Windows runner 全局 `core.autocrlf=true` 时，clone 初始检出
+    不得转换行尾——夹具仓混有 LF blob（`_real_harness.py` 经 `copy2` 复制自 checkout 源）与
+    CRLF blob（`write_text` 写出），若 clone 未自带 `-c core.autocrlf=false`，LF 文件落盘转
+    CRLF，clone 后才设置的 local false 救不回来，`_repo_state` 判脏，全部 golden_preflight
+    用例在 Windows 入口即误报「要求干净工作区」。用 `GIT_CONFIG_GLOBAL` 指向 autocrlf=true
+    的临时全局配置复刻 runner 环境，POSIX 亦可复现。"""
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("[core]\n\tautocrlf = true\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    repo = _clone_golden_repo(golden_repo, tmp_path)
+    dirty = _git(repo, "status", "--porcelain")
+    assert dirty.strip() == "", dirty
 
 
 def _mut_candidate(cand: Path, label: str) -> None:

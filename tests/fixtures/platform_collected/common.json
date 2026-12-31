@@ -2509,6 +2509,7 @@
     "tests/test_refresh_facts.py::test_write_facts_atomic_replace_failure_keeps_old",
     "tests/test_release_gate.py::test_ci_gate_blocks_red_runs",
     "tests/test_release_gate.py::test_ci_timeout_env_override",
+    "tests/test_release_gate.py::test_clone_golden_repo_clean_under_global_autocrlf_true",
     "tests/test_release_gate.py::test_cmd_publish_only_runs_full_ci_gate_and_tags_head_sha",
     "tests/test_release_gate.py::test_cmd_release_rejects_dirty_worktree_before_tests_and_sync",
     "tests/test_release_gate.py::test_full_ci_gate_happy_path_pagination_date_and_latest_override",
