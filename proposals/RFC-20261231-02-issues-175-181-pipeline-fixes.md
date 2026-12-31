@@ -2,7 +2,7 @@
 
 > 提案编号：`RFC-20261231-02`
 > 提案作者：@sunwenzhe（起草：agent）
-> 关联状态：**已双评（A r2 通过 / B r2 通过）· 待维护者拍板**
+> 关联状态：**已落刀（`28b3efb`）/ golden 已重录（`0ba9f3e`）· 本地已提交待推送**
 > 关联 issue：`sunwenzhe-git/atlas#175`（rule-friction）、`#176`（tool-semantic）、`#177`（bug）、`#178`（design-conflict）、`#179`（design-conflict）、`#180`（bug）、`#181`（bug），均 §15 类别 4（用户显式要求上报）
 > 分诊：路径=慢车道方案｜改动面=慢车道（`scripts/atlas_workflow.py`、`_support/workflow_plan.py`、`_support/bug_backflow.py`、`_support/workflow_finish.py`、`_support/workflow_progress.py`、`_support/fact_writeback.py`、`shared/closeout.md`、`shared/gates.md`、`rings/facts/reference.md`）｜依据=issue #175–#181 原文及下 §1 `5a5687b`（`v0.7.0-beta.13`）源码核验
 > 演进车道：**慢车道**（七案均触 `scripts/`、`_support/` 或 `shared/`）
