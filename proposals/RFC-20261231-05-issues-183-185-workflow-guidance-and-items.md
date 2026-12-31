@@ -1,6 +1,6 @@
 # RFC-20261231-05 · 归档卡增量指路与快照条目隔离（#183–#185）
 
-> r2 · 2026-12-31 · 慢车道方案，[A 路](REVIEW-20261231-05-a-issues-183-185-workflow-guidance-and-items.md)与 [B 路](REVIEW-20261231-05-b-issues-183-185-workflow-guidance-and-items.md)复核通过，待维护者确认。基线 `e454ab6a`，行号均指该提交。隔离复现，未修改实现。
+> r2 · 2026-12-31 · 慢车道方案，[A 路](REVIEW-20261231-05-a-issues-183-185-workflow-guidance-and-items.md)与 [B 路](REVIEW-20261231-05-b-issues-183-185-workflow-guidance-and-items.md)复核通过，维护者拍板「可以，落吧」已落刀。本地分支 `fix/issues-183-185` 实现提交 `27191aa6`、golden 提交 `2823a0f`（基线 `e454ab6a`）；步骤 3 人工复核、合并入 `main`、推送与关闭 issue 由维护者决定，当前尚未执行。正文行号基线 `e454ab6a`。
 > 来源：[关联需求参数形态 #183](https://github.com/sunwenzhe-git/atlas/issues/183)、[跨仓路由 #184](https://github.com/sunwenzhe-git/atlas/issues/184)、[快照误入条目 #185](https://github.com/sunwenzhe-git/atlas/issues/185)。三个 issue 均为 OPEN、无评论。
 
 ## 1. 哪些人会遇到什么
