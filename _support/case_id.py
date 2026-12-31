@@ -24,4 +24,5 @@ CONSUMERS = (
     "validators/validate_e2e_index.py",
     "scripts/e2e_console.py",
     "_support/solution.py",
+    "_support/workflow_evidence.py",
 )

@@ -384,6 +384,9 @@ def _resolve_plan_requirement(root: Path, raw_req: str) -> tuple[Path | None, st
     return req_root, None
 
 
+_COVERAGE_HINT = "实现后、verify 前补全 coverage-matrix.md 四列证据（空格/UNRESOLVED ⇒ WARN）"
+
+
 def cmd_plan(args: argparse.Namespace, root: Path) -> int:
     result = _plan(args, root)
     return result if isinstance(result, int) else 0
@@ -638,12 +641,12 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
             print(f"  - [{item['id']}] {item['title']} -> {item['dir']}")
         if split is not None:
             print(f"  落点模式（拆分声明）：已按 {req_rel}/split.md 生成/更新组卡；"
-                  "requirement-items.md 已预填领取引用表；"
-                  "开工前补全 coverage-matrix.md 四列覆盖（#73）")
+                  "requirement-items.md 已预填领取引用表，开工前确认本卡分工")
         else:
             print(f"  落点模式：本节点条目在 {req_rel}/items.md"
                   "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
                   "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
+        print(f"  {_COVERAGE_HINT}")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return {item["id"] for item in created}
 
@@ -1339,16 +1342,15 @@ def _dispatch(args: argparse.Namespace, root: Path, *,
         print(f"  请依据派工单实现代码，完成后暂存并运行 `atlas workflow verify --unit {target_task['id']}`")
         if (Path(disp_file).parent / REQUIREMENT_ITEMS_FILE).is_file():
             if target_task.get("split_group"):
-                print("  开工前：卡 requirement-items.md 已按 split.md 预填；"
-                      "verify 前补全 coverage-matrix.md 四列覆盖（#73，空格/UNRESOLVED ⇒ WARN）")
+                print(f"  开工前确认分工：卡 requirement-items.md 已按 split.md 预填；{_COVERAGE_HINT}")
             elif target_task.get("requirement_root"):
                 print(f"  开工前：在卡 requirement-items.md 写领取引用行"
                       f"（来源 = {target_task['requirement_root']}#<ID>，RFC-20261122-03）；"
-                      "verify 前补全 coverage-matrix.md 四列覆盖（#73，空格/UNRESOLVED ⇒ WARN）")
+                      f"{_COVERAGE_HINT}")
             else:
                 print("  开工前：本卡缺 requirement_root（旧直填卡）——先运行 "
                       f"`atlas workflow migrate-legacy --unit {target_task['id']} --apply` 迁移，"
-                      "再按 requirement 模式领取条目并补 coverage-matrix.md 四列覆盖")
+                      f"再按 requirement 模式领取条目；{_COVERAGE_HINT}")
     return target_task["id"]
 
 

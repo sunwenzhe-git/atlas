@@ -100,7 +100,7 @@ atlas workflow fact-snapshot --requirement product/requirements/profile-name
 atlas workflow plan --unit PROFILE-01 --requirement product/requirements/profile-name
 ```
 
-`--requirement` 引用需求落点，不能传一段说明文字。打开 `.atlas/tasks/PROFILE-01/requirement-items.md`，按模板领取 `items.md` 的条目，例如来源 `product/requirements/profile-name#R-01`，并更新领取数。再生成派工单：
+`--requirement` 引用需求落点，不能传一段说明文字。打开 `.atlas/tasks/PROFILE-01/requirement-items.md`，按模板领取 `items.md` 的条目，例如来源 `product/requirements/profile-name#R-01`，表里只写领取引用，不用手填数量。再生成派工单：
 
 ```bash
 atlas workflow dispatch --unit PROFILE-01
@@ -125,7 +125,9 @@ atlas workflow verify --unit PROFILE-01
 
 - `verify` 默认不跑项目测试。需要把确定的测试命令并入审查时，用 `--check-cmd`，例如项目确实提供 `npm test` 时可加 `--check-cmd "npm test"`。
 - 会话执行器首次返回「待审」时，把 `review-request.md` 交给独立的子 Agent，只审不改；按派工包返回 `cli.json` 后复跑 `verify`。详见[独立审查](/concepts/review)。
-- 随时可以用 `atlas workflow progress --unit PROFILE-01` 查看进度。路径命中只说明有哪些文件改动，不代表验收通过。
+- 用 `atlas workflow progress --unit PROFILE-01` 查看本卡领取表中不同的条目 ID 数，以及覆盖表的缺行、非法值和待解决项。路径命中、表格填齐均不能证明业务验收通过。`--json` 中 `matrix.columns` 的 `filled` 只统计非空且不含 `UNRESOLVED` 的格子。
+- 进行中的任务，`progress` 还会整理证据位置：本卡领取条目原文摘录、卡上验收标准的定义位置与关联用例、已有暂存改动、历史检查和审查报告路径。`--json` 在原有字段之外新增 `evidence`。条目与验收标准不按顺序配对；重复或缺失定义、跨节点或越界引用不会自动匹配；用例索引状态和历史检查不是本次代码的执行结论，本次 E2E 执行固定标为 `unverified`。列表按组限长（每组最多展示 8 项），省略项会单独计数，完整内容仍查原文件。
+- 任务完成后，`progress` 分开显示归档状态和本卡上次交付记录。其他任务可能已推进需求，请先核对需求正文；E2E 索引许可不能证明本次实际执行过用例。
 
 ::: warning 审查报告是 PASS，但测试失败了？
 以这次核验的完整结果为准。比如 `npm test` 失败，先修复问题，核对暂存区，再带上原命令重跑 `atlas workflow verify --unit PROFILE-01 --check-cmd "npm test"`。省略测试命令重跑，不能证明失败的测试已经通过。见[审查与检查结果怎么读](/concepts/review#verification-results)。

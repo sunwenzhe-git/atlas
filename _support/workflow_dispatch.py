@@ -101,8 +101,8 @@ def assemble_curated_context(root: Path, task: dict,
     ])
     acs = task.get("acs") or []
     if acs:
-        for ac in acs:
-            lines.append(f"- **`{ac}`**：请严格对照此验收项实现业务逻辑")
+        lines.append("请逐项对照以下验收标准实现业务逻辑：")
+        lines.extend(f"- **`{ac}`**" for ac in acs)
     else:
         lines.append("- （无直接关联的业务 AC，遵循常规代码规范及单元测试）")
 

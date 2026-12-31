@@ -89,6 +89,10 @@ def test_plan_creates_task_card_and_meta(tmp_path: Path) -> None:
     prd_text = (task_dir / "prd.md").read_text(encoding="utf-8")
     assert "atlas-acceptance: AC-HOME-001" in prd_text
     assert "## 2. 确认口径与证据台账 (Confirmed)" in prd_text
+    section = prd_text.split("## 3. 变更范围与完成定义")[1]
+    assert "[ ]" not in section and "atlas workflow progress --unit T-01" in section
+    assert "未跟踪" in section and "verify` 默认不跑项目测试" in section
+    assert "实际执行凭据" in section and "特殊完成条件" in section
 
     meta = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
     assert meta["id"] == "T-01"
@@ -119,6 +123,8 @@ def test_plan_decomposes_multiple_tasks(tmp_path: Path) -> None:
     claims1 = (t1_dir / "requirement-items.md").read_text(encoding="utf-8")
     assert "| R-01 | product/requirements/demo-req#R-01 |" in claims1
     assert "领取条目数：1" in claims1
+    assert "开工前确认" in p.stdout and "实现后、verify 前" in p.stdout
+    assert "开工前补全" not in p.stdout
     prd1 = (t1_dir / "prd.md").read_text(encoding="utf-8")
     assert "拆分声明组：G1" in prd1
 
@@ -312,7 +318,9 @@ def test_plan_warns_when_replan_rewrites_inflight_card(tmp_path: Path) -> None:
 
 def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
-    run(root, "plan", "--unit", "T-03", "--requirement", text_req(root, "落实 AC-HOME-001"))
+    with (root / "product/facts/home-facts.md").open("a", encoding="utf-8") as f:
+        f.write("| AC-HOME-002 | 标题颜色 |\n")
+    run(root, "plan", "--unit", "T-03", "--requirement", text_req(root, "落实 AC-HOME-001 和 AC-HOME-002"))
     p = run(root, "dispatch", "--unit", "T-03")
     assert p.returncode == 0, p.stdout + p.stderr
 
@@ -320,7 +328,10 @@ def test_dispatch_generates_curated_context(tmp_path: Path) -> None:
     dispatch_file = t_dir / "dispatch.md"
     assert dispatch_file.is_file()
     text = dispatch_file.read_text(encoding="utf-8")
-    assert "AC-HOME-001" in text
+    scope = text.split("## 2. 权威验收标准 (AC Scope)")[1].split("## 3.")[0]
+    assert scope.count("逐项对照") == 1
+    assert scope.strip().splitlines()[-2:] == ["- **`AC-HOME-001`**", "- **`AC-HOME-002`**"]
+    assert "实现后、verify 前" in p.stdout
     # 只查生成器的执行说明，需求原文可以提及 review。verify 已包含暂存区审查。
     heading = "## 5. 执行规范与完成定义 (Instructions for Agent)"
     assert text.count(heading) == 1
@@ -1863,7 +1874,10 @@ def test_plan_with_requirement_writes_items_and_matrix(tmp_path: Path) -> None:
     task_dir = root / ".atlas" / "tasks" / "T-01"
     items_text = (task_dir / "requirement-items.md").read_text(encoding="utf-8")
     assert "| ID | 来源 |" in items_text
-    assert "领取条目数" in items_text
+    assert "领取条目数：待填" not in items_text
+    assert "领取条目数：0（本卡不承接需求条目）" in items_text
+    assert coverage_matrix_findings(task_dir) == []  # 骨架示例沿用既有零领取口径
+    assert "实现后、verify 前" in p.stdout
     matrix_text = (task_dir / "coverage-matrix.md").read_text(encoding="utf-8")
     assert "| ID | PRD | 设计文档 | 实现 | E2E |" in matrix_text
 

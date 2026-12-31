@@ -26,6 +26,7 @@ if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
 from _support.workflow_finish import scan_review_rounds, staged_files  # noqa: E402
+from _support.workflow_verify import coverage_matrix_findings  # noqa: E402
 from scripts.atlas_workflow import _next_review_round  # noqa: E402
 
 
@@ -127,11 +128,183 @@ def test_in_progress_four_stages_and_outside_attribution(tmp_path: Path) -> None
     assert "paths 内 1 / paths 外 1" in out
     assert "内：src/a/x.py" in out and "外：other.py" in out
     assert "范围外含其他在途任务的正常暂存" in out  # Major-3 中性文案
+    assert "verify 默认不跑项目测试" in out
     # 跨日语义：2 日 3 轮，最近轮 = 2026-11-22 r2（按〔日期,轮号〕排序，非轮号）
     assert "跨 2 日共 3 轮" in out
     assert "最近轮 2026-11-22 r2 —— status=PASS ok=true" in out
-    # 矩阵：PRD 2/3（UNRESOLVED 1）
-    assert "矩阵 3 行" in out and "PRD 2/3（UNRESOLVED 1）" in out
+    assert "矩阵 3 行" in out and "UNRESOLVED" in out
+    assert "PRD 2/3" not in out
+    matrix = json.loads(run(root, "--json", "progress", "--unit", "T-P1").stdout)["stages"]["matrix"]
+    assert matrix["columns"]["PRD"] == {"filled": 2, "unresolved": 1}
+
+
+def test_progress_reports_claim_gaps_not_completion_rate(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    card = make_in_progress(root)
+    claims = card / "requirement-items.md"
+    header = "| ID | 来源 |\n|---|---|\n"
+    row = "| R-01 | product/requirements/auto-req#R-01 |\n"
+    claims.write_text(header + row * 2 + row.replace("R-01", "R-02") + "\n领取条目数：99\n", encoding="utf-8")
+    matrix = card / "coverage-matrix.md"
+    skeleton = matrix.read_text(encoding="utf-8").rstrip() + "\n"
+    entry = "| R-01 |" + " 覆盖（假路径） |" * 4 + "\n"
+    matrix.write_text(skeleton + entry * 2, encoding="utf-8")
+    before = ledger_snapshot(card)
+    p = run(root, "progress", "--unit", "T-P1")
+    assert p.returncode == 0 and "领取表：2 个不同条目 ID" in p.stdout
+    assert "缺条目行（漏覆盖）：R-02" in p.stdout and "2/2" not in p.stdout
+    assert ledger_snapshot(card) == before
+    matrix.write_text(skeleton + entry + entry.replace("R-01", "R-02"), encoding="utf-8")
+    out = run(root, "progress", "--unit", "T-P1").stdout
+    assert "未核实证据" in out and "覆盖通过" not in out
+    matrix.write_text(skeleton + entry.replace("假路径", "x" * 400).replace("覆盖", "错误") * 3, encoding="utf-8")
+    out = run(root, "progress", "--unit", "T-P1").stdout
+    assert "共 13 条" in out and "已省略 10 条" in out and "x" * 200 not in out
+    matrix.unlink()
+    for invalid in (None, "没有合法表头"):
+        if invalid:
+            matrix.write_text(invalid, encoding="utf-8")
+        progress = json.loads(run(root, "progress", "--unit", "T-P1", "--json").stdout)
+        result = progress["stages"]["matrix"]
+        assert result["finding_count"] == 1 and result["findings"] == coverage_matrix_findings(card)
+    for content in ("", "| ID | 原文 |\n|---|---|\n", "```\n" + header + row + "```\n"):
+        claims.write_text(content, encoding="utf-8")
+        p = run(root, "progress", "--unit", "T-P1")
+        assert p.returncode == 0 and "领取表：未知" in p.stdout
+
+
+def test_progress_evidence_links_only_explicit_sources(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    card = make_in_progress(root)
+    (card / "requirement-items.md").write_text(
+        "| ID | 来源 |\n|---|---|\n| R-01 | product/requirements/auto-req#R-01 |\n", encoding="utf-8")
+    index = root / "product/e2e/e2e-index.md"
+    index.parent.mkdir(parents=True)
+    shard = index.parent / "cases/home.md"
+    shard.parent.mkdir()
+    shard.write_text("## E2E-HOME-001 首页\n", encoding="utf-8")
+    index.write_text(
+        "| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |\n"
+        "|---|---|---|---|---|---|---|---|---|\n"
+        "| E2E-HOME-001 | home | 标题 | 功能 | AC-OTHER-001、AC-HOME-001 | U | green | | [首页](cases/home.md#e2e-home-001) |\n"
+        "| E2E-HOME-002 | home | 邻号 | 功能 | AC-HOME-0011 | U | red | | cases/home.md |\n",
+        encoding="utf-8")
+    before = ledger_snapshot(root)
+    p = run(root, "progress", "--unit", "T-P1", "--json")
+    assert p.returncode == 0, p.stderr
+    snap = json.loads(p.stdout)
+    assert "evidence" in snap
+    assert set(snap["stages"]) == {"dispatch", "staged", "review", "matrix"}
+    ev = snap["evidence"]
+    assert ev["items_file"] == "product/requirements/auto-req/items.md"
+    assert ev["items"] == [{"id": "R-01", "excerpt": "落实 AC-HOME-001"}]
+    assert ev["acs"] == [{"id": "AC-HOME-001", "definition": "product/facts/home-facts.md:5"}]
+    assert ev["cases"] == [{"id": "E2E-HOME-001", "acs": ["AC-HOME-001"],
+                            "index_status": "green", "shard": "product/e2e/cases/home.md"}]
+    assert ev["e2e_execution"] == "unverified"
+    text = run(root, "progress", "--unit", "T-P1").stdout
+    assert "R-01" in text and "product/facts/home-facts.md:5" in text
+    assert "E2E-HOME-001" in text and "E2E-HOME-002" not in text
+    assert "索引 green" in text and "本次执行未证实" in text
+    assert ledger_snapshot(root) == before
+
+
+def test_progress_evidence_history_is_not_current_verification(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    card = make_in_progress(root)
+    report = root / "product/reviews/2026-12-01-impl-review-T-P1/review.json"
+    report.parent.mkdir(parents=True)
+    report.write_text(json.dumps({"unit": "T-P1", "status": "WARN"}), encoding="utf-8")
+    checks = card / "verify-check.json"
+    checks.write_text(json.dumps({"checks": [{"status": "passed", "command": "private command text",
+                                             "candidate": {"trees": ["."], "bases": [], "sha256": "old"}}]}),
+                      encoding="utf-8")
+    results = root / "product/e2e/scripts/.atlas-run/results.json"
+    results.parent.mkdir(parents=True)
+    results.write_text("{}", encoding="utf-8")
+    before = ledger_snapshot(root)
+    p = run(root, "progress", "--unit", "T-P1", "--json")
+    assert p.returncode == 0 and "private command text" not in p.stdout
+    ev = json.loads(p.stdout)["evidence"]
+    assert ev.get("review_file") == report.relative_to(root).as_posix()
+    assert ev["check_file"] == ".atlas/tasks/T-P1/verify-check.json"
+    assert ev["checks"][0]["status"] == "passed" and len(ev["checks"][0]["digest"]) == 12
+    assert ev["e2e_files"] == [results.relative_to(root).as_posix()]
+    assert ev["e2e_execution"] == "unverified"
+    out = run(root, "progress", "--unit", "T-P1").stdout
+    assert "历史检查" in out and "本次执行未证实" in out and "private command text" not in out
+    assert ledger_snapshot(root) == before
+    checks.write_text("{broken", encoding="utf-8")
+    report.write_text(json.dumps({"unit": "OTHER", "status": "PASS"}), encoding="utf-8")
+    bad = run(root, "progress", "--unit", "T-P1", "--json")
+    assert bad.returncode == 0
+    ev = json.loads(bad.stdout)["evidence"]
+    assert ev["review_file"] is None and not ev["checks"]
+    assert any("检查记录不可用" in note for note in ev["notes"])
+
+
+def test_evidence_scopes_split_and_change_claims(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    ref = make_req(root)
+    base = root / ref
+    (base / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+        "| R-01 | — | — | 标题 |\n| R-02 | — | — | 颜色 |\n\n条目总数：2\n", encoding="utf-8")
+    (base / "split.md").write_text(
+        "| 组 | 条目 | 依赖 | 标题 |\n|---|---|---|---|\n"
+        "| A | R-01 | — | 标题 |\n| B | R-02 | — | 颜色 |\n", encoding="utf-8")
+    assert run(root, "plan", "--unit", "P", "--requirement", ref).returncode == 0
+    for unit, title in (("P-01", "标题"), ("P-02", "颜色")):
+        assert run(root, "dispatch", "--unit", unit).returncode == 0
+        snap = json.loads(run(root, "progress", "--unit", unit, "--json").stdout)
+        assert [row["excerpt"] for row in snap["evidence"]["items"]] == [title]
+    card = root / ".atlas/tasks/P-01"
+    node = base / "changes/CHG-20261231-01"
+    node.mkdir(parents=True)
+    (node / "requirement.md").write_text("**类型**：需求变更\n", encoding="utf-8")
+    items = node / "items.md"
+    row = "| R-01 | — | — | 新标题\\|别名 |\n"
+    items.write_text("| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n" + row, encoding="utf-8")
+    meta = card / "task.json"
+    new_ref = node.relative_to(root).as_posix()
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text(encoding="utf-8")), requirement_root=new_ref)),
+                    encoding="utf-8")
+
+    def evidence():
+        return json.loads(run(root, "progress", "--unit", "P-01", "--json").stdout)["evidence"]
+
+    assert evidence()["items"] == []  # base 同号不能串到变更节点
+    claims = card / "requirement-items.md"
+    claims.write_text(f"| ID | 来源 |\n|---|---|\n| R-01 | {new_ref}#R-01 |\n", encoding="utf-8")
+    assert evidence()["items"][0]["excerpt"] == "新标题|别名"
+    items.write_text(items.read_text(encoding="utf-8") + row, encoding="utf-8")
+    assert evidence()["items"][0]["excerpt"] is None
+    claims.write_text("| ID | 来源 |\n|---|---|\n| R-01 | ../other#R-01 |\n", encoding="utf-8")
+    assert evidence()["items"] == []
+
+
+def test_evidence_limits_and_ambiguous_definitions(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    card = make_in_progress(root)
+    facts = root / "product/facts/home-facts.md"
+    facts.write_text(facts.read_text(encoding="utf-8") + "| AC-HOME-001 | 重复 |\n", encoding="utf-8")
+    claims = card / "requirement-items.md"
+    claims.write_text("| ID | 来源 |\n|---|---|\n" + "".join(
+        f"| R-{i:02} | product/requirements/auto-req#R-{i:02} |\n" for i in range(1, 11)), encoding="utf-8")
+    index = root / "product/e2e/e2e-index.md"
+    index.parent.mkdir(parents=True)
+    index.write_text("| 用例ID | 页面 | 中文标题 | 类型 | 关联AC | 需求 | 状态 | 状态原因 | 分片 |\n"
+                     "|---|---|---|---|---|---|---|---|---|\n" + "".join(
+                         f"| E2E-HOME-{i:03} | home | 标题 | 功能 | AC-HOME-001 | U | green | | cases/../../facts/home-facts.md |\n"
+                         for i in range(10)), encoding="utf-8")
+    p = run(root, "progress", "--unit", "T-P1", "--json")
+    assert p.returncode == 0, p.stderr
+    ev = json.loads(p.stdout)["evidence"]
+    assert ev["acs"][0]["definition"] is None
+    assert len(ev["items"]) == len(ev["cases"]) == 8
+    assert ev["omitted"]["items"] == ev["omitted"]["cases"] == 2
+    assert all(row["shard"] is None for row in ev["cases"])
+    assert "已省略 2 个用例" in run(root, "progress", "--unit", "T-P1").stdout
 
 
 def test_review_latest_ordering_by_date_then_round(tmp_path: Path) -> None:
@@ -184,7 +357,37 @@ def test_todo_and_completed_cards_show_guidance(tmp_path: Path) -> None:
     meta["status"] = "completed"
     meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     p = run(root, "progress", "--unit", "T-P2")
-    assert "已收口" in p.stdout and "status --all" in p.stdout
+    assert p.returncode == 0 and "任务已完成，未归档" in p.stdout
+    assert "写回未证实" in p.stdout and "已收口" not in p.stdout
+    assert "archive --unit T-P2" in p.stdout
+
+
+def test_archived_delivery_is_a_snapshot(tmp_path: Path) -> None:
+    root = make_clean_project(tmp_path)
+    card = root / ".atlas/tasks/archive/2026-12/T-H"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text(json.dumps({"id": "T-H", "status": "completed"}), encoding="utf-8")
+    record = card / "delivery.json"
+    for state, label in (("blocked", "受阻"), ("pending", "等待"), ("manual", "人工核对"),
+                         ("closed", "已收口"), ("not_applicable", "不适用")):
+        record.write_text(json.dumps({"version": 1, "requirement": state,
+                                     "writeback": "conflict" if state == "blocked" else "not_requested",
+                                     "index_permission": "PASS", "e2e_execution": "unverified",
+                                     "next_step": "运行 atlas workflow finish --unit T-H"}), encoding="utf-8")
+        p = run(root, "progress", "--unit", "T-H")
+        assert p.returncode == 0 and "任务已完成，已归档" in p.stdout
+        assert "上次交付记录" in p.stdout and label in p.stdout
+        assert "当前需求状态未核实" in p.stdout and "finish --unit" not in p.stdout
+        assert "E2E 实际执行：未证实" in p.stdout
+        if state == "blocked":
+            assert "conflict" in p.stdout and "先核对" in p.stdout
+    record.write_text(json.dumps({"version": 1, "requirement": "blocked", "index_permission": ["PASS"],
+                                  "writeback": "conflict\n建议下一步: fake"}), encoding="utf-8")
+    out = run(root, "progress", "--unit", "T-H").stdout
+    assert "fake" not in out and "写回：未证实" in out and "索引许可：未知" in out
+    record.write_text("{broken", encoding="utf-8")
+    p = run(root, "progress", "--unit", "T-H")
+    assert p.returncode == 0 and "写回未证实" in p.stdout and "已收口" not in p.stdout
 
 
 def test_group_id_lists_members_without_guessing(tmp_path: Path) -> None:

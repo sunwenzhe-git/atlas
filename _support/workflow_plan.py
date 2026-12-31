@@ -101,7 +101,11 @@ def _is_excluded_acs_heading(title: str) -> bool:
 
 def defined_acs(text: str) -> set[str]:
     """认验收定义表及旧版无表头的定义行，引用清单与其它章节的表不注册 AC。"""
-    definitions: set[str] = set()
+    return {cid for cid, _ in ac_definition_rows(text)}
+
+
+def ac_definition_rows(text: str):
+    """保留定义行号和重复项，供进度查询定位原文。"""
     lines = strip_card_ignored(text).splitlines()
     # 有验收节时只认该节；否则允许首个二级标题前的旧式独立表。
     in_section = not any(_AC_SECTION_RE.match(m[1]) for line in lines
@@ -109,7 +113,7 @@ def defined_acs(text: str) -> set[str]:
     legacy = in_section
     excluded_level: int | None = None
     in_table: bool | None = None
-    for line in lines:
+    for number, line in enumerate(lines, 1):
         heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)", line)
         if heading:
             level = len(heading.group(1))
@@ -138,8 +142,7 @@ def defined_acs(text: str) -> set[str]:
             reference = re.search(r"退役|历史|引用|不可验|结构类|变更记录", column)
             in_table = bool(is_id or (header and column and not reference))
         if in_table and is_id and cells[1]:
-            definitions.add(cid)
-    return definitions
+            yield cid, number
 
 
 def scan_known_acs(root: Path) -> dict[str, str]:
@@ -845,9 +848,10 @@ def render_prd_markdown(task: dict) -> str:
     lines.extend([
         "",
         "## 3. 变更范围与完成定义",
-        "- [ ] 代码实现完成，无多余未跟踪修改",
-        "- [ ] 核验通过（`atlas workflow verify` = 暂存区独立审查；不跑项目测试）",
-        "- [ ] 确定性测试/工具链全部通过",
+        "- 核对实现范围和未跟踪文件，完成独立审查。",
+        "- 跑项目测试、工具链和适用验收，保留实际执行凭据。`verify` 默认不跑项目测试。",
+        f"- `atlas workflow progress --unit {task['id']}` 只读查看记录，不能替代测试或验收。",
+        "- 如有特殊完成条件，在本节补充。",
         "",
     ])
     return "\n".join(lines)
@@ -2548,8 +2552,6 @@ def write_claim_items(task_dir: Path, task: dict,
             "",
             "| ID | 来源 |",
             "|---|---|",
-            "",
-            "领取条目数：待填",
             "",
         ]), encoding="utf-8")
         return path

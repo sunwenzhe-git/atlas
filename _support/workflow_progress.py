@@ -32,15 +32,18 @@ from typing import Callable
 from _support import review_scope_core as scope_core
 from _support.layout import TASK_CARD_PREFIX, review_artifact_prefixes
 from _support.workflow_context import hit_path
+from _support.workflow_evidence import render_evidence, task_evidence
 from _support.workflow_finish import (
     MODE_UNPROVEN_WHY, _attempt_written_hashes, _scope_mode_unproven, declared_review_extras,
-    read_delivery, reviewed_worktree_edits, review_report_passed, review_report_state,
+    latest_review_dir, read_delivery, read_review_report, reviewed_worktree_edits,
+    review_report_passed, review_report_state,
     scan_review_rounds, staged_files,
 )
 from _support.workflow_plan import load_tasks
-from _support.workflow_verify import MATRIX_COLUMNS, check_state_blocker, first_table
+from _support.workflow_verify import (
+    MATRIX_COLUMNS, MATRIX_FILE, check_state_blocker, first_table, matrix_row_findings, read_claim_rows,
+)
 
-MATRIX_FILE = "coverage-matrix.md"
 DISPATCH_FILE = "dispatch.md"
 UNRESOLVED_TOKEN = "UNRESOLVED"
 
@@ -63,16 +66,35 @@ def _classify_staged(staged: list[str] | None, paths: list[str] | None) -> dict:
             "note": "范围外含其他在途任务的正常暂存，不必然是跑偏"}
 
 
-def _classify_matrix(task_dir: Path) -> dict:
-    """对账格：coverage-matrix 逐列「已填 / 总行 / UNRESOLVED」（无矩阵不报错）。"""
+def _classify_matrix(task_dir: Path, *, required: bool) -> tuple[dict, list[tuple[str, str]]]:
+    """矩阵统计与同一次读取的领取引用。"""
     path = task_dir / MATRIX_FILE
-    if not path.is_file():
-        return {"present": False, "rows": 0, "columns": {},
-                "note": "无矩阵（旧非需求驱动卡，不判）"}
-    rows = first_table(path.read_text(encoding="utf-8", errors="replace"), MATRIX_COLUMNS)
+    try:
+        ids, refs, findings = read_claim_rows(task_dir)
+    except OSError:
+        ids, refs, findings = None, [], ["领取表不可读"]
+    count = len(set(ids)) if ids is not None and not findings else None
+    present = path.is_file()
+    note = ""
+    if not present:
+        note = "无矩阵（本卡缺少 coverage-matrix.md）" if required else "无矩阵（旧非需求驱动卡，不判）"
+    try:
+        rows = (first_table(path.read_text(encoding="utf-8", errors="replace"), MATRIX_COLUMNS)
+                if present else None)
+    except OSError:
+        rows = None
+        note = "矩阵不可读"
+    else:
+        if ids is not None:
+            findings.extend(matrix_row_findings(ids, rows, present=present))
+    # 每条提示可能聚合大量 ID；限制摘要体积，完整判据仍由 verify 执行。
+    result = {"present": present, "rows": 0, "columns": {}, "note": note,
+              "claim_count": count, "finding_count": len(findings),
+              "findings": [msg if len(msg) <= 160 else msg[:159] + "…" for msg in findings[:3]]}
     if rows is None:
-        return {"present": True, "rows": 0, "columns": {},
-                "note": "矩阵存在但无合法表（表头须含 " + " / ".join(MATRIX_COLUMNS) + "）"}
+        if not note:
+            result["note"] = "矩阵存在但无合法表（表头须含 " + " / ".join(MATRIX_COLUMNS) + "）"
+        return result, refs
     header, data_rows = rows[0], rows[1:]
     col_idx = {name: next((i for i, c in enumerate(header) if name in c), None)
                for name in MATRIX_COLUMNS}
@@ -88,7 +110,8 @@ def _classify_matrix(task_dir: Path) -> dict:
             else:
                 filled += 1
         columns[name] = {"filled": filled, "unresolved": unresolved}
-    return {"present": True, "rows": len(data_rows), "columns": columns, "note": ""}
+    result.update(rows=len(data_rows), columns=columns)
+    return result, refs
 
 
 def _latest_review(rounds: list[tuple[str, int, Path]]) -> dict | None:
@@ -573,7 +596,7 @@ def task_next_action(
     if has_relevant_staged:
         if cause != "no_review_report":  # 报告半截 / 不可读：正式检查同样不认这份报告
             return {**verify, "summary": f"正式审查报告不可用：{reason}——请重跑 verify"}
-        return {**verify, "summary": "已检测到暂存区改动，可运行独立审查与测试验证"}
+        return {**verify, "summary": "已检测到暂存区改动，可运行独立审查；verify 默认不跑项目测试"}
     if cur_staged and paths:
         return {
             "stage": "implement",
@@ -634,18 +657,25 @@ def progress_snapshot(root: Path, unit: str) -> dict:
     paths = [str(p) for p in (target.get("paths") or []) if str(p).strip()]
     acs = target.get("acs") or []
     rounds = scan_review_rounds(root, unit)
-    latest_report, _reason, _cause = review_report_state(root, unit)
+    review_dir = latest_review_dir(root, unit)
+    review_file = review_dir / "review.json" if review_dir else None
+    latest_report = read_review_report(review_file)[0] if review_file and review_file.is_file() else None
     report_trees = _scope_trees(latest_report.get("review_scope")) if isinstance(latest_report, dict) else None
     cur_staged = staged_files(root, report_trees)
     has_dispatch = (task_dir / DISPATCH_FILE).is_file()
     latest_rv = _latest_review(rounds)
+    matrix, refs = _classify_matrix(task_dir, required=bool(target.get("requirement_root")))
+    if snap["status"] == "in_progress":
+        if not latest_report or latest_report.get("unit", unit) != unit:
+            review_file = None
+        snap["evidence"] = task_evidence(root, target, refs, task_dir, review_file)
     snap["stages"] = {
         "dispatch": {"present": has_dispatch,
                      "acs": len(acs), "paths": paths},
         "staged": _classify_staged(cur_staged, paths),
         "review": {"days": len({d for d, _r, _p in rounds}),
                    "rounds": len(rounds), "latest": latest_rv},
-        "matrix": _classify_matrix(task_dir),
+        "matrix": matrix,
     }
     snap["next_step"] = task_next_action(
         root,
@@ -672,9 +702,29 @@ def render_progress(snap: dict) -> str:
             return f"progress @ {unit} ({status}): {ns.get('summary')}"
         return f"progress @ {unit} ({status}): 未派工；先 `atlas workflow dispatch`"
     if status == "completed":
-        suffix = " [archived]" if snap.get("archived") else ""
-        return (f"progress @ {unit} ({status}){suffix}: 已收口；"
-                "历史看 `atlas workflow status --all`")
+        archive = "已归档" if snap.get("archived") else "未归档"
+        lines = [f"progress @ {unit} ({status}): 任务已完成，{archive}"]
+        delivery = snap.get("delivery") or {}
+        requirement = delivery.get("requirement")
+        if delivery:
+            labels = {"closed": "已收口", "pending": "等待关联项", "blocked": "受阻",
+                      "manual": "需人工核对", "not_applicable": "不适用"}
+            writeback = delivery.get("writeback")
+            if writeback not in ("not_requested", "skipped", "applied", "partial", "blocked_env", "conflict", "error"):
+                writeback = "未证实"
+            permission = delivery.get("index_permission")
+            if permission not in ("PASS", "FAIL", "SKIP"):
+                permission = "未知"
+            lines.append(f"  上次交付记录：需求{labels[requirement]}；写回：{writeback}；"
+                         f"E2E 索引许可：{permission}；E2E 实际执行：未证实")
+        else:
+            lines.append("  无可用交付记录，写回未证实。")
+        lines.append("  当前需求状态未核实，请先核对需求正文。")
+        ns = snap.get("next_step") or {}
+        if ns.get("stage") == "archive":
+            lines.append(f"  归档命令：{ns['command']}")
+        lines.append("  历史看 `atlas workflow status --all`")
+        return "\n".join(lines)
     if status != "in_progress":
         return f"progress @ {unit}: 状态 {status}，不探进度（探针只对 in_progress 展开）"
 
@@ -704,16 +754,20 @@ def render_progress(snap: dict) -> str:
         latest_text = "尚无审查轮次（先 `atlas workflow verify`）"
     lines.append(f"  审查：跨 {rv['days']} 日共 {rv['rounds']} 轮；{latest_text}")
     mx = st["matrix"]
-    if not mx["present"] or mx["note"]:
-        lines.append(f"  对账：{mx['note'] or '矩阵存在但无合法表'}")
-    else:
-        if mx["rows"] == 0:
-            lines.append("  对账：矩阵骨架 0 数据行（条目枚举未填，#72 开工前置）")
-        else:
-            cols = "；".join(f"{name} {c['filled']}/{mx['rows']}"
-                             + (f"（UNRESOLVED {c['unresolved']}）" if c["unresolved"] else "")
-                             for name, c in mx["columns"].items())
-            lines.append(f"  对账：矩阵 {mx['rows']} 行 —— {cols}")
+    count = mx.get("claim_count")
+    claims = "未知" if count is None else f"{count} 个不同条目 ID"
+    matrix = mx["note"] or f"矩阵 {mx['rows']} 行"
+    lines.append(f"  领取表：{claims}；{matrix}（未核实证据真伪及条目归属）")
+    issues = mx.get("findings", [])
+    if issues:
+        total = mx["finding_count"]
+        omitted = f"，已省略 {total - len(issues)} 条" if total > len(issues) else ""
+        lines.append(f"  对账提示（共 {total} 条{omitted}）：")
+        lines.extend(f"    - {issue}" for issue in issues)
+    elif count and not mx["note"]:
+        lines.append("  本卡表格检查未报缺项，不代表业务验收通过。")
+    if snap.get("evidence"):
+        lines.extend(render_evidence(snap["evidence"]))
     ns = snap.get("next_step") or {}
     if ns:
         cmd = ns.get("command") or ""

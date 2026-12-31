@@ -462,14 +462,11 @@ def _parse_claim_rows(
     return ids, refs, findings
 
 
-def coverage_matrix_findings(task_dir: Path) -> list[str]:
-    """返回条目覆盖缺口清单（空 = 干净或非需求驱动卡）；调用方以 WARN 呈现。"""
-    task_dir = Path(task_dir)
+def read_claim_rows(task_dir: Path) -> tuple[list[str] | None, list[tuple[str, str]], list[str]]:
+    """保留领取来源；None 表示没有可用的领取表，区别于零行。"""
     items_path = task_dir / ITEMS_FILE
     if not items_path.is_file():
-        return []  # plan 未带 --requirement 的卡：不判，不制造假阳性
-
-    findings: list[str] = []
+        return None, [], []
     items_text = strip_fences(items_path.read_text(encoding="utf-8", errors="replace"))
     # 三态（RFC-20261222-01）：先独立探测任意 markdown 表头行；表存在且含「来源」⇒ claim；
     # 表存在但不含「来源」⇒ 旧直填格式 WARN 短路；无表头行 ⇒ 同样按旧格式 WARN 短路。
@@ -484,22 +481,34 @@ def coverage_matrix_findings(task_dir: Path) -> list[str]:
         header_cells = cells
         break
     if header_cells is None or "来源" not in header_cells:
-        return ["本卡条目表非领取引用表（旧直填格式已退役），请跑 `atlas workflow migrate-legacy`"]
-    items_rows = first_table(items_text, ("来源",))
-    if items_rows is None:
-        items_rows = [header_cells]
-    item_ids, _refs, claim_findings = _parse_claim_rows(items_rows, items_text)
-    findings.extend(claim_findings)
+        return None, [], ["本卡条目表非领取引用表（旧直填格式已退役），请跑 `atlas workflow migrate-legacy`"]
+    items_rows = first_table(items_text, ("来源",)) or [header_cells]
+    return _parse_claim_rows(items_rows, items_text)
 
+
+def coverage_matrix_findings(task_dir: Path) -> list[str]:
+    """返回条目覆盖缺口清单（空 = 干净或非需求驱动卡）；调用方以 WARN 呈现。"""
+    task_dir = Path(task_dir)
+    item_ids, _refs, findings = read_claim_rows(task_dir)
+    if item_ids is None:
+        return findings
     matrix_path = task_dir / MATRIX_FILE
-    if not matrix_path.is_file():
+    present = matrix_path.is_file()
+    rows = (first_table(matrix_path.read_text(encoding="utf-8", errors="replace"), MATRIX_COLUMNS)
+            if present else None)
+    return findings + matrix_row_findings(item_ids, rows, present=present)
+
+
+def matrix_row_findings(item_ids: list[str], matrix_rows: list[list[str]] | None, *,
+                        present: bool) -> list[str]:
+    """verify 与 progress 共用同一份条目/列检查，不验证证据内容。"""
+    findings: list[str] = []
+    if not present:
         findings.append(
             f"{MATRIX_FILE} 不存在：需求条目覆盖矩阵未建"
             "（每格 覆盖（位置）/ 不涉及（理由）/ UNRESOLVED 三选一）")
         return findings
 
-    matrix_rows = first_table(
-        matrix_path.read_text(encoding="utf-8", errors="replace"), MATRIX_COLUMNS)
     if matrix_rows is None:
         findings.append(
             f"{MATRIX_FILE} 无合法表（表头须含 {' / '.join(MATRIX_COLUMNS)}）")
