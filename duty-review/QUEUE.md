@@ -300,3 +300,4 @@
 - RFC-20261231-01｜已本地提交 main 2026-12-31（维护者原话「你可以直接在main提交我是创作者，atlas不会拦的」）｜实现提交 abc1c53（26 文件）+ golden 增量提交 fdc0da6（4 文件，干净临时 worktree Python 3.12 harness.py --record，--check 8/8 PASS）｜全量 3581 passed / 10 skipped / 14 subtests passed、M444–M449 四段变异 7/7 PASS｜待指示是否推送 origin/main、回评关闭 #168–#174 与发版。
 - **RFC-20261231-02（issue #175–#181，自感知上报七案）**｜拍板 2026-12-31（原话「全按推荐」）｜落刀状态：落刀中｜处置 = A–G 全落（D-1 / E-1 / F-1a / G-1；B 仅剥前导单 H1 与固定头碰撞键、原样保留非碰撞键；G 推翻 D245 子案 E 括号收窄，新增 D247 并在 D245 行内补注）；评审 = `REVIEW-20261231-02-a/b`（A r2 通过 / B r2 通过）
 - **RFC-20261231-02（issue #175–#181，自感知上报七案）**｜拍板 2026-12-31（原话「全按推荐」）｜落刀状态：已落刀（本地提交 `28b3efb`，golden `0ba9f3e`，待推送/发版）｜证据 = `M450–M456` 四段变异证明 10/10 PASS；`ATLAS_TEST_ENV=macos` 全量 3591 passed, 10 skipped, 14 subtests passed；`atlas_check --fast` OK；selfcheck PASS；空目录探针 exit 0；`DESIGN.md` D247（D245 行内补注）
+- **issue #182（`requirement.md` 类型「初始需求」字面歧义，零迁移澄清）**｜授权 2026-12-31（维护者原话「issue又多了一个182，你一起修一下吧」）｜车道 = 慢车道直接修例外（契约/注释澄清，不改枚举闭集）

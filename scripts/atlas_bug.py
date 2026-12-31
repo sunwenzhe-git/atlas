@@ -394,9 +394,11 @@ def run(args: argparse.Namespace, root: Path) -> int:
         if (not field_findings and args.requirement and action == "run"):
             # 新建意图（带了 --requirement）却把 --unit 指到 base：读新节点编号，不给绕圈指引
             # （RFC-20261229-01 子案 E）。旧顶层变更/缺陷节点类型合法，不进此分支。
+            kind_label = declared or "初始需求"
+            kind_note = "；非增量根需求 base 身份" if kind_label == "初始需求" else ""
             raise BackflowError(
                 f"--unit 指向既有需求 {req_root.resolve().relative_to(root.resolve()).as_posix()}"
-                f"（类型 = {declared or '初始需求'}），不是可回推的变更/缺陷节点；"
+                f"（类型 = {kind_label}{kind_note}），不是可回推的变更/缺陷节点；"
                 "新建增量节点请把 --unit 改为新节点编号（缺陷 BUG-YYYYMMDD-NN / "
                 "需求变更 CHG-YYYYMMDD-NN），父落点由 --requirement 推导；"
                 "回推既有变更/缺陷节点请传其节点编号或路径",

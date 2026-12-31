@@ -1079,6 +1079,7 @@
     "tests/test_atlas_workflow.py::test_review_artifact_incomplete_has_distinct_cause[[]]",
     "tests/test_atlas_workflow.py::test_review_artifact_incomplete_has_distinct_cause[{\"ok\": true}]",
     "tests/test_atlas_workflow.py::test_review_artifact_incomplete_has_distinct_cause[{\"status\": \"PA]",
+    "tests/test_atlas_workflow.py::test_root_requirement_type_comment_explains_base_identity",
     "tests/test_atlas_workflow.py::test_run_dry_run_writes_nothing",
     "tests/test_atlas_workflow.py::test_run_follows_dispatch_when_topological_order_differs",
     "tests/test_atlas_workflow.py::test_run_forwards_requirement_and_reports_rerun_flags",

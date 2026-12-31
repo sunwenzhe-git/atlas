@@ -1427,6 +1427,8 @@ def strip_leading_requirement_header(
 def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
                            extra_fields: dict[str, str] | None = None) -> str:
     lines = [f"# {title}", "", f"**类型**：{kind}", f"**状态**：{status}"]
+    if kind == "初始需求":
+        lines.append("<!-- 「初始需求」表示非增量根需求（base）唯一事实身份，非初稿；变更并入后仍保持此类型值，请勿手工改写枚举 -->")
     extras = dict(extra_fields or {})
     collision_keys = frozenset(("类型", "状态")) | frozenset(extras.keys())
     ordered: list[tuple[str, str]] = []

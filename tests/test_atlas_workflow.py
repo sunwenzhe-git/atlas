@@ -6438,3 +6438,15 @@ def test_requirement_from_file_strips_duplicate_header(tmp_path: Path) -> None:
         body="```md\n# 示例\n**状态**：已确认\n```\n",
     )
     assert "```md\n# 示例\n**状态**：已确认\n```" in fenced, fenced
+
+
+def test_root_requirement_type_comment_explains_base_identity() -> None:
+    """issue #182：`render_requirement_doc` 对 `初始需求` 附加自明 HTML 注释澄清根需求 base 身份，
+    不改变 `read_requirement_fields` / 枚举闭集，且不影响增量节点类型。"""
+    from _support.workflow_plan import render_requirement_doc
+
+    root_doc = render_requirement_doc(kind="初始需求", status="候选", title="根需求", body="内容")
+    assert "**类型**：初始需求" in root_doc and "**状态**：候选" in root_doc
+    assert "根需求（base）唯一事实身份" in root_doc and "请勿手工改写枚举" in root_doc
+    chg_doc = render_requirement_doc(kind="需求变更", status="候选", title="变更", body="内容")
+    assert "根需求（base）唯一事实身份" not in chg_doc
