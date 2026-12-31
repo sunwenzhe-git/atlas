@@ -230,7 +230,7 @@
       "docs/e2e/cases"
     ],
     "files": {
-      ".atlas/MANIFEST.json": "06c145891bab18e32e8cd68c6c4324b9d2b4f2cbb99ab9401cf549e2c4b27c33",
+      ".atlas/MANIFEST.json": "0fc6731ba8c8558023a38f2f4bb8cb27f47251804a92159442912998f7759961",
       ".atlas/NOTICE": "fc64770183e62f3664bfde70662ceeaa525155208f775c517e4ba5ca6a67eccf",
       ".atlas/VERSION": "8b3b7fd1c341f4dead34efa777c99f2f75c9a2dd4ffa614cc2829c7e426480c8",
       ".atlas/_support/ac_coverage.py": "53361b24494d54c241a788a7b531d2fc7739db0bb6239e608cf436995bc30317",
@@ -347,7 +347,7 @@
       ".atlas/scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       ".atlas/shared/closeout.md": "b2502b96042af2e3aee07347b3f28a56b09dcc65d1a8b53f63f4563a88b8607d",
       ".atlas/shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      ".atlas/shared/gates.md": "6f3ca6534c044580f5c6c7bfdb404956de37e337e0c36eb2baa68dcb3195ca0f",
+      ".atlas/shared/gates.md": "5eddd3bd86fe688d0502d4af01a9182bca8e53c0907f741edcacb24177e7744c",
       ".atlas/shared/global-rules.md": "4c2e9ad1829048c45684c8a1b160b2220270c68dad3c4b08b60ccde56a7af9a0",
       ".atlas/shared/independent-review.md": "59ef2c6b5fb1d91b7ab3a57c8bda0926e96ccf78010dceba3f98e093ae5ce843",
       ".atlas/shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
@@ -519,7 +519,7 @@
       "scripts/write_claim.py": "fbb963974a81a9ab48a497959ad850f1bdeecb69e75a190f544ee1ca50aa2653",
       "shared/closeout.md": "b2502b96042af2e3aee07347b3f28a56b09dcc65d1a8b53f63f4563a88b8607d",
       "shared/frontend-reuse.md": "4050f81fc29276999033f482d7b453eedc4cf962487c9e8e4efcce3c49d0da1b",
-      "shared/gates.md": "6f3ca6534c044580f5c6c7bfdb404956de37e337e0c36eb2baa68dcb3195ca0f",
+      "shared/gates.md": "5eddd3bd86fe688d0502d4af01a9182bca8e53c0907f741edcacb24177e7744c",
       "shared/global-rules.md": "4c2e9ad1829048c45684c8a1b160b2220270c68dad3c4b08b60ccde56a7af9a0",
       "shared/independent-review.md": "59ef2c6b5fb1d91b7ab3a57c8bda0926e96ccf78010dceba3f98e093ae5ce843",
       "shared/layout.md": "eb79d7a99867909fe03a8522c9ec30de62c885b7dde9940b1ab984339ab0d384",
