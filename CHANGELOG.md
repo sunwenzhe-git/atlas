@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased]
+## [v0.7.0-beta.14] - 2026-12-31
 
 - fix(docs,plan): 澄清 `requirement.md` 的 `**类型**：初始需求` 为非增量根需求（base）唯一事实身份而非初稿（issue #182，零迁移不改四值闭集）：`render_requirement_doc` 在 `初始需求` 首部元数据后附加一行自明 HTML 注释提醒勿手工改写枚举，`atlas change` 误指 base 报错补充身份说明，同步 `rings/facts/reference.md` §12.2 与 `shared/single-source.md`。
 - fix(workflow,plan,backflow,writeback): 自感知上报七案（#175–#181，`RFC-20261231-02`，决策行 `DESIGN.md` D247）：① `verify` 命中已归档 `completed` 卡时保留原 `finish` 重试指引，安全推导 `<base>` 并追加带必填 `--report`/`--stage` 的 `atlas change` 增量入口指引（exit 2 不变）；② `render_requirement_doc` 前剥离正文前导单个 H1 与固定头碰撞元数据行（连续前导 `**key**：` 段交错保留非碰撞键、`fact_snapshot` 仅碰撞时剥离映射行），`requirement --from-file` 改 `utf-8-sig` 并在 stderr 打印剥离键值 INFO（不污染 `--json`）；③ `bug_backflow` Markdown `_identifiers` 跳过 `ac`、`analyze_impact` `added` 未命中分支全 Markdown 来源跳过 `ac`/`error`、`other_increment_doc_excludes` 排除子节点 `<base>/work/**` 及非本节点顶层 base 权威元数据文件（`requirement.md`/`items.md`/`record.json`），守住 `product/facts/**` 与 M388a/M431/C_H1/M439/M440/M444；④ hardened `attempt_written_file_hashes`（仅 `applied` + 64-hex、跨域冲突剔除）与独立 `_matches_post_write`（显式 `git_mode`/非 symlink/HASH_SHA256/CRLF 回验）接入 `_scope_matches`、`check_task_review_passed`（覆盖 `reviewed_worktree_edits` 早退与 `worktree_staleness`）及 `workflow_progress._scope_drift`，兑现 `post_review_writes` 契约；⑤ `_check_stage_inputs` 先拒 symlink/非普通文件并与 `register_fact_snapshot` 同源（`HEAD:./{rel}`）对已跟踪/已暂存/HEAD 删索引目标强制校验 `worktree == index`，阻断整文件 `git add` 卷入他人未暂存 hunk；⑥ `workflow_plan._strip_ac_non_claims` 撤销 `_AC_PAREN_RE` 括号包裹改为全窗口多字否定动词剥离（DR1 修订 D245 子案 E），修正 `test_atlas_workflow.py:1340` 预期并补 4 条正反回归。
