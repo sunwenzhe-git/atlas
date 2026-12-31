@@ -16,7 +16,8 @@ if str(HERE.parent) not in sys.path:
 
 from _support.bug_backflow import (
     BackflowError, _apply_transaction, _run, analyze_impact, artifact_paths, bootstrap_defect,
-    dedupe_findings, fingerprint_excludes, merge_conflicts, owned_source_snapshot,
+    dedupe_findings, fingerprint_excludes, lineage_base_doc_excludes, merge_conflicts,
+    other_increment_doc_excludes, owned_source_snapshot,
     resolve_defect_root, run_validators, source_equivalent, staged_paths,
     strict_requirement_fields, validate_backflow,
 )
@@ -180,7 +181,8 @@ def _decision_replacements(root: Path, req_root: Path, record: dict,
     if missing:
         raise BackflowError(
             "决策未覆盖全部 conflict：" + "、".join(missing)
-            + "；若其中有本轮已不再产生的旧冲突，先不带 --decision-file 重跑一次分析",
+            + "；若其中有本轮已不再产生的旧冲突，先不带 --decision-file 重跑一次分析"
+            "（verify 自动回推固定使用 --from staged，手动预跑请传 --from staged）",
             cause="bug_backflow_pending")
     return replacements
 
@@ -486,17 +488,23 @@ def run(args: argparse.Namespace, root: Path) -> int:
         base = "HEAD" if mode == "staged" else (base or "HEAD")
         mode = "solution"
     excludes = fingerprint_excludes(root, req_root)
+    base_doc_excl = lineage_base_doc_excludes(root, req_root, mode=mode)
     existing_artifacts = artifact_paths(root, req_root, record)
     source, ownership_excluded = owned_source_snapshot(
         root, req_root, mode, base, existing_artifacts,
-        exclude_prefixes=excludes, head=head_override)
+        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
     out_of_scope = sorted(ownership_excluded)
     _warn_out_of_scope(out_of_scope, args.json)
+    recorded_paths = [str(item.get("path", "")) for item in record["source"].get("implementation_files", [])
+                      if isinstance(item, dict)]
+    structural_excl = other_increment_doc_excludes(root, req_root, recorded_paths)
 
     def _same_source(snapshot: dict, owned_out: set[str]) -> bool:
         return (snapshot["sha256"] == record["source"]["sha256"]
                 or source_equivalent(record["source"], snapshot, excludes,
-                                     ownership_excluded=owned_out))
+                                     ownership_excluded=owned_out,
+                                     base_doc_excludes=base_doc_excl,
+                                     structural_excluded=structural_excl))
 
     fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
     if (record.get("backflow_status") == "applied"
@@ -544,7 +552,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     # 改变 index oid，守 M394 / validate_backflow）；allow_obsolete 保守维持不变（守 M427/M431）。
     analysis_source, _ = owned_source_snapshot(
         root, req_root, mode, base, existing_artifacts,
-        exclude_prefixes=excludes, head=head_override)
+        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
     impacts, conflicts = analyze_impact(root, req_root, analysis_source, existing_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
@@ -552,7 +560,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     final_artifacts = baseline_artifacts | decision_paths
     source, ownership_excluded = owned_source_snapshot(
         root, req_root, mode, base, final_artifacts,
-        exclude_prefixes=excludes, head=head_override)
+        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
     same = _same_source(source, ownership_excluded)
     record["conflicts"] = merge_conflicts(
         record.get("conflicts") or [], conflicts, same=same,
@@ -572,7 +580,7 @@ def run(args: argparse.Namespace, root: Path) -> int:
     if args.decision_file:
         decision_baseline, _ = owned_source_snapshot(
             root, req_root, mode, base, baseline_artifacts,
-            exclude_prefixes=excludes, head=head_override)
+            exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
         replacements = _decision_replacements(root, req_root, record,
                                               decision_baseline["sha256"],
                                               Path(args.decision_file))
@@ -642,7 +650,8 @@ def main(default_kind: str = "缺陷") -> int:
     parser.add_argument("--requirement")
     parser.add_argument("--report")
     parser.add_argument("--stage", choices=("prod", "integration", "test"))
-    parser.add_argument("--from", dest="from_")
+    parser.add_argument("--from", dest="from_",
+                        help="diff 来源（staged 或 base..head）；verify 自动回推固定使用 staged")
     parser.add_argument("--root-cause")
     parser.add_argument("--decision-file")
     parser.add_argument("--commit")

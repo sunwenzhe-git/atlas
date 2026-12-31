@@ -1467,6 +1467,7 @@ def test_staged_candidates_exempt_declared_review_extras(tmp_path: Path) -> None
     for rel in extras:
         stage(root, rel, (root / rel).read_text(encoding="utf-8"))
     (root / "server").mkdir(parents=True, exist_ok=True)
+    (root / "server").mkdir(parents=True, exist_ok=True)
     stage(root, "server/app.py", "x = 1\n")
     task = {"id": "T-BUG", "requirement_root": req_rel}
 
@@ -1499,3 +1500,66 @@ def test_load_dispatch_validates_required_files_shape(tmp_path: Path) -> None:
     bad2 = dict(loaded, required_files=["src/a.ts", ""])
     (d / "review-dispatch.json").write_text(json.dumps(bad2), encoding="utf-8")
     assert mod.load_dispatch(d) is None
+
+
+def test_staged_candidate_exempts_declared_review_extras_single_and_multi_tree(tmp_path: Path, monkeypatch) -> None:
+    """M446（RFC-20261231-01 子案 C / #170）：单树与多树模式下 `staged_candidate(..., active_task=task)`
+    均豁免 `declared_review_extras`（改写 record.json 摘要不变，改写代码文件摘要必变）。"""
+    import hashlib
+    from _support.bug_record import new_record, write_record
+
+    mod = _load_review_module()
+    root = make_project(tmp_path, impl_review=False)
+    init_git(root)
+    base_dir = root / "product" / "requirements" / "demo"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "requirement.md").write_text(
+        "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n", encoding="utf-8")
+    (base_dir / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
+    req_rel = "product/requirements/demo/bugs/BUG-20261231-01"
+    req_dir = root / req_rel
+    (req_dir / "work").mkdir(parents=True, exist_ok=True)
+    (req_dir / "requirement.md").write_text(
+        "# Bug\n\n**类型**：缺陷\n**关联需求**：demo#R-01\n**状态**：已确认\n", encoding="utf-8")
+    (req_dir / "items.md").write_text("# items\n", encoding="utf-8")
+    report_rel = f"{req_rel}/work/缺陷报告.md"
+    (root / report_rel).write_text("# r1\n", encoding="utf-8")
+    rec = new_record("BUG-20261231-01", "demo#R-01", "test",
+                     hashlib.sha256(b"# r1\n").hexdigest(),
+                     report_path="work/缺陷报告.md", source_mode="staged")
+    write_record(req_dir, rec, root=root)
+    (root / "server").mkdir(parents=True, exist_ok=True)
+    stage(root, "server/app.py", "x = 1\n")
+    stage(root, f"{req_rel}/record.json", (req_dir / "record.json").read_text(encoding="utf-8"))
+    stage(root, f"{req_rel}/requirement.md", (req_dir / "requirement.md").read_text(encoding="utf-8"))
+    task = {"id": "T-BUG", "requirement_root": req_rel}
+
+    c1 = mod.staged_candidate(root, active_task=task)
+    assert [f["path"] for f in c1["files"]] == ["server/app.py"], c1["files"]
+    # 改写豁免产物 record.json 并重新暂存 ⇒ sha256 不变
+    stage(root, f"{req_rel}/record.json", (req_dir / "record.json").read_text(encoding="utf-8") + "\n")
+    c2 = mod.staged_candidate(root, active_task=task)
+    assert c2["sha256"] == c1["sha256"]
+    # 多树模式（root + member）同样按 full_rel 豁免 declared_review_extras（防仅比对树内相对路径失效）
+    from _support import workflow_finish as wf
+    member = root / "member"
+    member.mkdir(parents=True, exist_ok=True)
+    (member / "base.py").write_text("b = 0\n", encoding="utf-8")
+    init_git(member)
+    stage(member, "m.py", "m = 1\n")
+    (member / "doc").mkdir(parents=True, exist_ok=True)
+    stage(member, "doc/exempt.md", "# exempt\n")
+    monkeypatch.setattr(
+        wf, "declared_review_extras",
+        lambda _r, _t: {"member/doc/exempt.md", f"{req_rel}/record.json", f"{req_rel}/requirement.md"},
+    )
+    trees = [
+        {"root": ".", "hash_source": "index", "base": "HEAD", "head": "INDEX"},
+        {"root": "member", "hash_source": "index", "base": "HEAD", "head": "INDEX"},
+    ]
+    mc = mod.staged_candidate(root, trees, active_task=task)
+    assert [f["path"] for f in mc["files"]] == ["member/m.py", "server/app.py"], mc["files"]
+    # 改写代码文件 ⇒ sha256 必变
+    stage(root, "server/app.py", "x = 2\n")
+    c3 = mod.staged_candidate(root, active_task=task)
+    assert c3["sha256"] != c1["sha256"]

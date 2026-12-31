@@ -2411,3 +2411,99 @@ def test_rewrite_merge_sha256_ignores_status_and_fact_snapshot_and_crlf(tmp_path
     res = fw.merge_change_into_base(tmp_path, chg_dir, allow_legacy_heading=True)
     assert res["manual_detected"] is True
     assert b"\r\n<!-- atlas:merged-change:CHG-20261228-01 -->\r\n" in base_doc.read_bytes()
+
+
+def test_change_doc_sha_strips_auto_backflow_rows_only(tmp_path: Path) -> None:
+    """M445b（RFC-20261231-01 子案 B / #169 + #172③）：
+    仅剥离 `_bump_version_and_change` 自动追加的固定格式回推表格行（兼容 `## 七、变更记录`
+    与全自动新建空节 `## 变更记录`）；手工记录/同名业务节/文末注释改动仍改变 sha256。"""
+    from _support import fact_writeback as fw
+    doc = tmp_path / "requirement.md"
+    core = "# 变更\n\n**类型**：需求变更\n**状态**：已确认\n\n## 正文\n\n业务说明。\n"
+    doc.write_text(core, encoding="utf-8")
+    h_base = fw.change_doc_sha256(doc)
+
+    # 自动新建 `## 变更记录` + 固定回推表格行 ⇒ sha256 不变
+    auto_sec = (
+        core + "\n## 变更记录\n\n"
+        "| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |\n"
+        "|---|---|---|---|---|\n"
+        "| 1.0.1 | 2026-12-31 | CHG-20261231-01 需求变更回推（dec-1） | 代码 diff 与权威资产对账 | 已校验 |\n"
+    )
+    doc.write_text(auto_sec, encoding="utf-8")
+    assert fw.change_doc_sha256(doc) == h_base
+
+    # `## 七、变更记录` 编号节内追加回推表格行 ⇒ sha256 稳定
+    numbered = (
+        core + "\n## 七、变更记录\n\n"
+        "| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |\n"
+        "|---|---|---|---|---|\n"
+        "| 1.0.0 | 2026-12-30 | 初始创建 | — | 已确认 |\n"
+    )
+    doc.write_text(numbered, encoding="utf-8")
+    h_num = fw.change_doc_sha256(doc)
+    numbered_plus = numbered + "| 1.0.1 | 2026-12-31 | CHG-20261231-01 需求变更回推（dec-2） | 代码 diff 与权威资产对账 | 已校验 |\n"
+    doc.write_text(numbered_plus, encoding="utf-8")
+    assert fw.change_doc_sha256(doc) == h_num
+
+    # 同名业务节或手工行改动 ⇒ sha256 必变
+    doc.write_text(numbered + "| 1.0.2 | 2026-12-31 | 手工业务修改 | AC-1 | 已确认 |\n", encoding="utf-8")
+    assert fw.change_doc_sha256(doc) != h_num
+    doc.write_text(core + "\n## 变更记录校验规则\n\n业务约束。\n", encoding="utf-8")
+    assert fw.change_doc_sha256(doc) != h_base
+
+    # base_rewrite_required 默认提示裸 marker，亦兼容 sha256 marker
+    msg = fw._format_merge_conflict_message(
+        "CHG-20261231-01",
+        {"code": "base_rewrite_required", "source_path": "x/requirement.md",
+         "expected_marker": "<!-- atlas:merged-change:CHG-20261231-01 sha256:abc -->"},
+    )
+    assert "<!-- atlas:merged-change:CHG-20261231-01 -->" in msg
+
+
+def test_closeout_gate_lock_held_and_work_sha_drift_fail_closed(tmp_path: Path, monkeypatch) -> None:
+    """M447（RFC-20261231-01 子案 D-1 / #171）：
+    1) `_lock_held=True` 持锁态下不自锁死；未持锁直调 `_lock_held=False` 遇锁返回中文 status=error；
+    2) 落盘前磁盘 `work_sha` 漂移 ⇒ fail-closed 返回 conflict 且不覆写并发修改；
+    3) `sync_closed_changes_into_base` 产 errors 时 `historical_sync_errors` 与 `delivery.warnings` 非空。"""
+    from _support import fact_writeback as fw
+    from _support.workflow_finish import delivery_summary
+    from _support.guarded_continuation import WriteLock
+
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir(exist_ok=True)
+    req_dir = _prepare_gate_fixture(root)
+    facts = root / "product" / "facts" / "demo-facts.md"
+    rel = req_dir.relative_to(root).as_posix()
+    # 模拟 _differential_validate 期间发生并发改写 ⇒ fail-closed conflict 不覆写并发内容
+    orig_diff = fw._differential_validate
+
+    def racing_diff(r, candidate):
+        res = orig_diff(r, candidate)
+        facts.write_text(facts.read_text(encoding="utf-8") + "\n<!-- concurrent-edit -->\n", encoding="utf-8")
+        return res
+
+    with monkeypatch.context() as mp:
+        mp.setattr(fw, "_differential_validate", racing_diff)
+        drifted = fw.run_closeout_gate(root, rel)
+    assert drifted["status"] == "conflict", drifted
+    assert "并发改动" in str(drifted["findings"]), drifted
+    assert "<!-- concurrent-edit -->" in facts.read_text(encoding="utf-8")
+
+    # 模拟未持锁直调撞锁 ⇒ 中文 error；持锁调用方透传 _lock_held=True ⇒ 不自锁死
+    with WriteLock(root, holder="other", unit="U-1"):
+        locked = fw.run_closeout_gate(root, rel, _lock_held=False)
+        assert locked["status"] == "error" and "写锁冲突" in str(locked["findings"]), locked
+        reentrant = fw.run_closeout_gate(root, rel, _lock_held=True, dry_report=True)
+        assert reentrant["status"] != "error", reentrant
+
+    # delivery_summary 透出 historical_sync_errors 与 post_review_writes（保持 writeback="applied"）
+    summary = delivery_summary(
+        "U-1", {"status": "PASS"}, {"product_fact_writeback": "required"},
+        {"status": "applied", "status_advanced": True,
+         "written_files": ["product/facts/demo-facts.md"],
+         "historical_sync_errors": ["存量变更并入失败：CHG-OLD"]},
+    )
+    assert summary["writeback"] == "applied"
+    assert summary["warnings"] == ["存量变更并入失败：CHG-OLD"]
+    assert summary["post_review_writes"] == ["product/facts/demo-facts.md"]

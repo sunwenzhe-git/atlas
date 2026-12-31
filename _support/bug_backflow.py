@@ -49,6 +49,9 @@ _TAG_SPAN_RE = re.compile(r"`[^`]*\b[a-z_][a-z0-9_]*:\"[^\"]*\"[^`]*`")
 # 强锚新增/删除均阻断；弱 token 只拦「代码删除且权威文档仍引用」，避免样式值/测试字面量/
 # 常见键名/全大写常量把单次变更放大成几十条机械冲突（RFC-20261223-05 §2.1）。
 HARD_IDENTIFIER_KINDS = frozenset(("testid", "ac", "e2e", "api", "error"))
+# Markdown 正文不跑 api 正则（避免改写散文路由产生死冲突，#172②）；保留 error 与 .txt（守 M431/C_H1/M439/M440）。
+MARKDOWN_DOC_SUFFIXES = frozenset((".md", ".markdown", ".mdx", ".rst"))
+NON_CODE_DOC_SUFFIXES = MARKDOWN_DOC_SUFFIXES | frozenset((".txt",))
 PROCESS_ARTIFACT_PREFIXES = (".atlas/tasks/",)
 DIFF_HEADER_RE = re.compile(r'^diff --git (?:".*?"|\S+) "?b/(.+?)"?$')
 AUTHORITY_FIELDS = ("类型", "关联需求", "状态", "结论", "证据")
@@ -369,6 +372,62 @@ def fingerprint_excludes(root: Path, req_root: Path) -> tuple[str, ...]:
     return tuple(prefix for prefix in (*PROCESS_ARTIFACT_PREFIXES, req_rel) if prefix)
 
 
+def lineage_base_doc_excludes(root: Path, req_root: Path, *, mode: str = "staged") -> set[str]:
+    """变更/缺陷子节点回推排除 lineage base 的 requirement.md / items.md（精确文件集，#169/#172①）。
+
+    base 重写稿由 `verify_change_merged_into_base` 单独核验，且仍受 v4 `review_scope` 覆盖；
+    `mode == "solution"` 或独立需求（base == req_root）返回空集。
+    """
+    if mode == "solution":
+        return set()
+    try:
+        root_res = Path(root).resolve()
+        req_res = Path(req_root).resolve()
+        base_dir = requirement_lineage_base(req_res)
+        if base_dir == req_res:
+            return set()
+        base_rel = base_dir.relative_to(root_res).as_posix()
+    except (LayoutError, PlanError, OSError, ValueError):
+        return set()
+    return {
+        f"{base_rel}/{REQUIREMENT_DOC_FILE}",
+        f"{base_rel}/{REQUIREMENT_ROOT_ITEMS_FILE}",
+    }
+
+
+def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -> set[str]:
+    """结构性排除非本节点的其它 `changes/<OTHER>/`、`bugs/<OTHER>/` 落点文件（#168）。
+
+    独立于 `task.paths` 与 `load_tasks`，绝不匹配同级顶层需求目录（守 M388a/M388b）。
+    """
+    if not paths:
+        return set()
+    try:
+        root_res = Path(root).resolve()
+        req_res = Path(req_root).resolve()
+        req_base_rel = load_layout(root_res).assets_root.relative_to(root_res).as_posix() + "/requirements"
+    except (LayoutError, PlanError, OSError, ValueError):
+        return set()
+    containers = "|".join(re.escape(c) for c in INCREMENT_CONTAINERS)
+    pattern = re.compile(rf"^{re.escape(req_base_rel)}/[^/]+/(?:{containers})/[^/]+(?:/|$)")
+    excluded: set[str] = set()
+    for raw in paths:
+        norm = str(raw).replace("\\", "/")
+        match = pattern.match(norm)
+        if not match:
+            continue
+        node_rel = match.group(0).rstrip("/")
+        if node_rel.split("/")[-2] == "archive":
+            continue
+        try:
+            node_dir = (root_res / node_rel).resolve()
+        except (OSError, ValueError):
+            continue
+        if node_dir != req_res:
+            excluded.add(raw)
+    return excluded
+
+
 def ownership_exclusion(root: Path, req_root: Path, staged_paths: list[str]) -> set[str]:
     """其它活跃卡独占声明的暂存路径（RFC-20261229-01 子案 B）。
 
@@ -403,7 +462,8 @@ def ownership_exclusion(root: Path, req_root: Path, staged_paths: list[str]) -> 
 def owned_source_snapshot(root: Path, req_root: Path, mode: str, base: str | None,
                           artifact_paths: set[str], *, trees: list[dict] | None = None,
                           exclude_prefixes: tuple[str, ...] | None = None,
-                          head: str | None = None) -> tuple[dict, set[str]]:
+                          head: str | None = None,
+                          base_doc_excludes: set[str] | None = None) -> tuple[dict, set[str]]:
     """按卡归属收窄的实现快照：返回 (快照, 出视野的其它卡路径)。
 
     排除集在 `source_snapshot` 的非 blob 拒绝之前生效——其它卡暂存的 symlink /
@@ -418,15 +478,23 @@ def owned_source_snapshot(root: Path, req_root: Path, mode: str, base: str | Non
     staged = [entry["path"] for entry in probe
               if entry["path"] not in artifact_paths
               and not _excluded_implementation(entry["path"], excluded)]
-    ownership_excluded = ownership_exclusion(root, req_root, staged)
-    snapshot = source_snapshot(root, mode, base, set(artifact_paths) | ownership_excluded,
-                               trees=trees, exclude_prefixes=excluded, head=head)
+    structural_excluded = other_increment_doc_excludes(root, req_root, staged)
+    base_excluded = (lineage_base_doc_excludes(root, req_root, mode=mode)
+                     if base_doc_excludes is None else set(base_doc_excludes))
+    remaining = [p for p in staged if p not in structural_excluded and p not in base_excluded]
+    ownership_excluded = ownership_exclusion(root, req_root, remaining)
+    snapshot = source_snapshot(
+        root, mode, base,
+        set(artifact_paths) | ownership_excluded | structural_excluded | base_excluded,
+        trees=trees, exclude_prefixes=excluded, head=head)
     return snapshot, ownership_excluded
 
 
 def source_equivalent(record_source: dict, snapshot: dict,
                       exclude_prefixes: tuple[str, ...], *,
-                      ownership_excluded: set[str] | None = None) -> bool:
+                      ownership_excluded: set[str] | None = None,
+                      base_doc_excludes: set[str] | None = None,
+                      structural_excluded: set[str] | None = None) -> bool:
     if any(record_source.get(key) != snapshot.get(key) for key in ("mode", "base", "head")):
         return False
     if record_source.get("mode") == "solution":
@@ -443,10 +511,10 @@ def source_equivalent(record_source: dict, snapshot: dict,
             for item in items if isinstance(item, dict)
         )
 
-    owned_out = ownership_excluded or set()
+    extra_out = (ownership_excluded or set()) | (base_doc_excludes or set()) | (structural_excluded or set())
     recorded = [item for item in record_source.get("implementation_files", [])
                 if isinstance(item, dict)
-                and str(item.get("path", "")) not in owned_out
+                and str(item.get("path", "")) not in extra_out
                 and not _excluded_implementation(str(item.get("path", "")), exclude_prefixes)]
     return identity(recorded) == identity(snapshot.get("implementation_files", []))
 
@@ -679,7 +747,10 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
                 continue
             line = line[1:]
         tag_spans = [m.span() for m in _TAG_SPAN_RE.finditer(line)]
+        is_markdown = Path(current_file).suffix.lower() in MARKDOWN_DOC_SUFFIXES
         for kind, regex in IDENTIFIER_RES:
+            if is_markdown and kind == "api":
+                continue
             is_weak = kind not in HARD_IDENTIFIER_KINDS
             for match in regex.finditer(line):
                 if is_weak and tag_spans and _in_tag_span(tag_spans, match.start(), match.end()):
@@ -889,6 +960,8 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
         header = DIFF_HEADER_RE.match(line)
         if header:
             current_file = header.group(1)
+            continue
+        if Path(current_file).suffix.lower() in NON_CODE_DOC_SUFFIXES:
             continue
         if not (line.startswith("+") or line.startswith("-")) or line.startswith(("+++", "---")):
             continue
@@ -1306,10 +1379,16 @@ def validate_review_anchor(review_data: dict, root: Path, req_root: Path,
         return ["change finish 要求 v4 review_scope.files"]
     reviewed = {item.get("path") for item in scope["files"] if isinstance(item, dict)}
     excludes = fingerprint_excludes(root, req_root)
+    base_doc_excl = lineage_base_doc_excludes(root, req_root, mode=str(record["source"].get("mode") or "staged"))
+    recorded_paths = [str(item.get("path", "")) for item in record["source"]["implementation_files"]
+                      if isinstance(item, dict)]
+    structural_excl = other_increment_doc_excludes(root, req_root, recorded_paths)
     implemented = [
         item["path"] for item in record["source"]["implementation_files"]
         if isinstance(item, dict)
         and not _excluded_implementation(str(item.get("path", "")), excludes)
+        and str(item.get("path", "")) not in base_doc_excl
+        and str(item.get("path", "")) not in structural_excl
         and item.get("new_oid") != "0" * len(str(item.get("new_oid", "")))
     ]
     missing = [path for path in implemented if path not in reviewed]
@@ -1412,9 +1491,15 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None, *
     except BackflowError as exc:
         return {"applicable": True, "findings": [str(exc)], "warnings": [],
                 "cause": exc.cause, "artifacts": {}}
+    base_doc_excl = lineage_base_doc_excludes(root, req_root, mode="staged")
+    recorded_paths = [str(item.get("path", "")) for item in record["source"].get("implementation_files", [])
+                      if isinstance(item, dict)]
+    structural_excl = other_increment_doc_excludes(root, req_root, recorded_paths)
     if (snapshot["sha256"] != record["source"]["sha256"]
             and not source_equivalent(record["source"], snapshot, excludes,
-                                      ownership_excluded=ownership_excluded)):
+                                      ownership_excluded=ownership_excluded,
+                                      base_doc_excludes=base_doc_excl,
+                                      structural_excluded=structural_excl)):
         return {"applicable": True, "findings": ["实现 diff 已变化，回推记录过期"],
                 "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
     findings.extend(index_worktree_findings(root, snapshot, artifacts))

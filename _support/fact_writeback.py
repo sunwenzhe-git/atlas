@@ -848,8 +848,17 @@ def extract_merged_change_markers(text: str, change_id: str) -> dict:
             "malformed": False, "conflict": False}
 
 
+_BACKFLOW_SECTION_RE = re.compile(r"^##\s+[^\n]*(?:变更记录|修订记录)[^\n]*$")
+_AUTO_BACKFLOW_HEADING_RE = re.compile(r"^##\s+变更记录\s*$")
+_AUTO_BACKFLOW_HEADER_LINE = "| 版本 | 日期 | 变更内容及原因 | 影响 | 结论与后续 |"
+_AUTO_BACKFLOW_SEP_LINE = "|---|---|---|---|---|"
+_BACKFLOW_TABLE_ROW_RE = re.compile(
+    r"^\|\s*[^|]+\|\s*\d{4}-\d{2}-\d{2}\s*\|\s*[^|]+(?:缺陷|需求变更)回推（[^）]*）\s*\|[^|]*\|[^|]*\|\s*$"
+)
+
+
 def _normalize_change_doc_for_sha(text: str) -> str:
-    """统一 LF，并剥离机器收口门会原地改写的 `**状态**` 行与 `**fact_snapshot**` 块。"""
+    """统一 LF，并剥离机器收口门会原地改写的 `**状态**` 行、`**fact_snapshot**` 块及回推自动表格行。"""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
     masked = _strip_fences_preserve_lines(normalized).split("\n")
@@ -864,6 +873,40 @@ def _normalize_change_doc_for_sha(text: str) -> str:
         if span is None:
             break
         remove.update(range(span[0], span[1]))
+    # 仅剥离围栏外变更/修订记录节内由 _bump_version_and_change 自动追加的固定格式回推表格行；
+    # 若严格字面量 `## 变更记录` 节去掉回推行与空行后仅剩自动新建表头两行，则连新建空节一并剥离。
+    idx = 0
+    while idx < len(masked):
+        heading = masked[idx]
+        if idx not in remove and _BACKFLOW_SECTION_RE.match(heading):
+            end = idx + 1
+            while end < len(masked) and not re.match(r"^##\s", masked[end]):
+                end += 1
+            row_removes = {
+                j for j in range(idx + 1, end)
+                if j not in remove and _BACKFLOW_TABLE_ROW_RE.match(masked[j].strip())
+            }
+            if row_removes:
+                remove.update(row_removes)
+                if _AUTO_BACKFLOW_HEADING_RE.match(heading):
+                    remaining = [
+                        (j, masked[j].strip()) for j in range(idx + 1, end)
+                        if j not in remove and masked[j].strip()
+                    ]
+                    if ([t for _, t in remaining] == [_AUTO_BACKFLOW_HEADER_LINE, _AUTO_BACKFLOW_SEP_LINE]):
+                        remove.add(idx)
+                        remove.update(j for j, _ in remaining)
+                        # 同时剥离自动新建节时插入的前置空行及节内空行
+                        for j in range(idx + 1, end):
+                            if j not in remove and not masked[j].strip():
+                                remove.add(j)
+                        prev = idx - 1
+                        while prev >= 0 and prev not in remove and not masked[prev].strip():
+                            remove.add(prev)
+                            prev -= 1
+            idx = end
+            continue
+        idx += 1
     kept = [line for idx, line in enumerate(lines) if idx not in remove]
     return "\n".join(kept)
 
@@ -1194,11 +1237,13 @@ def verify_change_merged_into_base(root: Path, base_dir: Path, change_dir: Path,
 
 def _format_merge_conflict_message(change_id: str, diag: dict) -> str:
     code = diag.get("code") or "base_rewrite_required"
+    bare_marker = merged_change_marker(change_id)
     if code == "base_rewrite_required":
         parts = [
             f"变更 {change_id} 尚未语义重写并入 base/requirement.md（{code}）",
             f"源稿：{diag.get('source_path')}",
-            f"请在重写后的 base/requirement.md 末尾写入：{diag.get('expected_marker')}",
+            f"请在重写后的 base/requirement.md 末尾写入：{bare_marker}"
+            f"（亦兼容带 sha256 的 {diag.get('expected_marker')}；自动回推表格行不触发 sha256 漂移）",
         ]
         if diag.get("pending_items"):
             parts.append("待并入条目：" + "、".join(diag["pending_items"]))
@@ -1209,6 +1254,7 @@ def _format_merge_conflict_message(change_id: str, diag: dict) -> str:
         return (
             f"变更 {change_id} 来源哈希已漂移（{code}）：源稿 {diag.get('source_path')} "
             f"在重写 base 后被修改；请复核重写并更新 marker 为 {diag.get('expected_marker')}"
+            f"（或改用裸 marker {bare_marker}）"
         )
     if code == "base_merge_ac_missing":
         return (
@@ -1884,12 +1930,129 @@ def _fact_counts(text: str) -> tuple[int, int, int]:
             len(set(AC_ID_RE.findall(text))))
 
 
+def precheck_change_merge(root: Path, req_root_rel: str) -> dict | None:
+    """只读预检：在 `finish_task` 置 completed 与归档前拦截可修复的变更并入 base 前置问题（#174）。
+
+    完整复用 `run_closeout_gate` 的前置 skip 条件；仅在确属「即将触发需求变更并入 base」
+    时校验 `verify_change_merged_into_base` 与 `base_merge_unstaged`。零写盘、零暂存。
+    """
+    from _support.workflow_plan import (
+        lineage_status, read_requirement_fields, requirement_lineage_base,
+        resolve_requirement_root,
+    )
+    from _support.workflow_finish import normalize_requirement_ref as _norm
+    root = Path(root).resolve()
+    rel = _norm(root, req_root_rel)
+    try:
+        if load_layout(root).facts_conflicts():
+            return None
+    except LayoutError:
+        return None
+    req_dir = resolve_requirement_root(root, rel)
+    if req_dir is None:
+        return None
+    if "archive" in req_dir.resolve().relative_to(_requirements_base_safe(root)).parts:
+        return None
+    fields = read_requirement_fields(req_dir)
+    kind = fields.get("类型") or "初始需求"
+    if fields.get("状态") not in ("已拆", "已确认"):
+        return None
+    try:
+        if requirement_lineage_base(req_dir) == req_dir.resolve():
+            summary = lineage_status(req_dir)
+            if list(summary.get("open_changes") or []) + list(summary.get("open_bugs") or []):
+                return None
+    except (LayoutError, OSError):
+        pass
+    if "affected_domains" not in fields or "fact_snapshot" not in fields:
+        return None
+    affected = _parse_domain_list(fields.get("affected_domains"))
+    global_flag = fields.get("affects_global_fact") == "是"
+    zero_expected = not affected and not global_flag
+    req_text = (req_dir / "requirement.md").read_text(encoding="utf-8", errors="replace")
+    try:
+        deltas = parse_domain_deltas(req_text, affected, global_flag)
+    except DeltaParseError:
+        return None
+    if closure_check(deltas, affected, global_flag):
+        return None
+    if zero_expected and not no_fact_delta_declared(req_text, affected, global_flag):
+        return None
+    try:
+        base = _requirements_base_safe(root)
+        for child in sorted(base.iterdir()):
+            if child.name.startswith((".", "_")) or child.name == "archive" or \
+                    child.name == req_dir.name or not child.is_dir() or child.is_symlink():
+                continue
+            cdoc = child / "requirement.md"
+            if not cdoc.is_file():
+                continue
+            ctext = cdoc.read_text(encoding="utf-8", errors="replace")
+            if re.search(rf"^\*\*parent_requirement\*\*[：:]\s*{re.escape(req_dir.name)}#",
+                         ctext, re.M):
+                cfields = read_requirement_fields(child)
+                disp = cfields.get("slice_disposition")
+                if cfields.get("状态") not in ("已收口",) and disp not in ("cancelled", "superseded"):
+                    return None
+    except (LayoutError, OSError):
+        pass
+    if kind != "需求变更" or requirement_lineage_base(req_dir) == req_dir.resolve():
+        return None
+    try:
+        base_dir = requirement_lineage_base(req_dir)
+        base_doc_p = base_dir / "requirement.md"
+        diag = verify_change_merged_into_base(
+            root, base_dir, req_dir, allow_legacy_heading=False)
+        if diag["status"] != "ok":
+            return {
+                "cause": "fact_writeback_conflict",
+                "code": diag["code"],
+                "message": _format_merge_conflict_message(req_dir.name, diag),
+            }
+        if (root / ".git").exists():
+            base_doc_rel = base_doc_p.relative_to(root).as_posix()
+            indexed = _index_entries(root, [base_doc_rel]).get(base_doc_rel, [])
+            if not _index_content_matches(root, base_doc_rel, indexed, base_doc_p.read_bytes()):
+                return {
+                    "cause": "bug_backflow_unstaged",
+                    "code": "base_merge_unstaged",
+                    "message": f"base/requirement.md 存在未暂存修改，请先 `git add {base_doc_rel}` 后重跑 finish",
+                }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "cause": "fact_writeback_conflict",
+            "code": "change_merge_precheck_failed",
+            "message": f"变更并入 base 失败（预检）：{exc}",
+        }
+    return None
+
+
 def run_closeout_gate(root: Path, req_root_rel: str, *,
-                      dry_report: bool = False) -> dict:
+                      dry_report: bool = False,
+                      _lock_held: bool = False) -> dict:
     """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
 
-    返回 {status, skipped_reason?, domains, report, written_files, status_advanced, no_fact_delta, findings}。
+    返回 {status, skipped_reason?, domains, report, written_files, status_advanced, no_fact_delta, findings, historical_sync_errors?}。
+    `_lock_held=True` 供已持 WriteLock 的调用方（cmd_finish / atlas_continue）透传，避免重入自锁死。
     """
+    from contextlib import nullcontext
+    from _support.guarded_continuation import WriteLock, WriteLockError
+    root = Path(root).resolve()
+    try:
+        lock_ctx = nullcontext() if _lock_held else WriteLock(
+            root, holder="cli-closeout-gate", unit=str(req_root_rel))
+        with lock_ctx:
+            return _run_closeout_gate_locked(root, req_root_rel, dry_report=dry_report)
+    except WriteLockError as exc:
+        return {
+            "status": "error", "domains": {}, "report": [],
+            "written_files": [], "status_advanced": False,
+            "findings": [f"收口门写锁冲突：{exc}"],
+        }
+
+
+def _run_closeout_gate_locked(root: Path, req_root_rel: str, *,
+                              dry_report: bool = False) -> dict:
     from _support.workflow_plan import (
         lineage_status, read_requirement_fields, requirement_lineage_base,
         resolve_requirement_root, normalize_requirement_ref,
@@ -1931,13 +2094,16 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                 sync = apply_closed_changes_merge(
                     root, requirement_lineage_base(req_dir), record_dir=req_dir)
                 if sync["errors"]:
-                    gate["findings"].extend(
-                        f"存量变更并入失败：{item}" for item in sync["errors"])
+                    err_msgs = [f"存量变更并入失败：{item}" for item in sync["errors"]]
+                    gate["findings"].extend(err_msgs)
+                    gate["historical_sync_errors"] = err_msgs
                 if sync["files"]:
                     gate["merged_files"] = sync["files"]
                     gate["written_files"] = sync["files"]
             except Exception as exc:  # noqa: BLE001
-                gate["findings"].append(f"变更并入 base 失败：{exc}")
+                err_msg = f"变更并入 base 失败：{exc}"
+                gate["findings"].append(err_msg)
+                gate["historical_sync_errors"] = [err_msg]
         return gate
     affected = _parse_domain_list(fields.get("affected_domains"))
     global_flag = fields.get("affects_global_fact") == "是"
@@ -2050,6 +2216,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                                                                   errors="replace"))
     domain_results: dict[str, dict] = {}
     written: dict[str, str] = {}
+    expected_work_shas: dict[str, str] = {}
     requirements_meta_writes: list[str] = []
     any_applied = False
     attempt = current_attempt(req_dir)
@@ -2138,6 +2305,8 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
         if readme_bundle:
             readme_path, rlines = readme_bundle
             readme_rel = readme_path.relative_to(root).as_posix()
+            if readme_rel not in expected_work_shas and readme_path.is_file():
+                expected_work_shas[readme_rel] = _sha256(readme_path.read_bytes())
             if readme_rel in written:
                 rlines = written[readme_rel].splitlines()
             rlines, readme_err = _sync_readme_counts(readme_path, rlines, slug, counts)
@@ -2146,6 +2315,7 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
                                         "written_files": []}
                 continue
             candidate[readme_rel] = "\n".join(rlines) + "\n"
+        expected_work_shas.setdefault(rel_prd, work_sha)
         candidate[rel_prd] = candidate_text + "\n"
         # 仅在该域通过后接纳整份候选，失败不能丢弃前面域已经通过的共享总表。
         new_fails, env_errs = _differential_validate(root, candidate)
@@ -2174,6 +2344,21 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
     metadata_files: list[str] = []
     try:
         if not dry_report:
+            for rel, expected_sha in expected_work_shas.items():
+                if rel not in written:
+                    continue
+                target_path = root / rel
+                cur_sha = _sha256(target_path.read_bytes()) if target_path.is_file() else None
+                if cur_sha != expected_sha:
+                    msg = f"写盘前检测到并发改动：{rel}（work_sha 已漂移），请核对后重跑 finish"
+                    gate["status"] = "conflict"
+                    gate["findings"].append(msg)
+                    for slug, r in domain_results.items():
+                        if rel in (r.get("written_files") or []):
+                            domain_results[slug] = {"status": "conflict", "conflicts": [msg],
+                                                    "written_files": []}
+                    gate["domains"] = domain_results
+                    return gate
             for rel, content in written.items():
                 writeback.write(root / rel, content)
                 applied_files.append(rel)
@@ -2284,15 +2469,18 @@ def run_closeout_gate(root: Path, req_root_rel: str, *,
             if sync.get("warnings"):
                 gate["findings"].extend(sync["warnings"])
             if sync.get("errors"):
-                gate["findings"].extend(
-                    f"存量变更并入失败：{item}" for item in sync["errors"])
+                err_msgs = [f"存量变更并入失败：{item}" for item in sync["errors"]]
+                gate["findings"].extend(err_msgs)
+                gate.setdefault("historical_sync_errors", []).extend(err_msgs)
             for rel in sync.get("files") or []:
                 if rel not in merged_files:
                     merged_files.append(rel)
             merged_changes.extend(sync["merged"])
             owned_changes.update(sync["owned_changes"])
         except Exception as exc:  # noqa: BLE001
-            gate["findings"].append(f"存量变更并入 base 失败：{exc}")
+            err_msg = f"存量变更并入 base 失败：{exc}"
+            gate["findings"].append(err_msg)
+            gate.setdefault("historical_sync_errors", []).append(err_msg)
     # 工作区 marker 遇到重跑时，按变更核对索引再记账。
     try:
         merge_stage_files, merged_files, merged_change_ids = _merge_record_plan(

@@ -1307,12 +1307,20 @@ def delivery_summary(unit: str, e2e: dict, closeout: dict, gate: dict) -> dict:
         requirement, step = "pending", "核对关联任务、子需求和在途增量，完成后重试收口"
     else:
         requirement, step = "manual", "核对需求状态与人工回写义务，确认事实同步后再关闭需求"
-    return {"requirement": requirement, "writeback": gate.get("status", "not_requested"),
-            "index_permission": e2e.get("status", "SKIP"), "e2e_execution": "unverified",
-            "next_step": step, "cause": cause}
+    warnings = list(gate.get("historical_sync_errors") or [])
+    result = {"requirement": requirement, "writeback": gate.get("status", "not_requested"),
+              "index_permission": e2e.get("status", "SKIP"), "e2e_execution": "unverified",
+              "next_step": step, "cause": cause}
+    if warnings:
+        result["warnings"] = warnings
+    post_writes = list(gate.get("written_files") or [])
+    if post_writes:
+        result["post_review_writes"] = post_writes
+    return result
 
 
-def requirement_closeout(root: Path, req_root_rel: str) -> dict:
+def requirement_closeout(root: Path, req_root_rel: str, *,
+                         assume_completed_unit: str | None = None) -> dict:
     """按需求类型生成收口待办；只有关联卡全部归档才推进落点状态。"""
     root = Path(root).resolve()
     req_root_rel = normalize_requirement_ref(root, req_root_rel)
@@ -1382,7 +1390,9 @@ def requirement_closeout(root: Path, req_root_rel: str) -> dict:
                         + "（增量先收口，base 才能收口）")
     all_closed = (bool(req_dir) and valid_type and not load_error and not relation_findings
                   and not claim_findings and not lineage_pending and bool(related) and all(
-                      t.get("_archived") and t.get("status") == "completed" for t in related))
+                      (t.get("id") == assume_completed_unit)
+                      or (t.get("_archived") and t.get("status") == "completed")
+                      for t in related))
     if not all_closed:
         writeback = "pending"
     elif kind in ("缺陷", "跨仓子需求"):
@@ -1619,6 +1629,18 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
                 root, task, t_dir, tasks_root,
                 force=force, require_full_onboarding=False,
             )
+            # 归档前只读预检（RFC-20261231-01 子案 F / #174）：末卡变更并入 base 预检失败时
+            # 不改 task.json.status=completed、不移动卡目录至归档区，修完可直接重跑 verify/finish。
+            if task.get("requirement_root") and archive_month(t_dir, tasks_root, t_id) is None:
+                preview_closeout = requirement_closeout(
+                    root, task["requirement_root"], assume_completed_unit=t_id)
+                if preview_closeout.get("product_fact_writeback") == "required":
+                    from _support.fact_writeback import precheck_change_merge
+                    pre_err = precheck_change_merge(root, str(task["requirement_root"]))
+                    if pre_err is not None:
+                        raise FinishError(
+                            f"任务 {t_id} 无法收口：{pre_err['message']}",
+                            cause=str(pre_err.get("cause") or "fact_writeback_conflict"))
             bug_check = gates["bug_check"]
             bug_artifacts = gates["bug_artifacts"]
             review_dir = gates["review_dir"]

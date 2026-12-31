@@ -633,7 +633,7 @@ def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
 
     gate = {}
     try:
-        gate = run_closeout_gate(root, req_rel)
+        gate = run_closeout_gate(root, req_rel, _lock_held=True)
     except Exception as exc:  # noqa: BLE001
         return _abort_unknown(str(exc))
     delivery = delivery_summary(args.unit, task.get("e2e_precondition") or {},
@@ -646,6 +646,8 @@ def cmd_write_fact_writeback(args: argparse.Namespace) -> int:
         "delivery": delivery,
         "fact_writeback_skipped": gate.get("skipped_reason"),
     }
+    if gate.get("historical_sync_errors"):
+        meta["historical_sync_errors"] = list(gate["historical_sync_errors"])
     if gate.get("status") == "blocked_env":
         # 机器什么都没见证（环境前置不满足）：WAL 里必须留下为什么，别让下游把
         # `blocked_env` 当成内容冲突（2026-12-15 评审 m2）。

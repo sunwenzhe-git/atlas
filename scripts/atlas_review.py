@@ -755,8 +755,16 @@ def _tree_artifact_prefixes(root: Path, tr: str) -> tuple[str, ...]:
     return tuple(p[len(prefix):] for p in exempt if p.startswith(prefix))
 
 
-def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
-    """暂存候选：`git diff --cached --raw` 每条改动的旧/新 mode、旧/新 blob、状态与路径。"""
+def staged_candidate(root: Path, trees: list[dict] | None = None, *,
+                     active_task: dict | None = None) -> dict:
+    """暂存候选：`git diff --cached --raw` 每条改动的旧/新 mode、旧/新 blob、状态与路径。
+
+    传入 `active_task` 时共用 `declared_review_extras` 精确豁免集（RFC-20261231-01 子案 C / #170）。
+    """
+    extra_exempt: set[str] = set()
+    if active_task is not None:
+        from _support.workflow_finish import declared_review_extras
+        extra_exempt = {p.replace("\\", "/") for p in declared_review_extras(root, active_task)}
     if not trees or len(trees) <= 1:
         raw = _git_bytes(root, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z")
         records = [item for item in raw.split(b"\0") if item]
@@ -768,7 +776,7 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
             if len(fields) != 5:
                 raise CandidateError(f"git diff --raw 记录形态不可识别：{meta[:60]!r}")
             rel = path.decode("utf-8", "replace").replace("\\", "/")
-            if rel.startswith(exempt):
+            if rel.startswith(exempt) or rel in extra_exempt:
                 continue
             old_mode, new_mode, old_blob, new_blob, status = fields
             files.append({"path": rel, "status": status, "mode": new_mode,
@@ -797,7 +805,10 @@ def staged_candidate(root: Path, trees: list[dict] | None = None) -> dict:
                 continue
             if rel.startswith(exempt):
                 continue
-            files.append({"path": f"{tr}/{rel}" if tr != "." else rel, "tree": tr,
+            full_rel = f"{tr}/{rel}" if tr != "." else rel
+            if full_rel in extra_exempt:
+                continue
+            files.append({"path": full_rel, "tree": tr,
                           "status": status, "mode": new_mode, "blob": new_blob,
                           "base_blob": old_blob, "base_mode": old_mode})
     files.sort(key=lambda f: f["path"])
@@ -895,10 +906,11 @@ def range_candidate(root: Path, ref_from: str, ref_to: str,
 
 
 def candidate_fingerprint(root: Path, args: argparse.Namespace,
-                          trees: list[dict] | None = None) -> dict:
+                          trees: list[dict] | None = None, *,
+                          active_task: dict | None = None) -> dict:
     """本次审查的候选身份：`--staged` 取暂存区，否则取 `--from..--to` 提交对与工作树摘要。"""
     if args.staged:
-        return staged_candidate(root, trees)
+        return staged_candidate(root, trees, active_task=active_task)
     return range_candidate(root, args.ref_from, args.ref_to, trees)
 
 
@@ -1531,7 +1543,7 @@ def _run_review(args: argparse.Namespace, root: Path, *, check_task_dir: Path | 
         try:
             if not pinned_trees:
                 _pin_tree_set()
-            candidate = candidate_fingerprint(root, args, pinned_trees)
+            candidate = candidate_fingerprint(root, args, pinned_trees, active_task=active_task)
         except scope_core.ScopeError as exc:
             return die(f"候选指纹不可得，不派工：{exc}")
         except CandidateError as exc:

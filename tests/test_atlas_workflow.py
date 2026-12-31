@@ -790,7 +790,7 @@ def test_finish_keeps_archive_but_signals_failed_writeback(tmp_path: Path, monke
                            ({"status": "blocked_env", "domains": {"a": {"status": "skipped",
                             "skipped_reason": "differential_env_unavailable"}}}, 2),
                            ({"status": "applied", "status_advanced": True}, 0)]:
-        monkeypatch.setattr(fw, "run_closeout_gate", lambda *args: gate)
+        monkeypatch.setattr(fw, "run_closeout_gate", lambda *args, **kwargs: gate)
         rc = workflow.cmd_finish(ns, root)
         data = json.loads(capsys.readouterr().out)
         assert rc == expected, data
@@ -6265,3 +6265,61 @@ def test_finish_json_exposes_git_add_reminder_on_stderr_only(tmp_path: Path) -> 
     rem = (payload.get("archived") or {}).get("git_add_reminder")
     assert isinstance(rem, dict) and "git add --" in str(rem.get("command")), payload.get("archived")
     assert "WARN" in p.stderr and "git add --" in p.stderr, p.stderr
+
+
+def test_finish_prechecks_change_merge_before_archive_and_verify_detects_archived(tmp_path: Path, monkeypatch) -> None:
+    """M449（RFC-20261231-01 子案 F / #174）：
+    1) 末卡变更节点 base/requirement.md 未暂存时，finish 在归档前拦截并返回 uncharged exit 2
+       (`bug_backflow_unstaged`)，卡仍在活跃目录且 status 未改 `completed`；
+    2) 对已归档卡运行 verify，直扫 archive 并给出准确状态与重试指引（不含误导性「任务卡不存在」）。"""
+    from _support import workflow_finish as wf
+    from _support.workflow_finish import finish_task, FinishError
+
+    root = _git_repo(tmp_path)
+    make_clean_project(root)
+    base_dir = root / "product" / "requirements" / "demo"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "requirement.md").write_text(
+        "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n\n原始需求。\n", encoding="utf-8")
+    (base_dir / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | 原始 |\n", encoding="utf-8")
+    chg_rel = "product/requirements/demo/changes/CHG-20261231-01"
+    chg_dir = root / chg_rel
+    (chg_dir / "work").mkdir(parents=True, exist_ok=True)
+    (chg_dir / "requirement.md").write_text(
+        "# 变更\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n"
+        "**affected_domains**：\n**affects_global_fact**：否\n"
+        "**fact_snapshot**：如下\n\n## 按域变更 delta\n\n无\n",
+        encoding="utf-8")
+    (chg_dir / "items.md").write_text("# items\n", encoding="utf-8")
+    (chg_dir / "work" / "变更请求.md").write_text("# req\n", encoding="utf-8")
+    unit = "T-CHG-1"
+    task_dir = root / ".atlas" / "tasks" / unit
+    task_dir.mkdir(parents=True, exist_ok=True)
+    task = {"id": unit, "status": "in_progress", "requirement_root": chg_rel, "paths": ["src/a.py"]}
+    (task_dir / "task.json").write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
+    (root / "src").mkdir(exist_ok=True)
+    (root / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _commit_all(root, "init change card")
+    # 写入裸 marker 到 base/requirement.md 但不暂存 ⇒ base_merge_unstaged
+    (base_dir / "requirement.md").write_text(
+        "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n\n已合并说明。\n\n"
+        "<!-- atlas:merged-change:CHG-20261231-01 -->\n", encoding="utf-8")
+    _write_pass_review(root, unit)
+    monkeypatch.setattr(wf, "validate_backflow", lambda *a, **kw: {
+        "applicable": False, "findings": [], "warnings": [], "cause": "", "artifacts": {},
+    })
+    with pytest.raises(FinishError) as exc_info:
+        finish_task(root, task, force=True)
+    assert exc_info.value.cause == "bug_backflow_unstaged", exc_info.value
+    assert task_dir.is_dir(), "预检失败不应移动卡目录"
+    assert json.loads((task_dir / "task.json").read_text(encoding="utf-8"))["status"] == "in_progress"
+    assert not list((root / ".atlas" / "tasks" / "archive").rglob(f"{unit}/task.json"))
+
+    # 已归档卡执行 verify ⇒ 直扫归档区给出准确指引
+    arch_dir = root / ".atlas" / "tasks" / "archive" / "2026-12" / "T-ARCH"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    (arch_dir / "task.json").write_text(json.dumps({"id": "T-ARCH", "status": "completed"}), encoding="utf-8")
+    vp = run(root, "verify", "--unit", "T-ARCH")
+    assert vp.returncode == 2
+    assert "已归档于" in vp.stderr and "atlas workflow finish --unit T-ARCH" in vp.stderr, vp.stderr
+    assert "任务卡不存在" not in vp.stderr

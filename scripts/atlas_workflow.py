@@ -1545,6 +1545,23 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
     """
     path = tasks_root / args.unit / "task.json"
     if not path.is_file():
+        if args.unit and "/" not in args.unit and "\\" not in args.unit and ".." not in args.unit:
+            archive_root = tasks_root / "archive"
+            if archive_root.is_dir():
+                for cand in sorted(archive_root.glob(f"*/{args.unit}/task.json")):
+                    if cand.is_file() and not cand.is_symlink():
+                        try:
+                            meta = json.loads(cand.read_text(encoding="utf-8"))
+                            st = meta.get("status", "?") if isinstance(meta, dict) else "?"
+                        except (OSError, UnicodeError, json.JSONDecodeError):
+                            st = "unreadable"
+                        rel = cand.parent.relative_to(root).as_posix()
+                        return _verify_paused(
+                            args, args.unit, "no_task_card",
+                            f"任务卡 {args.unit} 已归档于 {rel}（status={st}），"
+                            f"verify 仅面向活跃卡；若因事实写回未完成需重试，"
+                            f"请直接重跑 atlas workflow finish --unit {args.unit}"
+                            "（切勿手工 mv 覆盖已存在目录）。")
         return _verify_paused(
             args, args.unit, "no_task_card",
             f"任务卡不存在：{args.unit}。{_group_hint_direct(tasks_root, args.unit)}")
@@ -1874,7 +1891,7 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
             gate_closeout.get("product_fact_writeback") == "required":
         try:
             from _support.fact_writeback import run_closeout_gate
-            gate_result = run_closeout_gate(root, str(gate_req_root))
+            gate_result = run_closeout_gate(root, str(gate_req_root), _lock_held=lock_held)
         except Exception as exc:  # noqa: BLE001 —— 门本体异常不吞 finish 成果
             gate_result = {"status": "error", "findings": [f"收口门异常：{exc}"]}
         res["writeback_gate"] = gate_result
@@ -1966,6 +1983,8 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                 print(f"  收口门（B3 宽车道）：跳过——{reason}")
                 for finding in gate.get("findings") or []:
                     print(f"    - {finding}")
+                for warn in delivery.get("warnings") or []:
+                    print(f"  WARN（历史存量同步）: {warn}")
             else:
                 print(f"  收口门（RFC-20261128-01-B3）：attempt {gate.get('attempt_id', '-')}")
                 for slug, r in (gate.get("domains") or {}).items():
@@ -1990,6 +2009,8 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
                     print("  部分域未成功：保持已拆，重跑 finish 只补未完成域（attempt 复用）")
                 for finding in gate.get("findings") or []:
                     print(f"    - {finding}")
+                for warn in delivery.get("warnings") or []:
+                    print(f"  WARN（历史存量同步）: {warn}")
         print(f"  进度：{res['completed_tasks']}/{res['total_tasks']} 已完成")
         if res.get("all_done"):
             print("  全部任务卡已完成。")

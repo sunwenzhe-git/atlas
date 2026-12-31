@@ -1733,6 +1733,147 @@ class BugBackflowTests(unittest.TestCase):
         check = backflow.validate_backflow(self.root, task)
         self.assertEqual(check["findings"], [], check)
 
+    def test_other_increment_docs_excluded_and_markdown_api_skipped(self) -> None:
+        """M444（RFC-20261231-01 子案 A / #168 + #172②）：
+        1) 其它未入 task.paths 的 changes/<OTHER>/work/*.md 被结构性排除（即使本卡 paths 为空），
+           不误报「由其它活跃任务卡声明」，且不碰同级顶层目录（守 M388a）；
+        2) Markdown 正文改写路径散文 `/p/` -> `/p/<id>` 不产 api 删除伪冲突、不入 executable_files。
+        """
+        base_dir = self.root / "product" / "requirements" / "demo"
+        self._write("product/requirements/demo/requirement.md",
+                    "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write("product/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | 初始 |\n")
+        node_a = base_dir / "changes" / "CHG-20261231-01"
+        node_b = base_dir / "changes" / "CHG-20261231-02"
+        self._write("product/requirements/demo/changes/CHG-20261231-01/requirement.md",
+                    "# A\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-01/items.md", "# items\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-02/requirement.md",
+                    "# B\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-02/items.md", "# items\n")
+        self._write("docs/guide.md", "# Guide\n\n参见 `/p/` 接口。\n")
+        self._write("product/facts/api-facts.md", "# API\n\n路径 `/p/` 与 `/p/`。\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "inc base")
+
+        # 暂存节点 B 的 work 报告 + 文档散文改写 + 同级顶层目录
+        self._write("product/requirements/demo/changes/CHG-20261231-02/work/report.md",
+                    "| `/secret/` | AC-FAKE-999 |\n")
+        self._write("docs/guide.md", "# Guide\n\n参见 `/p/<id>` 接口。\n")
+        self._write("product/requirements/bug-login-2/work/notes.md", "# sibling\n")
+        git(self.root, "add", "--",
+            "product/requirements/demo/changes/CHG-20261231-02/work/report.md",
+            "docs/guide.md",
+            "product/requirements/bug-login-2/work/notes.md")
+        snap, owned_out = backflow.owned_source_snapshot(
+            self.root, node_a, "staged", None, set(),
+            exclude_prefixes=backflow.fingerprint_excludes(self.root, node_a))
+        paths = [item["path"] for item in snap["implementation_files"]]
+        self.assertNotIn("product/requirements/demo/changes/CHG-20261231-02/work/report.md", paths)
+        self.assertNotIn("product/requirements/demo/changes/CHG-20261231-02/work/report.md", owned_out)
+        self.assertIn("product/requirements/bug-login-2/work/notes.md", paths)
+        self.assertIn("docs/guide.md", paths)
+
+        impacts, conflicts = backflow.analyze_impact(self.root, node_a, snap, set())
+        self.assertFalse(any(c["old"] == "/p/" for c in conflicts), conflicts)
+        self.assertFalse(any("无语言 adapter 等价证明" in c["reason"] for c in conflicts), conflicts)
+        self.assertFalse(any("AC-FAKE-999" in str(i) for i in impacts), impacts)
+        # 代码文件改动仍正常提取 api 与 executable_files
+        self._write("src/api.py", 'ROUTE = "/p/old"\n')
+        git(self.root, "add", "--", "src/api.py")
+        git(self.root, "commit", "-qm", "api py")
+        self._write("src/api.py", 'ROUTE = "/p/new"\n')
+        git(self.root, "add", "--", "src/api.py")
+        snap_py, _ = backflow.owned_source_snapshot(
+            self.root, node_a, "staged", None, set(),
+            exclude_prefixes=backflow.fingerprint_excludes(self.root, node_a))
+        _, conflicts_py = backflow.analyze_impact(self.root, node_a, snap_py, set())
+        self.assertTrue(any("无语言 adapter 等价证明" in c["reason"] for c in conflicts_py), conflicts_py)
+
+    def test_lineage_base_docs_excluded_from_backflow_and_review_anchor(self) -> None:
+        """M445a（RFC-20261231-01 子案 B / #169 + #172①）：子节点暂存 base/requirement.md
+        与 base/items.md 不改变 source.sha256，validate_review_anchor 也不报存量旧记录未审。"""
+        base_dir = self.root / "product" / "requirements" / "demo"
+        self._write("product/requirements/demo/requirement.md",
+                    "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write("product/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | 初始 |\n")
+        node = base_dir / "changes" / "CHG-20261231-03"
+        self._write("product/requirements/demo/changes/CHG-20261231-03/requirement.md",
+                    "# C\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write("product/requirements/demo/changes/CHG-20261231-03/items.md", "# items\n")
+        self._write("src/app.py", "x = 1\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base chg")
+        self._write("src/app.py", "x = 2\n")
+        git(self.root, "add", "--", "src/app.py")
+        excl = backflow.fingerprint_excludes(self.root, node)
+        snap1, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        # 暂存 base 稿与 items
+        self._write("product/requirements/demo/requirement.md",
+                    "# Demo\n\n**类型**：初始需求\n**状态**：已确认\n\n改写说明。\n")
+        self._write("product/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | 初始 |\n| R-02 | 新增 |\n")
+        git(self.root, "add", "--",
+            "product/requirements/demo/requirement.md",
+            "product/requirements/demo/items.md")
+        snap2, _ = backflow.owned_source_snapshot(self.root, node, "staged", None, set(), exclude_prefixes=excl)
+        self.assertEqual(snap1["sha256"], snap2["sha256"])
+        # 存量旧记录 implementation_files 仍含 base/requirement.md 时，validate_review_anchor 不误报
+        self._write("product/requirements/demo/changes/CHG-20261231-03/work/变更请求.md", "# req\n")
+        legacy_record = records.new_record(
+            "CHG-20261231-03", "demo#R-01", "test",
+            hashlib.sha256(b"# req\n").hexdigest(),
+            report_path="work/变更请求.md", source_mode="staged",
+        )
+        legacy_record["source"] = {
+            "mode": "staged", "base": "HEAD", "head": "INDEX", "sha256": "d" * 64,
+            "implementation_files": [
+                {"path": "src/app.py", "new_oid": "a" * 40, "old_oid": "0" * 40},
+                {"path": "product/requirements/demo/requirement.md", "new_oid": "b" * 40, "old_oid": "0" * 40},
+            ],
+        }
+        records.refresh_hashes(legacy_record)
+        (node / "record.json").write_text(json.dumps(legacy_record, ensure_ascii=False), encoding="utf-8")
+        review_data = {
+            "schema_version": 4,
+            "change_backflow": backflow.review_anchor(self.root, node, legacy_record),
+            "review_scope": {"sha256": "c" * 64, "files": [{"path": "src/app.py"}]},
+        }
+        self.assertEqual(backflow.validate_review_anchor(review_data, self.root, node, legacy_record), [])
+
+    def test_decision_error_and_help_mention_from_staged(self) -> None:
+        """M448（RFC-20261231-01 子案 E-1 / #173）：决策覆盖报错保留完整连续子串并补
+        --from staged 口径；`atlas change run --help` 注明 verify 固定使用 staged。"""
+        help_res = subprocess.run(
+            [sys.executable, str(PKG_ROOT / "scripts" / "atlas_change.py"), "run", "--help"],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("--from", help_res.stdout)
+        self.assertIn("staged", help_res.stdout)
+        self.assertIn("verify 自动回推固定使用 staged", help_res.stdout)
+        req_root, decision_path, record, ids = self._stale_conflict_fixture()
+        payload = json.loads(decision_path.read_text(encoding="utf-8"))
+        # 仅保留一条 decision，触发未覆盖全部 open conflict 的报错
+        keep_id = ids["stale"]["id"]
+        payload["decisions"] = [d for d in payload["decisions"] if d["conflict_id"] == keep_id]
+        decision_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaises(backflow.BackflowError) as ctx:
+            self._run_bug_inproc_decision_missing(req_root, record, decision_path)
+        msg = str(ctx.exception)
+        self.assertIn("先不带 --decision-file 重跑一次分析", msg)
+        self.assertIn("--from staged", msg)
+
+    def _run_bug_inproc_decision_missing(self, req_root: Path, record: dict, decision_path: Path) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("atlas_bug_mod", PKG_ROOT / "scripts" / "atlas_bug.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod._decision_replacements(self.root, req_root, record, record["source"]["sha256"], decision_path)
+
 
 if __name__ == "__main__":
     unittest.main()
