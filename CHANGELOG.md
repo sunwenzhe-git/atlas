@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased]
+
+- perf(release,preflight,ci): 发版链路提速（`RFC-20261231-04`，决策行 `DESIGN.md` D248）：① `scripts/release.py` 将脏树检查前置到代理提示、测试与版本同步之前（`git status --porcelain -z` 列表命令、禁 `.strip()`、处理 `R`/`C` 双 token；前置 `frozenset()` 全树须净，保留同步后 `mod_set` 复查）；② 新增 `--skip-local-preflight`（与 `--full-tests` 互斥并在 `_last_release_tag()` 前早返回，保留 `test_canonical_consistency.py`、版本敏感复检与远端三轨全量 CI 发版闸）；③ `scripts/preflight.py` 命中 ≥4 文件默认走 `tests/run_parallel.py --root <root> ... *selected`（支持 `--serial`/`--jobs >= 1`，透传 `rc == 2`）；④ `tests/run_parallel.py` 按 `v0.7.0-beta.13` `junit.xml` 刷新 `FILE_WEIGHTS`（保留低权重快文件、回退封顶 `15.0s`）并为 `test_atlas_workflow.py` 开启 4 分片；⑤ `.github/scripts/pytest_dispatch.py` 升级自包含 `FILE_RUNTIME_WEIGHTS` 加权 LPT 分片，`.github/workflows/tests.yml` Windows 两轨 `--shards 3 → 4`（POSIX 维持 `2`）。
+
+---
+
 ## [v0.7.0-beta.14] - 2026-12-31
 
 - fix(docs,plan): 澄清 `requirement.md` 的 `**类型**：初始需求` 为非增量根需求（base）唯一事实身份而非初稿（issue #182，零迁移不改四值闭集）：`render_requirement_doc` 在 `初始需求` 首部元数据后附加一行自明 HTML 注释提醒勿手工改写枚举，`atlas change` 误指 base 报错补充身份说明，同步 `rings/facts/reference.md` §12.2 与 `shared/single-source.md`。

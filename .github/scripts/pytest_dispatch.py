@@ -512,12 +512,57 @@ def _discover_full_test_files(root: Path) -> list[str]:
     return files
 
 
+# 实测耗时权重（秒，取自 v0.7.0-beta.13 CI full-suite-windows junit.xml Top 25，
+# 保留低权重快文件覆盖防字节倒挂；与 tests/run_parallel.py 故意解耦以便独立调用）。
+FILE_RUNTIME_WEIGHTS: dict[str, float] = {
+    "tests/test_atlas_workflow.py": 359.0,
+    "tests/test_apply_record.py": 248.9,
+    "tests/test_atlas_solution.py": 186.2,
+    "tests/test_atlas_review.py": 117.1,
+    "tests/test_bug_workflow_integration.py": 115.0,
+    "tests/test_bug_backflow.py": 98.1,
+    "tests/test_copy_drift.py": 80.1,
+    "tests/test_fact_writeback.py": 79.0,
+    "tests/test_recall_campaign.py": 76.5,
+    "tests/test_atlas_eval.py": 56.2,
+    "tests/test_solution_definition_contract.py": 56.2,
+    "tests/test_atlas_verify_playground.py": 52.5,
+    "tests/test_gen_e2e_scripts.py": 51.5,
+    "tests/test_solution_e2e_view.py": 46.8,
+    "tests/test_workflow_progress.py": 44.2,
+    "tests/test_atlas_check.py": 41.2,
+    "tests/test_install_selfcheck.py": 38.9,
+    "tests/test_e2e_external_holdout.py": 38.7,
+    "tests/test_solution_task.py": 30.5,
+    "tests/test_blind_arms.py": 23.6,
+    "tests/test_guarded_continuation_p2.py": 23.5,
+    "tests/test_refresh_facts.py": 23.4,
+    "tests/test_ablation.py": 19.5,
+    "tests/test_review_closure.py": 18.2,
+    "tests/test_atlas_verify.py": 17.7,
+    "tests/test_validators.py": 6.0,
+    "tests/test_e2e_console.py": 8.0,
+    "tests/test_canonical_consistency.py": 8.0,
+}
+
+# 未登记文件的字节回退权重封顶（低于 Top 25 最小值 17.7s，防大体积快测试霸占前桶）。
+_FALLBACK_WEIGHT_CAP = 15.0
+
+
 def _split_full_files(root: Path, files: list[str], shards: int) -> list[list[str]]:
-    """按文件字节数贪心（LPT）分片；shards ≤ 文件数时每片至少 1 个文件。"""
+    """按实测耗时权重（未登记按字节数封顶 15.0s 回退）贪心 LPT 分片；shards ≤ 文件数时每片至少 1 个文件。"""
     count = max(1, min(shards, len(files)))
-    weighted = sorted(((root / f).stat().st_size, f) for f in files)
+    weighted = sorted(
+        (
+            FILE_RUNTIME_WEIGHTS.get(
+                f, min(_FALLBACK_WEIGHT_CAP, max(1.0, (root / f).stat().st_size / 2048.0))
+            ),
+            f,
+        )
+        for f in files
+    )
     buckets: list[list[str]] = [[] for _ in range(count)]
-    loads = [0] * count
+    loads = [0.0] * count
     for weight, rel in reversed(weighted):
         i = min(range(count), key=lambda j: loads[j])
         buckets[i].append(rel)

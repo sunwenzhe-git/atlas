@@ -243,3 +243,65 @@ def test_require_tests_flag_makes_uncovered_batch_exit_2(tmp_path, capsys):
     rc_list = preflight.main(["--root", str(root), "--files", "scripts/brand_new.py",
                               "--list", "--require-tests"])
     assert rc_list == 0
+
+
+def test_preflight_routes_four_plus_files_to_run_parallel_and_preserves_guards(
+    tmp_path, capsys, monkeypatch
+):
+    """M468：>=4 文件默认分流 run_parallel.py（无 "--"/无冗余 "-q"/显式 --root），保重入/--serial/rc=2/缺件回退。"""
+    import shutil
+
+    root = _mk_root(tmp_path)
+    extra_files = ["tests/test_b.py", "tests/test_p2.py", "tests/test_p3.py", "tests/test_p4.py"]
+    for rel in extra_files[1:]:
+        (root / rel).write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    # 夹具仓无 tests/run_parallel.py ⇒ 自动回退单进程 pytest
+    monkeypatch.delenv("ATLAS_RUN_PARALLEL_ACTIVE", raising=False)
+    real_run = subprocess.run
+    seen_cmds: list[list[str]] = []
+
+    def _fake_run(cmd, cwd=None, **kw):  # noqa: ARG001
+        seen_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(preflight.subprocess, "run", _fake_run)
+    assert preflight.main(["--root", str(root), "--files", *extra_files]) == 0
+    assert seen_cmds[-1][:3] == [sys.executable, "-m", "pytest"]
+
+    # 放入真实 run_parallel.py 后，>=4 文件默认委托 run_parallel.py（无 "--"/无冗余 "-q"/带 --root）
+    shutil.copyfile(PKG_ROOT / "tests" / "run_parallel.py", root / "tests" / "run_parallel.py")
+    assert preflight.main(["--root", str(root), "--files", *extra_files]) == 0
+    cmd = seen_cmds[-1]
+    assert "run_parallel.py" in cmd[1]
+    assert "--root" in cmd and str(root.resolve()) in cmd
+    assert "--" not in cmd
+    assert "-q" not in cmd
+    assert all(f in cmd for f in extra_files)
+
+    # 真实调用 run_parallel.py --list 验证子集精确等于 4 个 selected 文件（不退化为全量）
+    real_list = real_run([*cmd, "--list"], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", check=True)
+    listed = sorted(ln.split()[1] for ln in real_list.stdout.splitlines() if ln.strip())
+    assert listed == sorted(extra_files), real_list.stdout
+
+    # --jobs 2 透传 --workers 2；--jobs 0 exit 2；--serial 忽略 --jobs
+    assert preflight.main(["--root", str(root), "--files", *extra_files, "--jobs", "2"]) == 0
+    assert "--workers" in seen_cmds[-1] and "2" in seen_cmds[-1]
+    assert preflight.main(["--root", str(root), "--files", *extra_files, "--jobs", "0"]) == 2
+    assert preflight.main(["--root", str(root), "--files", *extra_files, "--serial", "--jobs", "2"]) == 0
+    assert seen_cmds[-1][:3] == [sys.executable, "-m", "pytest"]
+
+    # 重入守卫：ATLAS_RUN_PARALLEL_ACTIVE=1 走单进程 pytest
+    monkeypatch.setenv("ATLAS_RUN_PARALLEL_ACTIVE", "1")
+    assert preflight.main(["--root", str(root), "--files", *extra_files]) == 0
+    assert seen_cmds[-1][:3] == [sys.executable, "-m", "pytest"]
+    monkeypatch.delenv("ATLAS_RUN_PARALLEL_ACTIVE", raising=False)
+
+    # rc == 2 透传（不压成 exit 1 或误报 pytest exit 2）
+    monkeypatch.setattr(
+        preflight.subprocess, "run", lambda cmd, cwd=None, **kw: subprocess.CompletedProcess(cmd, 2)
+    )
+    capsys.readouterr()
+    assert preflight.main(["--root", str(root), "--files", *extra_files]) == 2
+    out = capsys.readouterr().out
+    assert "run_parallel exit 2" in out and "pytest exit 2" not in out

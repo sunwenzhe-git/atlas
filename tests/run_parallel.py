@@ -33,31 +33,43 @@ NON_TEST_ALLOWLIST = frozenset({
 
 IGNORED_DIRS = frozenset({"__pycache__", "fixtures", "ablation_corpus"})
 
-# 实测耗时头部文件权重（秒）与节点级分片数（无状态、独立 tmp_path 夹具文件可分片拉平长尾）。
+# 实测耗时头部文件权重（秒，取自 v0.7.0-beta.13 CI full-suite-windows junit.xml Top 25，
+# 并保留既有低权重快文件覆盖防字节倒挂）与节点级分片数（无状态、独立 tmp_path 夹具文件可分片拉平长尾）。
 FILE_WEIGHTS: dict[str, float] = {
-    "tests/test_apply_record.py": 140.0,
-    "tests/test_atlas_solution.py": 110.0,
-    "tests/test_recall_campaign.py": 71.0,
-    "tests/test_bug_workflow_integration.py": 65.0,
-    "tests/test_atlas_workflow.py": 62.0,
-    "tests/test_atlas_eval.py": 60.0,
-    "tests/test_guarded_continuation_p2.py": 60.0,
-    "tests/test_solution_e2e_view.py": 44.0,
-    "tests/test_gen_e2e_scripts.py": 37.0,
-    "tests/test_solution_definition_contract.py": 33.0,
+    "tests/test_atlas_workflow.py": 359.0,
+    "tests/test_apply_record.py": 248.9,
+    "tests/test_atlas_solution.py": 186.2,
+    "tests/test_atlas_review.py": 117.1,
+    "tests/test_bug_workflow_integration.py": 115.0,
+    "tests/test_bug_backflow.py": 98.1,
+    "tests/test_copy_drift.py": 80.1,
+    "tests/test_fact_writeback.py": 79.0,
+    "tests/test_recall_campaign.py": 76.5,
+    "tests/test_atlas_eval.py": 56.2,
+    "tests/test_solution_definition_contract.py": 56.2,
+    "tests/test_atlas_verify_playground.py": 52.5,
+    "tests/test_gen_e2e_scripts.py": 51.5,
+    "tests/test_solution_e2e_view.py": 46.8,
+    "tests/test_workflow_progress.py": 44.2,
+    "tests/test_atlas_check.py": 41.2,
+    "tests/test_install_selfcheck.py": 38.9,
+    "tests/test_e2e_external_holdout.py": 38.7,
+    "tests/test_solution_task.py": 30.5,
     "tests/test_guarded_continuation.py": 30.0,
-    "tests/test_bug_backflow.py": 27.0,
-    "tests/test_atlas_check.py": 21.0,
-    "tests/test_ablation.py": 19.0,
+    "tests/test_blind_arms.py": 23.6,
+    "tests/test_guarded_continuation_p2.py": 23.5,
+    "tests/test_refresh_facts.py": 23.4,
+    "tests/test_ablation.py": 19.5,
+    "tests/test_review_closure.py": 18.2,
     "tests/test_solution_guards.py": 18.0,
-    "tests/test_atlas_review.py": 16.0,
+    "tests/test_atlas_verify.py": 17.7,
     "tests/test_validators.py": 6.0,
     "tests/test_e2e_console.py": 8.0,
     "tests/test_canonical_consistency.py": 8.0,
-    "tests/test_review_closure.py": 8.0,
 }
 
 SHARD_COUNTS: dict[str, int] = {
+    "tests/test_atlas_workflow.py": 4,
     "tests/test_apply_record.py": 4,
     "tests/test_atlas_solution.py": 2,
 }
@@ -161,7 +173,9 @@ def _build_tasks(
 
     tasks: list[TaskItem] = []
     for rel in selected_files:
-        weight = FILE_WEIGHTS.get(rel, max(1.0, (root / rel).stat().st_size / 2048.0))
+        weight = FILE_WEIGHTS.get(
+            rel, min(15.0, max(1.0, (root / rel).stat().st_size / 2048.0))
+        )
         k = SHARD_COUNTS.get(rel, 1) if (shard and workers >= 4 and not has_filter) else 1
         if k > 1:
             nodes = _collect_nodeids(root, rel, env)

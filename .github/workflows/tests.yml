@@ -426,7 +426,7 @@ jobs:
       # --- Normal full-suite mode ---
       - name: Run full pytest suite
         if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
-        run: python .github/scripts/pytest_dispatch.py --run --mode full --env windows-git-bash --job "Windows smoke (Git Bash / CLI)" --shards 3
+        run: python .github/scripts/pytest_dispatch.py --run --mode full --env windows-git-bash --job "Windows smoke (Git Bash / CLI)" --shards 4
 
       - name: Verify full-suite marker and junit
         if: inputs.baseline_mode != 'raw' && always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
@@ -705,7 +705,7 @@ jobs:
       - name: Run full pytest suite
         if: inputs.baseline_mode != 'raw' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_suite == 'true'))
         run: |
-          python .github/scripts/pytest_dispatch.py --run --mode full --env windows-native --job "Windows native (PowerShell, no bash)" --shards 3
+          python .github/scripts/pytest_dispatch.py --run --mode full --env windows-native --job "Windows native (PowerShell, no bash)" --shards 4
           if ($LASTEXITCODE -ne 0) { throw "full pytest failed" }
 
       - name: Verify full-suite marker and junit

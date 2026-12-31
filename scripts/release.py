@@ -480,18 +480,27 @@ def _run_full_suite() -> None:
     print("  ✅ 全量测试套件通过")
 
 
-def run_test_suite(full: bool = False) -> None:
+def run_test_suite(full: bool = False, skip_preflight: bool = False) -> None:
     """执行发版前严苛门禁测试。
 
     默认与 CI 同判据：`preflight.py --base <上一个发布 tag>` 按本批改动挑测试；
-    `full=True`（CLI `--full-tests`）才跑全量并行套件。批次为空或预检无法界定
-    改动时退回全量，不静默跳过。
+    `full=True`（CLI `--full-tests`）才跑全量并行套件；`skip_preflight=True`
+    （CLI `--skip-local-preflight`）仅跳过本地重复 preflight，保留规范一致性测试、
+    版本敏感复检与远端三轨全量 CI 发版闸。批次为空或预检无法界定改动时退回全量，
+    不静默跳过。
     """
+    if full and skip_preflight:
+        raise ValueError("--full-tests 与 --skip-local-preflight 互斥")
+
     print("⏳ 正在运行规范一致性测试 (test_canonical_consistency.py)...")
     res_canon = run_cmd([sys.executable, "-m", "pytest", "tests/test_canonical_consistency.py", "-q"], check=False)
     if res_canon.returncode != 0:
         raise RuntimeError(f"规范一致性测试失败：\n{res_canon.stdout}\n{res_canon.stderr}")
     print("  ✅ 规范一致性测试通过")
+
+    if skip_preflight:
+        print("  ⏭️ 已按 --skip-local-preflight 跳过本地 preflight（保留规范一致性测试、版本敏感复检与远端全量 CI 闸）。")
+        return
 
     base = _last_release_tag()
     if full or not base:
@@ -1483,8 +1492,39 @@ def cmd_status() -> None:
     print("=" * 60)
 
 
+def _check_clean_worktree_for_release(
+    allowed_paths: frozenset[str] = frozenset(),
+) -> list[str]:
+    """用 `git status --porcelain -z` 列出 `allowed_paths` 之外的未提交改动（含未跟踪与 R/C 原路径）。
+
+    禁止对 `-z` stdout 做 `.strip()`，否则首条 `" M foo.py\\0"` 会丢前导空格导致截断路径首字母。
+    """
+    dirty_out = run_cmd(["git", "status", "--porcelain", "-z"], use_proxy=False).stdout
+    tokens = dirty_out.split("\0")
+    strays: list[str] = []
+    seen: set[str] = set()
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry:
+            continue
+        xy = entry[:2]
+        new_path = entry[3:]
+        orig_path = ""
+        if (xy[0] in "RC" or xy[1] in "RC") and i < len(tokens):
+            orig_path = tokens[i]
+            i += 1
+        for path in (new_path, orig_path):
+            if path and path not in allowed_paths and path not in seen:
+                seen.add(path)
+                strays.append(path)
+    return strays
+
+
 def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: bool = False,
-                full_tests: bool = False, local_publish: bool = False) -> None:
+                full_tests: bool = False, local_publish: bool = False,
+                skip_local_preflight: bool = False) -> None:
     """执行发布流程。"""
     next_ver = compute_next_beta_version(target_version)
     tag_name = f"v{next_ver}"
@@ -1492,6 +1532,18 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     print(f"\n🚀 准备执行发布流程：目标版本 = {tag_name}")
     if dry_run:
         print("🔍 [DRY RUN 模式]：只做检查与模拟，不实际提交、打标签、推送与发布 NPM\n")
+
+    # 0.5 脏树前置校验（在代理交互提示、测试与版本同步之前拦截，防白跑与留脏版本文件）
+    pre_strays = _check_clean_worktree_for_release(frozenset())
+    if pre_strays:
+        msg = (
+            "工作树存在未提交改动(会在测试/版本同步前拒发以防白跑或卷入发版 chore)——请先分流:\n  "
+            + "\n  ".join(pre_strays[:10])
+            + ("\n  …" if len(pre_strays) > 10 else "")
+        )
+        if not dry_run:
+            raise RuntimeError(msg)
+        print(f"⚠️ [DRY RUN 警告] {msg}")
 
     # 1. 代理检查
     if not is_proxy_alive(DEFAULT_PROXY_PORT):
@@ -1506,7 +1558,7 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     check_release_commit_scope()
 
     # 2. 测试门禁（默认按上一个发布 tag 的批次改动挑测试；--full-tests 强制全量）
-    run_test_suite(full=full_tests)
+    run_test_suite(full=full_tests, skip_preflight=skip_local_preflight)
 
     # 3. 版本同步（先快照，供版本敏感复检失败时回滚）
     print(f"\n📝 正在同步版本号到 {next_ver}...")
@@ -1518,13 +1570,8 @@ def cmd_release(target_version: str | None = None, auto: bool = False, dry_run: 
     # 2026-10-25 加固(beta.8 教训:并行会话在途改动被 chore 卷入发布):版本落点同步后,
     # 工作树里若还有「版本落点之外」的未提交改动 ⇒ 拒绝发版(等维护者分流)。
     if not dry_run:
-        dirty_out = run_cmd("git status --porcelain", use_proxy=False).stdout
-        mod_set = {m.split(" → ")[-1].strip() for m in mod_files}
-        strays = []
-        for line in dirty_out.splitlines():
-            path = line[3:].strip().strip('"')
-            if path and path not in mod_set:
-                strays.append(path)
+        mod_set = frozenset(m.split(" → ")[-1].strip() for m in mod_files)
+        strays = _check_clean_worktree_for_release(mod_set)
         if strays:
             raise RuntimeError(
                 "工作树存在版本落点之外的未提交改动(会被卷入发版 chore)——请先分流:\n  "
@@ -1604,8 +1651,12 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="运行测试与校验，模拟发版")
     parser.add_argument("--dry-run", action="store_true", help="模拟发版，不执行写盘和发布")
     parser.add_argument("--auto", "-y", action="store_true", help="全自动执行，无需二次确认")
-    parser.add_argument("--full-tests", action="store_true",
-                        help="强制跑全量回归套件（默认按上一个发布 tag 的批次改动挑测试）")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--full-tests", action="store_true",
+                            help="强制跑全量回归套件（默认按上一个发布 tag 的批次改动挑测试）")
+    mode_group.add_argument("--skip-local-preflight", action="store_true",
+                            help="仅跳过本地 preflight（保留规范一致性测试、版本敏感复检与远端全量 CI 闸；"
+                                 "搭配 --check 时因干跑跳过后两者，实际只跑 test_canonical_consistency.py）")
     parser.add_argument("--version", "-v", type=str, default=None, help="显式指定目标版本号")
     parser.add_argument("--publish-only", type=str, default=None,
                         help="CI 红后修复续跑：按已提交版本等 CI 全绿后打 tag/Release/publish")
@@ -1619,10 +1670,12 @@ def main() -> None:
         cmd_publish_only(args.publish_only)
     elif args.check or args.dry_run:
         cmd_release(target_version=args.version, auto=True, dry_run=True,
-                    full_tests=args.full_tests, local_publish=args.local_publish)
+                    full_tests=args.full_tests, local_publish=args.local_publish,
+                    skip_local_preflight=args.skip_local_preflight)
     else:
         cmd_release(target_version=args.version, auto=args.auto, dry_run=False,
-                    full_tests=args.full_tests, local_publish=args.local_publish)
+                    full_tests=args.full_tests, local_publish=args.local_publish,
+                    skip_local_preflight=args.skip_local_preflight)
 
 
 if __name__ == "__main__":

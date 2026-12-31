@@ -676,3 +676,122 @@ def test_run_test_suite_passes_require_tests_to_preflight(monkeypatch) -> None:
     preflight_calls = [c for c in calls if any("preflight.py" in str(x) for x in c)]
     assert preflight_calls, calls
     assert "--require-tests" in preflight_calls[0], preflight_calls[0]
+
+
+def test_cmd_release_rejects_dirty_worktree_before_tests_and_sync(monkeypatch, capsys) -> None:
+    """M466：脏树前置校验（-z 无 .strip()、R/C 双 token、前置 frozenset() / 同步后 mod_set）。"""
+    calls = {"tests": 0, "sync": 0, "proxy": 0}
+    dirty_seq: list[str] = []
+
+    def fake_run_cmd(cmd, **kw):  # noqa: ARG001
+        if cmd == ["git", "status", "--porcelain", "-z"]:
+            out = dirty_seq.pop(0) if dirty_seq else ""
+            return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+        raise AssertionError(f"unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(release, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.2")
+    monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: calls.__setitem__("proxy", calls["proxy"] + 1) or True)
+    monkeypatch.setattr(release, "check_release_commit_scope", lambda *a, **k: None)
+    monkeypatch.setattr(release, "run_test_suite", lambda *a, **k: calls.__setitem__("tests", calls["tests"] + 1))
+    monkeypatch.setattr(release, "sync_version_files", lambda *a, **k: (calls.__setitem__("sync", calls["sync"] + 1), ["README.md"])[1])
+
+    # 1. 直接验证 -z 解析：首条前导空格不被截断、R/C 双 token 均入列且下一条普通项不串残留 orig_path
+    dirty_seq[:] = [" M foo.py\0R  new.md\0orig.md\0 M ok.md\0"]
+    assert release._check_clean_worktree_for_release(frozenset()) == [
+        "foo.py", "new.md", "orig.md", "ok.md"
+    ]
+
+    # 2. 非 dry_run 未跟踪文件 ⇒ 在代理提示/测试/同步之前抛 RuntimeError
+    dirty_seq[:] = ["?? stray.md\0"]
+    with pytest.raises(RuntimeError, match="未提交改动"):
+        release.cmd_release(auto=True, dry_run=False)
+    assert calls == {"tests": 0, "sync": 0, "proxy": 0}
+
+    # 3. 非 dry_run R/C 双 token ⇒ 同理前置阻断
+    dirty_seq[:] = ["R  README.md\0stray.py\0"]
+    with pytest.raises(RuntimeError, match="stray.py"):
+        release.cmd_release(auto=True, dry_run=False)
+    assert calls == {"tests": 0, "sync": 0, "proxy": 0}
+
+    # 4. dry_run=True ⇒ 仅 WARN 不阻断
+    dirty_seq[:] = ["?? stray.md\0"]
+    release.cmd_release(auto=True, dry_run=True)
+    assert "DRY RUN 警告" in capsys.readouterr().out
+    assert calls == {"tests": 1, "sync": 1, "proxy": 1}
+
+    # 5. 同步后复查：前置干净，同步窗口内出现 `mv stray.py README.md`（mod_set={"README.md"}）仍被拦截
+    calls = {"tests": 0, "sync": 0, "proxy": 0}
+    dirty_seq[:] = ["", "R  README.md\0stray.py\0"]
+    with pytest.raises(RuntimeError, match="stray.py"):
+        release.cmd_release(auto=True, dry_run=False)
+    assert calls["tests"] == 1 and calls["sync"] == 1
+
+
+def test_skip_local_preflight_short_circuits_before_last_tag_and_enforces_mutex(
+    monkeypatch,
+) -> None:
+    """M467：--skip-local-preflight 在 _last_release_tag 前早返回、保 canonical/版本敏感/CI、与 --full-tests 互斥。"""
+    import sys
+
+    seen: list[object] = []
+    full_called = False
+    v_called = 0
+    ci_called = 0
+
+    class _Res:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run_cmd(cmd, **kw):  # noqa: ARG001
+        seen.append(cmd)
+        if cmd == ["git", "status", "--porcelain", "-z"]:
+            return _Res()
+        return _Res()
+
+    monkeypatch.setattr(release, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(release, "_last_release_tag", lambda: "")
+    monkeypatch.setattr(
+        release, "_run_full_suite", lambda: (_ for _ in ()).throw(AssertionError("不应退回全量"))
+    )
+
+    # 1. 无发布 tag（""）时仍仅跑 test_canonical_consistency.py，不调 preflight 也不退回全量
+    release.run_test_suite(full=False, skip_preflight=True)
+    assert any("test_canonical_consistency.py" in str(x) for c in seen if isinstance(c, list) for x in c)
+    assert not any("preflight.py" in str(x) for c in seen if isinstance(c, list) for x in c)
+
+    # 2. 函数级互斥
+    with pytest.raises(ValueError, match="互斥"):
+        release.run_test_suite(full=True, skip_preflight=True)
+
+    # 3. CLI 级互斥（add_mutually_exclusive_group ⇒ exit 2）
+    monkeypatch.setattr(sys, "argv", ["release.py", "--check", "--full-tests", "--skip-local-preflight"])
+    with pytest.raises(SystemExit) as exc:
+        release.main()
+    assert exc.value.code == 2
+
+    # 4. cmd_release(..., skip_local_preflight=True) 仍保留版本敏感复检与远端全量 CI 闸
+    monkeypatch.setattr(release, "compute_next_beta_version", lambda *a, **k: "0.9.0-beta.3")
+    monkeypatch.setattr(release, "is_proxy_alive", lambda *a, **k: True)
+    monkeypatch.setattr(release, "check_release_commit_scope", lambda *a, **k: None)
+    monkeypatch.setattr(release, "sync_version_files", lambda *a, **k: [])
+    monkeypatch.setattr(
+        release, "run_version_sensitive_tests",
+        lambda: nonlocal_inc("v"),
+    )
+    monkeypatch.setattr(
+        release, "run_release_full_ci_and_wait",
+        lambda *a, **k: nonlocal_inc("ci") or "123",
+    )
+
+    def nonlocal_inc(kind: str) -> None:
+        nonlocal v_called, ci_called, full_called
+        if kind == "v":
+            v_called += 1
+        elif kind == "ci":
+            ci_called += 1
+
+    monkeypatch.setattr(release, "verify_npm_live", lambda *a, **k: True)
+    release.cmd_release(auto=True, dry_run=False, skip_local_preflight=True)
+    assert v_called == 1 and ci_called == 1

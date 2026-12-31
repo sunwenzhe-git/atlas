@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import subprocess
 import sys
@@ -221,7 +222,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--require-tests", action="store_true",
                     help="没有可运行的测试（全部无覆盖）⇒ exit 2（release 发版闸用；"
                          "CI 入口不带此旗标，保持 0）")
+    ap.add_argument("--serial", action="store_true",
+                    help="强制单进程运行 pytest（跳过 tests/run_parallel.py 并行分流；与 --jobs 同传时忽略 --jobs）")
+    ap.add_argument("--jobs", type=int, default=None,
+                    help="并行执行 worker 数（透传给 tests/run_parallel.py --workers；须 >= 1）")
     args = ap.parse_args(argv)
+
+    if args.jobs is not None and args.jobs < 1:
+        print("ERROR：--jobs 必须 >= 1")
+        return 2
 
     root = Path(args.root).resolve()
     if not (root / "tests").is_dir():
@@ -256,11 +265,26 @@ def main(argv: list[str] | None = None) -> int:
         print("结果：没有可运行的测试（全部无覆盖）——未验证，不要当成通过")
         return 0
 
-    cmd = [sys.executable, "-m", "pytest", *selected, "-q"]
+    runner = root / "tests" / "run_parallel.py"
+    use_parallel = (
+        not args.serial
+        and len(selected) >= 4
+        and os.environ.get("ATLAS_RUN_PARALLEL_ACTIVE") != "1"
+        and runner.is_file()
+    )
+    if use_parallel:
+        parallel_args = ["--workers", str(args.jobs)] if args.jobs is not None else []
+        cmd = [sys.executable, str(runner), "--root", str(root), *parallel_args, *selected]
+    else:
+        cmd = [sys.executable, "-m", "pytest", *selected, "-q"]
     print("运行：" + " ".join(shlex.quote(c) for c in cmd))
     rc = subprocess.run(cmd, cwd=root).returncode
+    if use_parallel and rc == 2:
+        print("结果：ERROR（run_parallel exit 2）")
+        return 2
     if rc != 0:
-        print(f"结果：FAIL（pytest exit {rc}）")
+        tool = "run_parallel" if use_parallel else "pytest"
+        print(f"结果：FAIL（{tool} exit {rc}）")
         return 1
     print(f"结果：PASS（{len(selected)} 个测试文件）")
     if uncovered:

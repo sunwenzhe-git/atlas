@@ -377,3 +377,89 @@ def test_full_shards_merge_audit_junit_and_marker(tmp_path: Path) -> None:
     marker = json.loads((out_dir / f"full-suite-ok-{head}.json").read_text(encoding="utf-8"))
     assert marker["shards"] == 2 and marker["skip_audit_passed"] is True
     pd.check_marker_and_junit(root=repo, mode="full", out_dir=out_dir)
+
+
+def _workflow_full_suite_shards(yml_text: str) -> dict[str, int]:
+    """按 job/step 结构解析 tests.yml 中各轨 `Run full pytest suite` 的 `--shards` 值。"""
+    import re
+
+    shards: dict[str, int] = {}
+    in_jobs = False
+    cur_job = ""
+    cur_step = ""
+    for line in yml_text.splitlines():
+        if line == "jobs:":
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if line and not line.startswith(" "):
+            break
+        m_job = re.match(r"^  ([a-zA-Z0-9_-]+):\s*$", line)
+        if m_job:
+            cur_job = m_job.group(1)
+            cur_step = ""
+            continue
+        m_step = re.match(r"^      - name:\s*(.+?)\s*$", line)
+        if m_step:
+            cur_step = m_step.group(1)
+            continue
+        if cur_step == "Run full pytest suite" and "--shards" in line:
+            m_sh = re.search(r"--shards\s+(\d+)", line)
+            if m_sh:
+                shards[cur_job] = int(m_sh.group(1))
+    return shards
+
+
+def test_split_full_files_uses_runtime_weights_and_windows_shards_4(tmp_path: Path) -> None:
+    """M469：_split_full_files 按实测耗时权重 LPT 分片（封顶 15.0s）且 tests.yml Windows 两轨为 --shards 4。"""
+    (tmp_path / "tests").mkdir(parents=True, exist_ok=True)
+    # 4 个高权重极小文件 + 1 个低权重超大文件 + 1 个未登记小文件
+    sizes = {
+        "tests/test_atlas_workflow.py": 20,
+        "tests/test_apply_record.py": 20,
+        "tests/test_atlas_solution.py": 20,
+        "tests/test_atlas_review.py": 20,
+        "tests/test_validators.py": 300_000,
+        "tests/test_atlas_verify.py": 20,
+        "tests/test_unregistered_huge.py": 600_000,
+        "tests/test_unregistered_huge2.py": 600_000,
+    }
+    for rel, sz in sizes.items():
+        (tmp_path / rel).write_bytes(b"a" * sz)
+
+    heavy = [
+        "tests/test_atlas_workflow.py",
+        "tests/test_apply_record.py",
+        "tests/test_atlas_solution.py",
+        "tests/test_atlas_review.py",
+    ]
+    buckets = pd._split_full_files(
+        tmp_path, [*heavy, "tests/test_validators.py", "tests/test_unregistered_huge.py"], 4
+    )
+    assert len(buckets) == 4 and all(buckets)
+    heavy_bucket_ids = {
+        next(i for i, b in enumerate(buckets) if h in b) for h in heavy
+    }
+    assert len(heavy_bucket_ids) == 4, buckets
+
+    # 验证未登记大文件权重封顶 15.0（低于 test_atlas_verify.py 的 17.7）
+    cap_buckets = pd._split_full_files(
+        tmp_path,
+        [
+            "tests/test_atlas_review.py",
+            "tests/test_atlas_verify.py",
+            "tests/test_unregistered_huge.py",
+            "tests/test_unregistered_huge2.py",
+        ],
+        2,
+    )
+    review_bucket = next(b for b in cap_buckets if "tests/test_atlas_review.py" in b)
+    assert review_bucket == ["tests/test_atlas_review.py"], cap_buckets
+
+    # 按 job/step 核验 tests.yml 分片数：两条 Windows 全量轨 = 4，POSIX 保持 2
+    yml = (PKG_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    shards = _workflow_full_suite_shards(yml)
+    assert shards.get("windows") == 4, shards
+    assert shards.get("windows-native") == 4, shards
+    assert shards.get("posix") == 2, shards
