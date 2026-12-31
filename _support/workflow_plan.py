@@ -1237,6 +1237,42 @@ def _is_table_separator(cells: list[str] | None) -> bool:
     return all(re.fullmatch(r":?-{1,}:?", c or "") and "-" in (c or "") for c in cells)
 
 
+_SNAPSHOT_MAP_LINE_RE = re.compile(
+    r"^[ \t]*(?:[A-Za-z0-9][A-Za-z0-9._-]*|__global__)[ \t]*[：:][ \t]*(?:"
+    r"sha256:[0-9a-fA-F]{64}"
+    r"|\S.*?[ \t]+@[ \t]+[0-9a-fA-F]{4,64}[ \t]+sha256:[0-9a-fA-F]{64}"
+    r")[ \t]*$")
+
+
+def _leading_snapshot_map_lines(raw_lines: list[str]) -> set[int]:
+    """前导 `fact_snapshot`（值为空或「如下」）紧接的连续完整映射行下标（#185）。"""
+    skip: set[int] = set()
+    i, n = 0, len(raw_lines)
+    while i < n and not raw_lines[i].strip():
+        i += 1
+    if i < n and _LEADING_H1_RE.match(raw_lines[i]):
+        i += 1
+        while i < n and not raw_lines[i].strip():
+            i += 1
+    while i < n:
+        line = raw_lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        m = _LEADING_META_KEY_RE.match(line)
+        if not m:
+            break
+        if m.group(1).strip() == "fact_snapshot" and line[m.end():].strip() in ("", "如下"):
+            j = i + 1
+            while j < n and _SNAPSHOT_MAP_LINE_RE.match(raw_lines[j]):
+                skip.add(j)
+                j += 1
+            i = j
+            continue
+        i += 1
+    return skip
+
+
 def _extract_requirement_entries(text: str, *, allow_zero: bool = False) -> list[dict]:
     """从需求正文提取条目（RFC-20261222-01：四列表 `ID | 页码 | 章节 | 原文`）。
 
@@ -1244,7 +1280,12 @@ def _extract_requirement_entries(text: str, *, allow_zero: bool = False) -> list
     单行即条目（不跨行折叠）；无来源列值写 `—`；原文含未转义 `|` ⇒ 整条拒绝。
     条目数为 0（除非 allow_zero）或 >999 ⇒ PlanError。
     """
-    lines = strip_fences(str(text or "")).splitlines()
+    clean_text = str(text or "").removeprefix("\ufeff")
+    raw_list = clean_text.splitlines()
+    skip_idx = _leading_snapshot_map_lines(raw_list)
+    for idx in skip_idx:
+        raw_list[idx] = ""
+    lines = strip_fences("\n".join(raw_list)).splitlines()
     raw: list[dict] = []
     structured = False
     i = 0

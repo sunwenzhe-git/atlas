@@ -1539,33 +1539,102 @@ def _group_hint_direct(tasks_root: Path, unit: str) -> str:
             "（`atlas workflow status` 逐卡给下一步命令）。")
 
 
-def _safe_archived_base_ref(root: Path, meta: object) -> str:
-    """从归档卡元数据安全推导逻辑 `<base>` 路径，任一异常回退占位 `<base>`（#175）。"""
-    if not isinstance(meta, dict):
-        return "<base>"
-    raw = meta.get("requirement_root")
-    if not isinstance(raw, str):
-        return "<base>"
-    val = raw.strip()
-    if (not val or val.startswith("-") or val.startswith("/") or val.startswith("\\")
-            or any(ch.isspace() or ord(ch) < 32 or ch in ";|&$`<>\"'()[]" for ch in val)):
-        return "<base>"
-    parts = val.replace("\\", "/").split("/")
-    if ".." in parts:
-        return "<base>"
+def _archived_safe_base_dir(root: Path, raw: object) -> Path | None:
+    """规范仓根相对路径 + 未解析逐级拒 symlink，解析唯一落点并还原物理根需求（#183）。"""
+    if not isinstance(raw, str) or not raw or raw != raw.strip():
+        return None
+    if (raw.startswith(("/", "\\", "-")) or "\\" in raw
+            or (len(raw) >= 2 and raw[1] == ":")
+            or any(ch.isspace() or ord(ch) < 32 or ch in ";|&$`<>\"'()[]" for ch in raw)):
+        return None
+    parts = raw.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
     try:
-        root_res = root.resolve()
-        cand = (root_res / val).resolve()
+        root_res = Path(root).resolve()
+        cur = root_res
+        for part in parts:
+            cur = cur / part
+            if cur.is_symlink():
+                return None
+        cand = cur.resolve()
         cand.relative_to(root_res)
-        base_dir = requirement_lineage_base(cand)
-        base_rel = base_dir.resolve().relative_to(root_res).as_posix()
-        norm_parts = base_rel.split("/")
-        # 已删除的变更/缺陷节点可能无法还原 base，直接回退占位避免把 changes/bugs 误作 base。
-        if "changes" in norm_parts or "bugs" in norm_parts:
-            return "<base>"
-        return base_rel
-    except (LayoutError, PlanError, OSError, ValueError):
-        return "<base>"
+        resolved = resolve_requirement_root(root_res, cand)
+        if resolved is None:
+            return None
+        base = requirement_lineage_base(resolved).resolve()
+        base.relative_to(_requirements_base(root_res))
+        return base
+    except (OSError, RuntimeError, ValueError, LayoutError, PlanError):
+        return None
+
+
+def _archived_increment_hint(root: Path, task: object) -> str:
+    """归档 completed 卡的增量指路：跨仓只指父仓，单仓合格活跃根指裸 slug 命令（#183/#184）。"""
+    fallback = "；请核对所属仓与根需求状态、类型后从对应仓增量入口处理"
+    if not isinstance(task, dict):
+        return fallback
+    solution_meta = task.get("meta")
+    ptr_flag = False
+    ptr_broken = False
+    if isinstance(solution_meta, dict):
+        if "solution" in solution_meta:
+            sv = solution_meta.get("solution")
+            if isinstance(sv, str) and sv.strip():
+                ptr_flag = True
+            else:
+                ptr_broken = True
+    elif "meta" in task:
+        ptr_broken = True
+
+    base_dir: Path | None = None
+    fields: dict[str, str] = {}
+    try:
+        cand = _archived_safe_base_dir(root, task.get("requirement_root"))
+        if cand is not None:
+            fields = read_requirement_fields(cand)
+            base_dir = cand
+    except (OSError, RuntimeError, ValueError, LayoutError, PlanError):
+        base_dir, fields = None, {}
+
+    kind = fields.get("类型", "")
+    if ptr_flag or kind == "跨仓子需求":
+        return (
+            "；若需变更既有父需求，请在父仓根目录核对 `atlas.solution.yaml` 与父需求 `items.md` "
+            "并在父仓根目录执行（或显式传 `--root <父仓路径>`）："
+            "`atlas solution requirement change --requirement <父REQ-id> --id CHG-YYYYMMDD-NN "
+            '--related <父REQ-id>#R-NN --from-file "<path>" --dry-run` 或缺陷用 '
+            '`atlas solution requirement bug --requirement <父REQ-id> --id BUG-YYYYMMDD-NN '
+            '--related <父REQ-id>#R-NN --from-file "<path>" --dry-run`'
+            "（两处 `<父REQ-id>` 取同一父需求，`#R-NN` 取父需求实际条目 ID；`<path>` 填父仓根相对路径"
+            "或绝对路径；`--stage` 省略默认 `prod`，非生产阶段补 `--stage integration` 或 `--stage test`；"
+            "预览核实后将 `--dry-run` 换成 `--apply`，收口用 `atlas solution requirement close`）"
+        )
+    if ptr_broken or base_dir is None:
+        return fallback
+    try:
+        rel = base_dir.relative_to(_requirements_base(root)).parts
+        root_res = Path(root).resolve()
+        base_rel = base_dir.relative_to(root_res).as_posix()
+    except (OSError, ValueError, LayoutError):
+        return fallback
+    status = fields.get("状态", "")
+    if "archive" in rel:
+        return "；根需求实体已归档只读，请勿在其下新建增量，如需继续请先核对所属仓与根需求"
+    if len(rel) != 1 or kind not in ("", "初始需求") or status not in ("已确认", "已拆", "已收口"):
+        return fallback
+    slug = base_dir.name
+    return (
+        f"；若本需求已收口且需追加变更，请勿用 `atlas workflow requirement` "
+        f"新建平级初始需求，改用 `atlas change --unit CHG-YYYYMMDD-NN "
+        f'--requirement {slug}#R-NN --report "<path>" '
+        f'--stage <prod|integration|test> --dry-run`；追加缺陷用 '
+        f'`atlas bug --unit BUG-YYYYMMDD-NN --requirement {slug}#R-NN --report "<path>" '
+        f"--stage <prod|integration|test> --dry-run`"
+        f"（将 `#R-NN` 换为根 `items.md` 实际条目 ID、`<path>` 换为真实报告路径，"
+        f"预览核实后去掉 `--dry-run` 正式执行）在 `{base_rel}/changes/`（或 `bugs/`）下建增量节点后再走 "
+        f"plan/dispatch/verify"
+    )
 
 
 def _verify_requirement_gate(args: argparse.Namespace, root: Path,
@@ -1597,20 +1666,7 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
                             "（切勿手工 mv 覆盖已存在目录）"
                         )
                         if st == "completed":
-                            base_ref = _safe_archived_base_ref(root, meta)
-                            msg += (
-                                f"；若本需求已收口且需追加变更，请勿用 `atlas workflow requirement` "
-                                f"新建平级初始需求，改用 `atlas change --unit CHG-YYYYMMDD-NN "
-                                f"--requirement {base_ref}#R-NN --report <path> "
-                                f"--stage <prod|integration|test>`（将 `#R-NN` 换为实际条目 ID；"
-                                f"缺陷改用 `--unit BUG-YYYYMMDD-NN --kind 缺陷` 或 `atlas bug`）"
-                                f"在 `{base_ref}/changes/`（或 `bugs/`）下建增量节点后再走 "
-                                f"plan/dispatch/verify"
-                            )
-                            if (isinstance(meta, dict)
-                                    and isinstance(meta.get("meta"), dict)
-                                    and meta["meta"].get("solution")):
-                                msg += "（跨仓子需求请回父仓走 `atlas solution requirement create`）"
+                            msg += _archived_increment_hint(root, meta)
                         return _verify_paused(args, args.unit, "no_task_card", msg + "。")
         return _verify_paused(
             args, args.unit, "no_task_card",

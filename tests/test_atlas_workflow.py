@@ -6331,61 +6331,197 @@ def test_finish_prechecks_change_merge_before_archive_and_verify_detects_archive
 
 
 def test_verify_archived_completed_card_guides_atlas_change(tmp_path: Path) -> None:
-    """M450（RFC-20261231-02 子案 A / #175）：归档 `completed` 卡执行 `verify` 保持 rc=2，
-    保留 `finish` 重试指引并追加完整必填参数的 `atlas change` 增量入口指引；
-    脏 `requirement_root` 与已删变更节点安全回退 `<base>`；非 `completed` 卡不提示 `atlas change`。"""
+    """M450（RFC-20261231-02 子案 A / #175；RFC-20261231-05 子案 A / #183 #184）：归档 `completed` 卡
+    `verify` 保持 rc=2、`no_task_card` 与原 `finish` 重试指引；单仓合格活跃根输出裸 slug#R-NN 的
+    完整 `atlas change`/`atlas bug` 预览模板且经真实 CLI 预览 rc=0 落点正确零写盘；跨仓指针或
+    `跨仓子需求` 类型只输出父仓 `change`/`bug` 预览模板且经真实父仓 CLI 预览 rc=0；候选/归档/非规范
+    路径/链接别名/已删节点/损坏 meta 不给可执行本地命令且不回显脏值；非 `completed` 不提示。"""
+    import shlex
+
+    def fill(template: str, req: str, num: str, report: str) -> list[str]:
+        s = (template.replace("#R-NN", "#R-01").replace("YYYYMMDD-NN", num)
+             .replace("<prod|integration|test>", "test").replace("<path>", report)
+             .replace("<父REQ-id>", req))
+        return shlex.split(s)
+
     root = _git_repo(tmp_path)
     make_clean_project(root)
-    base_dir = root / "product" / "requirements" / "demo"
-    base_dir.mkdir(parents=True, exist_ok=True)
-    (base_dir / "requirement.md").write_text(
-        "# Demo\n\n**类型**：初始需求\n**状态**：已收口\n", encoding="utf-8")
-    (base_dir / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
-    chg_dir = base_dir / "changes" / "CHG-20261231-01"
+    reqs = root / "product" / "requirements"
+    for slug, kind, status in (
+        ("demo", "初始需求", "已收口"), ("cand", "初始需求", "候选"),
+        ("nostatus", "初始需求", ""), ("xc", "跨仓子需求", "已收口"),
+    ):
+        d = reqs / slug
+        d.mkdir(parents=True, exist_ok=True)
+        st_line = f"**状态**：{status}\n" if status else ""
+        (d / "requirement.md").write_text(
+            f"# {slug}\n\n**类型**：{kind}\n{st_line}", encoding="utf-8")
+        (d / "items.md").write_text(
+            "| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
+    chg_dir = reqs / "demo" / "changes" / "CHG-20261231-01"
     chg_dir.mkdir(parents=True, exist_ok=True)
     (chg_dir / "requirement.md").write_text(
         "# C\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n**状态**：已收口\n", encoding="utf-8")
+    arch_base = reqs / "archive" / "2026-12" / "archbase"
+    arch_base.mkdir(parents=True, exist_ok=True)
+    (arch_base / "requirement.md").write_text(
+        "# A\n\n**类型**：初始需求\n**状态**：已收口\n", encoding="utf-8")
+    try:
+        os.symlink("demo", reqs / "alias", target_is_directory=True)
+        os.symlink("loop", reqs / "loop", target_is_directory=True)
+    except OSError:
+        pass
 
     arch_root = root / ".atlas" / "tasks" / "archive" / "2026-12"
-    for uid, payload in (
-        ("T-DONE", {"id": "T-DONE", "status": "completed",
-                    "requirement_root": "product/requirements/demo/changes/CHG-20261231-01"}),
-        ("T-DIRTY", {"id": "T-DIRTY", "status": "completed",
-                     "requirement_root": "product/requirements/demo; rm -rf /"}),
-        ("T-GONE", {"id": "T-GONE", "status": "completed",
-                    "requirement_root": "product/requirements/demo/changes/CHG-20990101-99"}),
-        ("T-SOL", {"id": "T-SOL", "status": "completed",
-                   "requirement_root": "product/requirements/demo",
-                   "meta": {"solution": "sol-demo"}}),
-        ("T-OPEN", {"id": "T-OPEN", "status": "in_progress",
-                    "requirement_root": "product/requirements/demo"}),
-    ):
+    cases = [
+        ("T-DONE", "product/requirements/demo/changes/CHG-20261231-01", None, "local"),
+        ("T-BASE", "product/requirements/demo", None, "local"),
+        ("T-SOL-PTR", "product/requirements/gone-member", {"solution": "sol-1", "requirement": "REQ-777"}, "solution"),
+        ("T-SOL-BOTH", "product/requirements/xc", {"solution": "sol-1"}, "solution"),
+        ("T-SOL", "product/requirements/xc", None, "solution"),
+        ("T-SOL-DEMO", "product/requirements/demo", {"solution": "sol-demo"}, "solution"),
+        ("T-CAND", "product/requirements/cand", None, "none"),
+        ("T-NOSTATUS", "product/requirements/nostatus", None, "none"),
+        ("T-ARCHBASE", "product/requirements/archbase", None, "none"),
+        ("T-DIRTY", "product/requirements/demo; rm -rf /", None, "none"),
+        ("T-DOT", "./product/requirements/demo", None, "none"),
+        ("T-DOUBLES", "product//requirements/demo", None, "none"),
+        ("T-TRAIL", "product/requirements/demo/", None, "none"),
+        ("T-ABS", str(reqs / "demo"), None, "none"),
+        ("T-ALIAS", "product/requirements/alias", None, "none"),
+        ("T-LOOP", "product/requirements/loop", None, "none"),
+        ("T-GONE", "product/requirements/demo/changes/CHG-20990101-99", None, "none"),
+        ("T-META-BAD", "product/requirements/demo", "broken", "none"),
+        ("T-SOL-WS", "product/requirements/demo", {"solution": "   "}, "none"),
+        ("T-OPEN", "product/requirements/demo", None, "open"),
+    ]
+    for uid, rroot, m, _ in cases:
         d = arch_root / uid
         d.mkdir(parents=True, exist_ok=True)
+        payload = {"id": uid, "status": "in_progress" if _ == "open" else "completed",
+                   "requirement_root": rroot}
+        if m is not None:
+            payload["meta"] = m
         (d / "task.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    p_done = run(root, "verify", "--unit", "T-DONE")
-    assert p_done.returncode == 2
-    assert "已归档于" in p_done.stderr and "atlas workflow finish --unit T-DONE" in p_done.stderr
-    assert "atlas change --unit CHG-YYYYMMDD-NN --requirement product/requirements/demo#R-NN" in p_done.stderr
-    assert "--report <path>" in p_done.stderr and "--stage <prod|integration|test>" in p_done.stderr
+    null_meta_dir = arch_root / "T-META-NULL"
+    null_meta_dir.mkdir(parents=True, exist_ok=True)
+    (null_meta_dir / "task.json").write_text(json.dumps(
+        {"id": "T-META-NULL", "status": "completed",
+         "requirement_root": "product/requirements/demo", "meta": None}), encoding="utf-8")
+    p_null_meta = run(root, "verify", "--unit", "T-META-NULL")
+    assert p_null_meta.returncode == 2 and "atlas change --unit " not in p_null_meta.stderr
+    assert "atlas bug --unit " not in p_null_meta.stderr and "--requirement" not in p_null_meta.stderr
 
-    p_dirty = run(root, "verify", "--unit", "T-DIRTY")
-    assert p_dirty.returncode == 2 and "rm -rf" not in p_dirty.stderr
-    assert "--requirement <base>#R-NN" in p_dirty.stderr
+    report_file = root / "报告 草稿.md"
+    report_file.write_text("变更说明。\n", encoding="utf-8")
+    for uid, _rroot, _m, expect in cases:
+        p = run(root, "verify", "--unit", uid)
+        assert p.returncode == 2 and "Traceback" not in p.stderr, (uid, p.stderr)
+        assert "已归档于" in p.stderr and f"atlas workflow finish --unit {uid}" in p.stderr
+        local_change = "atlas change --unit " in p.stderr
+        local_bug = "atlas bug --unit " in p.stderr
+        if expect == "local":
+            assert local_change and local_bug and "--requirement demo#R-NN" in p.stderr
+            assert "product/requirements/demo#" not in p.stderr
+        elif expect == "solution":
+            assert not local_change and not local_bug
+            assert "atlas solution requirement create" not in p.stderr
+            assert "sol-1" not in p.stderr and "REQ-777" not in p.stderr and "sol-demo" not in p.stderr
+            assert "父仓根目录" in p.stderr and "--dry-run" in p.stderr and "--apply" in p.stderr
+            assert "atlas solution requirement change " in p.stderr and "atlas solution requirement bug " in p.stderr
+        else:
+            assert not local_change and not local_bug, (uid, p.stderr)
+            assert "--requirement" not in p.stderr
+            assert "rm -rf" not in p.stderr and "alias" not in p.stderr and "product//" not in p.stderr
 
-    p_gone = run(root, "verify", "--unit", "T-GONE")
-    assert p_gone.returncode == 2 and "--requirement <base>#R-NN" in p_gone.stderr
+    # 反例：带目录前缀的关联需求仍被真实增量入口拒绝。
+    bad = subprocess.run(
+        [sys.executable, str(SCRIPT.parent / "atlas_change.py"), "--root", str(root),
+         "--unit", "CHG-20261231-91", "--requirement", "product/requirements/demo#R-01",
+         "--report", str(report_file), "--stage", "test", "--dry-run"],
+        cwd=root, capture_output=True, text=True)
+    assert bad.returncode == 2
 
-    p_sol = run(root, "verify", "--unit", "T-SOL")
-    assert p_sol.returncode == 2 and "atlas solution requirement create" in p_sol.stderr
+    # 从真实提示提取命令，仅替换占位参数后交给真实 CLI 预览。
+    stderr_local = run(root, "verify", "--unit", "T-BASE").stderr
+    for cli, sub, prefix in (("atlas_change.py", "change", "CHG-"), ("atlas_bug.py", "bug", "BUG-")):
+        m = re.search(rf"`(atlas {sub} [^`]+)`", stderr_local)
+        assert m is not None, stderr_local
+        argv = fill(m.group(1), "", "20261231-91", str(report_file))[2:]
+        p = subprocess.run([sys.executable, str(SCRIPT.parent / cli), "--root", str(root), *argv],
+                           cwd=root, capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        body = json.loads(p.stdout)
+        container = "changes" if sub == "change" else "bugs"
+        assert body["status"] == "preview"
+        assert body["requirement_root"] == f"product/requirements/demo/{container}/{prefix}20261231-91"
+        assert not (root / body["requirement_root"]).exists()
 
-    p_open = run(root, "verify", "--unit", "T-OPEN")
-    assert p_open.returncode == 2 and "atlas change" not in p_open.stderr
+    # 归档卡的 --json / --dry-run 契约保持。
+    pj = run(root, "verify", "--unit", "T-SOL-PTR", "--json", "--dry-run")
+    assert pj.returncode == 2 and json.loads(pj.stdout)["paused_reason"] == "no_task_card"
+    assert "atlas solution requirement change " in pj.stderr
+    assert not list((root / ".atlas" / "tasks" / "archive" / "2026-12" / "T-SOL-PTR").glob("attempts*"))
+
+    # 自定义资产根同样取根目录短名。
+    (tmp_path / "custom").mkdir()
+    croot = _git_repo(tmp_path / "custom")
+    (croot / "atlas.config.yaml").write_text(
+        "version: 1\nlayout:\n  assets_root: custom-assets\n", encoding="utf-8")
+    cd = croot / "custom-assets" / "requirements" / "cdemo"
+    cd.mkdir(parents=True)
+    (cd / "requirement.md").write_text("# C\n\n**类型**：初始需求\n**状态**：已收口\n", encoding="utf-8")
+    (cd / "items.md").write_text("| ID | 原文 |\n|---|---|\n| R-01 | x |\n", encoding="utf-8")
+    ca = croot / ".atlas" / "tasks" / "archive" / "2026-12" / "T-CUSTOM"
+    ca.mkdir(parents=True)
+    (ca / "task.json").write_text(json.dumps(
+        {"id": "T-CUSTOM", "status": "completed", "requirement_root": "custom-assets/requirements/cdemo"}),
+        encoding="utf-8")
+    pc = run(croot, "verify", "--unit", "T-CUSTOM")
+    assert pc.returncode == 2 and "--requirement cdemo#R-NN" in pc.stderr
+
+    # 真实合法父仓：从 T-SOL-PTR 提示提取命令，在父仓根执行预览。
+    sroot = tmp_path / "sol-root"
+    (sroot / "product" / "facts").mkdir(parents=True)
+    (sroot / "product" / "facts" / "solution-facts.md").write_text(
+        "# solution\n\n| AC ID | 场景 | 回指规则 |\n|---|---|---|\n| AC-SOLUTION-001 | G | R-1 |\n",
+        encoding="utf-8")
+    (sroot / "atlas.config.yaml").write_text(
+        "version: 1\nlayout:\n  assets_root: product\n", encoding="utf-8")
+    (sroot / "atlas.solution.yaml").write_text(
+        "version: 2\nsolution: sol-x\nmode: federated\n"
+        "definition:\n  domain: solution\n  path: product/facts/solution-facts.md\n"
+        "acceptance_cutover: 2027-03-31\nmin_atlas: 0.4.0\ncontracts: []\n"
+        "members:\n  - name: web\n    path: web\n    assets: member\n    kind: frontend\n"
+        "requirements:\n  - id: REQ-777\n    member: web\n    task_slug: req-777-web\n"
+        "    acs: AC-SOLUTION-001\n    requirement_root: product/requirements/req-777-web\n",
+        encoding="utf-8")
+    preq = sroot / "product" / "requirements" / "REQ-777"
+    preq.mkdir(parents=True)
+    (preq / "requirement.md").write_text(
+        "# P\n**类型**：初始需求\n**状态**：已确认\n", encoding="utf-8")
+    (preq / "items.md").write_text(
+        "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n| R-01 | — | — | x |\n", encoding="utf-8")
+    (sroot / "parent report.md").write_text("父仓增量说明。\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=sroot, check=True)
+    sscript = SCRIPT.parent / "atlas_solution.py"
+    stderr_sol = run(root, "verify", "--unit", "T-SOL-PTR").stderr
+    for sub, num in (("change", "20261231-95"), ("bug", "20261231-95")):
+        m = re.search(rf"`(atlas solution requirement {sub} [^`]+)`", stderr_sol)
+        assert m is not None, stderr_sol
+        argv = fill(m.group(1), "REQ-777", num, "parent report.md")[2:]
+        p = subprocess.run([sys.executable, str(sscript), *argv], cwd=sroot, capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        container = "changes" if sub == "change" else "bugs"
+        node_id = f"CHG-{num}" if sub == "change" else f"BUG-{num}"
+        assert f"product/requirements/REQ-777/{container}/{node_id}" in p.stdout
+        assert not (sroot / "product" / "requirements" / "REQ-777" / container / node_id).exists()
+    assert not list(sroot.rglob("changes")) and not list(sroot.rglob("bugs"))
 
 
 def test_requirement_from_file_strips_duplicate_header(tmp_path: Path) -> None:
-    """M451（RFC-20261231-02 子案 B / #176）：`--from-file`（含 UTF-8 BOM）传入自带前导 H1、
+    """M451（RFC-20261231-02 子案 B / #176；RFC-20261231-05 子案 B / #185）：`--from-file`（含 UTF-8 BOM）传入自带前导 H1、
     固定头碰撞键（含交错在非碰撞键之后的 `**状态**`）与围栏/深处示例时，产出仅保留单个 H1 与
     单个 `**状态**`/`**类型**`、原地保留非碰撞键，stderr 打印剥离键值 INFO 且 `--json` 保持 5 键；
     `render_requirement_doc` 碰撞 `fact_snapshot` 时整段剥离映射行且遇空行即停。"""
@@ -6438,6 +6574,65 @@ def test_requirement_from_file_strips_duplicate_header(tmp_path: Path) -> None:
         body="```md\n# 示例\n**状态**：已确认\n```\n",
     )
     assert "```md\n# 示例\n**状态**：已确认\n```" in fenced, fenced
+
+    # RFC-20261231-05 子案 B / #185：前导 fact_snapshot 完整映射行不占条目号，确认稿保留快照。
+    from _support.workflow_plan import (
+        PlanError as WfPlanError, create_requirement_root, extract_requirement_entries,
+    )
+    sha_a = "a" * 64
+    sha_b = "B" * 64
+    prod_line = f"domain-a：custom facts/domain a-facts.md @ e454ab6 sha256:{sha_b}"
+    draft_b = root / "draft-snapshot.md"
+    draft_b.write_bytes((
+        "\ufeff# 快照草稿\n**affected_domains**：domain-a\n**fact_snapshot**：如下\n"
+        f"{prod_line}\n__global__：sha256:{sha_a}\n\n正文需求一。\n正文需求二：保留。\n"
+    ).encode("utf-8"))
+    pb = run(root, "requirement", "--slug", "fs-multi", "--from-file", str(draft_b), "--json")
+    assert pb.returncode == 0, pb.stdout + pb.stderr
+    assert json.loads(pb.stdout)["items"] == 2
+    fb = root / json.loads(pb.stdout)["requirement_root"]
+    items_text = (fb / "items.md").read_text(encoding="utf-8")
+    assert "| R-01 | — | — | 正文需求一。 |" in items_text
+    assert "| R-02 | — | — | 正文需求二：保留。 |" in items_text
+    assert "条目总数：2" in items_text and "sha256:" not in items_text
+    doc_b = (fb / "requirement.md").read_text(encoding="utf-8")
+    assert doc_b.count("# 快照草稿") == 1, doc_b
+    assert prod_line in doc_b and "sha256:" + sha_a in doc_b and "**affected_domains**：domain-a" in doc_b
+
+    short_draft = f"\ufeff**fact_snapshot**：\n  domain-a：sha256:{sha_a}\n\n正文需求描述一行。"
+    assert extract_requirement_entries(short_draft) == extract_requirement_entries(
+        short_draft.removeprefix("\ufeff")) == [
+        {"page": "—", "section": "—", "text": "正文需求描述一行。", "id": "R-01"}]
+    pr = run(root, "requirement", "--slug", "fs-text", "--text", short_draft, "--json")
+    assert pr.returncode == 0 and json.loads(pr.stdout)["items"] == 1
+
+    # 停止边界：空行/键/标题/围栏后的同形行保留，非快照值不开启映射，正文深处示例不动。
+    boundary_cases = [
+        (f"**fact_snapshot**：如下\n__global__: sha256:{sha_a}\n\nkeep-a：sha256:{sha_a}\n", 1, "keep-a：sha256:" + sha_a),
+        (f"**fact_snapshot**：如下\n说明：普通正文句\n", 1, "说明：普通正文句"),
+        (f"**fact_snapshot**：无\ndomain-a：sha256:{sha_a}\n", 1, f"domain-a：sha256:{sha_a}"),
+        (f"**fact_snapshot**：\n## 小节\ndomain-a：sha256:{sha_a}\n", 1, f"domain-a：sha256:{sha_a}"),
+        (f"正文先写。\n**fact_snapshot**：如下\ndomain-a：sha256:{sha_a}\n", 2, f"domain-a：sha256:{sha_a}"),
+        (f"**fact_snapshot**：\n```\n", 0, ""),
+        (f"#\t标题\n**fact_snapshot**：\n  domain-a：sha256:{sha_a}\n\n正文。", 1, "正文。"),
+        (f"**fact_snapshot**：\n  domain-a ： sha256:{sha_a}\n\n正文。", 1, "正文。"),
+    ]
+    for src, expected_n, must_keep in boundary_cases:
+        if expected_n == 0:
+            with pytest.raises(WfPlanError):
+                extract_requirement_entries(src)
+            continue
+        got = extract_requirement_entries(src)
+        assert len(got) == expected_n, (src, got)
+        if must_keep:
+            assert must_keep in [item["text"] for item in got], (src, got)
+
+    with pytest.raises(WfPlanError):
+        create_requirement_root(root, "fs-only", text=f"**fact_snapshot**：\n  domain-a：sha256:{sha_a}\n")
+    assert not (root / "product" / "requirements" / "fs-only").exists()
+    assert create_requirement_root(
+        root, "fs-zero", text=f"**fact_snapshot**：\n  domain-a：sha256:{sha_a}\n",
+        allow_empty_items=True, dry_run=True)["items"] == 0
 
 
 def test_root_requirement_type_comment_explains_base_identity() -> None:
