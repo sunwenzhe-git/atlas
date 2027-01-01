@@ -74,6 +74,8 @@ from _support.workflow_plan import (  # noqa: E402
     render_prd_markdown, write_coverage_matrix, atomic_write_json,
     CLAIM_NONE_MARKER, _valid_requirement_dir, _archived_slug_collisions,
     read_requirement_fields, _requirements_base, UNIT_RE, COVERAGE_MATRIX_FILE,
+    requirement_item_ids, render_claim_items_text, render_coverage_matrix_text,
+    claim_table_item_ids,
 )
 from _support.workflow_verify import (  # noqa: E402
     coverage_matrix_findings, requirement_root_findings, read_requirement_status,
@@ -85,7 +87,7 @@ from _support.workflow_dispatch import (  # noqa: E402
 )
 from _support.workflow_finish import (  # noqa: E402
     finish_task, check_task_review_passed, FinishError, archive_task, archive_month, delivery_summary, record_delivery,
-    archive_context, _archive_index_edits,
+    archive_context, _archive_index_edits, read_delivery,
     scan_review_rounds, deferred_open_count, staged_files, review_allowed_extras,
     _attempt_written_hashes,
     _reindex_archived_card, archive_index_reminder, latest_review_dir, review_report_state
@@ -136,43 +138,36 @@ def _read_tasks_root(root: Path) -> Path:
 _ORPHAN_GUARD_NAMES = ("dispatch.md", "deferred.md", "attempts.jsonl", VERIFY_CHECK_FILE)
 
 
-def _table_data_rows(text: str) -> list[list[str]]:
-    """解析第一张首列为 ID 的 Markdown 表的数据行（跳过表头/分隔行）。"""
-    lines = text.splitlines()
-    header_idx = None
-    for i, line in enumerate(lines):
-        s = line.strip()
-        if not s.startswith("|"):
-            continue
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and cells[0] == "ID":
-            header_idx = i
-            break
-    if header_idx is None:
-        return []
-    rows: list[list[str]] = []
-    j = header_idx + 1
-    while j < len(lines):
-        s = lines[j].strip()
-        if not s.startswith("|"):
-            break
-        cells = [c.strip() for c in s.strip("|").split("|")]
-        if cells and all(set(c) <= set("-: ") for c in cells) and any("-" in c for c in cells):
-            j += 1
-            continue
-        if cells and cells[0].strip():
-            rows.append(cells)
-        j += 1
-    return rows
+def _expected_claim_items_text(root: Path, meta: dict) -> str | None:
+    """按当前 meta 重生成领取表骨架全文（RFC-20270101-01 子案 A）。
+
+    split 卡用 `split_entries`，单卡用落点 `items.md` 的全部条目 ID；输入无法确定
+    （缺 `requirement_root` / 落点不可解析 / 条目表不可读）⇒ None，调用方按人工内容保护。
+    """
+    root_ref = meta.get("requirement_root")
+    if not isinstance(root_ref, str) or not root_ref.strip():
+        return None
+    task = {"title": meta.get("title") or ""}
+    split_entries = meta.get("split_entries")
+    if isinstance(split_entries, list):
+        entries: list[str] | None = [str(x) for x in split_entries]
+    else:
+        resolved = resolve_requirement_root(root, root_ref)
+        if resolved is None:
+            return None
+        entries = requirement_item_ids(resolved)
+        if entries is None:
+            return None
+    return render_claim_items_text(task, root_ref, entries)
 
 
-def _orphan_guards(card_dir: Path) -> list[str]:
-    """孤儿卡删除守卫（#87 评审 B1 + RFC-20261221-02）。
+def _orphan_guards(card_dir: Path, root: Path | None = None) -> list[str]:
+    """孤儿卡删除守卫（#87 评审 B1 + RFC-20261221-02 + RFC-20270101-01 子案 A）。
 
-    既有保全物之外按形态保护人工内容：只扫表格分隔行之后的数据行；
-    `requirement-items.md` 任何数据行不满足机器行形态（2 列且来源 == 逻辑落点#ID，
-    split_entries 缺失/直填 4 列表按人工保守保护）或 ID 集 ≠ split_entries；
-    `coverage-matrix.md` 含任何数据行 → 保护。
+    既有保全物之外按形态保护人工内容：`requirement-items.md` 与 `coverage-matrix.md`
+    **整文件等于生成器输出**才算纯机器骨架——按当前 meta 重生成两份骨架逐字节比对，
+    任一不等（人工行 / 改格值 / 删行 / `CLAIM_NONE_MARKER` / 表外文本 / 落点条目已变）
+    ⇒ 保护。只采样数据行不够：三步出口做到一半、表外备注都会被误判成骨架。
     """
     guards = [name for name in _ORPHAN_GUARD_NAMES if (card_dir / name).exists()]
     if (card_dir / "work").is_dir():
@@ -186,36 +181,22 @@ def _orphan_guards(card_dir: Path) -> list[str]:
                 meta = loaded
         except (OSError, json.JSONDecodeError):
             meta = {}
-    req_items = card_dir / REQUIREMENT_ITEMS_FILE
-    if req_items.is_file() and not req_items.is_symlink():
+    try:
+        expected = _expected_claim_items_text(root, meta) if root is not None else None
+    except (LayoutError, OSError, ValueError, RuntimeError):
+        expected = None
+    if expected is None:
+        return guards + ["无法核对领取表骨架"]
+    matrix = render_coverage_matrix_text(meta, claim_table_item_ids(expected)) if meta.get("title") else None
+    for name, text, why in ((REQUIREMENT_ITEMS_FILE, expected, "人工改动"),
+                            (COVERAGE_MATRIX_FILE, matrix, "人工覆盖")):
+        path = card_dir / name
         try:
-            rows = _table_data_rows(req_items.read_text(encoding="utf-8", errors="replace"))
+            if (text is None or path.is_symlink() or not path.is_file()
+                    or path.read_bytes() != text.replace("\n", os.linesep).encode("utf-8")):
+                guards.append(f"{name} {why}")
         except OSError:
-            rows = []
-        if rows:
-            raw_expected = meta.get("split_entries")
-            expected = {str(x) for x in raw_expected} if isinstance(raw_expected, list) else set()
-            root_ref = meta.get("requirement_root") if isinstance(meta.get("requirement_root"), str) else ""
-            human = False
-            ids: set[str] = set()
-            for cells in rows:
-                rid = cells[0].strip()
-                src = cells[1].strip() if len(cells) > 1 else ""
-                ids.add(rid)
-                is_machine = (len(cells) == 2 and bool(root_ref)
-                              and src == f"{root_ref}#{rid}")
-                if not expected or not is_machine or rid not in expected:
-                    human = True
-            if human or (expected and ids != expected):
-                guards.append("requirement-items.md 人工行")
-    cov = card_dir / "coverage-matrix.md"
-    if cov.is_file() and not cov.is_symlink():
-        try:
-            ctext = cov.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            ctext = ""
-        if _table_data_rows(ctext):
-            guards.append("coverage-matrix.md 人工覆盖")
+            guards.append(f"{name} 不可读")
     return guards
 
 
@@ -244,7 +225,7 @@ def _prune_orphan_cards(tasks_dir: Path, unit: str, keep: set[str], *,
     for d in orphans:
         status = "todo"
         task_json = d / "task.json"
-        guards = _orphan_guards(d)
+        guards = _orphan_guards(d, Path(tasks_dir).parents[1])
         meta: dict = {}
         if not task_json.is_file():
             guards.append("task.json")
@@ -429,6 +410,15 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
         print(f"WARN（需求落点）: {finding}", file=sys.stderr)
     for finding in requirement_change_package_findings(root, req_root, "plan"):
         print(f"WARN（需求落点）: {finding}", file=sys.stderr)
+    # 旧稿未声明域时沿用字段 WARN；已声明空域也要核对零事实声明。
+    fields = read_requirement_fields(req_root)
+    if (fields.get("状态") in ("已确认", "已拆")
+            and fields.get("类型") not in ("缺陷", "跨仓子需求")
+            and "affected_domains" in fields and not args.dry_run):
+        from _support.fact_writeback import precheck_writeback
+        error = precheck_writeback(root, req_rel, _lock_held=getattr(args, "_lock_held", False))
+        if error:
+            return die(f"{error}。请补齐确认稿后重跑 plan", code=2)
 
     try:
         split = load_requirement_split(req_root)
@@ -601,6 +591,7 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
                     f"缺少：{'、'.join(missing)}）：拒绝覆盖并保留原卡；"
                     "请核对显式声明，按既有变更流程处理后再重跑", code=2)
 
+    item_ids = requirement_item_ids(req_root) if not args.dry_run and split is None else None
     created: list[dict] = []
     for t in to_create:
         paths = [str(p) for p in (getattr(args, "paths", None) or []) if str(p).strip()]
@@ -612,7 +603,8 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
         t["details"] = details
         t_dir = tasks_dir / t["id"]
         if not args.dry_run:
-            write_task_card(t_dir, t, requirement_root_rel=req_rel)
+            write_task_card(t_dir, t, requirement_root_rel=req_rel,
+                            requirement_item_ids=item_ids)
         created.append({"id": t["id"], "title": t["title"],
                         "dir": str(t_dir.relative_to(root))})
 
@@ -645,7 +637,7 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
         else:
             print(f"  落点模式：本节点条目在 {req_rel}/items.md"
                   "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
-                  "开工前在卡 requirement-items.md 写领取引用行（RFC-20261122-03）")
+                  "开工前核对卡上 requirement-items.md 的领取引用行（RFC-20261122-03）")
         print(f"  {_COVERAGE_HINT}")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return {item["id"] for item in created}
@@ -895,7 +887,8 @@ def _render_claim_table_migrated(title: str, req_rel: str, items: list[dict], ex
         "本卡**不复制正文**，只写领取引用行。",
         "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
         "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
-        "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
+        "> 本卡确不承接需求条目时：① 把计数行改为 `领取条目数：0（本卡不承接需求条目）`；"
+        "② 删掉全部领取行；③ 同步删掉 coverage-matrix.md 对应行。",
         "",
         "| ID | 来源 |",
         "|---|---|",
@@ -1344,7 +1337,7 @@ def _dispatch(args: argparse.Namespace, root: Path, *,
             if target_task.get("split_group"):
                 print(f"  开工前确认分工：卡 requirement-items.md 已按 split.md 预填；{_COVERAGE_HINT}")
             elif target_task.get("requirement_root"):
-                print(f"  开工前：在卡 requirement-items.md 写领取引用行"
+                print(f"  开工前：核对卡上 requirement-items.md 的领取引用行"
                       f"（来源 = {target_task['requirement_root']}#<ID>，RFC-20261122-03）；"
                       f"{_COVERAGE_HINT}")
             else:
@@ -1666,6 +1659,24 @@ def _archived_increment_hint(root: Path, task: object) -> str:
     )
 
 
+def _blocked_archive_hint(root: Path, unit: str) -> str:
+    """归档后的写回失败：改过实审内容须重审，单纯环境故障可直接重试。"""
+    from _support.review_policy import ROUND_CAP
+
+    report, _, _ = review_report_state(root, unit)
+    n = (report or {}).get("round")
+    if type(n) is not int or n < 1:
+        review = "请核对该卡最新 review.json 的有效 round，再按下一轮次做 --staged 审查"
+    elif n + 1 >= ROUND_CAP:
+        review = (f"下一轮达到 {ROUND_CAP} 轮上限，请先申请升级复议，取得批准后在暂存审查中登记 "
+                  "--escalate-to、--escalate-reason 和 --escalate-approved-by")
+    else:
+        review = f"请先暂存修订，再运行 `atlas review --unit {unit} --staged --round {n + 1}`，完成独立审查"
+    return (f"需求写回受阻；若改动了确认稿等实审内容，{review}。"
+            f"审查通过或仅排除环境故障且内容未变时，运行 `atlas workflow finish --unit {unit}`。"
+            "切勿手工移动归档目录")
+
+
 def _verify_requirement_gate(args: argparse.Namespace, root: Path,
                              tasks_root: Path) -> int | None:
     """verify 顶部只读卡解析 + requirement 门（RFC-20261222-01）。
@@ -1688,6 +1699,12 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
                         except (OSError, UnicodeError, json.JSONDecodeError):
                             st = "unreadable"
                         rel = cand.parent.relative_to(root).as_posix()
+                        if (st == "completed" and meta.get("id") == args.unit
+                                and not cand.parent.is_symlink() and not cand.parent.parent.is_symlink()
+                                and not archive_root.is_symlink() and not (cand.parent / "delivery.json").is_symlink()
+                                and read_delivery(cand.parent).get("requirement") == "blocked"):
+                            msg = f"任务卡 {args.unit} 已归档于 {rel}；" + _blocked_archive_hint(root, args.unit)
+                            return _verify_paused(args, args.unit, "no_task_card", msg)
                         msg = (
                             f"任务卡 {args.unit} 已归档于 {rel}（status={st}），"
                             f"verify 仅面向活跃卡；若因事实写回未完成需重试，"
@@ -2543,7 +2560,7 @@ def cmd_worktree(args: argparse.Namespace, root: Path) -> int:
 
     `action=init`：建分支 `wt-<name>` 的 worktree → 拷 `.atlas` 装配件（除
     tasks/spec/runs）→ 新树跑 `refresh_structure --chain --advance-baseline`
-    （补 F2 的 baseline≡HEAD）。
+    （重锚工作树的结构事实）。
     `action=merge`：`git merge wt-<name>`；若冲突只在派生索引
     `product/requirements/_index.md` ⇒ 取 ours + 重生成该索引解冲突并自动
     commit（其它冲突留给人工，不自动 abort）。

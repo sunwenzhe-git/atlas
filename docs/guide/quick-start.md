@@ -87,6 +87,7 @@ atlas workflow requirement --slug profile-name --text "修改昵称后，刷新�
 这会在 `product/requirements/profile-name/` 创建确认稿 `requirement.md` 和条目表 `items.md`。`profile-name` 是需求目录名，下面的 `PROFILE-01` 是领取这条需求的任务卡 ID。
 
 1. 和 Agent 核对范围、验收标准、受影响的业务域（`affected_domains`）与「按域变更 delta」（每个域具体改了什么）。先核对已有产品事实，不要把拟议行为当成现状。
+   新稿预填零写回：`affected_domains` 留空、`affects_global_fact` 为「否」、`fact_snapshot` 为「无」，「按域变更 delta」节单独一行「无」。核对确无产品事实变更时保留，并跳过第 3 步。有变更时填域名及对应的变更表。旧稿缺 `affected_domains` 时 `plan` 只提醒；已有该键但写回字段或变更节不完整，先修稿再建卡。
 2. 确认后把 `requirement.md` 中的 `**状态**：候选` 改为 `**状态**：已确认`。候选稿不能建卡。
 3. 对本例中受影响的域，确保其产品事实已提交且与 `HEAD` 一致，再登记事实快照。该命令会更新并暂存确认稿，以便收口时判断基线是否变化。
 
@@ -100,7 +101,7 @@ atlas workflow fact-snapshot --requirement product/requirements/profile-name
 atlas workflow plan --unit PROFILE-01 --requirement product/requirements/profile-name
 ```
 
-`--requirement` 引用需求落点，不能传一段说明文字。打开 `.atlas/tasks/PROFILE-01/requirement-items.md`，按模板领取 `items.md` 的条目，例如来源 `product/requirements/profile-name#R-01`，表里只写领取引用，不用手填数量。再生成派工单：
+`--requirement` 引用需求落点，不能传一段说明文字。打开 `.atlas/tasks/PROFILE-01/requirement-items.md`，核对从 `items.md` 自动预填的条目（默认单卡全领，拆卡按组领取），例如来源 `product/requirements/profile-name#R-01`，表里只写领取引用，不用手填数量。再生成派工单：
 
 ```bash
 atlas workflow dispatch --unit PROFILE-01
@@ -110,13 +111,13 @@ atlas workflow dispatch --unit PROFILE-01
 
 ### 验证改动，再交给独立审查者
 
-完成实现后，跑项目测试和适用的 E2E，补齐任务卡 `coverage-matrix.md` 中条目与验证证据的对应关系。刷新结构事实（Windows 可用 `python` 替代 `python3`）：
+完成实现后，跑项目测试和适用的 E2E，补齐任务卡 `coverage-matrix.md` 中条目与验证证据的对应关系。先用 `git add` 暂存本次实现，再刷新结构事实（Windows 可用 `python` 替代 `python3`）：
 
 ```bash
 python3 .atlas/scripts/refresh_structure.py --root . --chain
 ```
 
-查看刷新结果，用 `git add` 暂存本次要交付的文件。**审查范围是整个暂存区**，先核对清单：
+核对刷新结果，把要随代码提交的结构事实文件一起暂存。结构基线比对暂存代码，不要求单独提交账本；若有键级漂移，核对后再用 `--chain --advance-baseline` 明确确认。**审查范围是整个暂存区**，先核对清单：
 
 ```bash
 git diff --cached --stat
@@ -142,7 +143,7 @@ atlas check --fast
 
 收口后核对需求状态和产品事实的写回结果。已收口的需求变更并回原需求目录的确认稿和条目表。
 
-- **审查内容已变化**：核对新暂存的文件，重新 `verify` 后再 `finish`。
+- **审查内容已变化**：未归档卡重新 `verify` 后再 `finish`。卡已归档且需求写回受阻时，按 `verify` 提示用 `atlas review --unit PROFILE-01 --staged --round <下一轮>` 复审，再 `finish`。不要手动移动归档卡。
 - **写回时暂存失败**：用 `git status`、`git diff` 和 `git diff --cached` 区分未暂存内容与已暂存内容。先解决索引冲突，保留重试期间的人工修改，再按错误提示重试。文件出现在工作区不等于已经暂存成功。
 
 ::: details 一条需求要拆成多张任务卡怎么办？

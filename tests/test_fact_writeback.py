@@ -2509,6 +2509,53 @@ def test_closeout_gate_lock_held_and_work_sha_drift_fail_closed(tmp_path: Path, 
     assert summary["post_review_writes"] == ["product/facts/demo-facts.md"]
 
 
+def test_closeout_gate_dry_report_writes_nothing(tmp_path: Path) -> None:
+    """M471（RFC-20270101-01 子案 B2 封口 / #186）：`run_closeout_gate(dry_report=True)` 零写盘——
+    域事实文件、`requirement.md`（快照 rebase 路径）、`apply-attempts.jsonl`
+    与暂存面逐字节不变；随后的真实门无 `reused`、域事实实际被改写（干跑不留假 attempt）。"""
+    from _support.guarded_continuation import WriteLock
+    from _support import fact_writeback as fw
+
+    root = _git_repo(tmp_path)
+    (root / ".atlas").mkdir(exist_ok=True)
+    req_dir = _prepare_gate_fixture(root)
+    rel = req_dir.relative_to(root).as_posix()
+    facts = root / "product" / "facts" / "demo-facts.md"
+    doc = req_dir / "requirement.md"
+    ledger = req_dir / "apply-attempts.jsonl"
+    # 只改域文件的无关内容，触发可自动重锚分支（原行仍可匹配）。
+    old_sha = _snapshot_hashes(doc.read_text(encoding="utf-8"))["demo"]
+    facts.write_bytes(facts.read_bytes() + b"\n")
+    _commit_all(root)
+    assert _sha256(facts.read_bytes()) != old_sha
+
+    def snap(path):
+        return path.read_bytes() if path.exists() else None
+
+    before = {p: snap(p) for p in (facts, doc, ledger)}
+
+    def _porcelain() -> str:
+        return subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=str(root),
+                              capture_output=True, text=True).stdout
+
+    with WriteLock(root, holder="workflow-plan", unit="T-DRY"):
+        porcelain_before = _porcelain()
+        dry = fw.run_closeout_gate(root, rel, dry_report=True, _lock_held=True)
+    assert dry["status_advanced"] and dry["domains"]["demo"]["status"] == "applied", dry
+    for path, raw in before.items():
+        assert snap(path) == raw, f"dry 预演改写了 {path.relative_to(root)}"
+    porcelain_after = _porcelain()
+    assert porcelain_after == porcelain_before, (
+        "dry 预演改变了暂存面/未跟踪面：新增 "
+        f"{sorted(set(porcelain_after.splitlines()) - set(porcelain_before.splitlines()))}"
+        f"，消失 {sorted(set(porcelain_before.splitlines()) - set(porcelain_after.splitlines()))}")
+
+    real = fw.run_closeout_gate(root, rel)
+    assert real["status_advanced"] and not real["domains"]["demo"].get("reused"), real
+    assert _snapshot_hashes(doc.read_text(encoding="utf-8"))["demo"] != old_sha
+    assert snap(facts) != before[facts], "真实门未实际改写域事实"
+
+
 def test_post_review_writes_verified_by_sha_and_mode(tmp_path: Path, monkeypatch) -> None:
     """M454（RFC-20261231-02 子案 E / #179）：域 facts 在 review_scope.files 与 worktree_staleness 内，
     写回暂存后 `_scope_matches`、`check_task_review_passed` 与 `workflow_progress._scope_drift` 均通过；

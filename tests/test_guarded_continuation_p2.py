@@ -216,7 +216,7 @@ def test_p2_preflight_pure_readonly_no_writes(tmp_path: Path) -> None:
     task2 = load_tasks(tmp_path / "stale" / ".atlas" / "tasks")[0]
     with pytest.raises(FinishError) as exc_info:
         preflight_finish(tmp_path / "stale", task2, require_full_onboarding=True)
-    assert exc_info.value.cause == "freshness_fail"
+    assert exc_info.value.cause == "structure_baseline_stale"  # D3：基线落后不计 charged
     assert not (t_dir2 / "deferred.md").exists()
     assert not (t_dir2 / "attempts.jsonl").exists()
 

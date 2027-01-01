@@ -146,7 +146,8 @@ def test_progress_reports_claim_gaps_not_completion_rate(tmp_path: Path) -> None
     row = "| R-01 | product/requirements/auto-req#R-01 |\n"
     claims.write_text(header + row * 2 + row.replace("R-01", "R-02") + "\n领取条目数：99\n", encoding="utf-8")
     matrix = card / "coverage-matrix.md"
-    skeleton = matrix.read_text(encoding="utf-8").rstrip() + "\n"
+    # 只保留表头，下面单独构造重复、缺行与非法格，不混入建卡预填的记录。
+    skeleton = matrix.read_text(encoding="utf-8").split("| R-01 |", 1)[0]
     entry = "| R-01 |" + " 覆盖（假路径） |" * 4 + "\n"
     matrix.write_text(skeleton + entry * 2, encoding="utf-8")
     before = ledger_snapshot(card)

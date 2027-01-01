@@ -58,7 +58,7 @@ description: 第一环：读代码产出实然结构事实，落 .atlas/spec/str
 
 - **痛点**：结构文档生成后极易随代码演进腐化；若起常驻后台 watcher，watcher 又容易静默挂掉或漏事件。
 - **显式刷新**：实现完成后、收口前运行 `python3 .atlas/scripts/refresh_structure.py --root . --chain`。检查输出并处理漂移，`finish` 会核对结构事实的新鲜度。
-- **基线冻结**：`_meta.json.baseline` 记录刷新基线；`--chain` 无漂移且四前置满足时自动推进，有漂移冻结待终审；显式 `--apply` 零变化承诺不推进，`--advance-baseline` 显式越过。
+- **基线冻结**：`_meta.json.baseline.index_digest` 记录根仓暂存代码摘要，排除 Atlas 产物和资产目录。只提交结构账本不要求重刷；旧版没有摘要时仍核对 `baseline.commit` 和 HEAD。纯暂存不阻止刷新，半暂存仍阻止收口。`--chain` 无漂移且四前置满足时自动推进，有漂移冻结待终审；显式 `--apply` 零变化承诺不推进，`--advance-baseline` 显式越过。
 
 ### 3.4 结构事实向下游贯通：影响面推导 + 对账门
 

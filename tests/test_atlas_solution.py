@@ -3147,3 +3147,99 @@ def test_b_waiver_baseline_drift_read_side(tmp_path: Path, monkeypatch) -> None:
     _write_lock_json(tmp_path, payload)
     report = core.check_solution(tmp_path)
     assert "waiver_baseline_drift" not in [e["code"] for e in report["errors"]]
+
+
+def _m480_member_meta(member: Path, baseline: dict) -> Path:
+    """成员仓结构事实 `_meta.json`（D4 观测面的唯一来源）。"""
+    meta = member / ".atlas" / "spec" / "structure" / "_meta.json"
+    meta.parent.mkdir(parents=True, exist_ok=True)
+    meta.write_text(json.dumps({"baseline": baseline}), encoding="utf-8")
+    return meta
+
+
+def test_m480_member_baseline_digest_drift_reports_compared_key(tmp_path: Path) -> None:
+    """M480（D4 双键）：摘要变、commit 不变 ⇒ 报漂移，且文案打印实际比较的键。"""
+    member = make_repo(tmp_path / "web")
+    meta = _m480_member_meta(member, {"commit": "a" * 40, "index_digest": "d" * 64})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    meta.write_text(json.dumps({"baseline": {"commit": "a" * 40,
+                                            "index_digest": "e" * 64}}),
+                    encoding="utf-8")
+    res = core.check_solution(tmp_path)
+    hits = [c for c in res["checks"] if "baseline 漂移" in c["detail"]]
+    assert hits, [c["detail"] for c in res["checks"]]
+    assert "atlas_baseline_digest" in hits[0]["detail"], hits[0]["detail"]
+
+
+def test_m480_old_lock_without_digest_and_meta_without_digest_stays_quiet(
+        tmp_path: Path) -> None:
+    """反向①：旧锁（无摘要键）+ meta 无摘要 ⇒ 不报，锁也不新增摘要键。"""
+    member = make_repo(tmp_path / "web")
+    _m480_member_meta(member, {"commit": "a" * 40})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    lock = core.read_lock(tmp_path)
+    assert lock is not None
+    assert lock["members"][0]["atlas_baseline"] == "a" * 40
+    assert "atlas_baseline_digest" not in lock["members"][0], lock["members"][0]
+    res = core.check_solution(tmp_path)
+    assert not [c for c in res["checks"] if "baseline 漂移" in c["detail"]]
+
+
+def test_m480_new_lock_with_digest_but_meta_digest_gone_stays_quiet(
+        tmp_path: Path) -> None:
+    """反向②：新锁（有摘要键）+ meta 摘要消失 ⇒ 回退比 commit，不报。"""
+    member = make_repo(tmp_path / "web")
+    meta = _m480_member_meta(member, {"commit": "a" * 40, "index_digest": "d" * 64})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    assert core.read_lock(tmp_path)["members"][0]["atlas_baseline_digest"] == "d" * 64
+    meta.write_text(json.dumps({"baseline": {"commit": "a" * 40}}), encoding="utf-8")
+    res = core.check_solution(tmp_path)
+    assert not [c for c in res["checks"] if "baseline 漂移" in c["detail"]]
+
+
+def test_m480_invalid_digest_is_not_written_to_lock(tmp_path: Path) -> None:
+    """摘要非法（空串 / 非字符串）⇒ 不写摘要键，锁保持旧形状。"""
+    member = make_repo(tmp_path / "web")
+    meta = _m480_member_meta(member, {"commit": "a" * 40, "index_digest": ""})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    assert "atlas_baseline_digest" not in core.read_lock(tmp_path)["members"][0]
+    for invalid in [123, "garbage", "z" * 64]:
+        meta.write_text(json.dumps({"baseline": {"commit": "a" * 40,
+                                                "index_digest": invalid}}), encoding="utf-8")
+        core.write_lock(tmp_path, core.load_manifest(tmp_path))
+        assert "atlas_baseline_digest" not in core.read_lock(tmp_path)["members"][0]
+
+
+def test_m480_lock_with_digest_key_roundtrips_without_unknown_key_fail(
+        tmp_path: Path) -> None:
+    """回环：写入含摘要键的锁后再跑 check，不因未知键 / 锁解析 FAIL。"""
+    member = make_repo(tmp_path / "web")
+    _m480_member_meta(member, {"commit": "a" * 40, "index_digest": "d" * 64})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    lock = core.read_lock(tmp_path)
+    assert lock is not None and lock["members"][0]["atlas_baseline_digest"] == "d" * 64
+    res = core.check_solution(tmp_path)
+    fails = [c["detail"] for c in res["checks"] if c["status"] == "FAIL"]
+    assert not any("未知键" in d for d in fails), fails
+    assert not any("锁解析" in d for d in fails), fails
+    assert not [c for c in res["checks"] if "baseline 漂移" in c["detail"]]
+
+
+def test_m480_digest_drift_is_fail_under_strict(tmp_path: Path) -> None:
+    """strict 下摘要漂移是 FAIL（与 commit 漂移同档）。"""
+    member = make_repo(tmp_path / "web")
+    meta = _m480_member_meta(member, {"commit": "a" * 40, "index_digest": "d" * 64})
+    core.init_solution(tmp_path, "demo", [("web", "web", "frontend")], install=False)
+    core.write_lock(tmp_path, core.load_manifest(tmp_path))
+    meta.write_text(json.dumps({"baseline": {"commit": "a" * 40,
+                                            "index_digest": "e" * 64}}),
+                    encoding="utf-8")
+    res = core.check_solution(tmp_path, strict=True)
+    hits = [c for c in res["checks"] if "baseline 漂移" in c["detail"]]
+    assert hits, [c["detail"] for c in res["checks"]]
+    assert hits[0]["status"] == "FAIL", hits[0]

@@ -1042,6 +1042,15 @@ def _load_refresh_helpers() -> tuple | None:
     return clean_exempt_prefixes, sha_matches_prefix, load_local_dirty_paths, declared_dirty_hit
 
 
+def _load_index_digest_helper():
+    """基础 helper 已加载；旧版 refresh_structure 无摘要函数时兼容提交号。"""
+    try:
+        from refresh_structure import product_index_digest  # noqa: E402
+    except ImportError:
+        return None
+    return product_index_digest
+
+
 def _worktree_dirty_paths(root: Path, prefixes: tuple[str, ...],
                           trees: list[dict] | None = None) -> list[str] | None:
     """非豁免的**未暂存（工作树≠索引）∪ 未跟踪**路径（门脏面，RFC-20261122-05）。"""
@@ -1056,7 +1065,7 @@ def _worktree_dirty_paths(root: Path, prefixes: tuple[str, ...],
 
 
 def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> dict:
-    """结构事实新鲜度前置（RFC-20261122-05）：baseline ≡ HEAD ∧ 无未暂存脏路径。
+    """结构事实新鲜度：根仓暂存摘要匹配（旧稿比 HEAD），且无非豁免脏路径。
 
     三态复刻 `check_e2e_precondition`。SKIP 仅两种：无 `_meta.json`（未开户，
     与 atlas_check `validate_structure` 前置同口径）/ 无 `.git`（非 git 仓）；
@@ -1080,7 +1089,9 @@ def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> di
     except (OSError, ValueError) as exc:
         return {"status": "FAIL", "reason": f"无法解析 {meta_path.relative_to(root)}：{exc}"}
     baseline = meta.get("baseline") if isinstance(meta, dict) else None
-    old = str((baseline or {}).get("commit") or "").strip()
+    if not isinstance(baseline, dict):
+        baseline = {}   # 坏形状（非 dict）⇒ 不抛异常，落「未登记（占位）」FAIL
+    old = str(baseline.get("commit") or "").strip()
     if not old or old.startswith("[必填") or old == "—":
         return {"status": "FAIL", "reason": "结构事实 baseline 未登记（占位）——重跑 refresh_structure.py 重锚"}
     helpers = _load_refresh_helpers()
@@ -1096,13 +1107,6 @@ def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> di
     except LayoutError as exc:
         return {"status": "FAIL", "reason": f"布局配置不可读，豁免面无法判定：{exc}"}
     cur = head.splitlines()[0] if head else ""
-    if not sha_matches_prefix(cur, old):
-        refresh_cmd = join_command([sys.executable, ".atlas/scripts/refresh_structure.py", "--root", ".", "--chain"])
-        return {"status": "FAIL", "reason": (
-            f"结构事实 baseline（{old[:12]}）落后当前 HEAD（{cur[:12]}）——先重刷结构事实："
-            f"{refresh_cmd}"
-            "（树非干净——含暂存实现或未申报本地面——时追加 --advance-baseline 显式背书；"
-            "facts 由 agent 维持、无适配器时同样以 --advance-baseline 背书）")}
     dirty = _worktree_dirty_paths(root, prefixes, trees)
     if dirty is None:
         return {"status": "FAIL", "reason": "git 探测失败（工作树状态不可读）——结构事实新鲜度不可证"}
@@ -1121,11 +1125,48 @@ def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> di
     undeclared = sorted(p for p in dirty
                         if p not in staged and not declared_dirty_hit(p, declared))
     if half:
+        # 半暂存优先于摘要不等分类：暂存/工作树分叉先治分叉（charged `freshness_fail` 不变），
+        # 不因摘要不等改判 `structure_baseline_stale`。
         shown = " ".join(half[:3]) + ("…" if len(half) > 3 else "")
         return {"status": "FAIL", "reason": (
             f"产品侧存在半暂存改动（{shown}）：暂存与工作树内容分叉会让审查锚与提交"
             "内容不一致——先 git add 并入审查或 restore 还原后重试"
             "（structure.local_dirty_paths 申报不豁免半暂存面）")}
+    anchor = f"baseline ≡ HEAD（{cur[:12]}）"
+    refresh_cmd = join_command([sys.executable, ".atlas/scripts/refresh_structure.py", "--root", ".", "--chain"])
+    has_digest = "index_digest" in baseline
+    digest_fn = _load_index_digest_helper() if has_digest else None
+    if has_digest and digest_fn is None:
+        # 混装（旧 scripts/ + 新 _support/）：回退 commit 判据并留痕，不整门 FAIL（D-3）。
+        print("WARN: 装配缺 scripts/refresh_structure.py 的 product_index_digest（混装）"
+              "——结构事实新鲜度回退 commit 判据", file=sys.stderr)
+    if has_digest and digest_fn is not None:
+        # D1：锚暂存树摘要——摘要相等才放行；不可得 / 坏摘要 / 不等一律 FAIL（不放行）。
+        cur_digest = digest_fn(root)
+        if cur_digest is None:
+            return {"status": "FAIL", "reason": (
+                "暂存面摘要不可得（存在未合并索引或 git 取证失败）——"
+                "结构事实新鲜度不可证：先解决冲突 / 修复 git 后重刷结构事实")}
+        recorded = baseline.get("index_digest")
+        if not (isinstance(recorded, str) and len(recorded) == 64
+                and all(c in "0123456789abcdef" for c in recorded)):
+            return {"status": "FAIL", "reason": (
+                "结构事实 baseline.index_digest 非法（坏摘要）——"
+                "重跑 refresh_structure.py 重锚")}
+        if recorded != cur_digest:
+            return {"status": "FAIL", "cause": "structure_baseline_stale", "reason": (
+                f"结构事实落后当前暂存面（摘要 {recorded[:12]} ≠ {cur_digest[:12]}）——先重刷结构事实："
+                f"{refresh_cmd}"
+                "（树非干净——含未申报本地面——时追加 --advance-baseline 显式背书；"
+                "facts 由 agent 维持、无适配器时同样以 --advance-baseline 背书）")}
+        anchor = f"事实摘要 ≡ 暂存态（{cur_digest[:12]}）"
+    elif not sha_matches_prefix(cur, old):
+        # 存量 `_meta.json` 无 `index_digest` ⇒ 沿用 commit ≡ HEAD 判据（不迁移存量）。
+        return {"status": "FAIL", "cause": "structure_baseline_stale", "reason": (
+            f"结构事实 baseline（{old[:12]}）落后当前 HEAD（{cur[:12]}）——先重刷结构事实："
+            f"{refresh_cmd}"
+            "（树非干净——含未申报本地面——时追加 --advance-baseline 显式背书；"
+            "facts 由 agent 维持、无适配器时同样以 --advance-baseline 背书）")}
     if undeclared:
         shown = " ".join(undeclared[:3]) + ("…" if len(undeclared) > 3 else "")
         return {"status": "FAIL", "reason": (
@@ -1137,7 +1178,7 @@ def check_structure_freshness(root: Path, trees: list[dict] | None = None) -> di
     if declared_hits:
         note = (f"；已申报本地脏面豁免 {len(declared_hits)} 条"
                 f"（structure.local_dirty_paths）：{' '.join(declared_hits)}")
-    return {"status": "PASS", "reason": f"baseline ≡ HEAD（{cur[:12]}）且无非豁免未暂存/未跟踪改动" + note}
+    return {"status": "PASS", "reason": f"{anchor}且无非豁免未暂存/未跟踪改动" + note}
 
 
 def archive_month(t_dir: Path, tasks_root: Path, task_id: str | None = None) -> str | None:
@@ -1658,8 +1699,10 @@ def _validate_finish_gates(root: Path, task: dict, t_dir: Path, tasks_root: Path
             report_trees = None
     structure = check_structure_freshness(root, report_trees)
     if structure["status"] == "FAIL" or (require_full_onboarding and structure["status"] != "PASS"):
+        # D3（RFC-20270101-01 §2.D3）：基线落后（摘要不等 / commit 落后）计
+        # `structure_baseline_stale`（uncharged，exit 2）；脏面类仍 `freshness_fail`。
         raise FinishError(f"任务 {t_id} 无法收口：{structure['reason']}",
-                          cause="freshness_fail")
+                          cause=str(structure.get("cause") or "freshness_fail"))
 
     return {
         "bug_check": bug_check,
@@ -1768,8 +1811,15 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
                 preview_closeout = requirement_closeout(
                     root, task["requirement_root"], assume_completed_unit=t_id)
                 if preview_closeout.get("product_fact_writeback") == "required":
-                    from _support.fact_writeback import precheck_change_merge
-                    pre_err = precheck_change_merge(root, str(task["requirement_root"]))
+                    from _support.fact_writeback import precheck_change_merge, precheck_writeback
+                    req_rel = str(task["requirement_root"])
+                    # 缺域键的存量稿走人工写回；只在末卡归档前拦截已声明变更包的形态错误。
+                    if preview_closeout["change_package"]["affected_domains"] is not None:
+                        error = precheck_writeback(root, req_rel, _lock_held=True)
+                        if error:
+                            raise FinishError(f"任务 {t_id} 未归档：{error}。修复后重新 verify、finish",
+                                              cause="fact_writeback_conflict")
+                    pre_err = precheck_change_merge(root, req_rel)
                     if pre_err is not None:
                         raise FinishError(
                             f"任务 {t_id} 无法收口：{pre_err['message']}",

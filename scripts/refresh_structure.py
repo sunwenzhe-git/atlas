@@ -16,13 +16,11 @@
   **失败语义（拍板）**：任一适配器非零退出 / 声明了适配器名但按契约解析不到脚本
   ⇒ 中止链条、不进 refresh、exit 2；中止前已落盘的产物 = 上一轮一致态，无害残留。
 - **基线自进（F26，只跟随 `--chain` 路径）**：`--chain` 完成 refresh 后，四前置
-  全满足才把 `_meta.json` 的 `baseline.commit` 推进到当前 HEAD——
+  全满足才更新根仓 `baseline.index_digest`，`commit` 记录推进时的 HEAD——
   ① 推进判定读**本轮刚算出的漂移结果**（drift 标记写盘之后），不读上轮遗留标记；
   ② 无键级漂移；③ 至少一份适配器产物且事实结果非空（空转态不背书；2026-11-22
   `RFC-20261122-05` 起显式通道亦可越过——facts 由 agent 维持、无适配器的仓这是
-  唯一可达重锚出路，finish「结构事实新鲜度」前置依赖它）；④ 产品侧工作树干净
-  （`.atlas/` `.atlas/` `product/` 之外无脏路径——给未审定代码背书违背诚实
-  ratchet）。任一不满足 ⇒ SKIP 并说明理由；冻结时可用 `--advance-baseline`
+  唯一可达重锚出路，finish「结构事实新鲜度」前置依赖它）；④ 产品侧无非豁免未暂存或未跟踪改动，纯暂存不阻断。任一不满足 ⇒ SKIP 并说明理由；冻结时可用 `--advance-baseline`
   显式越过（人工终审后通道，兼越 ②③；默认显式 `--apply` **永不**推进，零变化
   承诺保持）。SHA 比较归一化（存量存 7 位短 SHA，前缀匹配即同值，
   `sha_matches_prefix` 单源）。
@@ -34,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -222,7 +221,6 @@ def merge_preserve(path: Path, fm: str, body: str, *, old: str | None = None) ->
 
 def render_tour(root: Path, meta: dict) -> tuple[str, str]:
     product = meta.get("product") or "项目"
-    baseline = (meta.get("baseline") or {}).get("commit") or "N/A"
     apps = meta.get("apps") or []
     domains = meta.get("domains") or []
     fm = "---\npaths:\n  - '**'\n---\n\n"
@@ -244,7 +242,7 @@ def render_tour(root: Path, meta: dict) -> tuple[str, str]:
     test_line = (f"\n- 测试运行方式：{'；'.join(f'`{c}`' for c in test_cmds)}"
                  f"（来源：结构适配器 tests.json）\n" if test_cmds else "")
     out = [f"# {product} · 代码导航（codebase tour）", "",
-           f"> atlas 结构基线蒸馏的**入口索引**——告诉 agent **去哪读**，不复制结构事实正文。基线 `{baseline}`。", "",
+           "> atlas 结构基线蒸馏的**入口索引**——告诉 agent **去哪读**，不复制结构事实正文。刷新基线见 `_meta.json` 的 `baseline`。", "",
            "## 项目概况", "",
            f"- 应用：{'、'.join('`%s`（%s）' % (a.get('name'), a.get('role')) for a in apps) or '—'}",
            f"- 候选域：{len(domains)}",
@@ -908,6 +906,50 @@ def sha_matches_prefix(cur: str, old: str) -> bool:
     return bool(old) and (cur == old or cur.startswith(old) or old.startswith(cur))
 
 
+def product_index_digest(root: Path) -> str | None:
+    """根仓暂存树（index）摘要（RFC-20270101-01 §2.D1 / #188）。
+
+    `git ls-files -s -z` 枚举**根仓** index 条目（含 stage 列），剔除
+    `clean_exempt_prefixes` 命中项（`_meta.json` 自身在 `.atlas/spec/structure/` 下，
+    不豁免即摘要自引；与脏面判据同口径），按路径排序后对
+    `mode SP oid SP stage TAB path NUL` 序列取 sha256。
+
+    任一条目 stage ≠ 0（未合并索引）、git 取证失败或记录形状不可解析 ⇒ 返回 `None`：
+    推进侧不推进（不写 `index_digest: null`），校验侧 FAIL——两条路都不放行。
+    root-only：成员仓的结构事实由成员仓自己的 finish 负责（与脏面判据排除成员树根同口径）。
+    """
+    try:
+        pr = subprocess.run(["git", "-C", str(root), "ls-files", "-s", "-z"],
+                            capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if pr.returncode != 0:
+        return None
+    try:
+        prefixes = clean_exempt_prefixes(root)
+    except LayoutError:
+        return None
+    rows: list[tuple[bytes, bytes]] = []
+    for rec in pr.stdout.split(b"\0"):
+        if not rec:
+            continue
+        head, sep, raw_path = rec.partition(b"\t")
+        fields = head.split(b" ")
+        if not sep or len(fields) != 3:
+            return None            # 记录形状不可解析 ⇒ 不放行
+        mode, oid, stage = fields
+        if stage != b"0":
+            return None            # 未合并索引 ⇒ 不放行
+        path = raw_path.decode("utf-8", "surrogateescape").replace("\\", "/")
+        if path.startswith(prefixes):
+            continue
+        rows.append((raw_path, mode + b" " + oid + b" " + stage + b"\t" + raw_path + b"\0"))
+    h = hashlib.sha256()
+    for _, line in sorted(rows, key=lambda item: item[0]):
+        h.update(line)
+    return h.hexdigest()
+
+
 def baseline_advance_decision(blocked: list[str], *, override: bool) -> str | None:
     """被拦类别（评审 C1）下的 baseline 推进裁决：返回拒绝原因，None = 可推进。
 
@@ -954,12 +996,18 @@ def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
     prefixes = clean_exempt_prefixes(root)
     declared = load_local_dirty_paths(root)
     declared_hits: list[str] = []
-    for _, rest in entries:
-        if rest and not rest.startswith(prefixes):
-            if declared_dirty_hit(rest, declared):
-                declared_hits.append(rest)
-                continue
-            dirty.append(rest)
+    for xy, rest in entries:
+        if not rest or rest.startswith(prefixes):
+            continue
+        if len(xy) >= 2 and xy[1] == " ":
+            # D2（RFC-20270101-01 §2.D2）：纯暂存（工作树 ≡ index，Y 列为空）不算脏——
+            # 与 finish 侧 `_worktree_dirty_paths`（未暂存 ∪ 未跟踪）同口径；
+            # 半暂存（Y != ' '）与未跟踪（`??`）仍拦推进。
+            continue
+        if declared_dirty_hit(rest, declared):
+            declared_hits.append(rest)
+            continue
+        dirty.append(rest)
     if declared_hits:
         # 申报消费必须响亮留痕（评审 C1：申报载体 .atlas/config.yaml 不入库，
         # 人审点 = 本日志 + finish 归档 task.json 的豁免清单行）
@@ -978,25 +1026,40 @@ def maybe_advance_baseline(root: Path, meta: dict, fact_results: list[dict],
                 "structure.local_dirty_paths，或 --advance-baseline 显式背书）")
             return
     cur = cur.splitlines()[0] if cur else ""
-    old = (meta.get("baseline") or {}).get("commit") or ""
-    if sha_matches_prefix(cur, old):
-        log(f"  baseline: 已与当前 HEAD 对齐（{old}）⇒ 不重复推进")
+    digest = product_index_digest(root)
+    if digest is None:
+        log("  baseline: 暂存面摘要不可得（未合并索引 / git 取证失败）⇒ 不推进"
+            "（不给不可证的暂存态背书）")
         return
-    branch = (meta.get("baseline") or {}).get("branch") or ""
+    baseline = meta.get("baseline")
+    if not isinstance(baseline, dict):
+        baseline = {}
+    old_digest = baseline.get("index_digest")
+    if isinstance(old_digest, str) and old_digest and old_digest == digest:
+        # D1 早退同步：摘要一致即不再改文件——纯 meta 提交（HEAD 前移而暂存面未变）
+        # 不触发重复写盘；摘要不等时继续推进、刷新 index_digest（否则 finish 红 ⇒ 重刷
+        # 再次早退，形成死循环）。
+        log(f"  baseline: 事实摘要已与当前暂存态对齐（{digest[:12]}）⇒ 不重复推进")
+        return
+    branch = baseline.get("branch") or ""
     if not branch:
         # 2026-12-24（并行 worktree 试点 F3）：branch 只在首建缺省时填、不再每次覆写当前
         # 分支名——多 worktree 并行时各分支名不同会让这份受跟踪文件必冲突（该字段无判据
         # 消费方，仅是记录）。
         ok3, abbrev = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
         branch = abbrev or branch
-    meta["baseline"] = {"branch": branch, "commit": cur}
+    meta["baseline"] = {"branch": branch, "commit": cur, "index_digest": digest}
     meta_path = root / ".atlas" / "spec" / "structure" / "_meta.json"
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    log(f"  advanced baseline → {cur[:12]}（ {_meta_note()}）")
+    atomic_write_bytes(meta_path, (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    log(f"  advanced baseline → {cur[:12]} / digest {digest[:12]}（ {_meta_note()}）")
 
 
 def _meta_note() -> str:
-    return "语义：baseline = facts 所描述代码态所在 commit；_meta.json 落其后"
+    return ("语义：index_digest = 事实表所描述的暂存态摘要（根仓 index，剔除豁免前缀）；"
+            "commit = 推进时 HEAD（记录用）；_meta.json 落其后。"
+            "盲区：override 在工作树分叉时推进 ⇒ 摘要锚的是 index 态，事后 git add "
+            "分叉文件会改摘要 ⇒ 需再刷一次；若分叉面事后申报进 "
+            "structure.local_dirty_paths，则既不算脏也不动摘要（人审豁免语义）")
 
 
 def main() -> int:

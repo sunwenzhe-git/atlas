@@ -20,7 +20,7 @@
 | `adapters/_jpa.py` | 313 | JPA 跨文件类图:`@MappedSuperclass` 继承合并 + `@Embeddable` 内嵌字段展开(不猜命名策略) |
 | `adapters/_lib.py` | 278 | 适配器共享件:文件遍历 / apps 解析 / `write_json`(`adapters/_lib.py:230`)落盘约定 |
 | `adapters/_scaffold.py` | 80 | 新适配器脚手架:`CATEGORY`(`adapters/_scaffold.py:25`)占位待改 |
-| `scripts/refresh_structure.py` | 1260 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
+| `scripts/refresh_structure.py` | 1323 | 事实渲染器:适配器产物 → `atlas:facts` 标记区 + 申报面豁免(RFC-20261126-01) |
 
 ### Adopt 专用静态解析器（不属 structure adapter category）
 
@@ -40,7 +40,7 @@
 
 ### 2. 事实渲染:标记区内键级重写(`scripts/refresh_structure.py`)
 
-`BEGIN` / `END`(`scripts/refresh_structure.py:50`)框出 `atlas:facts` 标记区:区内键级单元格按适配器产物重写,区外语义内容原样保留;旧行按行键对齐(`old_rows_by_key`,`scripts/refresh_structure.py:312`),三张表头(`ROUTES_HEADER`,`scripts/refresh_structure.py:312`)对 routes / api / models 各定义列序。默认 dry-run,`--apply` 写盘;预算按每域 L1+L2 ≤ `DEFAULT_MAX_TOTAL`(`scripts/refresh_structure.py:52`,9500 字符)校验。单遍化(F27):事实区先行落盘、指针层后拼装,首遍 `--apply` 即完整。
+`BEGIN` / `END`(`scripts/refresh_structure.py:50`)框出 `atlas:facts` 标记区:区内键级单元格按适配器产物重写,区外语义内容原样保留;旧行按行键对齐(`old_rows_by_key`,`scripts/refresh_structure.py:316`),三张表头(`ROUTES_HEADER`,`scripts/refresh_structure.py:316`)对 routes / api / models 各定义列序。默认 dry-run,`--apply` 写盘;预算按每域 L1+L2 ≤ `DEFAULT_MAX_TOTAL`(`scripts/refresh_structure.py:52`,9500 字符)校验。单遍化(F27):事实区先行落盘、指针层后拼装,首遍 `--apply` 即完整。
 
 ### 3. 键级漂移检测
 
@@ -52,7 +52,7 @@
 
 ### 5. 基线自进(F26,只随 `--chain`)
 
-`--chain` 完成后四前置全满足才推进 `_meta.json` 的 `baseline.commit`:① 读本轮刚算出的漂移结果(不读上轮遗留);② 无键级漂移;③ 至少一份非空适配器产物(空转态不背书);④ 产品侧工作树干净(给未审定代码背书违背诚实 ratchet)。任一不满足 ⇒ SKIP 带理由;显式 `--apply` 永不推进基线。
+`--chain` 完成后四前置全满足才推进 `_meta.json` 的 `baseline.index_digest`（根仓暂存代码摘要，`commit` 只记录刷新时的 HEAD）:① 读本轮刚算出的漂移结果(不读上轮遗留);② 无键级漂移;③ 至少一份非空适配器产物(空转态不背书);④ 产品侧没有非豁免未暂存或未跟踪改动，纯暂存不阻断。任一不满足 ⇒ SKIP 带理由;显式 `--apply` 永不推进基线。
 
 ## 对外接口(谁咬它)
 

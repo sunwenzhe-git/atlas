@@ -64,14 +64,17 @@ def _wf_plan():
 
 def _write_task_card(task_dir: Path, card: dict, *, requirement_root_rel: str,
                      extra_meta: dict | None = None,
-                     assignee: str | None = None) -> None:
+                     assignee: str | None = None,
+                     member_root: Path | None = None) -> None:
     mod = _wf_plan()
     try:
+        resolved = mod.resolve_requirement_root(member_root, requirement_root_rel) if member_root else None
         mod.write_task_card(
             task_dir, card,
             requirement_root_rel=requirement_root_rel,
             extra_meta=extra_meta,
             assignee=assignee,
+            requirement_item_ids=mod.requirement_item_ids(resolved) if resolved else None,
         )
     except mod.PlanError as exc:
         raise TaskError(str(exc)) from exc
@@ -861,6 +864,7 @@ def create_tasks(root: Path, data: dict, requirement: str,
                 extra_meta={"solution": data["solution"], "requirement": req["id"],
                             "member": req["member"]},
                 assignee=plan["assignee"],
+                member_root=member,
             )
         except TaskError:
             raise

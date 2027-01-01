@@ -144,6 +144,13 @@ def test_apply_creates_requirement_mode_tasks_without_start(tmp_path: Path) -> N
         assert (task / "check.jsonl").read_text(encoding="utf-8").strip()
         assert "唯一住址" in (task / "prd.md").read_text(encoding="utf-8")
         assert "| ID | 来源 |" in (task / "requirement-items.md").read_text(encoding="utf-8")
+        # RFC-20270101-01 子案 A：成员仓单卡同样预填本节点条目（与根仓同形）
+        import re
+        member_items = re.findall(r"^\| (R-\d+) \|", (task / "requirement-items.md").read_text(
+            encoding="utf-8"), re.M)
+        assert member_items, (task / "requirement-items.md").read_text(encoding="utf-8")
+        member_cov = (task / "coverage-matrix.md").read_text(encoding="utf-8")
+        assert all(f"| {eid} | UNRESOLVED |" in member_cov for eid in member_items)
         assert "coverage-matrix.md" in [p.name for p in task.iterdir()]
         assert not (tmp_path / name / ".atlas" / "active").exists()
 

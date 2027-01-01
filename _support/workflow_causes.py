@@ -67,6 +67,7 @@ CAUSES: dict[str, bool] = {
     "requirement_root_unresolvable": False, # requirement_root 不可解析（越界/多命中/坏归档）
     "staged_empty": False,           # verify：实现未暂存（前置态）
     "worktree_dirty": False,         # verify：工作树存在未暂存改动（前置态）
+    "structure_baseline_stale": False,  # finish：结构事实基线落后（摘要不等 / commit 落后；D3）
     "bug_backflow_missing": False,    # finish：缺陷未执行 atlas bug / 缺台账
     "bug_backflow_pending": False,    # finish：回推待完成或待签字
     "bug_backflow_unstaged": False,   # finish：record/回推文档未暂存

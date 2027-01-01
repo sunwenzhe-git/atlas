@@ -989,12 +989,18 @@ def _move_seal(root: Path, new: str, patch: dict | None = None,
     return moved
 
 
+def _next_signature_time(signed_at: str) -> str:
+    """相对夹具的首签时间构造重签，避免固定日期早于运行时首签。"""
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return (datetime.strptime(signed_at, fmt) + timedelta(seconds=1)).strftime(fmt)
+
+
 def test_c_moved_from_after_renewal_keeps_exemption_window(tmp_path: Path) -> None:
     """先续签一次再 move：`exemption_started_at` 必须随键继承，不得按新 L[0] 重算。"""
     root = init_repo(tmp_path)
     first = core.read_lock(root)["seal_anchors"][SEAL_REL]["exemption_start_origin"]
     # 续签时重签一个**不同**的 signed_at：move 会逐字节沿用它，成为新路径的 L[0].signed_at
-    renew_mutate(root, lambda p: p.update(signed_at="2027-01-01T00:00:00Z"))
+    renew_mutate(root, lambda p: p.update(signed_at=_next_signature_time(first)))
     core.write_lock(root, core.load_manifest(root), require_clean=True)
     commit(root, core.LOCK_NAME, message="lock renewed")
     assert codes(root) == []
@@ -1075,7 +1081,7 @@ def _rewrite_first_sign(tmp_path: Path) -> Path:
     git(original, "branch", "old-history", "HEAD")
     git(original, "checkout", "-q", "--orphan", "rewritten")
     doc = read_doc(original)
-    doc["signed_at"] = "2027-01-01T00:00:00Z"
+    doc["signed_at"] = _next_signature_time(doc["signed_at"])
     write_doc(original, doc)
     git(original, "add", "-A")
     # 锁单独成一次提交：外部锚必须与 L[0] 异源（R4-3），压进同一次提交会被
@@ -1107,10 +1113,12 @@ def test_i3_first_sign_rebase_with_unreachable_origin_can_reanchor(
     after = core.read_lock(fresh)["seal_anchors"][SEAL_REL]
     assert after["epoch_origin"] != before["epoch_origin"]
     assert after["exemption_start_origin"] == before["exemption_start_origin"]
-    assert after["exemption_started_at"] == "2027-01-01T00:00:00Z"
+    rewritten = read_doc(fresh)["signed_at"]
+    assert rewritten > before["exemption_started_at"]
+    assert after["exemption_started_at"] == rewritten
     assert after["exemption_start_history"] == [{
         "from": before["exemption_started_at"],
-        "to": "2027-01-01T00:00:00Z",
+        "to": rewritten,
         "commit": git(fresh, "rev-parse", "HEAD~1").stdout.strip()}]
     assert _error_codes(fresh) == []
     # 重指后重签（普通续签）：不得回落到「origin != L[0].signed_at」的永久红

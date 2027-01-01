@@ -424,6 +424,50 @@ def _two_file_session_review() -> dict:
     }
 
 
+def test_archived_blocked_card_guides_staged_review(tmp_path: Path) -> None:
+    """M477：归档卡写回失败后按 verify 的指引复审，确认改过的确认稿进入必审集。"""
+    import shlex
+    from _support.workflow_finish import check_task_review_passed
+
+    root = make_project(tmp_path, impl_review=False)
+    req = "product/requirements/demo/requirement.md"
+    (root / req).parent.mkdir(parents=True)
+    card = root / ".atlas/tasks/archive/2026-12/U"
+    card.mkdir(parents=True)
+    (card / "task.json").write_text(json.dumps({"id": "U", "status": "completed",
+        "requirement_root": "product/requirements/demo"}), encoding="utf-8")
+    (card / "delivery.json").write_text(json.dumps({"version": 1, "requirement": "blocked",
+        "cause": "fact_writeback_conflict"}), encoding="utf-8")
+    init_git(root)
+    stage(root, req, "**状态**：已确认\n")
+    receipt = json.dumps(SESSION_REVIEW).replace("src/a.ts", req)
+    first = ("--unit", "U", "--staged", "--round", "1")
+    assert run(root, *first).returncode == 2
+    out = report_dir(root)
+    (out / "cli.json").write_text(receipt, encoding="utf-8")
+    assert run(root, *first).returncode == 0
+    stage(root, req, "**状态**：已确认\n## 按域变更 delta\n无\n")
+    verify = [sys.executable, str(SCRIPT.with_name("atlas_workflow.py")), "--root", str(root),
+              "verify", "--unit", "U", "--json"]
+    p = subprocess.run(verify, capture_output=True, text=True, timeout=60)
+    assert p.returncode == 2 and json.loads(p.stdout)["paused_reason"] == "no_task_card"
+    m = re.search(r"`atlas review ([^`]+)`", p.stderr)
+    assert m and "--round 2" in m[1] and "--staged" in m[1], p.stderr
+    args = shlex.split(m[1])
+    pending = run(root, *args)
+    assert pending.returncode == 2 and "PENDING" in pending.stdout, pending.stdout + pending.stderr
+    assert req in json.loads((out / "review-dispatch.json").read_bytes())["required_files"]
+    (out / "cli.json").write_text(receipt, encoding="utf-8")
+    assert run(root, *args).returncode == 0
+    assert check_task_review_passed(root, "U")[0]
+    assert not (root / ".atlas/tasks/U").exists()
+    for n in [3, 4, None, "--bad"]:
+        (out / "review.json").write_text(json.dumps({"status": "PASS", "round": n}), encoding="utf-8")
+        p = subprocess.run(verify, capture_output=True, text=True, timeout=60)
+        assert "--bad" not in p.stderr and "`atlas review " not in p.stderr
+        assert ("升级复议" if n in (3, 4) else "核对") in p.stderr
+
+
 def test_round2_incremental_review_inherits_unchanged_scope(tmp_path: Path) -> None:
     """M357：round ≥ 2 只审上轮问题文件（探索预算增量限制）时，未变化的
     前轮已审暂存文件按内容继承进本轮 v4 封口——全暂存区封口不再判 scope_stale（issue #112）。

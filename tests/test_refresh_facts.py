@@ -540,6 +540,10 @@ def test_chain_advance_frozen_by_drift_then_override() -> None:
         assert "冻结" in r2.stdout, r2.stdout
         assert json.loads((root / ".atlas" / "spec" / "structure" / "_meta.json").read_text(encoding="utf-8"))["baseline"]["commit"] == sha1
         # 人工终审：提交漂移对应的工作（HEAD 前进）后，--advance-baseline 显式越过仍存的偏移 Freeze
+        # D1（RFC-20270101-01 §2.D1）：锚暂存树摘要 ⇒ 需有**非豁免前缀**的暂存面变化才推进；
+        # 纯豁免面（.atlas/ .adapter-out/ product/）提交不改摘要 ⇒ 早退不重复改文件。
+        (root / "svc").mkdir(parents=True, exist_ok=True)
+        (root / "svc" / "impl.py").write_text("VALUE = 2\n", encoding="utf-8")
         subprocess.run(["git", "-C", str(root), "add", "-A"], capture_output=True)
         subprocess.run(["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t",
                         "commit", "-m", "drift registered"], capture_output=True)
@@ -1642,3 +1646,158 @@ def test_baseline_uses_all_untracked_paths_independent_of_git_display(tmp_path) 
     subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=tmp_path, check=True)
     blocked = run(tmp_path, "--chain")
     assert "不推进" in blocked.stdout and "scratch/local.txt.bak" in blocked.stdout
+
+
+# ─────────────── RFC-20270101-01 §2.D（#188：锚暂存树摘要 / 暂存不计脏 / 计费口径） ───────────────
+
+
+def _git(root: Path, *argv: str, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(root), *argv], capture_output=True, text=True, check=True, **kw)
+
+
+def _commit(root: Path, msg: str) -> None:
+    _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", msg)
+
+
+def _meta_path(root: Path) -> Path:
+    return root / ".atlas" / "spec" / "structure" / "_meta.json"
+
+
+def _meta(root: Path) -> dict:
+    return json.loads(_meta_path(root).read_text(encoding="utf-8"))
+
+
+def _freshness(root: Path) -> dict:
+    """只读调 finish 侧 `check_structure_freshness`（refresh + check 往返，真 git 仓）。"""
+    if str(PKG_ROOT) not in sys.path:
+        sys.path.insert(0, str(PKG_ROOT))
+    from _support.workflow_finish import check_structure_freshness
+    return check_structure_freshness(root)
+
+
+def _d_repo(root: Path) -> None:
+    """D 案夹具：事实源 + 适配器 + 全量入库（后续脏面只剩本测试自造）。"""
+    build(root)
+    write_profile(root, ADAPTER_PROFILE)
+    write_stub_adapters(root)
+    git_ready(root)
+
+
+def test_chain_anchors_index_digest_and_meta_only_commit_stays_fresh_M478() -> None:
+    """M478（§2.D1 / #188）：baseline 锚暂存树摘要——`--chain` 写 `index_digest`、
+    `commit` 保留为信息性字段；随后**仅提交** `.atlas/spec/structure/` 不再让结构事实
+    新鲜度门变红（commit 等式下必红）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        r = run(root, "--chain")
+        assert r.returncode == 0, r.stderr + r.stdout
+        meta = _meta(root)
+        assert "index_digest" in meta["baseline"], meta["baseline"]
+        assert meta["baseline"]["commit"] == head_sha(root)
+        res0 = _freshness(root)
+        assert res0["status"] == "PASS", res0
+        _git(root, "add", ".atlas/spec/structure")
+        _commit(root, "meta only")
+        res = _freshness(root)
+        assert res["status"] == "PASS", res
+
+
+def test_staged_source_file_breaks_digest_with_stale_cause_M478() -> None:
+    """（§2.D1 + §2.D3）：暂存新增源文件 ⇒ 摘要不等 ⇒ FAIL，且 cause =
+    `structure_baseline_stale`（刷基线不改业务代码）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        assert run(root, "--chain").returncode == 0, "首轮锚定"
+        (root / "app" / "pages").mkdir(parents=True, exist_ok=True)
+        (root / "app" / "pages" / "new_route.py").write_text("ROUTE = 1\n", encoding="utf-8")
+        _git(root, "add", "app/pages/new_route.py")
+        res = _freshness(root)
+        assert res["status"] == "FAIL", res
+        assert res.get("cause") == "structure_baseline_stale", res
+        assert "重刷" in res["reason"], res
+
+
+def test_legacy_meta_without_digest_keeps_commit_criterion_M478() -> None:
+    """（§2.D1 兼容）：存量 `_meta.json` 无 `index_digest` ⇒ 沿用 commit ≡ HEAD 判据
+    （纯暂存不算脏 ⇒ PASS）；commit 落后 ⇒ FAIL 且 cause = `structure_baseline_stale`。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        meta = _meta(root)
+        meta["baseline"] = {"branch": "main", "commit": head_sha(root)}   # 手写存量 meta
+        _meta_path(root).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        (root / "app" / "pages").mkdir(parents=True, exist_ok=True)
+        (root / "app" / "pages" / "new_route.py").write_text("ROUTE = 1\n", encoding="utf-8")
+        _git(root, "add", "app/pages/new_route.py")
+        res0 = _freshness(root)
+        assert res0["status"] == "PASS", res0
+        _commit(root, "code only")
+        res = _freshness(root)
+        assert res["status"] == "FAIL", res
+        assert res.get("cause") == "structure_baseline_stale", res
+
+
+def test_unmerged_index_blocks_freshness_and_advance_M478() -> None:
+    """（§2.D1 N-2）：未合并索引 ⇒ 校验侧 FAIL（不放行）且推进侧不推进。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        assert run(root, "--chain").returncode == 0, "首轮锚定"
+        before = _meta(root)["baseline"].get("index_digest")
+        p = root / "svc" / "conflict.py"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("V = 0\n", encoding="utf-8")
+        oid = _git(root, "hash-object", "-w", str(p)).stdout.strip()
+        info = (f"100644 {oid} 1\tsvc/conflict.py\n"
+                f"100644 {oid} 2\tsvc/conflict.py\n"
+                f"100644 {oid} 3\tsvc/conflict.py\n")
+        subprocess.run(["git", "-C", str(root), "update-index", "--index-info"],
+                       input=info, text=True, capture_output=True, check=True)
+        res = _freshness(root)
+        assert res["status"] == "FAIL", res
+        assert "未合并" in res["reason"], res
+        r = run(root, "--chain")
+        assert "不推进" in r.stdout, r.stdout
+        assert _meta(root)["baseline"].get("index_digest") == before
+
+
+def test_chain_self_advances_on_pure_staged_change_and_refreshes_digest_M479() -> None:
+    """M479（§2.D2 + §2.D1 早退同步）：纯暂存（工作树 ≡ index）不再算脏 ⇒ `--chain`
+    自动推进；HEAD 未动而暂存面已变时早退不吞摘要，`index_digest` 必须刷新。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        assert run(root, "--chain").returncode == 0, "首轮锚定"
+        first = _meta(root)["baseline"].get("index_digest")
+        (root / "svc").mkdir(parents=True, exist_ok=True)
+        (root / "svc" / "pending.py").write_text("# 已暂存实现\n", encoding="utf-8")
+        _git(root, "add", "svc/pending.py")
+        r = run(root, "--chain")
+        assert "不推进" not in r.stdout, r.stdout
+        meta = _meta(root)
+        assert meta["baseline"].get("index_digest") not in (None, first), meta["baseline"]
+        assert meta["baseline"]["commit"] == head_sha(root)
+        res = _freshness(root)
+        assert res["status"] == "PASS", res
+
+
+def test_half_staged_change_still_blocks_advance_and_stays_charged_M479() -> None:
+    """（§2.D2 边界）：半暂存（暂存后又改工作树）不算豁免 ⇒ 推进仍拒；校验侧
+    半暂存仍 FAIL 且不计 `structure_baseline_stale`（charged `freshness_fail` 不变）。"""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _d_repo(root)
+        assert run(root, "--chain").returncode == 0, "首轮锚定"
+        assert "index_digest" in _meta(root)["baseline"], _meta(root)["baseline"]
+        (root / "svc").mkdir(parents=True, exist_ok=True)
+        p = root / "svc" / "pending.py"
+        p.write_text("# v1\n", encoding="utf-8")
+        _git(root, "add", "svc/pending.py")
+        p.write_text("# v2（暂存后又改 ⇒ 半暂存）\n", encoding="utf-8")
+        r = run(root, "--chain")
+        assert "不推进" in r.stdout, r.stdout
+        res = _freshness(root)
+        assert res["status"] == "FAIL", res
+        assert res.get("cause") != "structure_baseline_stale", res

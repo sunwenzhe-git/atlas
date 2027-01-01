@@ -94,7 +94,8 @@ def test_workflow_requirement_creates_root_and_items(tmp_path: Path) -> None:
     req = root / "product" / "requirements" / "req-one"
     fields = read_requirement_fields(req)
     assert fields["类型"] == "初始需求" and fields["状态"] == "候选"
-    assert "affected_domains" not in fields and "fact_snapshot" not in fields
+    assert fields["affected_domains"] == "" and fields["fact_snapshot"] == "无"
+    assert fields["affects_global_fact"] == "否"
     items = (req / "items.md").read_text(encoding="utf-8")
     assert "| ID | 页码 | 章节 | 原文 |" in items
     assert "| R-01 | — | — | 实现 AC-HOME-001 |" in items

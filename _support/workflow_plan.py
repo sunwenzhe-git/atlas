@@ -293,6 +293,21 @@ def _node_items_map(req_root: Path, *, strict: bool = True) -> dict[str, str]:
     return out
 
 
+def requirement_item_ids(req_root: Path) -> list[str] | None:
+    """本节点全部条目 ID（键序 = `items.md` 表序），供非 split 单卡默认预填领取表
+    （RFC-20270101-01 子案 A）。条目表不可解析 ⇒ None 并点名——空骨架自带零领取标记，
+    不点名就等于机器代写「本卡不承接需求条目」。
+    """
+    try:
+        ids = list(_node_items_map(req_root, strict=True))
+        if not ids:
+            raise PlanError(f"{req_root / 'items.md'} 缺失或无可领取条目")
+        return ids
+    except PlanError as exc:
+        print(f"WARN（需求落点）: 条目表不可解析，领取表回退空骨架：{exc}", file=sys.stderr)
+        return None
+
+
 def _item_in_other_nodes(req_root: Path, eid: str) -> str | None:
     """只读搜索谱系其他节点，判断条目是否属于另一节点（用于跨节点报错）。"""
     try:
@@ -1708,12 +1723,31 @@ def strip_leading_requirement_header(
     return "\n".join(rebuilt), stripped
 
 
+_CHANGE_PACKAGE_DEFAULTS: tuple[tuple[str, str], ...] = (
+    ("affected_domains", ""),          # 值空 = 已声明空（零产品事实默认态）；写「无」会被当域 slug
+    ("affects_global_fact", "否"),     # 闭集 是/否
+    ("fact_snapshot", "无"),           # 门只看键存在性；零域时无登记对象，按 §5 可无项显式
+)
+
+
 def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
                            extra_fields: dict[str, str] | None = None) -> str:
     lines = [f"# {title}", "", f"**类型**：{kind}", f"**状态**：{status}"]
-    if kind == "初始需求":
-        lines.append("<!-- 「初始需求」表示非增量根需求（base）唯一事实身份，非初稿；变更并入后仍保持此类型值，请勿手工改写枚举 -->")
     extras = dict(extra_fields or {})
+    raw_body = str(body or "")
+    if kind == "初始需求":
+        # 说明注释逐条单行、位于 delta 节之外、行首不以 `#` 起头——delta 解析以 raw 全文为基面
+        # 且不剥 HTML 注释，多行或行首带标题字面的注释会被当成真节 / 真域小节。
+        lines.append("<!-- 「初始需求」表示非增量根需求（base）唯一事实身份，非初稿；变更并入后仍保持此类型值，请勿手工改写枚举 -->")
+        lines.append("<!-- 变更包元数据：affected_domains 留空 = 零产品事实（文末 delta 节体保持整行「无」）；"
+                     "会影响某域产品事实时填域 slug（顿号分隔），把文末 delta 节改为「域：<slug>」小节 + delta 表，"
+                     "并运行 atlas workflow fact-snapshot 登记快照。 -->")
+        # 缺省行只在 body 与 extra_fields 均无该键时追加（RFC-20270101-01 子案 B1）：
+        # --from-file 稿与迁移稿可能自带快照键，无条件追加会让键计 2。
+        provided = _requirement_fields_from_text(strip_fences(raw_body))
+        for key, default in _CHANGE_PACKAGE_DEFAULTS:
+            if key not in extras and key not in provided:
+                extras[key] = default
     collision_keys = frozenset(("类型", "状态")) | frozenset(extras.keys())
     ordered: list[tuple[str, str]] = []
     if "fact_snapshot" in extras:
@@ -1727,11 +1761,15 @@ def render_requirement_doc(*, kind: str, status: str, title: str, body: str,
         lines.append(f"**{key}**：{value_lines[0]}")
         lines.extend(value_lines[1:])
     lines += ["", "## 1. 背景与目标", ""]
-    normalized_body, _ = strip_leading_requirement_header(
-        str(body or ""), header_keys=collision_keys)
+    normalized_body, _ = strip_leading_requirement_header(raw_body, header_keys=collision_keys)
     body_text = normalized_body.rstrip("\n")
     if body_text:
         lines.extend(body_text.splitlines())
+    if kind == "初始需求":
+        from _support.fact_writeback import DELTA_HEADING_RE  # 惰性：避免顶层循环导入
+        if not DELTA_HEADING_RE.search(body_text):
+            # 文末唯一「按域变更 delta」节，节体整行「无」（标题不带序号，不与用户自加节撞号）
+            lines += ["", "## 按域变更 delta", "", "无"]
     lines.append("")
     return "\n".join(lines)
 
@@ -2528,32 +2566,74 @@ def _claim_table_cells(line: str) -> list[str] | None:
     return [c.strip() for c in s.strip("|").split("|")]
 
 
+def render_claim_items_text(task: dict, requirement_root_rel: str,
+                            entries: list[str] | None) -> str:
+    """领取表新建时的全文（RFC-20261122-03 / RFC-20261221-02）。
+
+    `entries is None` ⇒ 空骨架（无数据行、无计数行）；否则机器行 + `领取条目数：N`。
+    `write_claim_items` 新建路径与孤儿扫描的「整文件等于生成器输出」判据共用本函数。
+    """
+    lines = [
+        f"# 需求条目领取表 — {task['title']}",
+        "",
+        f"> 落点模式（RFC-20261122-03）：本节点条目在 `{requirement_root_rel}/items.md`（需求变更收口须将正文语义重写并入所属 base 的 `requirement.md` 并带来源 marker，新增条目并入 `items.md`）；"
+        "本卡**不复制正文**，只写领取引用行。",
+        "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
+        "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
+        "> 本卡确不承接需求条目时：① 把计数行改为 `领取条目数：0（本卡不承接需求条目）`；"
+        "② 删掉全部领取行；③ 同步删掉 coverage-matrix.md 对应行。",
+        "",
+        "| ID | 来源 |",
+        "|---|---|",
+    ]
+    if entries is None:
+        lines.append("")
+        return "\n".join(lines)
+    lines += [f"| {eid} | {requirement_root_rel}#{eid} |" for eid in entries]
+    lines += ["", f"领取条目数：{len(entries)}", ""]
+    return "\n".join(lines)
+
+
+def render_coverage_matrix_text(task: dict, item_ids: list[str]) -> str:
+    """覆盖矩阵新建时的全文（#73）：表头 + 每个 ID 一行四格 `UNRESOLVED`。"""
+    lines = [
+        f"# 需求条目覆盖矩阵 — {task['title']}",
+        "",
+        "> 每格只能是「覆盖（位置）」或「不涉及（理由）」，两者都给不出写 `UNRESOLVED`；"
+        "留空格或存在 UNRESOLVED ⇒ `atlas workflow verify` WARN（纪律面起步，升格 FAIL 另案）。",
+        "> 行 = `requirement-items.md` 的条目 ID；实现列以**当前代码**取证，"
+        "文档说覆盖而代码没有按未覆盖处理。",
+        "",
+        "| ID | PRD | 设计文档 | 实现 | E2E |",
+        "|---|---|---|---|---|",
+    ]
+    lines += [f"| {eid} | UNRESOLVED | UNRESOLVED | UNRESOLVED | UNRESOLVED |" for eid in item_ids]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def claim_table_item_ids(items_text: str) -> list[str]:
+    """领取表全部数据行的 ID 列（表序；分隔行与表头不计）。"""
+    from _support.workflow_verify import first_table
+    rows = first_table(strip_fences(items_text), ("来源",)) or []
+    return [row[0] for row in rows[1:] if row and row[0]]
+
+
 def write_claim_items(task_dir: Path, task: dict,
                       requirement_root_rel: str, *,
                       entries: list[str] | None = None) -> Path:
     """落点模式卡条目领取表（RFC-20261122-03 / RFC-20261221-02）。
 
-    - `entries is None`（非 split 落点模式）：骨架只写一次，已存在则跳过；
-    - `entries` 非空（split 模式）：按 split.md 派生视图重写机器行，
+    - `entries is None`：无法预填，空骨架只写一次；
+    - `entries` 为列表：按本卡拆分声明或本节点条目重写机器行，
       保留人工追加行/豁免标记/表外文本；解析失败或表结构不符则不覆盖 + WARN。
     """
     path = task_dir / REQUIREMENT_ITEMS_FILE
     if entries is None:
         if path.exists():
             return path
-        path.write_text("\n".join([
-            f"# 需求条目领取表 — {task['title']}",
-            "",
-            f"> 落点模式（RFC-20261122-03）：本节点条目在 `{requirement_root_rel}/items.md`（需求变更收口须将正文语义重写并入所属 base 的 `requirement.md` 并带来源 marker，新增条目并入 `items.md`）；"
-            "本卡**不复制正文**，只写领取引用行。",
-            "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
-            "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
-            "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
-            "",
-            "| ID | 来源 |",
-            "|---|---|",
-            "",
-        ]), encoding="utf-8")
+        path.write_text(render_claim_items_text(task, requirement_root_rel, None),
+                        encoding="utf-8")
         return path
 
     count_re = re.compile(r"^(\s*领取条目数\s*[：:]\s*)(?:待填|\d+)")
@@ -2562,27 +2642,19 @@ def write_claim_items(task_dir: Path, task: dict,
         return f"领取条目数：{n}"
 
     if not path.exists():
-        lines = [
-            f"# 需求条目领取表 — {task['title']}",
-            "",
-            f"> 落点模式（RFC-20261122-03）：本节点条目在 `{requirement_root_rel}/items.md`（需求变更收口须将正文语义重写并入所属 base 的 `requirement.md` 并带来源 marker，新增条目并入 `items.md`）；"
-            "本卡**不复制正文**，只写领取引用行。",
-            "> `ID` = 落点条目 ID（如 `R-01`）；`来源` = `<落点路径>#<落点ID>`（项目根相对 POSIX 路径）。",
-            "> 条目↔卡允许共担（同一条目跨卡实现合法），覆盖性由 `atlas workflow verify` 跨卡对账。",
-            "> 本卡确不承接需求条目时写：`领取条目数：0（本卡不承接需求条目）`。",
-            "",
-            "| ID | 来源 |",
-            "|---|---|",
-        ]
-        lines += [f"| {eid} | {requirement_root_rel}#{eid} |" for eid in entries]
-        lines += ["", _count_line(len(entries)), ""]
-        path.write_text("\n".join(lines), encoding="utf-8")
+        path.write_text(render_claim_items_text(task, requirement_root_rel, list(entries)),
+                        encoding="utf-8")
         return path
 
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         print(f"WARN: 领取表不可读，保留原文件不重写：{path}（{exc}）", file=sys.stderr)
+        return path
+    # 「本卡不承接需求条目」是人工收窄出口：不回填机器行、不插计数行（否则 0/N 并存）。
+    # 判据 = 计数行带标记（骨架说明行本身就含该字串，不能按子串判）。split 与非 split 两分支共用。
+    if any(count_re.match(ln) and CLAIM_NONE_MARKER in ln for ln in raw.splitlines()):
+        print(f"WARN: {path.name} 已声明「{CLAIM_NONE_MARKER}」，保留原文件不重写", file=sys.stderr)
         return path
     lines = raw.splitlines()
     header_idx = None
@@ -2658,23 +2730,21 @@ def write_claim_items(task_dir: Path, task: dict,
 def write_coverage_matrix(task_dir: Path, task: dict) -> Path:
     """需求条目覆盖矩阵骨架（#73）：行 = 条目 ID，列 = 四个资产面。
 
-    已存在则跳过；矩阵格值词表与 verify 判据见 `_support/workflow_verify.py`。
+    已存在则跳过；新建时按同目录领取表的数据行 ID 预填，四格 `UNRESOLVED`（plan 时点
+    尚未判定；verify 对 `UNRESOLVED` 汇总为一条 WARN，留空则逐格报）。矩阵格值词表与
+    verify 判据见 `_support/workflow_verify.py`。
     """
     path = task_dir / COVERAGE_MATRIX_FILE
     if path.exists():
         return path
-    path.write_text("\n".join([
-        f"# 需求条目覆盖矩阵 — {task['title']}",
-        "",
-        "> 每格只能是「覆盖（位置）」或「不涉及（理由）」，两者都给不出写 `UNRESOLVED`；"
-        "留空格或存在 UNRESOLVED ⇒ `atlas workflow verify` WARN（纪律面起步，升格 FAIL 另案）。",
-        "> 行 = `requirement-items.md` 的条目 ID；实现列以**当前代码**取证，"
-        "文档说覆盖而代码没有按未覆盖处理。",
-        "",
-        "| ID | PRD | 设计文档 | 实现 | E2E |",
-        "|---|---|---|---|---|",
-        "",
-    ]), encoding="utf-8")
+    items_path = task_dir / REQUIREMENT_ITEMS_FILE
+    ids: list[str] = []
+    if items_path.is_file() and not items_path.is_symlink():
+        try:
+            ids = claim_table_item_ids(items_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            ids = []
+    path.write_text(render_coverage_matrix_text(task, ids), encoding="utf-8")
     return path
 
 
@@ -2756,7 +2826,8 @@ def write_task_card(task_dir: Path, task: dict, *,
                     with_requirement_items: bool | None = None,
                     requirement_root_rel: str | None = None,
                     extra_meta: dict | None = None,
-                    assignee: str | None = None) -> Path:
+                    assignee: str | None = None,
+                    requirement_item_ids: list[str] | None = None) -> Path:
     """写入单个任务卡目录（prd.md 与 task.json 增量 merge 写，RFC-20261222-01）。
 
     - `requirement_root_rel` 必填（requirement 模式：无 root 不写新卡）；
@@ -2764,7 +2835,11 @@ def write_task_card(task_dir: Path, task: dict, *,
       治理键等）；新卡写全量；
     - 已有 `prd.md` 局部更新（header / ATLAS 区 `atlas-acceptance:` / §1 正文），
       §2 Confirmed 表、§3 与人工新增节逐字节保留；
-    - `extra_meta` 原子写入 `meta` 嵌套键，`assignee` 原子写入顶层（供 solution task 用）。
+    - `extra_meta` 原子写入 `meta` 嵌套键，`assignee` 原子写入顶层（供 solution task 用）；
+    - `requirement_item_ids` = 非 split 单卡默认预填的本节点条目 ID（RFC-20270101-01 子案 A），
+      由调用方从落点 `items.md` 解析；领取行 `entries` 三级回退、每级只认 `is None`：
+      本卡 `split_entries` → 增量 merge 后保留在 meta 的 `split_entries` → `requirement_item_ids`
+      （`[]` 是显式空拆分，不按真值回退）。
     """
     if task.get("id") == ARCHIVE_DIR:
         raise PlanError(f"任务标识 {ARCHIVE_DIR!r} 与归档目录保留名冲突")
@@ -2856,8 +2931,15 @@ def write_task_card(task_dir: Path, task: dict, *,
         prd_text = render_prd_markdown(task)
     prd_path.write_bytes(prd_text.encode("utf-8"))
     atomic_write_json(task_json_path, meta)
-    write_claim_items(task_dir, task, requirement_root_rel,
-                      entries=task.get("split_entries"))
+    # 领取行三级回退（每级只认 is None；RFC-20270101-01 子案 A）：本卡 split_entries →
+    # 增量 merge 后保留在 meta 的 split_entries（存量卡曾有 split 归属而本轮无 split.md 时不扩写）
+    # → 调用方传入的本节点条目 ID（非 split 单卡默认全领）。
+    entries = task.get("split_entries")
+    if entries is None:
+        entries = meta.get("split_entries")
+    if entries is None and requirement_item_ids is not None:
+        entries = list(requirement_item_ids)
+    write_claim_items(task_dir, task, requirement_root_rel, entries=entries)
     write_coverage_matrix(task_dir, task)
     return task_dir
 

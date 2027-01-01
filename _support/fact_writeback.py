@@ -43,6 +43,9 @@ ZERO_FACT_DECL_FINDING = (
     "若确无产品事实 delta，请只保留一个「按域变更 delta」节标题并在节体内单独写一行「无」"
     "（或「不适用（理由…）」；整行写，自由句不算），节内不得留 delta 表或「域：」小节；"
     "否则补全 affected_domains 与各域 delta 小节")
+# 预检拦截集（RFC-20270101-01）：plan 预检与 finish 归档前预检只认「确认稿形态」两项 skip；
+# 其余 skip / error / conflict / 成功形态一律放行——它们不是确认稿形态问题，预检不该拦。
+WRITEBACK_PRECHECK_BLOCKING = frozenset({"change_package_incomplete", "delta_parse_failed"})
 # 与 validate_facts 同口径（待迁移债）：id → 定位正则
 TARGET_ID_RES = {"FN": FN_ID_RE, "RULE": RULE_ID_RE, "AC": AC_ID_RE}
 
@@ -2076,13 +2079,25 @@ def precheck_change_merge(root: Path, req_root_rel: str) -> dict | None:
     return None
 
 
+def precheck_writeback(root: Path, req_root_rel: str, *, _lock_held: bool) -> str | None:
+    """只前移确认稿形态错误；域冲突、等待其他节点等仍由正式写回处理。"""
+    preview = run_closeout_gate(root, req_root_rel, dry_report=True, _lock_held=_lock_held)
+    reason = preview.get("skipped_reason")
+    if reason not in WRITEBACK_PRECHECK_BLOCKING:
+        return None
+    detail = "；".join(preview.get("findings") or []) or "请补齐 affected_domains 与 fact_snapshot 两行"
+    return f"需求落点 {req_root_rel} 写回预检 {reason}：{detail}"
+
+
 def run_closeout_gate(root: Path, req_root_rel: str, *,
                       dry_report: bool = False,
                       _lock_held: bool = False) -> dict:
     """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
 
     返回 {status, skipped_reason?, domains, report, written_files, status_advanced, no_fact_delta, findings, historical_sync_errors?}。
-    `_lock_held=True` 供已持 WriteLock 的调用方（cmd_finish / atlas_continue）透传，避免重入自锁死。
+    `_lock_held=True` 供已持 WriteLock 的调用方（cmd_finish / atlas_continue / plan 预检 /
+    finish 归档前预检）透传，避免重入自锁死。`dry_report=True` 是完整只读预演（零写盘零暂存），
+    供 plan 预检与 finish 归档前预检复用同一判据，不另立第二套规则。
     """
     from contextlib import nullcontext
     from _support.guarded_continuation import WriteLock, WriteLockError
@@ -2227,6 +2242,12 @@ def _run_closeout_gate_locked(root: Path, req_root_rel: str, *,
                     return gate
     except (LayoutError, OSError):
         pass
+
+    # 初始需求的零域收口仍需 git 暂存状态行；非 git 项目保留人工回写提示。
+    if zero_expected and kind == "初始需求" and not (root / ".git").exists():
+        gate["skipped_reason"] = "not_git"
+        gate["findings"] = ["非 git 仓：无法暂存收口状态行，请人工核对需求状态"]
+        return gate
 
     # 需求变更并入预检：在写域事实前验证 base 重写 marker/sha256/items/AC，避免半态（RFC-20261228-01 r2）。
     if kind == "需求变更" and requirement_lineage_base(req_dir) != req_dir.resolve():
@@ -2411,7 +2432,7 @@ def _run_closeout_gate_locked(root: Path, req_root_rel: str, *,
             for rel, content in written.items():
                 writeback.write(root / rel, content)
                 applied_files.append(rel)
-        if req_text_current is not None:
+        if req_text_current is not None and not dry_report:
             doc = req_dir / "requirement.md"
             writeback.write(doc, req_text_current)
             metadata_files.append(doc.relative_to(root).as_posix())
@@ -2497,16 +2518,18 @@ def _run_closeout_gate_locked(root: Path, req_root_rel: str, *,
         text = doc.read_text(encoding="utf-8")
         advanced = _advance_status_line(text)
         if advanced:
-            try:
-                writeback.write(doc, advanced)
-            except OSError as exc:
-                gate["status"] = "error"
-                gate["findings"].extend([str(exc), *writeback.rollback()])
-                return gate
-            except KeyboardInterrupt:
-                writeback.rollback()
-                raise
-            metadata_files.append(doc.relative_to(root).as_posix())
+            # 状态行推进是写盘点：只读预演只给结论（status_advanced），不落盘。
+            if not dry_report:
+                try:
+                    writeback.write(doc, advanced)
+                except OSError as exc:
+                    gate["status"] = "error"
+                    gate["findings"].extend([str(exc), *writeback.rollback()])
+                    return gate
+                except KeyboardInterrupt:
+                    writeback.rollback()
+                    raise
+                metadata_files.append(doc.relative_to(root).as_posix())
             status_advanced = True
         else:
             gate["findings"].append("状态行不在 {已拆,已确认}，跳过推进")
@@ -2542,22 +2565,26 @@ def _run_closeout_gate_locked(root: Path, req_root_rel: str, *,
     except KeyboardInterrupt:
         writeback.rollback()
         raise
-    try:
-        _stage_with_retry(root, req_dir, "closeout", writeback,
-                          applied_files + metadata_files + merge_stage_files,
-                          merge_files=merge_stage_files)
-    except RuntimeError as exc:
-        gate["status"] = "error"
-        gate["findings"].append(str(exc))
-        return gate
-    for superseded in superseded_attempts:
-        attempts_append(req_dir, superseded)
-    attempts_append(req_dir, {
-        "attempt_id": attempt_id, "started_at": _now_iso(),
-        "domains": domains_rec,
-        **({"merged_files": merged_files} if merged_files else {}),
-        **({"merged_change_ids": merged_change_ids} if merged_change_ids else {}),
-    })
+    if not dry_report:
+        # 只读预演不暂存、不写 attempt 台账（RFC-20270101-01）。dry 下 domains_rec 已是 applied 且
+        # written_files_sha256 取自未写盘的原文件，若落台账，随后的真实门会沿复用路径跳过写盘却
+        # 推进状态行——delta 从未写入域事实。
+        try:
+            _stage_with_retry(root, req_dir, "closeout", writeback,
+                              applied_files + metadata_files + merge_stage_files,
+                              merge_files=merge_stage_files)
+        except RuntimeError as exc:
+            gate["status"] = "error"
+            gate["findings"].append(str(exc))
+            return gate
+        for superseded in superseded_attempts:
+            attempts_append(req_dir, superseded)
+        attempts_append(req_dir, {
+            "attempt_id": attempt_id, "started_at": _now_iso(),
+            "domains": domains_rec,
+            **({"merged_files": merged_files} if merged_files else {}),
+            **({"merged_change_ids": merged_change_ids} if merged_change_ids else {}),
+        })
     # 索引刷新（≥1 域 applied，或零事实面已声明推进后）
     if (any_applied or status_advanced) and not dry_report:
         try:

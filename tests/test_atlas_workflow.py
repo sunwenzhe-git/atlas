@@ -64,7 +64,8 @@ def make_split_root(root: Path, *, slug: str = "demo-req",
                     item_ids: tuple[str, ...] = ("R-01", "R-02"),
                     item_texts: dict[str, str] | None = None,
                     body: list[str] | None = None) -> Path:
-    """需求落点夹具（元数据齐全、无 WARN），可按需覆盖 items.md 原文列。"""
+    """需求落点夹具（元数据齐全、声明域 demo 并带合法域 delta，过 plan 写回预检、无 WARN），
+    可按需覆盖 items.md 原文列。"""
     req = make_requirement_root(
         root, slug=slug, status="已确认", item_ids=item_ids,
         metadata={"primary_domain": "demo", "affected_domains": "demo",
@@ -1233,7 +1234,12 @@ def _plan_with_body(tmp_path: Path, body: str, *,
                     metadata: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess, dict, dict]:
     root = make_clean_project(tmp_path)
     (root / "product" / "facts" / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
-    make_requirement_root(root, status="已确认", metadata=metadata, body=["## Scope", body])
+    # 缺省不带变更包骨架（保持正文行号稳定；本夹具测 AC / 域查找，不测变更包）；
+    # 声明了受影响域时补 fact_snapshot，让写回预检只看 delta 形态。
+    meta = dict(metadata or {})
+    if "affected_domains" in meta and "fact_snapshot" not in meta:
+        meta["fact_snapshot"] = "无"
+    make_requirement_root(root, status="已确认", metadata=meta, body=["## Scope", body])
     proc = run(root, "plan", "--unit", "T-D", "--requirement",
                "product/requirements/demo-req", "--json")
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -1455,7 +1461,7 @@ def test_plan_domain_lookup_only_accepts_direct_facts_files(tmp_path: Path, rel:
     path = root / "product" / "facts" / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("| AC ID | 验收断言 |\n|---|---|\n| AC-ODD-001 | 旧断言 |\n", encoding="utf-8")
-    make_requirement_root(root, status="已确认", body=["## Scope", "实现 AC-ODD-001"])
+    make_requirement_root(root, status="已确认", metadata={}, body=["## Scope", "实现 AC-ODD-001"])
     proc = run(root, "plan", "--unit", "T-D", "--requirement",
                "product/requirements/demo-req", "--json")
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -1537,7 +1543,7 @@ def test_plan_domain_lookup_rejects_facts_root_escaping_project(tmp_path: Path) 
         (outside / "aaa-bbb-facts.md").write_text(AAA_FACTS, encoding="utf-8")
         (root / "product" / "facts").rename(tmp_path / "old-facts")
         (root / "product" / "facts").symlink_to(outside, target_is_directory=True)
-        make_requirement_root(root, status="已确认", body=["## Scope", "实现 AC-AAA-001"])
+        make_requirement_root(root, status="已确认", metadata={}, body=["## Scope", "实现 AC-AAA-001"])
         proc = run(root, "plan", "--unit", "T-D", "--requirement",
                    "product/requirements/demo-req", "--json")
         assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -1569,7 +1575,9 @@ def test_sync_changes_accepts_logical_increment_form(tmp_path: Path) -> None:
 def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: str, blocker: str) -> None:
     root = make_clean_project(_git_repo(tmp_path))
     unit = "T-INDEX"
-    _plan_and_dispatch(root, unit)
+    # metadata={}：缺变更包 ⇒ 写回门 skip，本测只看归档目录的索引失败（否则合法稿的
+    # 状态行暂存也会撞 .git/index.lock）
+    _plan_and_dispatch(root, unit, metadata={})
     card = root / ".atlas/tasks" / unit
     if verb == "archive":
         meta = json.loads((card / "task.json").read_text(encoding="utf-8"))
@@ -1867,19 +1875,35 @@ from _support.workflow_verify import coverage_matrix_findings  # noqa: E402
 
 
 def test_plan_with_requirement_writes_items_and_matrix(tmp_path: Path) -> None:
+    """M472（RFC-20270101-01 子案 A / #189）：单卡默认预填本节点全部条目——
+    领取表机器行 `| R-NN | <落点>#R-NN |` 与 `领取条目数：N`；矩阵同步 N 行四格 `UNRESOLVED`
+    （verify 恰一条汇总 WARN，不是 4N 条留空）；零领取出口的说明行保留。"""
     root = make_clean_project(tmp_path)
-    p = run(root, "plan", "--unit", "T-01", "--requirement",
-            text_req(root, "请落实 AC-HOME-001"))
+    req_rel = text_req(root, "请落实 AC-HOME-001")
+    p = run(root, "plan", "--unit", "T-01", "--requirement", req_rel)
     assert p.returncode == 0, p.stdout + p.stderr
     task_dir = root / ".atlas" / "tasks" / "T-01"
     items_text = (task_dir / "requirement-items.md").read_text(encoding="utf-8")
     assert "| ID | 来源 |" in items_text
     assert "领取条目数：待填" not in items_text
-    assert "领取条目数：0（本卡不承接需求条目）" in items_text
-    assert coverage_matrix_findings(task_dir) == []  # 骨架示例沿用既有零领取口径
+    assert "领取条目数：0（本卡不承接需求条目）" in items_text  # 零领取出口的说明行保留
+    rows = [ln for ln in items_text.splitlines() if ln.startswith("| R-")]
+    assert rows, items_text
+    for ln in rows:
+        rid = ln.strip("|").split("|")[0].strip()
+        assert ln == f"| {rid} | {req_rel}#{rid} |", ln
+    n = len(rows)
+    assert f"领取条目数：{n}" in items_text
     assert "实现后、verify 前" in p.stdout
+    findings = coverage_matrix_findings(task_dir)
+    assert len(findings) == 1 and "UNRESOLVED" in findings[0], findings
     matrix_text = (task_dir / "coverage-matrix.md").read_text(encoding="utf-8")
     assert "| ID | PRD | 设计文档 | 实现 | E2E |" in matrix_text
+    matrix_rows = [ln for ln in matrix_text.splitlines() if ln.startswith("| R-")]
+    assert [ln.strip("|").split("|")[0].strip() for ln in matrix_rows] == [
+        ln.strip("|").split("|")[0].strip() for ln in rows]
+    assert all([c.strip() for c in ln.strip("|").split("|")[1:]] == ["UNRESOLVED"] * 4
+               for ln in matrix_rows), matrix_rows
 
 
 def test_plan_without_requirement_skips_skeletons(tmp_path: Path) -> None:
@@ -1999,11 +2023,27 @@ def test_matrix_row_diff_reported_both_directions(tmp_path: Path) -> None:
 from _support.workflow_plan import (  # noqa: E402
     CLAIM_NONE_MARKER, REQUIREMENT_DOC_FILE, detect_requirement_root,
     logical_requirement_root_ref, requirement_pointer_text,
-    resolve_requirement_root,
+    resolve_requirement_root, claim_table_item_ids,
 )
 from _support.workflow_verify import (  # noqa: E402
     read_requirement_status, requirement_root_findings,
 )
+
+
+def _legal_delta_lines(affected_raw: str) -> list[str]:
+    """按声明的受影响域生成合法的「按域变更 delta」节行（空域 ⇒ 节体整行「无」）。
+    RFC-20270101-01 子案 B2 起 plan 对已声明变更包的确认稿做写回预检，夹具声明了域就得合法。"""
+    declared = [d.strip() for d in re.split(r"[、,，]", str(affected_raw or "")) if d.strip()]
+    out = ["", "## 按域变更 delta"]
+    if not declared:
+        return out + ["", "无"]
+    for slug_ in declared:
+        fn = f"FN-{re.sub(r'[^A-Za-z0-9]+', '-', slug_).strip('-').upper()}-001"
+        out += ["", f"### 域：{slug_}", "",
+                "| 操作 | 目标类型 | 目标 ID | 变更前 | 变更后 |",
+                "|---|---|---|---|---|",
+                f"| add | FN | {fn} | | {fn} \\| 新功能 |"]
+    return out
 
 
 def make_requirement_root(root: Path, slug: str = "demo-req", *,
@@ -2015,12 +2055,17 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
                           body: list[str] | None = None) -> Path:
     """需求落点夹具：<assets_root>/requirements/<slug>/（确认稿 + 条目表 + 转换稿）。
 
-    `metadata`（RFC-20261128-01-B2）：变更包元数据行，插在状态行之后。
+    `metadata`（RFC-20261128-01-B2）：变更包元数据行，插在状态行之后。`None`（缺省）且非增量
+    类型 ⇒ 按 RFC-20270101-01 子案 B1 的模板骨架给缺省三行 + 文末零域 delta 节（plan 的写回
+    预检才放行）；传 `{}` ⇒ 显式不带（专测「缺字段」的用例）。
     `body`（#87）：确认稿正文行；缺省为最小 Scope 段。
     """
     req_dir = root / "product" / "requirements" / slug
     (req_dir / "work").mkdir(parents=True, exist_ok=True)
     is_increment = kind in ("需求变更", "缺陷")
+    default_package = metadata is None and not is_increment
+    if default_package:
+        metadata = {"affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"}
     lines = ["# 演示需求", ""]
     if kind is not None:
         lines.append(f"**类型**：{kind}")
@@ -2033,6 +2078,13 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
     for key, value in (metadata or {}).items():
         lines.append(f"**{key}**：{value}")
     lines += body if body is not None else ["", "## Scope", "", "- 事项甲", "- 事项乙", ""]
+    if default_package:
+        lines += ["", "## 按域变更 delta", "", "无"]
+    elif isinstance(metadata, dict) and "affected_domains" in metadata \
+            and not any("按域变更 delta" in ln for ln in lines):
+        # 显式声明了受影响域（含空）且正文未自带 delta 节 ⇒ 自动补合法 delta（夹具「声明了域就合法」）；
+        # 专测缺字段 / 缺节的用例请自行控制 metadata 与 body。
+        lines += _legal_delta_lines(str(metadata.get("affected_domains") or ""))
     (req_dir / REQUIREMENT_DOC_FILE).write_text("\n".join(lines), encoding="utf-8")
     table = ["# 落点条目表", "", "| ID | 页码 | 章节 | 原文 |", "|---|---|---|---|"]
     table += [f"| {i} | p1 | §2 | 条目原文 {i} |" for i in item_ids]
@@ -2048,8 +2100,10 @@ def make_requirement_root(root: Path, slug: str = "demo-req", *,
     return req_dir
 
 
-def text_req(root: Path, text: str, *, slug: str | None = None) -> str:
-    """把直填文本转成已确认需求落点（requirement 模式测试夹具）。"""
+def text_req(root: Path, text: str, *, slug: str | None = None,
+              metadata: dict[str, str] | None = None) -> str:
+    """把直填文本转成已确认需求落点（requirement 模式测试夹具）；`metadata` 透传给
+    `make_requirement_root`（`{}` = 不带变更包骨架，专测缺字段 / 绕开写回门）。"""
     base = slug or ("auto-" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:10])
     candidate = base
     idx = 1
@@ -2065,7 +2119,7 @@ def text_req(root: Path, text: str, *, slug: str | None = None) -> str:
             pass
         idx += 1
         candidate = f"{base}-{idx}"
-    make_requirement_root(root, slug=candidate, status="已确认",
+    make_requirement_root(root, slug=candidate, status="已确认", metadata=metadata,
                           body=["", "## 正文", ""] + text.splitlines())
     return f"product/requirements/{candidate}"
 
@@ -2594,6 +2648,161 @@ def test_plan_prune_orphans_keeps_cards_with_user_content(tmp_path: Path) -> Non
     assert "T-95-02" in p.stderr and "保留未删" in p.stderr
 
 
+def test_plan_single_card_prefill_guards(tmp_path: Path) -> None:
+    """M473（RFC-20270101-01 子案 A / #189 边界）：
+    ① 计数行带「不承接需求条目」标记 ⇒ 重跑 plan 领取表整文件逐字节不变、恰一条计数行；
+    ② 孤儿判据「整文件等于生成器输出」：预填的 split 子卡（矩阵已有 `UNRESOLVED` 行）可清，
+       表外备注 ⇒ 保护；既有 `test_plan_prune_orphans_keeps_cards_with_user_content` 覆盖 `work/` 保护；
+    ③ 三级回退只认 `is None`：meta `split_entries == []` 的显式空拆分重跑不扩写成全节点。"""
+    marker = "不承接需求条目"
+    root = make_clean_project(tmp_path)
+    req_rel = text_req(root, "请落实 AC-HOME-001")
+    tasks = root / ".atlas" / "tasks"
+
+    def _plan(unit: str, *extra: str):
+        return run(root, "plan", "--unit", unit, "--requirement", req_rel, *extra)
+
+    # ① marker 守卫（非 split）
+    assert _plan("T-P1").returncode == 0
+    items = tasks / "T-P1" / "requirement-items.md"
+    n = len(claim_table_item_ids(items.read_text(encoding="utf-8")))
+    assert n >= 1
+    narrowed = "\n".join(ln for ln in items.read_text(encoding="utf-8").splitlines()
+                         if not ln.startswith("| R-"))
+    narrowed = narrowed.replace(f"领取条目数：{n}", f"领取条目数：0（本卡{marker}）")
+    items.write_text(narrowed, encoding="utf-8")
+    assert _plan("T-P1").returncode == 0
+    assert items.read_text(encoding="utf-8") == narrowed
+    assert len(re.findall(r"^领取条目数[：:]", narrowed, re.M)) == 1  # 计数行按行首计，说明行是 `> `
+
+    # ② 孤儿判据正反面（孤儿 = 拆卡后删 split.md 重跑同 unit 的子卡；反向从单卡拆成多卡时，原单卡也可成为孤儿）
+    root2 = make_clean_project(tmp_path / "orphan")
+    req2 = make_split_root(root2, item_ids=("R-01", "R-02"))
+    write_split(req2, [("G1", "R-01", "—", "A AC-HOME-001"), ("G2", "R-02", "—", "B")])
+    p = run(root2, "plan", "--unit", "T-Q", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0, p.stdout + p.stderr
+    t2 = root2 / ".atlas" / "tasks"
+    assert (t2 / "T-Q-01").exists() and (t2 / "T-Q-02").exists()  # 纯预填子卡
+    it2 = t2 / "T-Q-02" / "requirement-items.md"  # 表外备注 ⇒ 保护
+    it2.write_text(it2.read_text(encoding="utf-8") + "人工备注：保留\n", encoding="utf-8")
+    (req2 / "split.md").unlink()
+    p = run(root2, "plan", "--unit", "T-Q", "--requirement", "product/requirements/demo-req",
+            "--prune-orphans")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not (t2 / "T-Q-01").exists(), "纯预填子卡应可清"
+    assert (t2 / "T-Q-02").exists() and "T-Q-02" in p.stderr  # 表外备注 ⇒ 保护
+
+    # ③ 显式空拆分不扩写
+    assert _plan("T-P6").returncode == 0
+    tjson = tasks / "T-P6" / "task.json"
+    meta = json.loads(tjson.read_text(encoding="utf-8"))
+    meta["split_group"], meta["split_entries"] = "G0", []
+    tjson.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    items6 = tasks / "T-P6" / "requirement-items.md"
+    items6.write_text("\n".join(
+        ln for ln in items6.read_text(encoding="utf-8").splitlines()
+        if not ln.startswith("| R-")).replace(f"领取条目数：{n}", "领取条目数：0") + "\n",
+        encoding="utf-8")
+    before6 = items6.read_bytes()
+    assert _plan("T-P6").returncode == 0
+    assert items6.read_bytes() == before6, "显式空拆分被扩写成全节点"
+
+    # 输入缺失不是零领取声明，不可重写已填的引用或把它判成可清骨架。
+    (root / req_rel / "items.md").unlink()
+    p = _plan("T-P7")
+    assert "items.md" in p.stderr and "空骨架" in p.stderr, p.stderr
+    assert "| R-" not in (tasks / "T-P7/requirement-items.md").read_text(encoding="utf-8")
+
+
+
+def test_requirement_template_embeds_change_package_skeleton(tmp_path: Path) -> None:
+    """M474（RFC-20270101-01 子案 B1 / #186）：初始需求确认稿模板内置收口必需骨架——
+    三行变更包元数据（`affected_domains` 空 = 已声明空、`affects_global_fact` 否、`fact_snapshot` 无）
+    + 文末唯一「按域变更 delta」节体整行「无」；零域声明判据直接通过；说明注释逐条单行且不被
+    delta 解析正则命中；body / extra_fields 自带键或节时不重复追加；其他类型模板逐字不变。"""
+    from _support.fact_writeback import DELTA_HEADING_RE, no_fact_delta_declared
+    from _support.workflow_plan import read_requirement_fields, render_requirement_doc
+
+    root = make_clean_project(tmp_path)
+    p = run(root, "requirement", "--slug", "sk", "--text", "正文一条。", "--json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    req_dir = root / json.loads(p.stdout)["requirement_root"]
+    doc = (req_dir / "requirement.md").read_text(encoding="utf-8")
+    fields = read_requirement_fields(req_dir)
+    assert fields.get("affected_domains") == "", fields
+    assert fields.get("affects_global_fact") == "否", fields
+    assert fields.get("fact_snapshot") == "无", fields
+    assert len(DELTA_HEADING_RE.findall(doc)) == 1, doc
+    assert no_fact_delta_declared(doc, [], False), doc
+    comments = [ln for ln in doc.splitlines() if ln.startswith("<!--")]
+    assert comments and all(ln.endswith("-->") for ln in comments), comments
+    assert not any(DELTA_HEADING_RE.match(ln) for ln in comments), comments
+    # 候选态：状态门拒绝 plan，且不产生变更包 WARN（findings 对候选态零输出）
+    p = run(root, "plan", "--unit", "T-SK", "--requirement", "product/requirements/sk")
+    assert p.returncode == 2 and "未确认" in p.stderr, p.stdout + p.stderr
+    assert "变更包元数据缺" not in p.stderr, p.stderr
+
+    # body 自带键 ⇒ 不追加缺省同名键；其余缺省键仍追加
+    rendered = render_requirement_doc(kind="初始需求", status="候选", title="t",
+                                      body="**affected_domains**：auth\n\n正文。")
+    assert len(re.findall(r"^\*\*affected_domains\*\*[：:]", rendered, re.M)) == 1, rendered
+    assert rendered.count("**affected_domains**：auth") == 1, rendered
+    assert re.search(r"^\*\*fact_snapshot\*\*：无$", rendered, re.M), rendered
+    # extra_fields 同键覆盖缺省行
+    rendered = render_requirement_doc(kind="初始需求", status="候选", title="t", body="正文。",
+                                      extra_fields={"fact_snapshot": "如下"})
+    assert rendered.count("**fact_snapshot**：") == 1 and "**fact_snapshot**：如下" in rendered, rendered
+    # body 自带 delta 节 ⇒ 恰一节
+    rendered = render_requirement_doc(kind="初始需求", status="候选", title="t",
+                                      body="正文。\n\n## 按域变更 delta\n\n无\n")
+    assert len(DELTA_HEADING_RE.findall(rendered)) == 1, rendered
+    # 围栏内键行只是示例，不能吃掉模板必需字段。
+    fenced = render_requirement_doc(kind="初始需求", status="候选", title="t",
+                                    body="```md\n**affected_domains**：demo\n```\n")
+    assert "**affected_domains**：\n" in fenced
+    # 其他类型不动
+    other = render_requirement_doc(kind="需求变更", status="候选", title="t", body="正文。")
+    assert "**affected_domains**" not in other and "按域变更 delta" not in other, other
+
+
+def test_plan_prechecks_writeback_before_creating_cards(tmp_path: Path) -> None:
+    """M475（RFC-20270101-01 子案 B2 / #186）：plan 对已确认的初始需求落点调用写回门本体的只读预演——
+    缺「按域变更 delta」节 ⇒ rc 2、不建卡、不入 attempts、finding 原样透出（finish 必败提前到 plan）；
+    模板自带骨架的落点照常通过；缺陷类型不触发预检；plan 持锁下不报锁冲突。"""
+    root = make_clean_project(tmp_path)
+    req_rel = text_req(root, "请落实 AC-HOME-001")
+    doc_path = root / req_rel / "requirement.md"
+    intact = doc_path.read_text(encoding="utf-8")
+    # 模板骨架稿：预检通过，正常建卡
+    p = run(root, "plan", "--unit", "T-W1", "--requirement", req_rel)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "写锁冲突" not in p.stderr, p.stderr
+    assert (root / ".atlas" / "tasks" / "T-W1" / "task.json").is_file()
+    # 删去 delta 节 ⇒ 预检拦截（夹具落点无尾换行）
+    broken = re.sub(r"\n## 按域变更 delta\n\n无$", "", intact)
+    assert "按域变更 delta" not in broken
+    doc_path.write_text(broken, encoding="utf-8")
+    p = run(root, "plan", "--unit", "T-W2", "--requirement", req_rel)
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert "缺「按域变更 delta」节" in p.stderr and "delta_parse_failed" in p.stderr, p.stderr
+    assert not (root / ".atlas" / "tasks" / "T-W2").exists()
+    assert not (root / ".atlas" / "tasks" / "T-W2" / "attempts.jsonl").exists()
+    # 修复后恢复通过
+    doc_path.write_text(intact, encoding="utf-8")
+    assert run(root, "plan", "--unit", "T-W2", "--requirement", req_rel).returncode == 0
+    # 缺陷类型不触发预检（无 delta 节也放行）
+    make_requirement_root(root, slug="bug-req", kind="缺陷", status="已确认",
+                          related="product/requirements/sk")
+    assert run(root, "plan", "--unit", "T-W3", "--requirement",
+               "product/requirements/bug-req").returncode == 0
+    # 键缺（还没开始填变更包）只 WARN 不拦（维护者 2027-01-01 拍板收窄）
+    doc_path.write_text(re.sub(r"^\*\*(affected_domains|affects_global_fact|fact_snapshot)\*\*：.*\n",
+                               "", intact, flags=re.M), encoding="utf-8")
+    p = run(root, "plan", "--unit", "T-W4", "--requirement", req_rel)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "变更包元数据缺" in p.stderr and "预检" not in p.stderr, p.stderr
+
+
 def test_plan_bare_slug_resolves_visibly(tmp_path: Path) -> None:
     root = make_clean_project(tmp_path)
     make_requirement_root(root)
@@ -2814,8 +3023,9 @@ def test_read_requirement_status(tmp_path: Path) -> None:
 
 
 def test_finish_requirement_root_writeback_reminder(tmp_path: Path) -> None:
+    """缺变更包字段的确认稿 ⇒ finish 后给回写提醒（合法骨架稿走机器收口，见 M474/M475）。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root)
+    make_requirement_root(root, metadata={})
     run(root, "plan", "--unit", "T-13", "--requirement", "product/requirements/demo-req")
     run(root, "dispatch", "--unit", "T-13")
     r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-13"
@@ -3819,10 +4029,11 @@ def _write_meta(root: Path, commit: str) -> None:
                              "domains": []}, ensure_ascii=False), encoding="utf-8")
 
 
-def _plan_and_dispatch(root: Path, unit: str) -> None:
+def _plan_and_dispatch(root: Path, unit: str, *,
+                     metadata: dict[str, str] | None = None) -> None:
     slug = "req-" + re.sub(r"[^A-Za-z0-9._-]", "-", unit).lower()
     run(root, "plan", "--unit", unit, "--requirement",
-        text_req(root, "落实 AC-HOME-001", slug=slug))
+        text_req(root, "落实 AC-HOME-001", slug=slug, metadata=metadata))
     run(root, "dispatch", "--unit", unit)
 
 
@@ -3890,7 +4101,9 @@ def test_finish_structure_blocks_stale_baseline(tmp_path: Path) -> None:
     _commit_all(root, "feat")
     _plan_and_dispatch(root, "T-S6")
     p = run(root, "finish", "--unit", "T-S6", "--force")
-    assert p.returncode == 1, p.stdout + p.stderr
+    assert p.returncode == 2, p.stdout + p.stderr
+    attempt = json.loads((root / ".atlas/tasks/T-S6/attempts.jsonl").read_text().splitlines()[-1])
+    assert attempt["cause"] == "structure_baseline_stale" and not attempt["charged"]
     assert "refresh_structure.py" in p.stderr and "--advance-baseline" in p.stderr
     meta = json.loads((root / ".atlas/tasks/T-S6/task.json").read_text(encoding="utf-8"))
     assert meta["status"] != "completed"
@@ -4012,7 +4225,7 @@ def test_finish_adapterless_reanchor_channel_reachable(tmp_path: Path) -> None:
     sha2 = _commit_all(root, "feat")
     _plan_and_dispatch(root, "T-S11")
     p = run(root, "finish", "--unit", "T-S11", "--force")
-    assert p.returncode == 1, p.stdout + p.stderr
+    assert p.returncode == 2, p.stdout + p.stderr
     r = subprocess.run(
         [sys.executable, str(PKG_ROOT / "scripts" / "refresh_structure.py"),
          "--root", str(root), "--chain", "--advance-baseline"],
@@ -4330,7 +4543,7 @@ def _strip_index_stamp(text: str) -> str:
 def test_requirement_fields_superset_backward_compatible(tmp_path: Path) -> None:
     """键集超集（B2 坑二）：旧式落点解析逐键不变；新六键可读。"""
     root = make_clean_project(tmp_path)
-    req = make_requirement_root(root)  # 旧式：只状态行
+    req = make_requirement_root(root, metadata={})  # 旧式：只状态行
     assert read_requirement_fields(req) == {"状态": "已确认"}
     rich = make_requirement_root(
         root, slug="rich", metadata={
@@ -4359,7 +4572,7 @@ def test_change_package_plan_gating_table(tmp_path: Path) -> None:
     """状态门控全表（B2 坑一）：plan={已确认,已拆}；verify={已拆} 且本卡作用域；
     候选/已收口/状态行缺失/状态非法 ⇒ 零字段零值面 WARN。"""
     root = make_clean_project(tmp_path)
-    req = make_requirement_root(root)  # 已确认，无变更包字段
+    req = make_requirement_root(root, metadata={})  # 已确认，无变更包字段
     findings = requirement_change_package_findings
     assert len(findings(root, req, "plan")) == 2  # affected_domains + fact_snapshot 键缺
     assert len(findings(root, req, "verify")) == 2  # RFC-20261222-01：verify 门控扩为 {已确认,已拆}
@@ -4464,7 +4677,7 @@ def test_plan_change_package_warns_and_json_summary(tmp_path: Path) -> None:
     """plan 接线：缺字段 ⇒ stderr WARN、rc0、attempts 零新增（坑四：WARN 不入记账）；
     --json 透传 requirement 摘要；补齐字段后零 WARN。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root, status="已确认")
+    make_requirement_root(root, status="已确认", metadata={})
     p = run(root, "plan", "--unit", "T-P1", "--requirement",
             "product/requirements/demo-req")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -4473,7 +4686,8 @@ def test_plan_change_package_warns_and_json_summary(tmp_path: Path) -> None:
     (root / "product/requirements/demo-req" / REQUIREMENT_DOC_FILE).write_text(
         "# 演示需求\n**状态**：已确认\n**primary_domain**：billing\n"
         "**affected_domains**：billing、console\n**affects_global_fact**：否\n"
-        "**fact_snapshot**：billing → 事实路径\n## Scope\n\n- 事项甲\n- 事项乙\n",
+        "**fact_snapshot**：billing → 事实路径\n## Scope\n\n- 事项甲\n- 事项乙\n"
+        + "\n".join(_legal_delta_lines("billing、console")),
         encoding="utf-8")
     p2 = run(root, "plan", "--unit", "T-P1", "--requirement",
              "product/requirements/demo-req", "--json")
@@ -4489,12 +4703,12 @@ def test_plan_change_package_warns_and_json_summary(tmp_path: Path) -> None:
 def test_plan_json_summary_value_empty_is_list(tmp_path: Path) -> None:
     """JSON 形态钉：键在值空 ⇒ []（已声明空）；键缺 ⇒ null；直填 ⇒ 键恒缺。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root, status="已确认", metadata={"affected_domains": ""})
+    make_requirement_root(root, status="已确认", metadata={"affected_domains": "", "fact_snapshot": "无"})
     p = run(root, "plan", "--unit", "T-P2", "--requirement",
             "product/requirements/demo-req", "--json")
     assert json.loads(p.stdout)["requirement"]["affected_domains"] == []
     root2 = make_clean_project(tmp_path / "s2")
-    make_requirement_root(root2, status="已确认")
+    make_requirement_root(root2, status="已确认", metadata={})
     p2 = run(root2, "plan", "--unit", "T-P2", "--requirement",
              "product/requirements/demo-req", "--json")
     assert json.loads(p2.stdout)["requirement"]["affected_domains"] is None
@@ -4585,7 +4799,7 @@ def test_change_package_summary_formatter() -> None:
 def test_verify_target_requirement_root_resolution(tmp_path: Path) -> None:
     """verify 本卡落点解析：有落点 ⇒ 路径；无落点/直填卡 ⇒ None（键恒缺同律）。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root, status="已拆")
+    make_requirement_root(root, status="已拆", metadata={})
     task_dir = root / ".atlas" / "tasks" / "T-V1"
     task_dir.mkdir(parents=True)
     (task_dir / "task.json").write_text(json.dumps({
@@ -4703,7 +4917,7 @@ def test_finish_closeout_change_package_report(tmp_path: Path) -> None:
     """finish 待写回计划（纯报告）：legacy 落点 fact_snapshot=未声明、domains=[]；
     判定三键（writeback/requirement_status_target/findings）与改动前逐键相等。"""
     root = make_clean_project(tmp_path)
-    make_requirement_root(root, slug="demo-req", status="已拆")  # legacy：无变更包字段
+    make_requirement_root(root, slug="demo-req", status="已拆", metadata={})  # legacy：无变更包字段
     task_dir = root / ".atlas" / "tasks" / "T-F1"
     task_dir.mkdir(parents=True)
     (task_dir / "task.json").write_text(json.dumps({
@@ -6286,6 +6500,32 @@ def test_finish_json_exposes_git_add_reminder_on_stderr_only(tmp_path: Path) -> 
     assert "WARN" in p.stderr and "git add --" in p.stderr, p.stderr
 
 
+def test_finish_bad_delta_stays_active_until_fixed(tmp_path: Path) -> None:
+    """M476：末卡确认稿损坏时不归档，真实写回只能在修复后发生。"""
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root)
+    _plan_and_dispatch(root, "T-PRE")
+    card = root / ".atlas/tasks/T-PRE"
+    meta = json.loads((card / "task.json").read_bytes())
+    doc = root / meta["requirement_root"] / REQUIREMENT_DOC_FILE
+    original = doc.read_text(encoding="utf-8")
+    for bad, reason in [(original.split("## 按域变更 delta")[0], "delta_parse_failed"),
+                        (original.replace("**affected_domains**：", "**affected_domains**：demo"),
+                         "change_package_incomplete")]:
+        doc.write_text(bad, encoding="utf-8")
+        p = run(root, "finish", "--unit", "T-PRE", "--json", "--force")
+        assert p.returncode == 1 and json.loads(p.stdout)["status"] == "paused", p.stdout + p.stderr
+        assert reason in p.stderr and "fact_writeback_conflict" in p.stdout
+        assert json.loads((card / "task.json").read_bytes()) == meta
+        assert not list((card.parent / "archive").glob("*/T-PRE"))
+        assert not (doc.parent / "apply-attempts.jsonl").exists()
+    doc.write_text(original, encoding="utf-8")
+    subprocess.run(["git", "add", "--", str(doc)], cwd=root, check=True)
+    p = run(root, "finish", "--unit", "T-PRE", "--json", "--force")
+    assert p.returncode == 0 and json.loads(p.stdout)["delivery"]["requirement"] == "closed", p.stdout + p.stderr
+    assert not card.exists() and "**状态**：已收口" in doc.read_text(encoding="utf-8")
+
+
 def test_finish_prechecks_change_merge_before_archive_and_verify_detects_archived(tmp_path: Path, monkeypatch) -> None:
     """M449（RFC-20261231-01 子案 F / #174）：
     1) 末卡变更节点 base/requirement.md 未暂存时，finish 在归档前拦截并返回 uncharged exit 2
@@ -6679,11 +6919,19 @@ def _declared_project(root: Path) -> Path:
 
 def _declared_req(root: Path, metadata_lines: list[str], body_lines: list[str], *,
                   slug: str = "demo-req") -> Path:
-    """显式声明夹具：1=H1,2=空行,3=状态,4..=元数据行,随后空行/## Scope/正文。"""
+    """显式声明夹具：1=H1,2=空行,3=状态,4..=元数据行,随后空行/## Scope/正文。
+    声明了受影响域时自动补 `fact_snapshot` 与合法 delta 节（plan 写回预检放行）。"""
     req = make_requirement_root(root, slug=slug, status="已确认", metadata=None,
                                 body=["## Scope", "占位"])
-    lines = ["# 演示需求", "", "**状态**：已确认", *metadata_lines, "",
+    meta_lines = list(metadata_lines)
+    affected = next((ln.split("：", 1)[1].strip() for ln in meta_lines
+                     if ln.startswith("**affected_domains**")), None)
+    if affected is not None and not any(ln.startswith("**fact_snapshot**") for ln in meta_lines):
+        meta_lines.append("**fact_snapshot**：无")
+    lines = ["# 演示需求", "", "**状态**：已确认", *meta_lines, "",
              "## Scope", *body_lines, ""]
+    if affected is not None and not any("按域变更 delta" in ln for ln in lines):
+        lines += _legal_delta_lines(affected)
     (req / REQUIREMENT_DOC_FILE).write_text("\n".join(lines), encoding="utf-8")
     return req
 
@@ -7029,7 +7277,7 @@ def test_declared_ac_fields_compat_snapshot_and_no_body_promotion(tmp_path: Path
         "",
     ]
     req = _declared_req(root, [], ["占位"])
-    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(doc_lines), encoding="utf-8")
+    (req / REQUIREMENT_DOC_FILE).write_text("\n".join(doc_lines + _legal_delta_lines("aaa-bbb、__global__")), encoding="utf-8")
     fields = read_requirement_fields(req)
     assert set(fields) == {"状态", "affected_domains", "affects_global_fact", "fact_snapshot"}
     assert "认领 AC" not in fields and "参照 AC" not in fields

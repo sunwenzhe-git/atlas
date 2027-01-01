@@ -839,14 +839,17 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
-def _atlas_baseline(member: Path) -> str | None:
+def _baseline_digest(value: object) -> str | None:
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) else None
+
+
+def _atlas_baseline(member: Path) -> tuple[str | None, str | None]:
+    """从同一份成员元数据读取提交号与可选的暂存摘要，兼容旧字符串基线。"""
     meta = _read_json(member / ".atlas" / "spec" / "structure" / "_meta.json")
-    if not isinstance(meta, dict):
-        return None
-    baseline = meta.get("baseline")
+    baseline = meta.get("baseline") if isinstance(meta, dict) else None
     if isinstance(baseline, dict):
-        return baseline.get("commit") or None
-    return baseline if isinstance(baseline, str) else None
+        return baseline.get("commit") or None, _baseline_digest(baseline.get("index_digest"))
+    return (baseline if isinstance(baseline, str) else None), None
 
 
 def _member_assets_root(member: Path) -> str:
@@ -1038,6 +1041,7 @@ def member_state(root: Path, member: dict) -> dict:
         "head": None,
         "dirty": None,
         "atlas_baseline": None,
+        "atlas_baseline_digest": None,
         "atlas_assets": False,
         "ignored": [],
         "tracked": [],
@@ -1057,7 +1061,7 @@ def member_state(root: Path, member: dict) -> dict:
         state["branch"] = _branch(path)
         state["head"] = _head(path)
         state["dirty"] = _status_lines(path)
-        state["atlas_baseline"] = _atlas_baseline(path)
+        state["atlas_baseline"], state["atlas_baseline_digest"] = _atlas_baseline(path)
         if not state["url"]:
             try:
                 # origin 可能内嵌凭据：非法地址不进入状态，避免 status --json 泄露。
@@ -1721,14 +1725,20 @@ def lock_payload(root: Path, data: dict, assets_root: str | None = None,
             raise SolutionError(
                 f"成员 {s['name']} 处于 detached HEAD（branch=HEAD）；"
                 "请先切回分支再执行 lock --update，避免锁里写入不可复现的分支名")
-        members.append({
+        entry = {
             "name": s["name"],
             "path": s["path"],
             "url": m.get("url"),
             "branch": s["branch"],
             "head": s["head"],
+            # D4 双键：`atlas_baseline` 永远 = commit（旧读者兼容）；摘要键只在
+            # 成员 meta 真有合法 `index_digest` 时才写，存量仓的锁保持原样。
             "atlas_baseline": s["atlas_baseline"],
-        })
+        }
+        digest = s.get("atlas_baseline_digest")
+        if digest:
+            entry["atlas_baseline_digest"] = digest
+        members.append(entry)
     definition = data.get("definition")
     definition_fields = _definition_lock_fields(root, definition) if definition else None
     payload = {
@@ -4698,10 +4708,21 @@ def check_solution(root: Path, strict: bool = False,
             if prev.get("branch") != cur.get("branch") and not pinned:
                 add(f"锁/{s['name']}", level,
                     f"分支漂移：锁定 {prev.get('branch')!r} → 当前 {cur.get('branch')!r}")
-            if prev.get("atlas_baseline") != cur.get("atlas_baseline"):
+            # D4：两端都有摘要键才比摘要，否则比 commit；文案打印实际比较的键与值
+            # （只比 commit 时两个值可能相同，读者看不出判据）。
+            prev_digest = _baseline_digest(prev.get("atlas_baseline_digest"))
+            cur_digest = cur.get("atlas_baseline_digest")
+            if prev_digest and cur_digest:
+                base_key = "atlas_baseline_digest"
+                prev_base, cur_base = prev_digest, cur_digest
+            else:
+                base_key = "atlas_baseline"
+                prev_base = prev.get("atlas_baseline")
+                cur_base = cur.get("atlas_baseline")
+            if prev_base != cur_base:
                 add(f"锁/{s['name']}", level,
-                    f"成员 Atlas baseline 漂移：锁定 {str(prev.get('atlas_baseline'))[:12]} → "
-                    f"当前 {str(cur.get('atlas_baseline'))[:12]}")
+                    f"成员 Atlas baseline 漂移（{base_key}）：锁定 {str(prev_base)[:12]} → "
+                    f"当前 {str(cur_base)[:12]}")
             if prev.get("path") != s["path"]:
                 add(f"锁/{s['name']}", level,
                     f"锁中 path={prev.get('path')!r} 与清单 {s['path']!r} 不一致")
