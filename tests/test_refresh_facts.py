@@ -1750,11 +1750,11 @@ def test_unmerged_index_blocks_freshness_and_advance_M478() -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("V = 0\n", encoding="utf-8")
         oid = _git(root, "hash-object", "-w", str(p)).stdout.strip()
-        info = (f"100644 {oid} 1\tsvc/conflict.py\n"
-                f"100644 {oid} 2\tsvc/conflict.py\n"
-                f"100644 {oid} 3\tsvc/conflict.py\n")
-        subprocess.run(["git", "-C", str(root), "update-index", "--index-info"],
-                       input=info, text=True, capture_output=True, check=True)
+        # 用二进制 NUL 分隔，避免 Windows 文本管道把 CR 写进索引路径。
+        info = b"".join(f"100644 {oid} {stage}\tsvc/conflict.py\0".encode() for stage in (1, 2, 3))
+        subprocess.run(["git", "-C", str(root), "update-index", "-z", "--index-info"],
+                       input=info, capture_output=True, check=True)
+        assert _git(root, "ls-files", "-u", "-z", "--", "svc/conflict.py").stdout.encode() == info
         res = _freshness(root)
         assert res["status"] == "FAIL", res
         assert "未合并" in res["reason"], res
