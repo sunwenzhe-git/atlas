@@ -6,6 +6,11 @@
 
 ---
 
+## [v0.7.0-beta.16] - 2027-01-01
+
+- fix(workflow): 初始需求带写回骨架，已声明域的确认稿在建卡和末卡归档前核对写回格式；预演不落盘，归档受阻卡给出暂存复审指引。单卡自动预填领取表与覆盖矩阵。结构基线按暂存代码摘要核对，纯暂存可刷新，基线落后返回 2，不计实现失败；成员锁兼容旧提交号（#186–#189）。
+- docs(duty-review): 收录四项工程实践分析及评审结论，更新巡检队列和观察清单。
+
 ## [v0.7.0-beta.15] - 2026-12-31
 
 - test(ci,release): 修复 Windows CI 上 golden_preflight 测试组入口误报「要求干净工作区」（新钉 M470）：测试自造仓混有 LF/CRLF blob，`git clone` 未自带 `-c core.autocrlf=false` 时，Windows runner 全局 `autocrlf=true` 的初始检出把 LF 文件转成 CRLF 落盘，`_repo_state` 随即判脏；clone 现自带 local 配置，并以 `GIT_CONFIG_GLOBAL` 复刻 runner 环境的回归钉保证 POSIX/Windows 双平台可复现。
