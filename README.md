@@ -1,7 +1,7 @@
 # Atlas — AI 编程的 Project Harness
 
 <p align="left">
-  <a href="https://www.npmjs.com/package/atlas-project-harness"><img src="https://img.shields.io/badge/version-0.7.0--beta.16-blue.svg" alt="Version" /></a>
+  <a href="https://www.npmjs.com/package/atlas-project-harness"><img src="https://img.shields.io/badge/version-0.7.0--beta.17-blue.svg" alt="Version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="https://github.com/sunwenzhe-git/atlas/actions/workflows/tests.yml"><img src="https://github.com/sunwenzhe-git/atlas/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests on main" /></a>
   <a href="https://sunwenzhe-git.github.io/atlas/"><img src="https://img.shields.io/badge/docs-VitePress-green.svg" alt="Docs" /></a>
