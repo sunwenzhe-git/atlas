@@ -2225,6 +2225,7 @@
     "tests/test_multi_repo_review_scope.py::test_multi_tree_status_checks_only_current_candidate",
     "tests/test_multi_repo_review_scope.py::test_progress_scope_drift_is_tree_aware",
     "tests/test_multi_repo_review_scope.py::test_replaced_member_deletion_requires_new_review",
+    "tests/test_multi_repo_review_scope.py::test_resolve_commit_rejects_sha256_repo_instead_of_unborn_head",
     "tests/test_multi_repo_review_scope.py::test_resolve_review_trees_without_solution_is_root",
     "tests/test_multi_repo_review_scope.py::test_solution_members_resolve_trees",
     "tests/test_multi_repo_review_scope.py::test_tree_root_must_be_independent_git_checkout",

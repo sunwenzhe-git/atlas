@@ -325,3 +325,31 @@ def test_finish_scope_matches_multi_tree_detects_member_mode_change(tmp_path: Pa
     git(web, "update-index", "--chmod=+x", "x.ts")  # 成员树：blob 不变，只有模式变
     ok, why = workflow_finish._scope_matches(root, data)
     assert not ok and "web/x.ts" in why and "文件模式" in why, why
+
+
+def test_resolve_commit_rejects_sha256_repo_instead_of_unborn_head(tmp_path: Path) -> None:
+    """SHA-256 仓已有真实提交时，_resolve_commit 不得落入 allow_unborn_head 返回空串。"""
+    from _support import review_scope_core as core
+
+    sha256_repo = tmp_path / "sha256_repo"
+    sha256_repo.mkdir()
+    git(sha256_repo, "init", "--object-format=sha256", "-q")
+    git(sha256_repo, "config", "user.email", "atlas@example.invalid")
+    git(sha256_repo, "config", "user.name", "Atlas Test")
+    (sha256_repo / "a.txt").write_text("hello\n", encoding="utf-8")
+    git(sha256_repo, "add", "a.txt")
+    git(sha256_repo, "commit", "-qm", "init sha256")
+    oid = git(sha256_repo, "rev-parse", "HEAD").stdout.strip()
+    assert len(oid) == 64
+
+    with pytest.raises(core.ScopeError, match="40 位"):
+        core._resolve_commit(sha256_repo, "HEAD", allow_unborn_head=True)
+    with pytest.raises(core.ScopeError, match="40 位"):
+        core.pin_trees(sha256_repo, ["."], base="HEAD", head="INDEX", hash_source="index")
+
+    unborn_repo = tmp_path / "unborn_repo"
+    unborn_repo.mkdir()
+    git(unborn_repo, "init", "-q")
+    assert core._resolve_commit(unborn_repo, "HEAD", allow_unborn_head=True) == ""
+    with pytest.raises(core.ScopeError):
+        core._resolve_commit(unborn_repo, "HEAD", allow_unborn_head=False)

@@ -142,6 +142,7 @@ def _resolve_commit(path: Path, ref: str, *, allow_unborn_head: bool = False) ->
         oid = pr.stdout.decode("ascii", "replace").strip()
         if re.fullmatch(r"[0-9a-f]{40}", oid):
             return oid
+        raise ScopeError(f"无法解析 {path} 的 {ref} 为 40 位提交 OID：{oid!r}")
     if allow_unborn_head and ref == "HEAD":
         sym = _git(path, "symbolic-ref", "-q", "HEAD")
         if sym.returncode == 0 and sym.stdout.strip():
