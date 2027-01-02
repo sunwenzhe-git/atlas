@@ -20,6 +20,7 @@ description: 需求变更或缺陷实现后自动执行 canonical 落点、diff 
    - 直接运行 `atlas workflow verify --unit <task-id>`，不必手动调用 change 命令。
    - verify 在独立评审前自动分析 staged diff、回推文档、运行校验器，并只暂存 exact 产物。
    - 缺报告、缺根因/变更原因或存在未签字冲突时停在评审前；补齐决策文件后用 `atlas change --unit <task-id> --from staged --decision-file <file> --auto-stage --json` 重跑。
+   - 多仓/独立嵌套 Git 子仓改动请追加 `--tree . --tree <member>`（与 `atlas workflow verify --tree` 同源；后续复跑会自动继承已有 `review.json` 或 `record.source.trees`，`solution` 方案层回推不传成员 `--tree`）。
 
 4. **finish 自动封印**
    - 运行 `atlas workflow finish --unit <task-id>`。

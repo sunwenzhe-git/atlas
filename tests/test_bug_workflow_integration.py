@@ -855,3 +855,175 @@ def test_backflow_uses_bound_requirement_even_when_unit_names_another_node(tmp_p
     assert result == 0, payload
     assert (other / RECORD_FILE).read_bytes() == before
     assert read_record(fixture.req_root)["backflow_status"] == "applied"
+
+
+def _make_multi_tree_workflow_fixture(tmp_path: Path) -> tuple[Path, Path, str, str]:
+    root = tmp_path
+    init_repo(root)
+    git(root, "config", "core.abbrev", "40")
+    make_clean_project(root)
+    (root / "product" / "stack-profile.yaml").write_text("origin: adopt\n", encoding="utf-8")
+    (root / "product" / "requirements").mkdir(parents=True, exist_ok=True)
+    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nold\n", encoding="utf-8")
+    (root / ".atlas" / "spec" / "structure" / "domains").mkdir(parents=True, exist_ok=True)
+    (root / ".atlas" / "spec" / "structure" / "domains" / "demo.md").write_text(
+        "---\npaths:\n  - web/src/**\n---\n\n# Demo\n\n规范。\n", encoding="utf-8",
+    )
+    (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
+    (root / "product" / "facts" / "demo-facts.md").write_text(
+        "---\nversion: 1.0.0\ndate: 2027-01-01\n---\n\n# Demo\n\n页面按钮。\n", encoding="utf-8",
+    )
+    make_requirement_root(root, slug="demo-req", status="已确认", item_ids=("R-01",))
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "parent init")
+
+    web = root / "web"
+    web.mkdir()
+    init_repo(web)
+    git(web, "config", "core.abbrev", "40")
+    (web / "src").mkdir(parents=True)
+    (web / "src" / "App.tsx").write_text("export const App = () => <div>old</div>;\n", encoding="utf-8")
+    (web / "src" / "App.css").write_text(".btn { color: black; }\n", encoding="utf-8")
+    git(web, "add", "-A")
+    git(web, "commit", "-qm", "web init")
+
+    slug = "demo-req/changes/CHG-20270101-01"
+    req_root = make_requirement_root(
+        root, slug=slug, kind="需求变更", related="demo-req#R-01",
+        status="已确认", item_ids=("R-02",),
+    )
+    report = req_root / "work" / "变更请求.md"
+    report_text = "# 变更请求\n\n**变更原因**：子仓界面与样式变更\n\n## 2. 说明\n更新样式。\n"
+    report.write_text(report_text, encoding="utf-8")
+    rec = new_record("CHG-20270101-01", "demo-req#R-01", "test",
+                     sha256_bytes(report_text.encode("utf-8")), report_path="work/变更请求.md")
+    write_record(req_root, rec, root=root)
+    req_rel = f"product/requirements/{slug}"
+    _make_claim_card(root, UNIT, req_rel, ["R-02"])
+    return root, web, slug, req_rel
+
+
+def test_multi_tree_verify_finish_and_seal_guards(tmp_path: Path) -> None:
+    root, web, _slug, req_rel = _make_multi_tree_workflow_fixture(tmp_path)
+    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nupdated\n", encoding="utf-8")
+    git(root, "add", "--", "product/requirements/_index.md")
+    (web / "src" / "App.tsx").write_text("export const App = () => <div>new</div>;\n", encoding="utf-8")
+    (web / "src" / "App.css").write_text(".btn { color: red; }\n", encoding="utf-8")
+    git(web, "add", "-A")
+
+    # 1) verify --tree . --tree web 先跑回推并停在未签字冲突（不收入 _index.md）
+    rc, payload, _ = workflow._run_change_backflow(root, {"requirement_root": req_rel}, trees=[".", "web"])
+    assert rc == 2, payload
+    req_root = root / req_rel
+    rec = read_record(req_root)
+    assert rec is not None
+    assert [f["path"] for f in rec["source"]["implementation_files"]] == ["web/src/App.css", "web/src/App.tsx"]
+
+    # 2) 首跑 _resolve_verify_trees（无 --tree、无 review.json）从 record.source.trees 恢复多树
+    args_auto = argparse.Namespace(unit=UNIT, tree=None)
+    assert workflow._resolve_verify_trees(root, args_auto, {"requirement_root": req_rel, "paths": ["web/src/**"]}) == [".", "web"]
+    # 显式 --tree . 必须压过 record.source.trees
+    args_narrow = argparse.Namespace(unit=UNIT, tree=["."])
+    assert workflow._resolve_verify_trees(root, args_narrow, {"requirement_root": req_rel, "paths": ["web/src/**"]}) == ["."]
+
+    # 3) 签字应用并暂存
+    conflict = next(c for c in rec["conflicts"] if c["status"] == "open")
+    doc_path = root / conflict["path"]
+    decision_file = root / "decision.json"
+    _write_json(decision_file, {
+        "unit": rec["id"], "bug": rec["id"], "source_sha256": rec["source"]["sha256"],
+        "decisions": [{
+            "id": "DEC-MT-01", "conflict_id": conflict["id"], "path": conflict["path"],
+            "old_sha256": sha256_bytes(doc_path.read_bytes()), "old": "", "new": "",
+            "by": "maintainer", "at": "2027-01-01T00:00:00+00:00", "conclusion": "ok",
+        }],
+    })
+    apply_res = subprocess.run(
+        [sys.executable, str(PKG_ROOT / "scripts" / "atlas_change.py"), "--root", str(root),
+         "run", "--unit", req_rel, "--from", "staged", "--tree", ".", "--tree", "web",
+         "--decision-file", str(decision_file), "--auto-stage", "--json"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert apply_res.returncode == 0, apply_res.stdout + apply_res.stderr
+    git(root, "add", "--", f"{req_rel}/requirement.md", f"{req_rel}/items.md",
+        f"{req_rel}/work/变更请求.md", f"{req_rel}/record.json", conflict["path"])
+
+    # 4) seal_bug_anchor 拒绝用单树封口 staged 多树台账
+    outdir = root / REVIEW_REL
+    outdir.mkdir(parents=True, exist_ok=True)
+    pinned = scope_core.pin_trees(root, [".", "web"], base="HEAD", head="INDEX", hash_source="index")
+    manifest = scope_core.build_manifest(
+        root, ["web/src/App.css", "web/src/App.tsx", conflict["path"]],
+        trees=pinned, pin_refs=False, hash_source="index", round_no=1,
+    )
+    _write_json(outdir / "review.json", {
+        "schema_version": 4, "status": "PASS",
+        "review_scope": {**manifest, "sha256": manifest["scope_sha256"]},
+    })
+    from _support.bug_backflow import BackflowError
+    with pytest.raises(BackflowError) as exc_info:
+        seal_bug_anchor(root, UNIT, outdir, [{"root": ".", "hash_source": "index", "base": "", "head": "INDEX"}])
+    assert exc_info.value.cause == "bug_backflow_stale"
+
+    # 5) 多树封口通过，validate_backflow（无/有 review_data）均通过
+    seal_bug_anchor(root, UNIT, outdir, pinned)
+    review_data = json.loads((outdir / "review.json").read_text(encoding="utf-8"))
+    assert review_data["change_backflow"]["anchor_version"] == 2
+    task = {"id": UNIT, "requirement_root": req_rel, "paths": ["web/src/**"]}
+    assert validate_backflow(root, task)["findings"] == []
+    assert validate_backflow(root, task, review_data)["findings"] == []
+
+    # 6) range 多树记录进 seal_bug_anchor 时保留 bug_backflow_mode_not_finish_ready（A-r2-m2）
+    range_rec = read_record(req_root)
+    assert range_rec is not None
+    range_rec["source"]["mode"] = "range"
+    range_rec["source"]["base"] = "HEAD..HEAD"
+    range_rec["source"]["head"] = "HEAD..HEAD"
+    range_rec["source"]["trees"] = [
+        {"root": ".", "hash_source": "commit", "base": "HEAD..HEAD", "head": ""},
+        {"root": "web", "hash_source": "commit", "base": "HEAD..HEAD", "head": ""},
+    ]
+    source_payload = {k: v for k, v in range_rec["source"].items() if k != "sha256"}
+    range_rec["source"]["sha256"] = sha256_bytes(canonical_bytes(source_payload))
+    refresh_hashes(range_rec)
+    write_record(req_root, range_rec, root=root)
+    with pytest.raises(BackflowError) as range_exc:
+        seal_bug_anchor(root, UNIT, outdir, [{"root": ".", "hash_source": "index", "base": "", "head": "INDEX"}])
+    assert range_exc.value.cause == "bug_backflow_mode_not_finish_ready"
+
+
+def test_solution_node_workflow_does_not_forward_member_trees(tmp_path: Path, monkeypatch) -> None:
+    root, _web, _slug, req_rel = _make_multi_tree_workflow_fixture(tmp_path)
+    (root / "atlas.solution.yaml").write_text(
+        "version: 2\nsolution: demo\nmode: federated\n"
+        "members:\n  - name: web\n    path: web\n    assets: member\n",
+        encoding="utf-8",
+    )
+    seen_cmds: list[list[str]] = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and any("atlas_change.py" in str(x) for x in cmd):
+            seen_cmds.append([str(x) for x in cmd])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"status": "ok"}), "")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_run)
+    workflow._run_change_backflow(root, {"requirement_root": req_rel}, trees=[".", "web"])
+    assert seen_cmds and "--tree" not in seen_cmds[0]
+
+
+def test_run_change_backflow_forwards_explicit_dot_tree(tmp_path: Path, monkeypatch) -> None:
+    root, _web, _slug, req_rel = _make_multi_tree_workflow_fixture(tmp_path)
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        seen_cmds.append([str(x) for x in cmd])
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"status": "ok"}), "")
+
+    monkeypatch.setattr(workflow.subprocess, "run", fake_run)
+    workflow._run_change_backflow(root, {"requirement_root": req_rel}, trees=["."])
+    assert seen_cmds
+    assert seen_cmds[0].count("--tree") == 1
+    idx = seen_cmds[0].index("--tree")
+    assert seen_cmds[0][idx + 1] == "."

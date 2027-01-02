@@ -156,11 +156,27 @@
             "required": ["path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type"],
             "properties": {
               "path": {"type": "string", "minLength": 1},
+              "tree": {"type": "string", "minLength": 1},
               "old_oid": {"$ref": "#/$defs/oid"},
               "new_oid": {"$ref": "#/$defs/oid"},
               "old_mode": {"type": "string", "pattern": "^[0-7]{6}$"},
               "new_mode": {"type": "string", "pattern": "^[0-7]{6}$"},
               "obj_type": {"enum": ["blob", "symlink", "commit", "unknown"]}
+            }
+          }
+        },
+        "trees": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["root", "hash_source", "base", "head"],
+            "properties": {
+              "root": {"type": "string", "pattern": "^(?:\\.|[^/\\\\\\s]+(?:/[^/\\\\\\s]+)*)$"},
+              "hash_source": {"enum": ["index", "commit"]},
+              "base": {"type": "string"},
+              "head": {"type": "string"}
             }
           }
         },
@@ -242,6 +258,100 @@
         "properties": {
           "source": {"properties": {"implementation_files": {"maxItems": 0}}},
           "links": {"properties": {"commits": {"maxItems": 0}, "pull_requests": {"maxItems": 0}}}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["source"],
+        "properties": {
+          "source": {"required": ["mode"], "properties": {"mode": {"const": "solution"}}}
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {"not": {"required": ["trees"]}}
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["source"],
+        "properties": {"source": {"required": ["trees"]}}
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "trees": {"prefixItems": [{"properties": {"root": {"const": "."}}, "required": ["root"]}]},
+              "implementation_files": {"items": {"required": ["tree"]}}
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "source": {
+            "properties": {
+              "implementation_files": {"items": {"not": {"required": ["tree"]}}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["source"],
+        "properties": {
+          "source": {
+            "required": ["mode", "trees"],
+            "properties": {"mode": {"const": "staged"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "trees": {
+                "items": {
+                  "properties": {
+                    "hash_source": {"const": "index"},
+                    "head": {"const": "INDEX"},
+                    "base": {"pattern": "^(?:|[0-9a-f]{40}|[0-9a-f]{64})$"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["source"],
+        "properties": {
+          "source": {
+            "required": ["mode", "trees"],
+            "properties": {"mode": {"const": "range"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "properties": {
+              "trees": {
+                "items": {
+                  "properties": {
+                    "hash_source": {"const": "commit"},
+                    "head": {"const": ""},
+                    "base": {"minLength": 1, "pattern": "^[^-].*$"}
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

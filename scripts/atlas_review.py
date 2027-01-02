@@ -1201,9 +1201,16 @@ def seal_bug_anchor(root: Path, unit: str, outdir: Path,
     req_root = resolve_defect_root(root, str(task["requirement_root"]))
     record = read_record(req_root) if req_root is not None else None
     source = record.get("source") if isinstance(record, dict) else None
+    source_trees = source.get("trees") if isinstance(source, dict) else None
+    if (isinstance(source, dict) and source.get("mode") == "staged"
+            and isinstance(source_trees, list) and len(source_trees) > 1
+            and (not trees or len(trees) <= 1)):
+        raise BackflowError(
+            "多树变更/缺陷台账不得用单树审查封口；请传与 record.source.trees 一致的 --tree",
+            cause="bug_backflow_stale")
     # 仅当记录本身是按多树生成的才按多树复算；单树记录保持旧 payload 字节不变。
     anchor_trees = trees if (trees and len(trees) > 1 and isinstance(source, dict)
-                             and source.get("trees")) else None
+                             and source_trees) else None
     checked = validate_backflow(root, task, trees=anchor_trees)
     for warning in checked.get("warnings") or []:
         print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)

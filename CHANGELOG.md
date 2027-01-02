@@ -4,6 +4,10 @@
 
 ---
 
+## [Unreleased]
+
+- fix(change,backflow): 打通多仓/独立嵌套子仓的变更回推链路（`RFC-20270101-02` / #190，钉 `M481`–`M484`）：`atlas change` / `atlas bug` 新增 `--tree` 并与 `atlas workflow verify` / `finish` 共享树解析、强规范化与逐树重钉（`solution` 节点前置判定且不透传成员 `--tree`）；`record.schema.json` 与 `bug_record.py` 增加可选多树字段 `source.trees` 与共现必填 `implementation_files[].tree`（`schema_version` 仍为 `1`，单树保持 100% 字节兼容）；`_diff_chunks` 与 `index_worktree_findings` 改为逐树执行并防路径穿越/中间目录 symlink，`validate_backflow` 无论是否传 `review_data` 均重钉并比对 `review_scope.trees`，`seal_bug_anchor` 拒用单树封口 `staged` 多树台账；`other_increment_doc_excludes` 排除 `<assets_root>/requirements/_index.md`（仅 `blob`，不吞 symlink）；SHA-256 多树 `staged` 显式 exit 2 拒止。升级注意：新版多树 `record.json` 含 `source.trees`/`tree`，旧装配副本需跑 `install.py --update`。
+
 ## [v0.7.0-beta.16] - 2027-01-01
 
 - fix(workflow): 初始需求带写回骨架，已声明域的确认稿在建卡和末卡归档前核对写回格式；预演不落盘，归档受阻卡给出暂存复审指引。单卡自动预填领取表与覆盖矩阵。结构基线按暂存代码摘要核对，纯暂存可刷新，基线落后返回 2，不计实现失败；成员锁兼容旧提交号（#186–#189）。

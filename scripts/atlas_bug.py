@@ -17,8 +17,8 @@ if str(HERE.parent) not in sys.path:
 from _support.bug_backflow import (
     BackflowError, _apply_transaction, _run, analyze_impact, artifact_paths, bootstrap_defect,
     dedupe_findings, fingerprint_excludes, lineage_base_doc_excludes, merge_conflicts,
-    other_increment_doc_excludes, owned_source_snapshot,
-    resolve_defect_root, run_validators, source_equivalent, staged_paths,
+    other_increment_doc_excludes, owned_source_snapshot, pin_backflow_trees,
+    resolve_backflow_trees, resolve_defect_root, run_validators, source_equivalent, staged_paths,
     strict_requirement_fields, validate_backflow,
 )
 from _support.bug_record import (
@@ -27,6 +27,7 @@ from _support.bug_record import (
     sha256_bytes, utc_now, validate_record, write_record,
 )
 from _support.layout import LayoutError, load_layout
+from _support.review_scope_core import ScopeError
 from _support.workflow_causes import exit_code_for
 from _support.workflow_plan import (
     INCREMENT_CONTAINERS, NODE_ID_PATTERNS, REQUIREMENT_RELATED_RE, PlanError,
@@ -58,17 +59,54 @@ def _warn_out_of_scope(paths: list[str], as_json: bool) -> None:
               "已排除出本节点回推视野：" + "、".join(paths), file=sys.stderr)
 
 
-def _mode_and_base(root: Path, value: str | None) -> tuple[str, str | None]:
+def _mode_and_base(root: Path, value: str | None, *,
+                   trees: list[str] | None = None) -> tuple[str, str | None]:
     if value == "staged":
         return "staged", None
     if value:
         if ".." not in value:
             return "range", f"{value}..HEAD"
         return "range", value
-    if staged_paths(root):
+    if staged_paths(root, trees=trees):
         return "staged", None
     from _support.bug_backflow import default_base
     return "range", f"{default_base(root)}...HEAD"
+
+
+def _resolve_prior_scope(root: Path, inherited_task: dict | None,
+                         req_root: Path) -> dict | None:
+    """从唯一关联任务卡的最新 `review.json` 读取 `prior_scope`（多拆卡返回 None）。"""
+    task_id = str(inherited_task.get("id")) if isinstance(inherited_task, dict) and inherited_task.get("id") else None
+    if not task_id:
+        tasks_root = root / ".atlas" / "tasks"
+        if not tasks_root.is_dir():
+            return None
+        try:
+            target = req_root.resolve()
+            hits = []
+            for item in load_tasks(tasks_root, include_archived=True):
+                ref = item.get("requirement_root")
+                if not ref:
+                    continue
+                resolved = resolve_defect_root(root, str(ref))
+                if resolved is not None and resolved.resolve() == target:
+                    hits.append(item)
+            if len(hits) != 1:
+                return None
+            task_id = str(hits[0].get("id") or "")
+        except (LayoutError, PlanError, OSError, ValueError):
+            return None
+    if not task_id:
+        return None
+    from _support.workflow_finish import latest_review_dir
+    latest = latest_review_dir(root, task_id)
+    if latest is None or not (latest / "review.json").is_file():
+        return None
+    try:
+        data = json.loads((latest / "review.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def _report_field(req_root: Path, report_rel: str, keys: tuple[str, ...]) -> str:
@@ -483,18 +521,37 @@ def run(args: argparse.Namespace, root: Path) -> int:
                "links": record["links"]}, args.json)
         return 0
 
-    mode, base = _mode_and_base(root, args.from_)
-    head_override: str | None = None
-    if is_federated_solution_root(root) and req_root.parent.name in INCREMENT_CONTAINERS:
-        head_override = "WORKTREE" if mode == "staged" else (base or "HEAD")
+    is_solution_node = (
+        is_federated_solution_root(root) and req_root.parent.name in INCREMENT_CONTAINERS
+    )
+    if is_solution_node:
+        explicit_trees = getattr(args, "tree", None)
+        if explicit_trees:
+            for raw in explicit_trees:
+                if str(raw).strip().replace("\\", "/").rstrip("/") not in ("", "."):
+                    raise BackflowError(
+                        "solution 方案层回推只核对父仓方案层文档，请勿传成员 --tree",
+                        cause="bug_backflow_invalid")
+        tree_roots = ["."]
+        mode, base = _mode_and_base(root, args.from_)
+        head_override: str | None = "WORKTREE" if mode == "staged" else (base or "HEAD")
         base = "HEAD" if mode == "staged" else (base or "HEAD")
         mode = "solution"
+        active_trees: list[dict] | None = None
+    else:
+        prior_scope = _resolve_prior_scope(root, inherited_task, req_root)
+        tree_roots = resolve_backflow_trees(
+            root, getattr(args, "tree", None), prior_scope=prior_scope, record=record)
+        mode, base = _mode_and_base(root, args.from_, trees=tree_roots)
+        head_override = None
+        active_trees = pin_backflow_trees(root, tree_roots, mode=mode, base=base)
     excludes = fingerprint_excludes(root, req_root)
     base_doc_excl = lineage_base_doc_excludes(root, req_root, mode=mode)
     existing_artifacts = artifact_paths(root, req_root, record)
     source, ownership_excluded = owned_source_snapshot(
         root, req_root, mode, base, existing_artifacts,
-        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
+        trees=active_trees, exclude_prefixes=excludes,
+        head=head_override, base_doc_excludes=base_doc_excl)
     out_of_scope = sorted(ownership_excluded)
     _warn_out_of_scope(out_of_scope, args.json)
     recorded_paths = [str(item.get("path", "")) for item in record["source"].get("implementation_files", [])
@@ -508,7 +565,9 @@ def run(args: argparse.Namespace, root: Path) -> int:
                                      base_doc_excludes=base_doc_excl,
                                      structural_excluded=structural_excl))
 
-    fresh = validate_backflow(root, {"requirement_root": req_root.relative_to(root).as_posix()})
+    fresh = validate_backflow(
+        root, {"requirement_root": req_root.relative_to(root).as_posix()},
+        trees=active_trees if mode == "staged" else None)
     if (record.get("backflow_status") == "applied"
             and _same_source(source, ownership_excluded) and not fresh["findings"]):
         if args.decision_file:
@@ -554,7 +613,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
     # 改变 index oid，守 M394 / validate_backflow）；allow_obsolete 保守维持不变（守 M427/M431）。
     analysis_source, _ = owned_source_snapshot(
         root, req_root, mode, base, existing_artifacts,
-        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
+        trees=active_trees, exclude_prefixes=excludes,
+        head=head_override, base_doc_excludes=base_doc_excl)
     impacts, conflicts = analyze_impact(root, req_root, analysis_source, existing_artifacts)
     record["impact"] = impacts
     confirmed = _confirmed_documents(record)
@@ -562,7 +622,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
     final_artifacts = baseline_artifacts | decision_paths
     source, ownership_excluded = owned_source_snapshot(
         root, req_root, mode, base, final_artifacts,
-        exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
+        trees=active_trees, exclude_prefixes=excludes,
+        head=head_override, base_doc_excludes=base_doc_excl)
     same = _same_source(source, ownership_excluded)
     record["conflicts"] = merge_conflicts(
         record.get("conflicts") or [], conflicts, same=same,
@@ -582,7 +643,8 @@ def run(args: argparse.Namespace, root: Path) -> int:
     if args.decision_file:
         decision_baseline, _ = owned_source_snapshot(
             root, req_root, mode, base, baseline_artifacts,
-            exclude_prefixes=excludes, head=head_override, base_doc_excludes=base_doc_excl)
+            trees=active_trees, exclude_prefixes=excludes,
+            head=head_override, base_doc_excludes=base_doc_excl)
         replacements = _decision_replacements(root, req_root, record,
                                               decision_baseline["sha256"],
                                               Path(args.decision_file))
@@ -654,6 +716,8 @@ def main(default_kind: str = "缺陷") -> int:
     parser.add_argument("--stage", choices=("prod", "integration", "test"))
     parser.add_argument("--from", dest="from_",
                         help="diff 来源（staged 或 base..head）；verify 自动回推固定使用 staged")
+    parser.add_argument("--tree", action="append", default=None,
+                        help="多仓回推树根（可重复；与 atlas workflow verify --tree 同源）")
     parser.add_argument("--root-cause")
     parser.add_argument("--decision-file")
     parser.add_argument("--commit")
@@ -668,7 +732,9 @@ def main(default_kind: str = "缺陷") -> int:
         args.kind = default_kind
     try:
         return run(args, Path(args.root))
-    except (BackflowError, PlanError, LayoutError, OSError, ValueError) as exc:
+    except (BackflowError, PlanError, LayoutError, ScopeError, OSError, ValueError) as exc:
+        if isinstance(exc, ScopeError):
+            exc = BackflowError(str(exc), cause="environment")
         return _error(exc, args.json)
 
 

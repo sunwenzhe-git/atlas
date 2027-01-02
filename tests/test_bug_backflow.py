@@ -1998,5 +1998,425 @@ class BugBackflowTests(unittest.TestCase):
         self.assertIn("product/requirements/bug-login-2/work/notes.md", paths3)
 
 
+class MultiTreeBugBackflowTests(unittest.TestCase):
+    """RFC-20270101-02（issue #190）：多树变更回推、派生导航排除、逐树核验与安全边界。"""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="atlas-multi-tree-backflow-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = (Path(self.temp.name) / "repo").resolve()
+        self.root.mkdir()
+        git(self.root, "init", "-q")
+        git(self.root, "config", "core.autocrlf", "false")
+        self._write(self.root, "product/stack-profile.yaml", "origin: adopt\n")
+        self._write(
+            self.root, "product/requirements/demo/requirement.md",
+            "# 演示需求\n\n**类型**：初始需求\n**状态**：已确认\n",
+        )
+        self._write(
+            self.root, "product/requirements/demo/items.md",
+            "# 条目\n\n| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-01 | demo#R-01 | 行为 | 界面展示确认文案 |\n",
+        )
+        self._write(self.root, "product/requirements/_index.md", "# 需求索引\n\nold\n")
+        self._write(self.root, ".atlas/spec/structure/domains/demo.md",
+                    "---\npaths:\n  - web/src/**\n---\n\n# Demo\n\n界面规范。\n")
+        self._write(self.root, "product/facts/demo-facts.md",
+                    "---\nversion: 1.0.0\ndate: 2027-01-01\n---\n\n# Demo\n\n页面按钮 data-testid=\"demo-ok\"。\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "parent baseline")
+
+        self.web = self.root / "web"
+        self.web.mkdir()
+        git(self.web, "init", "-q")
+        git(self.web, "config", "core.autocrlf", "false")
+        self._write(self.web, "src/App.tsx", 'export const App = () => <button data-testid="demo-ok">OK</button>;\n')
+        self._write(self.web, "src/App.css", ".ok { color: green; }\n")
+        git(self.web, "add", "-A")
+        git(self.web, "commit", "-qm", "web baseline")
+
+        self.node_id = "CHG-20270101-01"
+        self.node = self.root / "product/requirements/demo/changes" / self.node_id
+        self._write(
+            self.root, f"product/requirements/demo/changes/{self.node_id}/requirement.md",
+            f"# 需求变更 {self.node_id}\n\n**类型**：需求变更\n**关联需求**：demo#R-01\n"
+            "**基线需求状态**：已确认\n**状态**：已确认\n",
+        )
+        self._write(
+            self.root, f"product/requirements/demo/changes/{self.node_id}/items.md",
+            "# 条目\n\n| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
+            "| R-02 | work/变更请求.md §2 | 关联需求 | 引用 demo#R-01 |\n\n条目总数：1\n",
+        )
+        report_text = "# 变更请求\n\n**变更原因**：子仓界面与样式调整\n\n## 2. 详情\n按钮改为蓝色。\n"
+        self._write(
+            self.root, f"product/requirements/demo/changes/{self.node_id}/work/变更请求.md",
+            report_text,
+        )
+        rec = records.new_record(
+            self.node_id, "demo#R-01", "test",
+            hashlib.sha256(report_text.encode("utf-8")).hexdigest(),
+            report_path="work/变更请求.md",
+        )
+        records.write_record(self.node, rec, root=self.root)
+
+    def _write(self, base: Path, rel: str, text: str) -> Path:
+        path = base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return path
+
+    def _run_cli(self, script: str, *args: str) -> tuple[subprocess.CompletedProcess, dict]:
+        result = subprocess.run(
+            [sys.executable, str(PKG_ROOT / "scripts" / script), "--root", str(self.root), *args],
+            capture_output=True, text=True, timeout=60,
+        )
+        payload = json.loads(result.stdout) if result.stdout.strip().startswith("{") else {}
+        return result, payload
+
+    def test_m481_nested_only_staged_and_auto_mode_and_decision_rerun(self) -> None:
+        """M481：仅子仓暂存实现 + 父仓仅改派生导航 `_index.md` 与规范 ⇒ 省略 `--from` 自动识别
+        `staged`、采集 `web/`、忽略 `_index.md`、`--decision-file` 三处基线一致，无 `--tree` 复跑恢复多树。"""
+        self._write(self.root, "product/requirements/_index.md", "# 需求索引\n\nrefreshed\n")
+        git(self.root, "add", "--", "product/requirements/_index.md")
+        self._write(self.web, "src/App.tsx", 'export const App = () => <button data-testid="demo-ok">Submit</button>;\n')
+        self._write(self.web, "src/App.css", ".ok { color: blue; }\n")
+        git(self.web, "add", "-A")
+
+        res, payload = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id,
+            "--tree", ".", "--tree", "./web/", "--json",
+        )
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertEqual(payload["status"], "conflict")
+        rec = records.read_record(self.node)
+        assert rec is not None
+        self.assertEqual(rec["source"]["mode"], "staged")
+        self.assertEqual([t["root"] for t in rec["source"]["trees"]], [".", "web"])
+        self.assertEqual(
+            [f["path"] for f in rec["source"]["implementation_files"]],
+            ["web/src/App.css", "web/src/App.tsx"],
+        )
+        self.assertEqual([f["tree"] for f in rec["source"]["implementation_files"]], ["web", "web"])
+        self.assertEqual(records.validate_record(rec, requirement_root=self.node, root=self.root), [])
+        self.assertTrue(any("web/src/App.tsx" in imp["evidence"] for imp in rec["impact"]))
+
+        # 无 --tree 复跑应从 record.source.trees 恢复多树并幂等返回 unchanged
+        res_idemp, payload_idemp = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id, "--from", "staged", "--json",
+        )
+        self.assertEqual(res_idemp.returncode, 0, res_idemp.stdout + res_idemp.stderr)
+        self.assertTrue(payload_idemp.get("unchanged"))
+
+        # 使用 atlas_bug.py 别名入口签字重跑（覆盖 analysis_source/source/decision_baseline 三处基线）
+        conflict = next(c for c in rec["conflicts"] if c["status"] == "open")
+        doc_path = self.root / conflict["path"]
+        decision_file = self.root / "decision.json"
+        decision_file.write_text(json.dumps({
+            "unit": self.node_id,
+            "bug": self.node_id,
+            "source_sha256": rec["source"]["sha256"],
+            "decisions": [{
+                "id": "DEC-190-01",
+                "conflict_id": conflict["id"],
+                "path": conflict["path"],
+                "old_sha256": hashlib.sha256(doc_path.read_bytes()).hexdigest(),
+                "old": "",
+                "new": "",
+                "by": "maintainer",
+                "at": FIXED_AT,
+                "conclusion": "确认子仓界面与样式变更语义一致",
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+        res_apply, payload_apply = self._run_cli(
+            "atlas_bug.py", "run", "--unit", self.node_id, "--from", "staged",
+            "--tree", ".", "--tree", "web", "--decision-file", str(decision_file),
+            "--auto-stage", "--json",
+        )
+        self.assertEqual(res_apply.returncode, 0, res_apply.stdout + res_apply.stderr)
+        self.assertEqual(payload_apply["backflow_status"], "applied")
+
+        # 省略 --from 且父仓无任何暂存、仅子仓有暂存 ⇒ 仍识别为 staged（不误退 range）
+        git(self.root, "commit", "-qm", "commit artifacts")
+        git(self.web, "commit", "-qm", "commit previous web changes")
+        self._write(self.web, "src/App.css", ".ok { color: navy; }\n")
+        git(self.web, "add", "src/App.css")
+        res_only_web, payload_only_web = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id,
+            "--tree", ".", "--tree", "web", "--dry-run", "--json",
+        )
+        self.assertIn(res_only_web.returncode, (0, 2), res_only_web.stdout + res_only_web.stderr)
+        self.assertEqual(payload_only_web["source"]["mode"], "staged")
+        self.assertEqual([f["path"] for f in payload_only_web["source"]["implementation_files"]],
+                         ["web/src/App.css"])
+
+    def test_m482_index_excluded_only_for_blob_and_legacy_record_compatible(self) -> None:
+        """M482：自定义 `assets_root` 下的 `requirements/_index.md` 仅在 `obj_type == "blob"` 时排除，
+        symlink 仍被拒；存量旧记录含 `_index.md` 仍可通过 `source_equivalent` 与 `validate_review_anchor`。"""
+        self._write(self.root, "product/requirements/_index.md", "# 索引\n\nnew\n")
+        git(self.root, "add", "--", "product/requirements/_index.md")
+        self._write(self.web, "src/App.css", ".ok { color: red; }\n")
+        git(self.web, "add", "src/App.css")
+        trees = backflow.pin_backflow_trees(self.root, [".", "web"], mode="staged", base=None)
+        excl = backflow.fingerprint_excludes(self.root, self.node)
+        snap, _ = backflow.owned_source_snapshot(
+            self.root, self.node, "staged", None, set(), trees=trees, exclude_prefixes=excl,
+        )
+        self.assertEqual([f["path"] for f in snap["implementation_files"]], ["web/src/App.css"])
+
+        # 旧记录含 _index.md 时等价放行
+        old_source = json.loads(json.dumps(snap))
+        old_source["implementation_files"].append({
+            "path": "product/requirements/_index.md", "tree": ".",
+            "old_oid": "1" * 40, "new_oid": "2" * 40,
+            "old_mode": "100644", "new_mode": "100644", "obj_type": "blob",
+        })
+        old_source["implementation_files"].sort(key=lambda item: item["path"])
+        struct_excl = backflow.other_increment_doc_excludes(
+            self.root, self.node, [item["path"] for item in old_source["implementation_files"]],
+        )
+        self.assertIn("product/requirements/_index.md", struct_excl)
+        self.assertTrue(backflow.source_equivalent(
+            old_source, snap, excl, structural_excluded=struct_excl,
+        ))
+
+        # 替换 _index.md 为 symlink ⇒ 不得被静默吞掉
+        idx = self.root / "product/requirements/_index.md"
+        idx.unlink()
+        idx.symlink_to("../stack-profile.yaml")
+        git(self.root, "add", "--", "product/requirements/_index.md")
+        with self.assertRaises(backflow.BackflowError) as ctx:
+            backflow.owned_source_snapshot(
+                self.root, self.node, "staged", None, set(), trees=trees, exclude_prefixes=excl,
+            )
+        self.assertEqual(ctx.exception.cause, "bug_backflow_unsupported_object_type")
+
+    def test_m483_diff_chunks_quotepath_special_chars_and_escape_guards(self) -> None:
+        """M483：`_diff_chunks` 正确处理中文/空格/引号/`--- ` 内容行；`_diff_text` 不误改 hunk 内容行；
+        `index_worktree_findings` 正确核验子仓并拦截 `..` 逃逸、中间目录 symlink 与非法 `trees`。"""
+        weird = 'src/界面 "b/c.tsx'
+        self._write(self.web, weird, 'export const v = "-- old";\n')
+        git(self.web, "add", "--", weird)
+        git(self.web, "commit", "-qm", "add weird")
+        self._write(self.web, weird, 'export const v = "++ new";\n')
+        self._write(self.web, "src/App.css", "-- removed\n++ added\n")
+        git(self.web, "add", "--", weird, "src/App.css")
+        trees = backflow.pin_backflow_trees(self.root, [".", "web"], mode="staged", base=None)
+        snap, _ = backflow.owned_source_snapshot(
+            self.root, self.node, "staged", None, set(), trees=trees,
+        )
+        self.assertEqual(backflow.index_worktree_findings(self.root, snap, set()), [])
+
+        chunks = backflow._diff_chunks(
+            self.root, "staged", None, [f"web/{weird}", "web/src/App.css"], trees=trees,
+        )
+        self.assertEqual([rel for rel, _ in chunks], [f"web/{weird}", "web/src/App.css"])
+        diff_text = backflow._diff_text(
+            self.root, "staged", None, ["web/src/App.css"], trees=trees,
+        )
+        self.assertIn("diff --git a/web/src/App.css b/web/src/App.css", diff_text)
+        self.assertIn("--- a/web/src/App.css\n+++ b/web/src/App.css\n", diff_text)
+        self.assertIn("+-- removed\n+++ added\n", diff_text)
+        impacts, _conflicts = backflow.analyze_impact(self.root, self.node, snap, set())
+        self.assertTrue(any(f"web/{weird}" in i["evidence"] for i in impacts))
+
+        # 路径穿越与非法 tree_root 必须报错
+        bad_escape = json.loads(json.dumps(snap))
+        bad_escape["implementation_files"] = [{
+            "path": "web/../../etc/passwd", "tree": "web",
+            "old_oid": "1" * 40, "new_oid": "2" * 40,
+            "old_mode": "100644", "new_mode": "100644", "obj_type": "blob",
+        }]
+        with self.assertRaises(backflow.BackflowError):
+            backflow.index_worktree_findings(self.root, bad_escape, set())
+
+        # 中间目录 symlink 逃逸必须报错
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "secret.ts").write_text("secret\n", encoding="utf-8")
+        symdir = self.web / "symdir"
+        symdir.symlink_to(outside)
+        bad_sym = json.loads(json.dumps(snap))
+        bad_sym["implementation_files"] = [{
+            "path": "web/symdir/secret.ts", "tree": "web",
+            "old_oid": "1" * 40, "new_oid": "2" * 40,
+            "old_mode": "100644", "new_mode": "100644", "obj_type": "blob",
+        }]
+        with self.assertRaises(backflow.BackflowError):
+            backflow.index_worktree_findings(self.root, bad_sym, set())
+
+        # 伪造仓库外 tree_root 必须报错
+        bad_trees = json.loads(json.dumps(snap))
+        bad_trees["trees"][1]["root"] = "../outside"
+        with self.assertRaises(backflow.BackflowError):
+            backflow.index_worktree_findings(self.root, bad_trees, set())
+
+    def test_m484_validate_backflow_repins_with_and_without_review_data(self) -> None:
+        """M484：无论是否传入 `review_data`，`validate_backflow` 均重钉 `record.source.trees`；
+        子仓无关提交导致 `HEAD` 前移时必须判 `bug_backflow_stale`；多树配 v1 报告判 `bug_backflow_stale`。"""
+        self._write(self.web, "src/App.css", ".ok { color: blue; }\n")
+        git(self.web, "add", "src/App.css")
+        trees = backflow.pin_backflow_trees(self.root, [".", "web"], mode="staged", base=None)
+        excl = backflow.fingerprint_excludes(self.root, self.node)
+        rec = records.read_record(self.node)
+        assert rec is not None
+        artifacts = backflow.artifact_paths(self.root, self.node, rec)
+        snap, _ = backflow.owned_source_snapshot(
+            self.root, self.node, "staged", None, artifacts, trees=trees, exclude_prefixes=excl,
+        )
+        doc_rel = "product/facts/demo-facts.md"
+        doc_sha = hashlib.sha256((self.root / doc_rel).read_bytes()).hexdigest()
+        rec["root_cause"] = "子仓样式调整"
+        rec["backflow_status"] = "applied"
+        rec["source"] = snap
+        rec["impact"] = [{
+            "id": "impact-1", "conflict_id": None, "kind": "prd",
+            "target": f"{doc_rel}#L1", "evidence": "ok", "action": "confirmed",
+        }]
+        rec["documents"] = [{
+            "path": doc_rel, "action": "confirmed",
+            "version": {"supported": True, "before": "1.0.0", "after": "1.0.0"},
+            "change_ref": None, "before_sha256": doc_sha, "after_sha256": doc_sha,
+        }]
+        records.refresh_hashes(rec)
+        records.write_record(self.node, rec, root=self.root)
+        git(self.root, "add", "--",
+            f"product/requirements/demo/changes/{self.node_id}/record.json",
+            f"product/requirements/demo/changes/{self.node_id}/requirement.md",
+            f"product/requirements/demo/changes/{self.node_id}/items.md",
+            f"product/requirements/demo/changes/{self.node_id}/work/变更请求.md",
+            doc_rel)
+        task = {"requirement_root": f"product/requirements/demo/changes/{self.node_id}"}
+        # 无 review_data 正常重钉通过
+        res_ok = backflow.validate_backflow(self.root, task)
+        self.assertEqual(res_ok["findings"], [], res_ok)
+
+        # 构造带陈旧 v2 review_scope.trees 的 review_data
+        v2_review = {
+            "schema_version": 4,
+            "change_backflow": backflow.review_anchor(self.root, self.node, rec),
+            "review_scope": {
+                "schema_version": 2, "sha256": "c" * 64,
+                "trees": json.loads(json.dumps(trees)),
+                "files": [{"path": "web/src/App.css", "tree": "web"}],
+            },
+        }
+        self.assertEqual(backflow.validate_backflow(self.root, task, v2_review)["findings"], [])
+
+        # 多树记录配 v1 报告（缺 trees）⇒ 判 stale（A-r2-m1）
+        v1_review = {
+            "schema_version": 4,
+            "change_backflow": backflow.review_anchor(self.root, self.node, rec),
+            "review_scope": {"schema_version": 1, "sha256": "c" * 64, "files": []},
+        }
+        self.assertEqual(backflow.validate_backflow(self.root, task, v1_review)["cause"],
+                         "bug_backflow_stale")
+
+        # 子仓提交一个无关文件令 HEAD 前移（暂存的 App.css old_oid/new_oid 均未变）
+        self._write(self.web, "README.md", "unrelated commit\n")
+        git(self.web, "add", "README.md")
+        git(self.web, "commit", "-qm", "unrelated web commit", "--", "README.md")
+        res_no_review = backflow.validate_backflow(self.root, task)
+        self.assertEqual(res_no_review["cause"], "bug_backflow_stale")
+        res_with_review = backflow.validate_backflow(self.root, task, v2_review)
+        self.assertEqual(res_with_review["cause"], "bug_backflow_stale")
+
+    def test_single_tree_output_omits_trees_and_range_rejects_dash_base(self) -> None:
+        self._write(self.root, "src/one.py", "x = 1\n")
+        git(self.root, "add", "src/one.py")
+        self.assertIsNone(backflow.pin_backflow_trees(self.root, ["./"], mode="staged", base=None))
+        snap = backflow.source_snapshot(
+            self.root, "staged", None, set(), trees=[{"root": "."}],
+        )
+        self.assertNotIn("trees", snap)
+        for item in snap["implementation_files"]:
+            self.assertNotIn("tree", item)
+
+        # 单元素非 "." 树补齐 "." 而非返回 None
+        pinned = backflow.pin_backflow_trees(self.root, ["web"], mode="staged", base=None)
+        assert pinned is not None
+        self.assertEqual([t["root"] for t in pinned], [".", "web"])
+
+        # range 拒绝前导 '-' 与 ScopeError 转译为 BackflowError
+        with self.assertRaises(backflow.BackflowError):
+            backflow.pin_backflow_trees(self.root, [".", "web"], mode="range", base="--evil")
+        res_bad, payload_bad = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id, "--from", "staged",
+            "--tree", ".", "--tree", "missing-member", "--json",
+        )
+        self.assertEqual(res_bad.returncode, 2, res_bad.stdout + res_bad.stderr)
+        self.assertEqual(payload_bad["cause"], "environment")
+
+        # range 态不把 commit trees 误喂给 validate_backflow
+        res_range, payload_range = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id, "--from", "HEAD..HEAD",
+            "--tree", ".", "--tree", "web", "--dry-run", "--json",
+        )
+        self.assertIn(res_range.returncode, (0, 2), res_range.stdout + res_range.stderr)
+        self.assertEqual(payload_range["source"]["mode"], "range")
+        self.assertEqual([t["hash_source"] for t in payload_range["source"]["trees"]],
+                         ["commit", "commit"])
+
+    def test_solution_mode_rejects_member_tree(self) -> None:
+        self._write(
+            self.root, "atlas.solution.yaml",
+            "version: 2\nsolution: demo\nmode: federated\n"
+            "members:\n  - name: web\n    path: web\n    assets: member\n",
+        )
+        res, payload = self._run_cli(
+            "atlas_change.py", "run", "--unit", self.node_id, "--from", "staged",
+            "--tree", ".", "--tree", "web", "--json",
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertEqual(payload["cause"], "bug_backflow_invalid")
+
+    def test_custom_assets_root_index_excluded_and_sha256_fails_loudly(self) -> None:
+        # 自定义 assets_root 下 requirements/_index.md 同样排除
+        custom = Path(self.temp.name) / "custom-repo"
+        custom.mkdir()
+        git(custom, "init", "-q")
+        git(custom, "config", "core.autocrlf", "false")
+        self._write(custom, "atlas.config.yaml", "version: 1\nlayout:\n  assets_root: specs\n")
+        self._write(custom, "specs/requirements/demo/requirement.md",
+                    "# D\n\n**类型**：初始需求\n**状态**：已确认\n")
+        self._write(custom, "specs/requirements/demo/items.md",
+                    "| ID | 原文 |\n|---|---|\n| R-01 | init |\n\n条目总数：1\n")
+        self._write(custom, "specs/requirements/demo/bugs/BUG-20270101-01/requirement.md",
+                    "# B\n\n**类型**：缺陷\n**关联需求**：demo#R-01\n**状态**：已确认\n")
+        self._write(custom, "specs/requirements/_index.md", "# idx\n")
+        git(custom, "add", "-A")
+        git(custom, "commit", "-qm", "init")
+        node = custom / "specs/requirements/demo/bugs/BUG-20270101-01"
+        self._write(custom, "specs/requirements/_index.md", "# idx\nupdated\n")
+        git(custom, "add", "--", "specs/requirements/_index.md")
+        excl = backflow.fingerprint_excludes(custom, node)
+        snap, _ = backflow.owned_source_snapshot(
+            custom, node, "staged", None, set(), exclude_prefixes=excl,
+        )
+        self.assertEqual(snap["implementation_files"], [])
+
+        # SHA-256 对象格式仓多树 staged 响亮失败（exit 2 / environment）
+        sha256_root = Path(self.temp.name) / "sha256-repo"
+        sha256_root.mkdir()
+        probe = subprocess.run(
+            ["git", "init", "--object-format=sha256", "-q"],
+            cwd=sha256_root, capture_output=True, text=True,
+        )
+        if probe.returncode == 0:
+            git(sha256_root, "config", "core.autocrlf", "false")
+            self._write(sha256_root, "a.txt", "1\n")
+            git(sha256_root, "add", "a.txt")
+            git(sha256_root, "commit", "-qm", "init")
+            sub = sha256_root / "sub"
+            sub.mkdir()
+            subprocess.run(["git", "init", "--object-format=sha256", "-q"], cwd=sub, check=True)
+            git(sub, "config", "core.autocrlf", "false")
+            self._write(sub, "b.txt", "1\n")
+            git(sub, "add", "b.txt")
+            git(sub, "commit", "-qm", "sub init")
+            with self.assertRaises(backflow.BackflowError) as ctx:
+                backflow.pin_backflow_trees(sha256_root, [".", "sub"], mode="staged", base=None)
+            self.assertEqual(ctx.exception.cause, "environment")
+
+
 if __name__ == "__main__":
     unittest.main()

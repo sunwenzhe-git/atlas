@@ -57,11 +57,13 @@ if str(HERE.parent) not in sys.path:
 from _support import change_set  # noqa: E402
 from _support.layout import LayoutError, load_layout  # noqa: E402
 from _support.bug_backflow import (  # noqa: E402
-    CHANGE_TYPES, resolve_defect_root, strict_requirement_fields, validate_backflow,
+    BackflowError, CHANGE_TYPES, pin_backflow_trees, resolve_defect_root,
+    strict_requirement_fields, validate_backflow,
 )
+from _support.bug_record import is_federated_solution_root, read_record  # noqa: E402
 from _support.workflow_plan import (  # noqa: E402
     decompose_requirement, write_task_card, load_tasks, PlanError,
-    ARCHIVE_DIR, REQUIREMENT_ITEMS_FILE, REQUIREMENT_DOC_FILE, detect_requirement_root,
+    ARCHIVE_DIR, INCREMENT_CONTAINERS, REQUIREMENT_ITEMS_FILE, REQUIREMENT_DOC_FILE, detect_requirement_root,
     requirement_pointer_text, requirement_relation_findings,
     logical_requirement_root_ref, resolve_requirement_root, resolve_requirement_argument,
     load_requirement_split, normalize_requirement_ref,
@@ -1424,9 +1426,35 @@ def _change_kind(root: Path, task: dict | None) -> str | None:
     return kind if kind in CHANGE_TYPES else None
 
 
-def _run_change_backflow(root: Path, task: dict) -> tuple[int, dict, str]:
+def _is_solution_change_node(root: Path, task: dict | None) -> bool:
+    if not task or not task.get("requirement_root"):
+        return False
+    if not is_federated_solution_root(root):
+        return False
+    req_root = resolve_defect_root(root, str(task["requirement_root"]))
+    return req_root is not None and req_root.parent.name in INCREMENT_CONTAINERS
+
+
+def _record_trees_prior(root: Path, task: dict | None) -> dict | None:
+    if not task or not task.get("requirement_root"):
+        return None
+    req_root = resolve_defect_root(root, str(task["requirement_root"]))
+    if req_root is None:
+        return None
+    record = read_record(req_root)
+    rec_trees = (record.get("source") or {}).get("trees") if isinstance(record, dict) else None
+    if isinstance(rec_trees, list) and rec_trees:
+        return {"trees": rec_trees}
+    return None
+
+
+def _run_change_backflow(root: Path, task: dict, *,
+                         trees: list[str] | None = None) -> tuple[int, dict, str]:
     cmd = [sys.executable, str(HERE / "atlas_change.py"), "--root", str(root),
            "run", "--unit", str(task["requirement_root"]), "--from", "staged", "--auto-stage", "--json"]
+    if not _is_solution_change_node(root, task):
+        for tree in trees or []:
+            cmd.extend(["--tree", tree])
     try:
         result = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
                                 errors="replace", timeout=180)
@@ -1469,7 +1497,8 @@ def _print_defect_intent_warnings(checked: dict) -> None:
         print(f"WARN（缺陷意图）: {warning}", file=sys.stderr)
 
 
-def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | None) -> int | None:
+def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | None, *,
+                            trees: list[str] | None = None) -> int | None:
     if args.dry_run:
         return None
     if task and task.get("requirement_root"):
@@ -1488,9 +1517,13 @@ def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | N
             _print_defect_intent_warnings(validate_backflow(root, task))
         return None
     assert task is not None
+    eff_trees = None if _is_solution_change_node(root, task) else trees
     if not args.json:
         print(f"atlas workflow verify @ {args.unit} 自动执行变更/缺陷回推...")
-    rc, payload, stderr = _run_change_backflow(root, task)
+    rc, payload, stderr = (
+        _run_change_backflow(root, task, trees=eff_trees)
+        if eff_trees is not None else _run_change_backflow(root, task)
+    )
     if rc != 0:
         cause = str(payload.get("cause") or "bug_backflow_invalid")
         conflicts = payload.get("conflicts") if isinstance(payload.get("conflicts"), list) else []
@@ -1501,7 +1534,12 @@ def _verify_change_backflow(args: argparse.Namespace, root: Path, task: dict | N
                 for item in conflicts if isinstance(item, dict))
         return _change_pause(args, _read_tasks_root(root), args.unit, cmd="verify",
                              cause=cause, message=message, code=rc if rc in (1, 2) else None)
-    checked = validate_backflow(root, task)
+    try:
+        pinned = pin_backflow_trees(root, eff_trees, mode="staged", base=None) if eff_trees else None
+    except BackflowError as exc:
+        return _change_pause(args, _read_tasks_root(root), args.unit, cmd="verify",
+                             cause=exc.cause, message=str(exc))
+    checked = validate_backflow(root, task, trees=pinned)
     _print_defect_intent_warnings(checked)
     if checked["findings"]:
         cause = checked["cause"] or "bug_backflow_pending"
@@ -1742,7 +1780,7 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
 
 def _resolve_verify_trees(root: Path, args: argparse.Namespace,
                           task: dict | None) -> list[str]:
-    """verify 的树集合：显式 --tree ＞ solution 声明 ＞ 最近报告快照 ＞ `.`。"""
+    """verify 的树集合：显式 --tree ＞ solution 声明 ＞ 最近报告快照 ＞ `record.source.trees` ＞ `.`。"""
     prior = None
     latest = latest_review_dir(root, args.unit)
     if latest is not None and (latest / "review.json").is_file():
@@ -1750,6 +1788,10 @@ def _resolve_verify_trees(root: Path, args: argparse.Namespace,
             prior = json.loads((latest / "review.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             prior = None
+    if not review_scope_core._infer_prior_roots(prior):
+        rec_prior = _record_trees_prior(root, task)
+        if rec_prior is not None:
+            prior = rec_prior
     paths = [str(p) for p in ((task or {}).get("paths") or []) if str(p).strip()]
     return review_scope_core.resolve_review_trees(
         root, getattr(args, "tree", None), prior_scope=prior, paths=paths)
@@ -1839,7 +1881,7 @@ def cmd_verify(args: argparse.Namespace, root: Path) -> int:
             "worktree_dirty",
             "工作树存在未暂存改动（审了什么就核什么）：请先 `git add` 以下路径后重跑 "
             "verify：\n  - " + "\n  - ".join(drift))
-    change_rc = _verify_change_backflow(args, root, change_task)
+    change_rc = _verify_change_backflow(args, root, change_task, trees=trees)
     if change_rc is not None:
         return change_rc
 
@@ -1960,13 +2002,26 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
                             task: dict) -> int | None:
     if _change_kind(root, task) is None:
         return None
-    checked = validate_backflow(root, task)
+    eff_trees: list[str] | None = None
+    pinned: list[dict] | None = None
+    if not _is_solution_change_node(root, task):
+        try:
+            eff_trees = _resolve_verify_trees(root, args, task)
+            pinned = pin_backflow_trees(root, eff_trees, mode="staged", base=None)
+        except (review_scope_core.ScopeError, BackflowError) as exc:
+            cause = exc.cause if isinstance(exc, BackflowError) else "environment"
+            return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+                                 cause=cause, message=str(exc))
+    checked = validate_backflow(root, task, trees=pinned)
     _print_defect_intent_warnings(checked)
     if not checked["findings"]:
         return None
     if not args.json:
         print(f"atlas workflow finish @ {args.unit} 检测到回推缺失/过期，自动补跑...")
-    rc, payload, stderr = _run_change_backflow(root, task)
+    rc, payload, stderr = (
+        _run_change_backflow(root, task, trees=eff_trees)
+        if eff_trees is not None else _run_change_backflow(root, task)
+    )
     if rc != 0:
         cause = str(payload.get("cause") or "bug_backflow_invalid")
         conflicts = payload.get("conflicts") if isinstance(payload.get("conflicts"), list) else []
@@ -1977,7 +2032,12 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
                 for item in conflicts if isinstance(item, dict))
         return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
                              cause=cause, message=message, code=rc if rc in (1, 2) else None)
-    checked = validate_backflow(root, task)
+    try:
+        pinned = pin_backflow_trees(root, eff_trees, mode="staged", base=None) if eff_trees else None
+    except BackflowError as exc:
+        return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+                             cause=exc.cause, message=str(exc))
+    checked = validate_backflow(root, task, trees=pinned)
     _print_defect_intent_warnings(checked)
     if checked["findings"]:
         cause = checked["cause"] or "bug_backflow_pending"

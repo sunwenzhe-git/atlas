@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _support.layout import LayoutError, load_layout
+from _support.review_policy import SCOPE_TREE_ROOT_RE, scope_tree_for_path
 from _support.workflow_plan import requirement_relation_findings
 
 RECORD_FILE = "record.json"
@@ -24,6 +25,7 @@ IMPACT_ACTIONS = ("update", "confirmed", "pending")
 CONFLICT_STATUSES = ("open", "resolved", "obsolete")
 HISTORY_EVENTS = ("bootstrap", "analysis", "decision_applied", "validated", "linked")
 SOURCE_MODES = ("staged", "range", "solution")
+TREE_HASH_SOURCES = ("index", "commit")
 OBJECT_TYPES = ("blob", "symlink", "commit", "unknown")
 REPORT_PATH_CHOICES = {
     "缺陷": ("work/缺陷报告.md", "缺陷报告.md"),
@@ -51,8 +53,13 @@ NESTED_KEYS = {
     "decisions": {"id", "conflict_id", "path", "old_sha256", "old", "new", "by", "at", "conclusion"},
     "history": {"seq", "prev_content_sha256", "event", "source_sha256", "document_sha256", "at", "event_sha256"},
     "source": {"mode", "base", "head", "implementation_files", "sha256"},
+    "trees": {"root", "hash_source", "base", "head"},
     "implementation_files": {"path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type"},
     "links": {"commits", "pull_requests"},
+}
+OPTIONAL_NESTED_KEYS = {
+    "source": {"trees"},
+    "implementation_files": {"tree"},
 }
 
 
@@ -135,13 +142,15 @@ def refresh_hashes(record: dict) -> None:
     record["content_sha256"] = record_content_hash(record)
 
 
-def _keys(value: object, expected: set[str], label: str, findings: list[str]) -> bool:
+def _keys(value: object, expected: set[str], label: str, findings: list[str], *,
+          optional: set[str] | None = None) -> bool:
     if not isinstance(value, dict):
         findings.append(f"{label} 不是 object")
         return False
-    if set(value) != expected:
-        missing = sorted(expected - set(value))
-        extra = sorted(set(value) - expected)
+    allowed = expected | set(optional or ())
+    missing = sorted(expected - set(value))
+    extra = sorted(set(value) - allowed)
+    if missing or extra:
         findings.append(f"{label} 键集不符：缺={missing} 多={extra}")
     return True
 
@@ -481,13 +490,74 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
                 findings.append(f"{label}.event_sha256 与事件内容不一致")
 
     source = record.get("source")
-    if _keys(source, NESTED_KEYS["source"], "source", findings):
+    if _keys(source, NESTED_KEYS["source"], "source", findings,
+             optional=OPTIONAL_NESTED_KEYS["source"]):
         assert isinstance(source, dict)
-        if source.get("mode") not in SOURCE_MODES:
+        mode_value = source.get("mode")
+        if mode_value not in SOURCE_MODES:
             findings.append("source.mode 非法")
         _string(source.get("base"), "source.base", findings, nonempty=True)
         _string(source.get("head"), "source.head", findings, nonempty=True)
         _sha(source.get("sha256"), "source.sha256", findings)
+        has_trees = "trees" in source
+        valid_trees: list[dict] = []
+        if has_trees:
+            if mode_value == "solution":
+                findings.append("source.mode=solution 不得携带 source.trees")
+            raw_trees = source.get("trees")
+            if not isinstance(raw_trees, list) or len(raw_trees) < 2:
+                findings.append("source.trees 必须为至少含 2 项的 array")
+            else:
+                seen_roots: set[str] = set()
+                seen_hs: set[str] = set()
+                for t_index, tree in enumerate(raw_trees):
+                    t_label = f"source.trees[{t_index}]"
+                    if not _keys(tree, NESTED_KEYS["trees"], t_label, findings):
+                        continue
+                    t_root = tree.get("root")
+                    if not isinstance(t_root, str) or not t_root:
+                        findings.append(f"{t_label}.root 必须为非空 string")
+                    else:
+                        bad_seg = t_root != "." and any(
+                            part in ("", ".", "..") or any(ch.isspace() for ch in part)
+                            for part in t_root.split("/")
+                        )
+                        if not SCOPE_TREE_ROOT_RE.fullmatch(t_root) or bad_seg:
+                            findings.append(f"{t_label}.root 非法：{t_root!r}")
+                        elif t_root in seen_roots:
+                            findings.append(f"source.trees.root 重复：{t_root}")
+                        else:
+                            seen_roots.add(t_root)
+                            valid_trees.append(tree)
+                    hs = tree.get("hash_source")
+                    if hs not in TREE_HASH_SOURCES:
+                        findings.append(f"{t_label}.hash_source 非法：{hs!r}")
+                    else:
+                        seen_hs.add(hs)
+                    t_base = tree.get("base")
+                    t_head = tree.get("head")
+                    if not isinstance(t_base, str):
+                        findings.append(f"{t_label}.base 必须为 string")
+                    if not isinstance(t_head, str):
+                        findings.append(f"{t_label}.head 必须为 string")
+                    if mode_value == "staged":
+                        if hs != "index":
+                            findings.append(f"{t_label}.hash_source 在 staged 模式下必须为 'index'")
+                        if t_head != "INDEX":
+                            findings.append(f"{t_label}.head 在 staged 模式下必须为 'INDEX'")
+                        if isinstance(t_base, str) and t_base != "" and not OID_RE.fullmatch(t_base):
+                            findings.append(f"{t_label}.base 在 staged 模式下必须为空串或 40/64-hex OID")
+                    elif mode_value == "range":
+                        if hs != "commit":
+                            findings.append(f"{t_label}.hash_source 在 range 模式下必须为 'commit'")
+                        if t_head != "":
+                            findings.append(f"{t_label}.head 在 range 模式下必须为空串")
+                        if not isinstance(t_base, str) or not t_base.strip() or t_base.startswith("-"):
+                            findings.append(f"{t_label}.base 在 range 模式下必须非空且不得以 '-' 开头")
+                if raw_trees and isinstance(raw_trees[0], dict) and raw_trees[0].get("root") != ".":
+                    findings.append("source.trees[0].root 必须为 '.'")
+                if len(seen_hs) > 1:
+                    findings.append(f"source.trees 所有项 hash_source 必须一致：{sorted(seen_hs)}")
         files = source.get("implementation_files")
         if not isinstance(files, list):
             findings.append("source.implementation_files 必须为 array")
@@ -495,7 +565,8 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
         seen_paths: set[str] = set()
         for index, item in enumerate(files):
             label = f"source.implementation_files[{index}]"
-            if not _keys(item, NESTED_KEYS["implementation_files"], label, findings):
+            if not _keys(item, NESTED_KEYS["implementation_files"], label, findings,
+                         optional=OPTIONAL_NESTED_KEYS["implementation_files"] if has_trees else None):
                 continue
             path = item.get("path")
             _string(path, f"{label}.path", findings, nonempty=True)
@@ -503,6 +574,22 @@ def validate_record(record: object, *, requirement_root: Path | None = None,
                 if path in seen_paths:
                     findings.append(f"source.implementation_files.path 重复：{path}")
                 seen_paths.add(path)
+            if has_trees:
+                tree_val = item.get("tree")
+                if not isinstance(tree_val, str) or not tree_val:
+                    findings.append(f"{label}.tree 在多树 source.trees 存在时必填")
+                elif isinstance(path, str):
+                    bad_path = (path.startswith("/") or path.endswith("/") or "\\" in path
+                                or any(part in ("", ".", "..") for part in path.split("/")))
+                    if bad_path:
+                        findings.append(f"{label}.path 在多树记录下必须为规范相对路径：{path!r}")
+                    elif path == tree_val:
+                        findings.append(f"{label}.path 不得等于 tree 根：{path!r}")
+                    elif valid_trees and scope_tree_for_path(path, valid_trees) != tree_val:
+                        findings.append(
+                            f"{label}.tree 与最长路径段前缀不符：path={path!r} tree={tree_val!r}")
+            elif "tree" in item:
+                findings.append(f"{label}.tree 在单树记录（无 source.trees）下不得出现")
             _oid(item.get("old_oid"), f"{label}.old_oid", findings)
             _oid(item.get("new_oid"), f"{label}.new_oid", findings)
             for key in ("old_mode", "new_mode"):

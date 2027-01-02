@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from _support.bug_record import (
@@ -22,12 +22,14 @@ from _support.bug_record import (
     validate_record, write_record,
 )
 from _support.layout import LayoutError, load_layout
+from _support.review_policy import SCOPE_TREE_ROOT_RE
 from _support.semver import parse as parse_semver
 from _support.siblings import load_module
 from _support.workflow_context import hit_path, select_specs
 from _support.workflow_plan import (
     INCREMENT_CONTAINERS, NODE_ID_PATTERNS, PlanError, REQUIREMENT_DOC_FILE,
-    REQUIREMENT_RELATED_RE, REQUIREMENT_TYPES, _requirement_item_exists,
+    REQUIREMENT_RELATED_RE, REQUIREMENT_TYPES, REQUIREMENTS_INDEX_FILE,
+    _requirement_item_exists,
     load_tasks, logical_requirement_root_ref, read_requirement_fields,
     requirement_lineage_base, requirement_lineage_nodes, requirement_relation_findings,
     requirement_type,
@@ -304,20 +306,138 @@ def _solution_doc_entry_allowed(root: Path, req_root: Path | None, rel: str) -> 
     return err is None and candidate is not None
 
 
+def _validate_tree_root(root: Path, raw: object, *, cause: str = "environment") -> str:
+    from _support import review_scope_core as scope_core
+    if not isinstance(raw, str):
+        raise BackflowError(f"树根非法：{raw!r}", cause=cause)
+    if "\\" in raw:
+        raise BackflowError(f"树根不接受反斜杠：{raw!r}", cause=cause)
+    try:
+        tr = scope_core.normalize_tree_root(root, raw)
+    except scope_core.ScopeError as exc:
+        raise BackflowError(str(exc), cause=cause) from exc
+    bad_seg = tr != "." and any(
+        part in ("", ".", "..") or any(ch.isspace() for ch in part)
+        for part in tr.split("/")
+    )
+    if not SCOPE_TREE_ROOT_RE.fullmatch(tr) or bad_seg:
+        raise BackflowError(f"树根非法：{raw!r}", cause=cause)
+    return tr
+
+
+def _validate_tree_rel(tree_root: Path, tree_rel: str, *, cause: str = "bug_backflow_invalid") -> Path:
+    if (not isinstance(tree_rel, str) or not tree_rel
+            or tree_rel.startswith("/") or tree_rel.endswith("/")
+            or "\\" in tree_rel
+            or any(part in ("", ".", "..") for part in tree_rel.split("/"))):
+        raise BackflowError(f"树内路径非法：{tree_rel!r}", cause=cause)
+    base = tree_root.resolve()
+    raw_path = tree_root / tree_rel
+    # 检查所有已存在的中间目录与目标本身不经 symlink 逃逸树根（含删除项父路径）。
+    cur = tree_root
+    for part in tree_rel.split("/")[:-1]:
+        cur = cur / part
+        if cur.is_symlink() and not cur.resolve().is_relative_to(base):
+            raise BackflowError(f"路径中间目录经 symlink 逃逸树根：{tree_rel}", cause=cause)
+    try:
+        resolved = raw_path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise BackflowError(f"路径无法解析：{tree_rel}：{exc}", cause=cause) from exc
+    if not resolved.is_relative_to(base):
+        raise BackflowError(f"路径逃逸树根：{tree_rel}", cause=cause)
+    return raw_path
+
+
+def _assert_safe_diff_base(diff_base: str | None) -> str:
+    if not diff_base:
+        raise BackflowError("range 模式缺 base..head", cause="bug_backflow_missing")
+    if diff_base.startswith("-"):
+        raise BackflowError(f"range 基线非法（不得以 '-' 开头）：{diff_base!r}",
+                            cause="bug_backflow_invalid")
+    return diff_base
+
+
+def _object_format_abbrev(repo_root: Path) -> int:
+    object_format = _git(repo_root, "rev-parse", "--show-object-format").strip()
+    return 64 if object_format == "sha256" else 40
+
+
+def resolve_backflow_trees(root: Path, explicit: Sequence[str] | None = None, *,
+                           prior_scope: dict | None = None,
+                           record: dict | None = None,
+                           paths: list[str] | None = None) -> list[str]:
+    """树集合单源解析：显式 `--tree` ＞ `atlas.solution.yaml` ＞ `prior_scope` ＞ `record.source.trees` ＞ `.`。"""
+    from _support import review_scope_core as scope_core
+    root = Path(root).resolve()
+    norm_explicit: list[str] | None = None
+    if explicit is not None:
+        norm_explicit = [_validate_tree_root(root, raw, cause="environment") for raw in explicit]
+    rec_trees = (record.get("source") or {}).get("trees") if isinstance(record, dict) else None
+    effective_prior = prior_scope
+    if (not scope_core._infer_prior_roots(prior_scope)
+            and isinstance(rec_trees, list) and rec_trees):
+        effective_prior = {"trees": rec_trees}
+    try:
+        resolved = scope_core.resolve_review_trees(
+            root, norm_explicit, prior_scope=effective_prior, paths=paths)
+    except scope_core.ScopeError as exc:
+        raise BackflowError(str(exc), cause="environment") from exc
+    return [_validate_tree_root(root, tr, cause="environment") for tr in resolved]
+
+
+def pin_backflow_trees(root: Path, tree_roots: Sequence[str | dict], *,
+                       mode: str, base: str | None) -> list[dict] | None:
+    """将树根集归一化并钉住；仅归一化后严格等于 `["."]` 返回 `None`（保持单树字节不变）。"""
+    from _support import review_scope_core as scope_core
+    root = Path(root).resolve()
+    seen: set[str] = {"."}
+    for raw in tree_roots or []:
+        value = raw.get("root") if isinstance(raw, dict) else raw
+        seen.add(_validate_tree_root(root, value, cause="environment"))
+    normalized = ["."] + sorted(item for item in seen if item != ".")
+    if normalized == ["."]:
+        return None
+    try:
+        if mode == "staged":
+            scope_core.validate_scope_trees(
+                root, [{"root": r, "hash_source": "index"} for r in normalized])
+            for r in normalized:
+                if _object_format_abbrev(scope_core.tree_abs(root, r)) != 40:
+                    raise BackflowError(
+                        f"多树 staged 回推暂仅支持 SHA-1 对象格式仓（{r} 为 sha256）",
+                        cause="environment")
+            return scope_core.pin_trees(
+                root, normalized, base="HEAD", head="INDEX", hash_source="index")
+        if mode == "range":
+            safe_base = _assert_safe_diff_base(base)
+            specs = [{"root": r, "hash_source": "commit"} for r in normalized]
+            scope_core.validate_scope_trees(root, specs)
+            return [{"root": r, "hash_source": "commit", "base": safe_base, "head": ""}
+                    for r in normalized]
+    except scope_core.ScopeError as exc:
+        raise BackflowError(str(exc), cause="environment") from exc
+    raise BackflowError(f"不支持的多树模式：{mode!r}", cause="bug_backflow_invalid")
+
+
+def _tree_projection(trees: list[dict]) -> list[dict]:
+    return [{"root": t.get("root"), "hash_source": t.get("hash_source"),
+             "base": "" if t.get("base") is None else t.get("base"),
+             "head": "" if t.get("head") is None else t.get("head")}
+            for t in trees]
+
+
 def _raw_entries(root: Path, mode: str, base: str | None,
                  trees: list[dict] | None = None, *,
                  head: str | None = None) -> list[dict]:
-    object_format = _git(root, "rev-parse", "--show-object-format").strip()
-    abbrev = 64 if object_format == "sha256" else 40
     diff_kind, diff_base = _diff_spec_for_source(mode, base, head)
     if trees and len(trees) > 1:
-        return _raw_entries_trees(root, diff_kind, diff_base, trees, abbrev)
+        return _raw_entries_trees(root, diff_kind, diff_base, trees)
+    abbrev = _object_format_abbrev(root)
     if diff_kind == "staged":
         args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}"]
     else:
-        if not diff_base:
-            raise BackflowError("range 模式缺 base..head", cause="bug_backflow_missing")
-        args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", diff_base]
+        safe_base = _assert_safe_diff_base(diff_base)
+        args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", safe_base]
     raw = _git_bytes(root, *args)
     parts = raw.split(b"\0")
     entries: list[dict] = []
@@ -395,11 +515,20 @@ def lineage_base_doc_excludes(root: Path, req_root: Path, *, mode: str = "staged
     }
 
 
-def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -> set[str]:
-    """结构性排除非本节点增量落点、子节点 `<base>/work/**` 与其它顶层 base 权威元数据（#168/#177/#178）。
+def _derived_index_rel(root: Path) -> str | None:
+    try:
+        root_res = Path(root).resolve()
+        return (load_layout(root_res).assets_root / "requirements" / REQUIREMENTS_INDEX_FILE) \
+            .relative_to(root_res).as_posix()
+    except (LayoutError, OSError, ValueError):
+        return None
 
-    独立于 `task.paths` 与 `load_tasks`；绝不排除 `product/facts/**` 或其它顶层 base 的 `work/**`
-    （守 M388a/M388b/M431/C_H1/M440/M444）。
+
+def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -> set[str]:
+    """结构性排除非本节点增量落点、子节点 `<base>/work/**`、其它顶层 base 权威元数据与派生导航 `_index.md`（#168/#177/#178/#190）。
+
+    独立于 `task.paths` 与 `load_tasks`；绝不排除 `product/facts/**`、`.atlas/spec/**` 或其它顶层 base 的 `work/**`
+    （守 M388a/M388b/M431/C_H1/M440/M444/M482）。
     """
     if not paths:
         return set()
@@ -409,6 +538,7 @@ def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -
         req_base_rel = load_layout(root_res).assets_root.relative_to(root_res).as_posix() + "/requirements"
     except (LayoutError, PlanError, OSError, ValueError):
         return set()
+    derived_index_rel = f"{req_base_rel}/{REQUIREMENTS_INDEX_FILE}"
     try:
         base_dir = requirement_lineage_base(req_res)
         own_base_work_prefix = (
@@ -425,6 +555,9 @@ def other_increment_doc_excludes(root: Path, req_root: Path, paths: list[str]) -
     excluded: set[str] = set()
     for raw in paths:
         norm = str(raw).replace("\\", "/")
+        if norm == derived_index_rel:
+            excluded.add(raw)
+            continue
         if own_base_work_prefix and norm.startswith(own_base_work_prefix):
             excluded.add(raw)
             continue
@@ -505,6 +638,13 @@ def owned_source_snapshot(root: Path, req_root: Path, mode: str, base: str | Non
               if entry["path"] not in artifact_paths
               and not _excluded_implementation(entry["path"], excluded)]
     structural_excluded = other_increment_doc_excludes(root, req_root, staged)
+    # 派生导航 _index.md 仅在 obj_type == "blob" 时排除；symlink/gitlink/类型变更仍须拒止（M482）。
+    derived_index_rel = _derived_index_rel(root)
+    if derived_index_rel and derived_index_rel in structural_excluded:
+        probe_by_path = {entry["path"]: entry for entry in probe}
+        index_entry = probe_by_path.get(derived_index_rel)
+        if index_entry is not None and index_entry.get("obj_type") != "blob":
+            structural_excluded.discard(derived_index_rel)
     base_excluded = (lineage_base_doc_excludes(root, req_root, mode=mode)
                      if base_doc_excludes is None else set(base_doc_excludes))
     remaining = [p for p in staged if p not in structural_excluded and p not in base_excluded]
@@ -533,7 +673,7 @@ def source_equivalent(record_source: dict, snapshot: dict,
             return []
         return sorted(
             tuple(str(item.get(key, "")) for key in
-                  ("path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type"))
+                  ("path", "tree", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type"))
             for item in items if isinstance(item, dict)
         )
 
@@ -546,20 +686,28 @@ def source_equivalent(record_source: dict, snapshot: dict,
 
 
 def _raw_entries_trees(root: Path, mode: str, base: str | None,
-                       trees: list[dict], abbrev: int) -> list[dict]:
+                       trees: list[dict], abbrev: int | None = None) -> list[dict]:
     from _support import review_scope_core as scope_core
-    nested_map = scope_core.tree_excluded_prefixes(trees)
-    entries: list[dict] = []
+    norm_trees: list[dict] = []
     for tree in trees:
-        tr = str(tree.get("root") or ".")
+        tr = _validate_tree_root(root, tree.get("root"), cause="environment")
+        norm_trees.append({**tree, "root": tr})
+    try:
+        scope_core.validate_scope_trees(root, norm_trees)
+    except scope_core.ScopeError as exc:
+        raise BackflowError(str(exc), cause="environment") from exc
+    nested_map = scope_core.tree_excluded_prefixes(norm_trees)
+    entries: list[dict] = []
+    for tree in norm_trees:
+        tr = tree["root"]
         tree_root = scope_core.tree_abs(root, tr)
+        tree_abbrev = abbrev if abbrev is not None else _object_format_abbrev(tree_root)
         tree_base = tree.get("base") or base
         if mode == "staged":
-            args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}"]
+            args = ["diff", "--cached", "--raw", "-z", "--no-renames", f"--abbrev={tree_abbrev}"]
         else:
-            if not tree_base:
-                raise BackflowError("range 模式缺 base..head", cause="bug_backflow_missing")
-            args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={abbrev}", str(tree_base)]
+            safe_base = _assert_safe_diff_base(str(tree_base) if tree_base else None)
+            args = ["diff", "--raw", "-z", "--no-renames", f"--abbrev={tree_abbrev}", safe_base]
         raw = _git_bytes(tree_root, *args)
         parts = raw.split(b"\0")
         nested = nested_map.get(tr, [])
@@ -636,13 +784,14 @@ def source_snapshot(root: Path, mode: str, base: str | None,
         raise BackflowError(
             "不支持的非 blob 实现变更：" + "、".join(unsupported),
             cause="bug_backflow_unsupported_object_type")
+    multi_tree = bool(trees and len(trees) > 1)
     files = []
     for entry in entries:
         if entry["path"] in artifact_paths:
             continue
         item = {k: entry[k] for k in (
             "path", "old_oid", "new_oid", "old_mode", "new_mode", "obj_type")}
-        if entry.get("tree"):
+        if multi_tree and entry.get("tree"):
             item["tree"] = entry["tree"]
         files.append(item)
     files.sort(key=lambda item: item["path"])
@@ -650,9 +799,9 @@ def source_snapshot(root: Path, mode: str, base: str | None,
     base_value = "HEAD" if mode == "staged" else (base or "")
     payload = {"mode": mode, "base": base_value, "head": head_out,
                "implementation_files": files}
-    if trees:
-        payload["trees"] = [{"root": t.get("root"), "hash_source": t.get("hash_source"),
-                             "base": t.get("base"), "head": t.get("head")} for t in trees]
+    if multi_tree:
+        assert trees is not None
+        payload["trees"] = _tree_projection(trees)
     return {**payload, "sha256": sha256_bytes(canonical_bytes(payload))}
 
 
@@ -660,7 +809,16 @@ def _all_changed_paths(root: Path, mode: str, base: str | None) -> list[str]:
     return [entry["path"] for entry in _raw_entries(root, mode, base)]
 
 
-def staged_paths(root: Path) -> set[str]:
+def staged_paths(root: Path, trees: Sequence[str | dict] | None = None) -> set[str]:
+    if trees:
+        seen: set[str] = {"."}
+        for raw in trees:
+            value = raw.get("root") if isinstance(raw, dict) else raw
+            seen.add(_validate_tree_root(root, value, cause="environment"))
+        ordered = ["."] + sorted(item for item in seen if item != ".")
+        if len(ordered) > 1:
+            from _support import change_set
+            return set(change_set.staged_files(root, [{"root": tr} for tr in ordered]))
     raw = _git_bytes(root, "diff", "--cached", "--name-only", "-z", "--no-renames")
     return {p.decode("utf-8", errors="surrogateescape") for p in raw.split(b"\0") if p}
 
@@ -682,25 +840,51 @@ def _index_worktree_state(root: Path, rel: str) -> str:
 
 
 def index_worktree_findings(root: Path, source: dict, artifact_paths: set[str]) -> list[str]:
+    from _support import review_scope_core as scope_core
     findings: list[str] = []
+    trees = source.get("trees")
+    multi_trees: list[dict] | None = None
+    if isinstance(trees, list) and trees:
+        multi_trees = [
+            {**t, "root": _validate_tree_root(root, t.get("root"), cause="bug_backflow_invalid")}
+            for t in trees if isinstance(t, dict)
+        ]
+        try:
+            scope_core.validate_scope_trees(root, multi_trees)
+        except scope_core.ScopeError as exc:
+            raise BackflowError(str(exc), cause="bug_backflow_invalid") from exc
     for item in source.get("implementation_files", []):
         rel = item["path"]
+        if multi_trees:
+            try:
+                tr, tree_rel = scope_core.split_tree_path(rel, multi_trees)
+            except scope_core.ScopeError as exc:
+                raise BackflowError(str(exc), cause="bug_backflow_invalid") from exc
+            if item.get("tree") is not None and item.get("tree") != tr:
+                raise BackflowError(
+                    f"实现路径树归属不一致：{rel}（tree={item.get('tree')!r} != {tr!r}）",
+                    cause="bug_backflow_invalid")
+            tree_root = scope_core.tree_abs(root, tr)
+            path = _validate_tree_rel(tree_root, tree_rel, cause="bug_backflow_invalid")
+        else:
+            tree_root = Path(root)
+            tree_rel = rel
+            path = Path(root) / rel
         if item["new_oid"] == "0" * len(item["new_oid"]):
-            if (Path(root) / rel).exists() or (Path(root) / rel).is_symlink():
+            if path.exists() or path.is_symlink():
                 findings.append(f"删除路径仍在工作树：{rel}")
             continue
-        path = Path(root) / rel
         if not path.is_file() or path.is_symlink():
             findings.append(f"实现路径不是普通工作树文件：{rel}")
             continue
-        state = _index_worktree_state(root, rel)
+        state = _index_worktree_state(tree_root, tree_rel)
         if state == "missing_index":
             findings.append(f"无法读取 index blob：{rel}")
         elif state == "mismatch":
             findings.append(f"index/worktree 不一致：{rel}")
         elif state == "error":
             try:
-                index_bytes = _git_bytes(root, "show", f":{rel}")
+                index_bytes = _git_bytes(tree_root, "show", f":{tree_rel}")
             except BackflowError:
                 findings.append(f"无法读取 index blob：{rel}")
                 continue
@@ -725,16 +909,82 @@ def index_worktree_findings(root: Path, source: dict, artifact_paths: set[str]) 
     return findings
 
 
-def _diff_text(root: Path, mode: str, base: str | None,
-               implementation_paths: list[str], *, head: str | None = None) -> str:
-    diff_kind, diff_base = _diff_spec_for_source(mode, base, head)
-    parts: list[str] = []
+def _diff_chunks(root: Path, mode: str, base: str | None,
+                 implementation_paths: list[str], *,
+                 trees: list[dict] | None = None) -> list[tuple[str, str]]:
+    from _support import review_scope_core as scope_core
+    diff_kind, diff_base = _diff_spec_for_source(mode, base)
+    multi_trees: list[dict] | None = None
+    if isinstance(trees, list) and len(trees) > 1:
+        multi_trees = [
+            {**t, "root": _validate_tree_root(root, t.get("root"), cause="bug_backflow_invalid")}
+            for t in trees if isinstance(t, dict)
+        ]
+        try:
+            scope_core.validate_scope_trees(root, multi_trees)
+        except scope_core.ScopeError as exc:
+            raise BackflowError(str(exc), cause="bug_backflow_invalid") from exc
+    chunks: list[tuple[str, str]] = []
     for rel in implementation_paths:
-        if diff_kind == "staged":
-            args = ["diff", "--cached", "-U0", "--no-renames", "--", rel]
+        if multi_trees:
+            try:
+                tr, tree_rel = scope_core.split_tree_path(rel, multi_trees)
+            except scope_core.ScopeError as exc:
+                raise BackflowError(str(exc), cause="bug_backflow_invalid") from exc
+            tree_root = scope_core.tree_abs(root, tr)
+            _validate_tree_rel(tree_root, tree_rel, cause="bug_backflow_invalid")
+            tree_spec = next((t for t in multi_trees if t["root"] == tr), None)
+            effective_base = (tree_spec.get("base") if tree_spec else None) or diff_base
         else:
-            args = ["diff", "-U0", "--no-renames", diff_base or "", "--", rel]
-        parts.append(_git(root, *args))
+            tree_root = Path(root)
+            tree_rel = rel
+            effective_base = diff_base
+        if diff_kind == "staged":
+            args = ["-c", "core.quotepath=false", "diff", "--cached", "-U0", "--no-renames", "--", tree_rel]
+        else:
+            safe_base = _assert_safe_diff_base(str(effective_base) if effective_base else None)
+            args = ["-c", "core.quotepath=false", "diff", "-U0", "--no-renames", safe_base, "--", tree_rel]
+        chunks.append((rel, _git(tree_root, *args)))
+    return chunks
+
+
+def _rewrite_diff_headers(rel: str, text: str) -> str:
+    quoted = any(ch in rel for ch in (' ', '\t', '"', '\\'))
+    a_ref = f'"a/{rel}"' if quoted else f"a/{rel}"
+    b_ref = f'"b/{rel}"' if quoted else f"b/{rel}"
+    in_hunk = False
+    out: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if not in_hunk:
+            if line.startswith(("@@ ", "Binary files ", "GIT binary patch")):
+                in_hunk = True
+            elif line.startswith("diff --git "):
+                ending = "\n" if line.endswith("\n") else ""
+                out.append(f"diff --git {a_ref} {b_ref}{ending}")
+                continue
+            elif line.startswith(("--- a/", '--- "a/')):
+                ending = "\n" if line.endswith("\n") else ""
+                out.append(f"--- {a_ref}{ending}")
+                continue
+            elif line.startswith(("+++ b/", '+++ "b/')):
+                ending = "\n" if line.endswith("\n") else ""
+                out.append(f"+++ {b_ref}{ending}")
+                continue
+        out.append(line)
+    return "".join(out)
+
+
+def _diff_text(root: Path, mode: str, base: str | None,
+               implementation_paths: list[str], *,
+               trees: list[dict] | None = None) -> str:
+    chunks = _diff_chunks(root, mode, base, implementation_paths, trees=trees)
+    if not (isinstance(trees, list) and len(trees) > 1):
+        return "".join(chunk for _rel, chunk in chunks)
+    from _support import review_scope_core as scope_core
+    parts: list[str] = []
+    for rel, chunk in chunks:
+        tr, _tree_rel = scope_core.split_tree_path(rel, trees)
+        parts.append(_rewrite_diff_headers(rel, chunk) if tr != "." else chunk)
     return "".join(parts)
 
 
@@ -756,14 +1006,17 @@ def _token_pattern(token: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
 
 
-def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[str, str]]]]:
+def _identifiers(text: str, *, added: bool,
+                 current_file: str | None = None) -> dict[str, dict[str, list[tuple[str, str]]]]:
     found: dict[str, dict[str, list[tuple[str, str]]]] = {kind: {} for kind, _ in IDENTIFIER_RES}
-    current_file = ""
+    active_file = current_file or ""
+    track_header = current_file is None
     for line in text.splitlines():
-        header = DIFF_HEADER_RE.match(line)
-        if header:
-            current_file = header.group(1)
-            continue
+        if track_header:
+            header = DIFF_HEADER_RE.match(line)
+            if header:
+                active_file = header.group(1)
+                continue
         if added:
             if not line.startswith("+") or line.startswith("+++"):
                 continue
@@ -773,7 +1026,7 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
                 continue
             line = line[1:]
         tag_spans = [m.span() for m in _TAG_SPAN_RE.finditer(line)]
-        is_markdown = Path(current_file).suffix.lower() in MARKDOWN_DOC_SUFFIXES
+        is_markdown = Path(active_file).suffix.lower() in MARKDOWN_DOC_SUFFIXES
         for kind, regex in IDENTIFIER_RES:
             if is_markdown and kind in ("api", "ac"):
                 continue
@@ -791,7 +1044,7 @@ def _identifiers(text: str, *, added: bool) -> dict[str, dict[str, list[tuple[st
                         continue
                 else:
                     value = match.group(1) if match.lastindex else match.group(0)
-                found[kind].setdefault(value, []).append((current_file, line.strip()))
+                found[kind].setdefault(value, []).append((active_file, line.strip()))
     return found
 
 
@@ -889,12 +1142,23 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
                 "reason": "方案层未检测到允许文档变更", "status": "open",
             })
         return impacts, conflicts
-    diff = _diff_text(root, source["mode"], None if source["mode"] == "staged" else source["base"],
-                      [item["path"] for item in source["implementation_files"]])
+    chunks = _diff_chunks(
+        root, source["mode"], None if source["mode"] == "staged" else source["base"],
+        [item["path"] for item in source["implementation_files"]],
+        trees=source.get("trees"),
+    )
     specs = select_specs(root, paths=[item["path"] for item in source["implementation_files"]])
     docs = _doc_files(root, req_root, specs)
-    removed = _identifiers(diff, added=False)
-    added = _identifiers(diff, added=True)
+    removed: dict[str, dict[str, list[tuple[str, str]]]] = {kind: {} for kind, _ in IDENTIFIER_RES}
+    added: dict[str, dict[str, list[tuple[str, str]]]] = {kind: {} for kind, _ in IDENTIFIER_RES}
+    for rel, chunk in chunks:
+        chunk_removed = _identifiers(chunk, added=False, current_file=rel)
+        chunk_added = _identifiers(chunk, added=True, current_file=rel)
+        for token_kind in removed:
+            for token, locs in chunk_removed[token_kind].items():
+                removed[token_kind].setdefault(token, []).extend(locs)
+            for token, locs in chunk_added[token_kind].items():
+                added[token_kind].setdefault(token, []).extend(locs)
     impacts: list[dict] = []
     conflicts: list[dict] = []
     confirmed_impacts: list[dict] = []
@@ -984,21 +1248,18 @@ def analyze_impact(root: Path, req_root: Path, source: dict,
                             "e2e" if token_kind in ("testid", "e2e") else "prd")
 
     executable_files: list[str] = []
-    current_file = ""
-    for line in diff.splitlines():
-        header = DIFF_HEADER_RE.match(line)
-        if header:
-            current_file = header.group(1)
+    for rel, chunk in chunks:
+        if Path(rel).suffix.lower() in NON_CODE_DOC_SUFFIXES:
             continue
-        if Path(current_file).suffix.lower() in NON_CODE_DOC_SUFFIXES:
-            continue
-        if not (line.startswith("+") or line.startswith("-")) or line.startswith(("+++", "---")):
-            continue
-        content = line[1:].strip()
-        if not content or content.startswith(("#", "//", "/*", "*", "*/")):
-            continue
-        if current_file and current_file not in executable_files:
-            executable_files.append(current_file)
+        for line in chunk.splitlines():
+            if not (line.startswith("+") or line.startswith("-")) or line.startswith(("+++", "---")):
+                continue
+            content = line[1:].strip()
+            if not content or content.startswith(("#", "//", "/*", "*", "*/")):
+                continue
+            if rel and rel not in executable_files:
+                executable_files.append(rel)
+                break
     if executable_files:
         target_doc = docs[0] if docs else Path(req_root) / REQUIREMENT_DOC_FILE
         req_rel = req_root.resolve().relative_to(Path(root).resolve()).as_posix()
@@ -1508,12 +1769,24 @@ def validate_backflow(root: Path, task: dict, review_data: dict | None = None, *
         if item.get("path") in artifacts
     }
     excludes = fingerprint_excludes(root, req_root)
-    if trees is None and record.get("source", {}).get("trees") and review_data is not None:
-        scope_obj = review_data.get("review_scope") if isinstance(review_data, dict) else None
-        if isinstance(scope_obj, dict) and scope_obj.get("schema_version") == 2 \
-                and isinstance(scope_obj.get("trees"), list):
-            trees = scope_obj["trees"]
+    rec_trees = record.get("source", {}).get("trees")
+    has_rec_trees = isinstance(rec_trees, list) and len(rec_trees) > 1
     try:
+        if trees is None and has_rec_trees:
+            trees = pin_backflow_trees(
+                root, [t.get("root") for t in rec_trees if isinstance(t, dict)],
+                mode="staged", base=None)
+        if has_rec_trees and review_data is not None:
+            scope_obj = review_data.get("review_scope") if isinstance(review_data, dict) else None
+            if (not isinstance(scope_obj, dict) or scope_obj.get("schema_version") != 2
+                    or not isinstance(scope_obj.get("trees"), list)):
+                return {"applicable": True,
+                        "findings": ["多树回推记录要求 v2 review_scope.trees"],
+                        "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
+            if trees is not None and _tree_projection(scope_obj["trees"]) != _tree_projection(trees):
+                return {"applicable": True,
+                        "findings": ["review_scope.trees 与当前多树基线不一致，回推记录过期"],
+                        "warnings": [], "cause": "bug_backflow_stale", "artifacts": {}}
         snapshot, ownership_excluded = owned_source_snapshot(
             root, req_root, "staged", None, artifacts - legacy_implementation_artifacts,
             trees=trees, exclude_prefixes=excludes)
