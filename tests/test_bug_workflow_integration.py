@@ -860,18 +860,19 @@ def test_backflow_uses_bound_requirement_even_when_unit_names_another_node(tmp_p
 def _make_multi_tree_workflow_fixture(tmp_path: Path) -> tuple[Path, Path, str, str]:
     root = tmp_path
     init_repo(root)
+    git(root, "config", "core.autocrlf", "false")
     git(root, "config", "core.abbrev", "40")
     make_clean_project(root)
-    (root / "product" / "stack-profile.yaml").write_text("origin: adopt\n", encoding="utf-8")
+    (root / "product" / "stack-profile.yaml").write_text("origin: adopt\n", encoding="utf-8", newline="\n")
     (root / "product" / "requirements").mkdir(parents=True, exist_ok=True)
-    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nold\n", encoding="utf-8")
+    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nold\n", encoding="utf-8", newline="\n")
     (root / ".atlas" / "spec" / "structure" / "domains").mkdir(parents=True, exist_ok=True)
     (root / ".atlas" / "spec" / "structure" / "domains" / "demo.md").write_text(
-        "---\npaths:\n  - web/src/**\n---\n\n# Demo\n\n规范。\n", encoding="utf-8",
+        "---\npaths:\n  - web/src/**\n---\n\n# Demo\n\n规范。\n", encoding="utf-8", newline="\n",
     )
     (root / "product" / "facts").mkdir(parents=True, exist_ok=True)
     (root / "product" / "facts" / "demo-facts.md").write_text(
-        "---\nversion: 1.0.0\ndate: 2027-01-01\n---\n\n# Demo\n\n页面按钮。\n", encoding="utf-8",
+        "---\nversion: 1.0.0\ndate: 2027-01-01\n---\n\n# Demo\n\n页面按钮。\n", encoding="utf-8", newline="\n",
     )
     make_requirement_root(root, slug="demo-req", status="已确认", item_ids=("R-01",))
     git(root, "add", "-A")
@@ -880,10 +881,11 @@ def _make_multi_tree_workflow_fixture(tmp_path: Path) -> tuple[Path, Path, str, 
     web = root / "web"
     web.mkdir()
     init_repo(web)
+    git(web, "config", "core.autocrlf", "false")
     git(web, "config", "core.abbrev", "40")
     (web / "src").mkdir(parents=True)
-    (web / "src" / "App.tsx").write_text("export const App = () => <div>old</div>;\n", encoding="utf-8")
-    (web / "src" / "App.css").write_text(".btn { color: black; }\n", encoding="utf-8")
+    (web / "src" / "App.tsx").write_text("export const App = () => <div>old</div>;\n", encoding="utf-8", newline="\n")
+    (web / "src" / "App.css").write_text(".btn { color: black; }\n", encoding="utf-8", newline="\n")
     git(web, "add", "-A")
     git(web, "commit", "-qm", "web init")
 
@@ -894,7 +896,7 @@ def _make_multi_tree_workflow_fixture(tmp_path: Path) -> tuple[Path, Path, str, 
     )
     report = req_root / "work" / "变更请求.md"
     report_text = "# 变更请求\n\n**变更原因**：子仓界面与样式变更\n\n## 2. 说明\n更新样式。\n"
-    report.write_text(report_text, encoding="utf-8")
+    report.write_text(report_text, encoding="utf-8", newline="\n")
     rec = new_record("CHG-20270101-01", "demo-req#R-01", "test",
                      sha256_bytes(report_text.encode("utf-8")), report_path="work/变更请求.md")
     write_record(req_root, rec, root=root)
@@ -905,10 +907,10 @@ def _make_multi_tree_workflow_fixture(tmp_path: Path) -> tuple[Path, Path, str, 
 
 def test_multi_tree_verify_finish_and_seal_guards(tmp_path: Path) -> None:
     root, web, _slug, req_rel = _make_multi_tree_workflow_fixture(tmp_path)
-    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nupdated\n", encoding="utf-8")
+    (root / "product" / "requirements" / "_index.md").write_text("# 索引\n\nupdated\n", encoding="utf-8", newline="\n")
     git(root, "add", "--", "product/requirements/_index.md")
-    (web / "src" / "App.tsx").write_text("export const App = () => <div>new</div>;\n", encoding="utf-8")
-    (web / "src" / "App.css").write_text(".btn { color: red; }\n", encoding="utf-8")
+    (web / "src" / "App.tsx").write_text("export const App = () => <div>new</div>;\n", encoding="utf-8", newline="\n")
+    (web / "src" / "App.css").write_text(".btn { color: red; }\n", encoding="utf-8", newline="\n")
     git(web, "add", "-A")
 
     # 1) verify --tree . --tree web 先跑回推并停在未签字冲突（不收入 _index.md）
@@ -997,7 +999,7 @@ def test_solution_node_workflow_does_not_forward_member_trees(tmp_path: Path, mo
     (root / "atlas.solution.yaml").write_text(
         "version: 2\nsolution: demo\nmode: federated\n"
         "members:\n  - name: web\n    path: web\n    assets: member\n",
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     seen_cmds: list[list[str]] = []
     real_run = subprocess.run

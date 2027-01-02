@@ -20,6 +20,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(PKG_ROOT))
 
+from _platform import is_posix
 from _support import bug_backflow as backflow
 from _support import bug_record as records
 from scripts import atlas_bug
@@ -2193,7 +2194,7 @@ class MultiTreeBugBackflowTests(unittest.TestCase):
     def test_m483_diff_chunks_quotepath_special_chars_and_escape_guards(self) -> None:
         """M483：`_diff_chunks` 正确处理中文/空格/引号/`--- ` 内容行；`_diff_text` 不误改 hunk 内容行；
         `index_worktree_findings` 正确核验子仓并拦截 `..` 逃逸、中间目录 symlink 与非法 `trees`。"""
-        weird = 'src/界面 "b/c.tsx'
+        weird = 'src/界面 "b/c.tsx' if is_posix() else "src/界面 'b/c.tsx"
         self._write(self.web, weird, 'export const v = "-- old";\n')
         git(self.web, "add", "--", weird)
         git(self.web, "commit", "-qm", "add weird")
