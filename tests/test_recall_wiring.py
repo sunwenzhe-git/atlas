@@ -73,7 +73,9 @@ def make_repo(tmp_path: Path, *, with_meta: bool = True) -> tuple[Path, str]:
         req_dir = root / "product" / "requirements" / f"req-{unit.lower()}"
         req_dir.mkdir(parents=True, exist_ok=True)
         (req_dir / "requirement.md").write_text(
-            f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\nx\n",
+            f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n"
+            "**affected_domains**：\n**affects_global_fact**：否\n**fact_snapshot**：无\n"
+            "\n## 1. 背景与目标\n\nx\n\n## 按域变更 delta\n\n无\n",
             encoding="utf-8")
         (req_dir / "items.md").write_text(
             "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"

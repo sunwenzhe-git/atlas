@@ -784,6 +784,35 @@ def test_finish_distinguishes_index_from_current_execution(tmp_path: Path, state
     assert data["delivery"]["requirement"] == "manual"
     assert data["delivery"]["index_permission"] == "PASS"
     assert data["delivery"]["next_step"]
+    archived = run(root, "verify", "--unit", "T-NOW")
+    assert archived.returncode == 2 and "人工核对" in archived.stderr and "--staged" not in archived.stderr
+
+
+def test_required_writeback_skip_is_not_silent() -> None:
+    """M486：实际写回的跳过原因分流；等待、显式人工义务和已收口不是失败。"""
+    from _support.workflow_finish import delivery_summary
+
+    def summary(**gate):
+        return delivery_summary("U", {}, {"product_fact_writeback": "required"}, gate)
+
+    for reason, cause in [("change_package_incomplete", "fact_writeback_conflict"),
+                          ("delta_parse_failed", "fact_writeback_conflict"),
+                          ("archived_requirement", "state_transition"),
+                          ("state_not_ready", "state_transition"),
+                          ("writeback_stage_pending", "environment"),
+                          ("unknown_skip", "environment")]:
+        result = summary(status="skipped", skipped_reason=reason)
+        assert (result["requirement"], result["cause"]) == ("blocked", cause), reason
+    for reason, state in [("already_closed", "closed"), ("not_git", "manual"),
+                          ("children_pending", "pending"), ("increments_pending", "pending")]:
+        result = summary(status="skipped", skipped_reason=reason)
+        assert (result["requirement"], result["cause"]) == (state, None), reason
+    domains = {"__global__": {"status": "skipped", "skipped_reason": "global_writeback_manual"}}
+    assert summary(status="blocked_env", domains=domains)["requirement"] == "manual"
+    domains["demo"] = {"status": "skipped", "skipped_reason": "domain_file_missing"}
+    assert summary(status="blocked_env", domains=domains)["cause"] == "environment"
+    domains["demo"]["skipped_reason"] = "no_deltas"
+    assert summary(status="partial", domains=domains)["cause"] == "fact_writeback_conflict"
 
 
 def test_finish_keeps_archive_but_signals_failed_writeback(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -1575,9 +1604,10 @@ def test_sync_changes_accepts_logical_increment_form(tmp_path: Path) -> None:
 def test_archive_index_failure_is_visible_and_retryable(tmp_path: Path, verb: str, blocker: str) -> None:
     root = make_clean_project(_git_repo(tmp_path))
     unit = "T-INDEX"
-    # metadata={}：缺变更包 ⇒ 写回门 skip，本测只看归档目录的索引失败（否则合法稿的
-    # 状态行暂存也会撞 .git/index.lock）
-    _plan_and_dispatch(root, unit, metadata={})
+    # 另一张卡尚未完成，避免把需求状态行暂存与归档目录的索引失败混在一起。
+    _plan_and_dispatch(root, unit)
+    other = run(root, "plan", "--unit", "OTHER", "--requirement", "product/requirements/req-t-index")
+    assert other.returncode == 0, other.stderr
     card = root / ".atlas/tasks" / unit
     if verb == "archive":
         meta = json.loads((card / "task.json").read_text(encoding="utf-8"))
@@ -2648,6 +2678,70 @@ def test_plan_prune_orphans_keeps_cards_with_user_content(tmp_path: Path) -> Non
     assert "T-95-02" in p.stderr and "保留未删" in p.stderr
 
 
+def test_plan_preserves_partial_claims_on_rerun(tmp_path: Path) -> None:
+    """M488（RFC-20270102-01 §2.4 / #192）：非 split 单卡重跑 plan 保留人工收窄的领取表——
+    三条缩一条 + 四格有效证据 + 去计数行后，两表逐字节不变且不报假漏覆盖；缺矩阵按现有领取行
+    重建；落点新增条目不扩写。"""
+    root = make_clean_project(tmp_path)
+    req_dir = make_requirement_root(root, item_ids=("R-01", "R-02", "R-03"))
+    req_rel = "product/requirements/demo-req"
+    task_dir = root / ".atlas" / "tasks" / "T-488"
+    items = task_dir / "requirement-items.md"
+    matrix = task_dir / "coverage-matrix.md"
+
+    def _plan() -> None:
+        p = run(root, "plan", "--unit", "T-488", "--requirement", req_rel)
+        assert p.returncode == 0, p.stdout + p.stderr
+
+    def _matrix_ids() -> list[str]:
+        return [ln.strip("|").split("|")[0].strip()
+                for ln in matrix.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("| R-")]
+
+    _plan()
+    assert claim_table_item_ids(items.read_text(encoding="utf-8")) == ["R-01", "R-02", "R-03"]
+
+    # 人工收窄：三条缩一条、去计数行；矩阵同步一行四格有效证据
+    items.write_text("\n".join(
+        ln for ln in items.read_text(encoding="utf-8").splitlines()
+        if ln.startswith("| R-01 |")
+        or not (ln.startswith("| R-") or ln.startswith("领取条目数"))) + "\n",
+        encoding="utf-8")
+    _write_matrix(task_dir, [("R-01", "覆盖（prd.md）", "覆盖（design.md）",
+                              "覆盖（src/app.ts）", "不涉及（无 E2E 面）")])
+    items_before, matrix_before = items.read_bytes(), matrix.read_bytes()
+
+    _plan()
+    assert items.read_bytes() == items_before
+    assert matrix.read_bytes() == matrix_before
+    assert coverage_matrix_findings(task_dir) == []
+
+    # 缺矩阵按现有领取行重建
+    matrix.unlink()
+    _plan()
+    assert items.read_bytes() == items_before
+    assert _matrix_ids() == ["R-01"]
+    findings = coverage_matrix_findings(task_dir)
+    assert not any("漏覆盖" in f or "幽灵行" in f for f in findings), findings
+
+    # 落点新增条目不扩写
+    with (req_dir / "items.md").open("a", encoding="utf-8") as fh:
+        fh.write("| R-04 | p1 | §2 | 条目原文 R-04 |\n")
+    _plan()
+    assert items.read_bytes() == items_before
+    assert _matrix_ids() == ["R-01"]
+
+    items.write_bytes(b"")
+    p = run(root, "plan", "--unit", "T-488", "--requirement", req_rel)
+    assert p.returncode == 0 and "表结构不符" in p.stderr and items.read_bytes() == b""
+
+    for path in (items, matrix):
+        path.unlink()
+        path.symlink_to(tmp_path / path.name)
+    _plan()
+    assert all(path.is_symlink() and not path.exists() for path in (items, matrix))
+
+
 def test_plan_single_card_prefill_guards(tmp_path: Path) -> None:
     """M473（RFC-20270101-01 子案 A / #189 边界）：
     ① 计数行带「不承接需求条目」标记 ⇒ 重跑 plan 领取表整文件逐字节不变、恰一条计数行；
@@ -3023,19 +3117,28 @@ def test_read_requirement_status(tmp_path: Path) -> None:
 
 
 def test_finish_requirement_root_writeback_reminder(tmp_path: Path) -> None:
-    """缺变更包字段的确认稿 ⇒ finish 后给回写提醒（合法骨架稿走机器收口，见 M474/M475）。"""
-    root = make_clean_project(tmp_path)
-    make_requirement_root(root, metadata={})
-    run(root, "plan", "--unit", "T-13", "--requirement", "product/requirements/demo-req")
-    run(root, "dispatch", "--unit", "T-13")
-    r_dir = root / "product" / "reviews" / "2026-11-22-impl-review-T-13"
-    r_dir.mkdir(parents=True, exist_ok=True)
-    (r_dir / "review.json").write_text(json.dumps({
-        "schema_version": 3, "ok": True, "status": "PASS", "checks": [], "other": []
-    }), encoding="utf-8")
-    p = run(root, "finish", "--unit", "T-13")
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert "回写提醒" in p.stdout and "已收口" in p.stdout and "demo-req" in p.stdout
+    """M485：旧稿能建卡，缺写回字段时末卡不得归档；补齐后仍可在原卡收口。"""
+    root = make_clean_project(_git_repo(tmp_path))
+    _commit_all(root)
+    req = make_requirement_root(root, metadata={})
+    p = run(root, "plan", "--unit", "T-13", "--requirement", "product/requirements/demo-req")
+    assert p.returncode == 0 and "affected_domains" in p.stderr
+    assert run(root, "dispatch", "--unit", "T-13").returncode == 0
+    _write_pass_review(root, "T-13")
+    card = root / ".atlas/tasks/T-13/task.json"
+    before = card.read_bytes()
+    for extra in [(), ("--json", "--force")]:
+        p = run(root, "finish", "--unit", "T-13", *extra)
+        assert p.returncode == 1, p.stdout + p.stderr
+        assert all(s in p.stderr for s in ("未归档", "change_package_incomplete", "affected_domains",
+                                           "fact_snapshot", "按域变更 delta", "无")), p.stderr
+        if extra:
+            assert json.loads(p.stdout)["paused_reason"] == "fact_writeback_conflict"
+        assert card.read_bytes() == before and not (req / "apply-attempts.jsonl").exists()
+    make_requirement_root(root)
+    subprocess.run(["git", "add", "--", str(req / REQUIREMENT_DOC_FILE)], cwd=root, check=True)
+    p = run(root, "finish", "--unit", "T-13", "--json")
+    assert p.returncode == 0 and json.loads(p.stdout)["delivery"]["requirement"] == "closed", p.stderr
 
 
 def test_plan_warns_on_invalid_requirement_type(tmp_path: Path) -> None:

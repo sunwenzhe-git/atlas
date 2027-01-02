@@ -639,7 +639,8 @@ def _plan(args: argparse.Namespace, root: Path) -> set[str] | int:
         else:
             print(f"  落点模式：本节点条目在 {req_rel}/items.md"
                   "（需求变更节点收口时并入所属 base items.md；base 是该需求唯一最新事实）；"
-                  "开工前核对卡上 requirement-items.md 的领取引用行（RFC-20261122-03）")
+                  "单卡首次默认全领，重跑保留已有领取表。部分领取或新增条目时，"
+                  "请同步核对 requirement-items.md 和 coverage-matrix.md")
         print(f"  {_COVERAGE_HINT}")
         print(f"  {format_requirement_change_package_summary(requirement_change_package_summary(root, req_root))}")
     return {item["id"] for item in created}
@@ -1472,9 +1473,10 @@ def _run_change_backflow(root: Path, task: dict, *,
     return result.returncode, payload, (result.stderr or "").strip()
 
 
-def _change_pause(args: argparse.Namespace, tasks_root: Path, unit: str, *,
+def _change_pause(args: argparse.Namespace, tasks_root: Path | None, unit: str, *,
                   cmd: str, cause: str, message: str, code: int | None = None) -> int:
-    record_attempt(tasks_root, unit, cmd=cmd, cause=cause)
+    if tasks_root is not None:
+        record_attempt(tasks_root, unit, cmd=cmd, cause=cause)
     if args.json:
         print(json.dumps({"unit": unit, "status": "paused", "paused_reason": cause,
                           "message": message}, ensure_ascii=False, indent=2))
@@ -1599,8 +1601,8 @@ def _group_hint_direct(tasks_root: Path, unit: str) -> str:
             "（`atlas workflow status` 逐卡给下一步命令）。")
 
 
-def _archived_safe_base_dir(root: Path, raw: object) -> Path | None:
-    """规范仓根相对路径 + 未解析逐级拒 symlink，解析唯一落点并还原物理根需求（#183）。"""
+def _archived_safe_requirement(root: Path, raw: object) -> Path | None:
+    """逐级拒绝链接，返回卡实际指向的节点；增量指引才回溯根需求。"""
     if not isinstance(raw, str) or not raw or raw != raw.strip():
         return None
     if (raw.startswith(("/", "\\", "-")) or "\\" in raw
@@ -1619,12 +1621,7 @@ def _archived_safe_base_dir(root: Path, raw: object) -> Path | None:
                 return None
         cand = cur.resolve()
         cand.relative_to(root_res)
-        resolved = resolve_requirement_root(root_res, cand)
-        if resolved is None:
-            return None
-        base = requirement_lineage_base(resolved).resolve()
-        base.relative_to(_requirements_base(root_res))
-        return base
+        return resolve_requirement_root(root_res, cand)
     except (OSError, RuntimeError, ValueError, LayoutError, PlanError):
         return None
 
@@ -1650,10 +1647,11 @@ def _archived_increment_hint(root: Path, task: object) -> str:
     base_dir: Path | None = None
     fields: dict[str, str] = {}
     try:
-        cand = _archived_safe_base_dir(root, task.get("requirement_root"))
+        cand = _archived_safe_requirement(root, task.get("requirement_root"))
         if cand is not None:
-            fields = read_requirement_fields(cand)
-            base_dir = cand
+            base_dir = requirement_lineage_base(cand).resolve()
+            base_dir.relative_to(_requirements_base(root))
+            fields = read_requirement_fields(base_dir)
     except (OSError, RuntimeError, ValueError, LayoutError, PlanError):
         base_dir, fields = None, {}
 
@@ -1697,10 +1695,30 @@ def _archived_increment_hint(root: Path, task: object) -> str:
     )
 
 
-def _blocked_archive_hint(root: Path, unit: str) -> str:
-    """归档后的写回失败：改过实审内容须重审，单纯环境故障可直接重试。"""
+def _archive_writeback_hint(root: Path, card: Path, task: dict) -> str:
+    """两条归档入口共用。旧卡可能缺交付记录，或仍记着其他卡收口前的 pending。"""
     from _support.review_policy import ROUND_CAP
 
+    if (card / "delivery.json").is_symlink():
+        return ""
+    state = read_delivery(card).get("requirement")
+    if state in ("closed", "not_applicable"):
+        return ""
+    if state != "blocked":
+        req = _archived_safe_requirement(root, task.get("requirement_root"))
+        if req is None:
+            return ""
+        try:
+            fields = read_requirement_fields(req)
+        except OSError:
+            return ""
+        if ((fields.get("类型") or "初始需求") not in ("初始需求", "需求变更")
+                or fields.get("状态") not in ("已确认", "已拆")):
+            return ""
+    lead = ("请先核对关联任务、子需求和在途增量是否完成" if state == "pending" else "需求写回未完成")
+    if not (root / ".git").exists():
+        return f"{lead}；非 Git 仓无法暂存，请人工核对需求状态与事实写回义务"
+    unit = task["id"]
     report, _, _ = review_report_state(root, unit)
     n = (report or {}).get("round")
     if type(n) is not int or n < 1:
@@ -1710,9 +1728,14 @@ def _blocked_archive_hint(root: Path, unit: str) -> str:
                   "--escalate-to、--escalate-reason 和 --escalate-approved-by")
     else:
         review = f"请先暂存修订，再运行 `atlas review --unit {unit} --staged --round {n + 1}`，完成独立审查"
-    return (f"需求写回受阻；若改动了确认稿等实审内容，{review}。"
+    return (f"{lead}；若改动了确认稿等实审内容，{review}。"
             f"审查通过或仅排除环境故障且内容未变时，运行 `atlas workflow finish --unit {unit}`。"
             "切勿手工移动归档目录")
+
+
+def _archived_finish_hint(root: Path, task: dict) -> str:
+    hint = _archive_writeback_hint(root, Path(task["_dir"]), task)
+    return hint or ("任务已归档" + _archived_increment_hint(root, task))
 
 
 def _verify_requirement_gate(args: argparse.Namespace, root: Path,
@@ -1739,9 +1762,10 @@ def _verify_requirement_gate(args: argparse.Namespace, root: Path,
                         rel = cand.parent.relative_to(root).as_posix()
                         if (st == "completed" and meta.get("id") == args.unit
                                 and not cand.parent.is_symlink() and not cand.parent.parent.is_symlink()
-                                and not archive_root.is_symlink() and not (cand.parent / "delivery.json").is_symlink()
-                                and read_delivery(cand.parent).get("requirement") == "blocked"):
-                            msg = f"任务卡 {args.unit} 已归档于 {rel}；" + _blocked_archive_hint(root, args.unit)
+                                and not archive_root.is_symlink()
+                                and archive_month(cand.parent, tasks_root, args.unit) is not None
+                                and (hint := _archive_writeback_hint(root, cand.parent, meta))):
+                            msg = f"任务卡 {args.unit} 已归档于 {rel}；" + hint
                             return _verify_paused(args, args.unit, "no_task_card", msg)
                         msg = (
                             f"任务卡 {args.unit} 已归档于 {rel}（status={st}），"
@@ -1998,10 +2022,28 @@ def _verify_paused(args: argparse.Namespace, unit: str, cause: str, msg: str, *,
     return die(msg, code=exit_code_for(cause))
 
 
+def _attempt_root(tasks_dir: Path, task: dict) -> Path | None:
+    """归档卡只在原卡记账；路径异常时跳过，不在活跃区创建同名目录。"""
+    if not task.get("_archived"):
+        return tasks_dir
+    card = Path(task["_dir"])
+    if (archive_month(card, tasks_dir, task["id"]) is None
+            or any(p.is_symlink() for p in (card, card.parent, card.parent.parent, card / "attempts.jsonl"))):
+        print(f"WARN: 归档卡记账路径异常，跳过 attempts.jsonl：{card}", file=sys.stderr)
+        return None
+    return card.parent
+
+
+def _task_attempts(tasks_dir: Path, task: dict) -> tuple[list[dict], int]:
+    parent = _attempt_root(tasks_dir, task)
+    return load_attempts(parent, task["id"]) if parent is not None else ([], 0)
+
+
 def _finish_change_backflow(args: argparse.Namespace, root: Path,
                             task: dict) -> int | None:
     if _change_kind(root, task) is None:
         return None
+    attempts = _attempt_root(_read_tasks_root(root), task)
     eff_trees: list[str] | None = None
     pinned: list[dict] | None = None
     if not _is_solution_change_node(root, task):
@@ -2010,7 +2052,7 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
             pinned = pin_backflow_trees(root, eff_trees, mode="staged", base=None)
         except (review_scope_core.ScopeError, BackflowError) as exc:
             cause = exc.cause if isinstance(exc, BackflowError) else "environment"
-            return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+            return _change_pause(args, attempts, args.unit, cmd="finish",
                                  cause=cause, message=str(exc))
     checked = validate_backflow(root, task, trees=pinned)
     _print_defect_intent_warnings(checked)
@@ -2030,23 +2072,25 @@ def _finish_change_backflow(args: argparse.Namespace, root: Path,
             message = "回推存在未签字冲突：" + "、".join(
                 str(item.get("id") or item.get("path") or "?")
                 for item in conflicts if isinstance(item, dict))
-        return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+        return _change_pause(args, attempts, args.unit, cmd="finish",
                              cause=cause, message=message, code=rc if rc in (1, 2) else None)
     try:
         pinned = pin_backflow_trees(root, eff_trees, mode="staged", base=None) if eff_trees else None
     except BackflowError as exc:
-        return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+        return _change_pause(args, attempts, args.unit, cmd="finish",
                              cause=exc.cause, message=str(exc))
     checked = validate_backflow(root, task, trees=pinned)
     _print_defect_intent_warnings(checked)
     if checked["findings"]:
         cause = checked["cause"] or "bug_backflow_pending"
-        return _change_pause(args, _read_tasks_root(root), args.unit, cmd="finish",
+        return _change_pause(args, attempts, args.unit, cmd="finish",
                              cause=cause, message="；".join(checked["findings"]))
+    hint = (_archived_finish_hint(root, task) if task.get("_archived")
+            else "请重跑 verify 生成新鲜审查锚后再 finish")
     return _change_pause(
-        args, _read_tasks_root(root), args.unit, cmd="finish",
+        args, attempts, args.unit, cmd="finish",
         cause="change_backflow_reverify_required",
-        message="自动回推已生成或更新产物；请重跑 verify 生成新鲜审查锚后再 finish")
+        message="自动回推已生成或更新产物；" + hint)
 
 
 def cmd_finish(args: argparse.Namespace, root: Path) -> int:
@@ -2087,12 +2131,22 @@ def cmd_finish(args: argparse.Namespace, root: Path) -> int:
         # 失败按 cause 双轨记账 + 分流退出码（RFC-20261122-07 §3.1.2：同一位点
         # 不同 cause 不同码——门红/charged ⇒ 1；前置/顺序/环境 ⇒ 2）。
         cause = getattr(exc, "cause", None) or FALLBACK_CAUSE
-        record_attempt(tasks_dir, args.unit, cmd="finish", cause=cause)
+        attempts = _attempt_root(tasks_dir, target_task)
+        if attempts is not None:
+            record_attempt(attempts, args.unit, cmd="finish", cause=cause)
         rc = exit_code_for(cause)
+        message = str(exc)
+        if cause in ("scope_stale", "review_worktree_stale"):
+            if target_task.get("_archived"):
+                message += "。" + _archived_finish_hint(root, target_task)
+            else:
+                message += "。若实审内容有变，请重跑 verify，再 finish"
+        elif target_task.get("_archived") and cause == "no_review_report":
+            message = f"任务 {args.unit} 已归档，未找到审查报告。" + _archived_finish_hint(root, target_task)
         if args.json:
             print(json.dumps({"unit": args.unit, "status": "paused",
-                              "paused_reason": cause}, ensure_ascii=False, indent=2))
-        return die(str(exc), code=rc)
+                              "paused_reason": cause, "message": message}, ensure_ascii=False, indent=2))
+        return die(message, code=rc)
 
     res["change_backflow"] = res.get("bug_backflow")
     # B3 收口门（RFC-20261128-01-B3 D6 宽车道）：finish_task 成功返回后过门——
@@ -2440,7 +2494,7 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
     if args.json:
         # 尝试记账与 deferred 聚合（RFC-20261122-07 §3.1.1/§3.1.3）：逐卡附加，不改既有键。
         for t in all_tasks:
-            rows, bad = load_attempts(tasks_dir, t["id"])
+            rows, bad = _task_attempts(tasks_dir, t)
             charged = sum(1 for r in rows if r.get("charged") is True)
             t["attempts"] = {"charged": charged, "uncharged": max(len(rows) - charged, 0),
                              "bad_lines": bad}
@@ -2459,7 +2513,7 @@ def cmd_status(args: argparse.Namespace, root: Path) -> int:
         if t.get("acs"):
             print(f"      ACs: {', '.join(t['acs'])}")
         # 尝试记账 + deferred 聚合（含归档卡：归档路径已知可读）
-        rows, bad = load_attempts(tasks_dir, t["id"])
+        rows, bad = _task_attempts(tasks_dir, t)
         charged = sum(1 for r in rows if r.get("charged") is True)
         notes: list[str] = []
         if rows or bad:

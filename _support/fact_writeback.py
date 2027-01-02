@@ -2085,14 +2085,16 @@ def precheck_writeback(root: Path, req_root_rel: str, *, _lock_held: bool) -> st
     reason = preview.get("skipped_reason")
     if reason not in WRITEBACK_PRECHECK_BLOCKING:
         return None
-    detail = "；".join(preview.get("findings") or []) or "请补齐 affected_domains 与 fact_snapshot 两行"
+    detail = "；".join(preview.get("findings") or []) or (
+        "请补齐 affected_domains、fact_snapshot 与按域变更 delta 节。确无产品事实变更时，"
+        "affected_domains 留空、affects_global_fact 写否、fact_snapshot 写无，delta 节单独一行「无」")
     return f"需求落点 {req_root_rel} 写回预检 {reason}：{detail}"
 
 
 def run_closeout_gate(root: Path, req_root_rel: str, *,
                       dry_report: bool = False,
                       _lock_held: bool = False) -> dict:
-    """收口门本体（cmd_finish 在 finish_task 返回后调用；宽车道——不齐走人工提示）。
+    """收口门本体（正式写回与归档前只读预检共享，交付结论由 delivery_summary 分流）。
 
     返回 {status, skipped_reason?, domains, report, written_files, status_advanced, no_fact_delta, findings, historical_sync_errors?}。
     `_lock_held=True` 供已持 WriteLock 的调用方（cmd_finish / atlas_continue / plan 预检 /

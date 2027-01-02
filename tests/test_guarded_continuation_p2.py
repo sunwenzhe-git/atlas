@@ -53,6 +53,7 @@ def _init_onboarded_repo(
     pre_existing: bool = False,
     onboarded: bool = True,
     fresh_baseline: bool = True,
+    legacy_requirement: bool = False,
 ) -> Path:
     """构造带完整（或半）开户结构基线、任务卡、审查 PASS 证明与暂存改动的隔离 git 仓。"""
     subprocess.run(["git", "init", "-q", str(root)], check=True)
@@ -79,9 +80,13 @@ def _init_onboarded_repo(
     req_slug = "req-" + re.sub(r"[^A-Za-z0-9._-]", "-", unit).lower()
     req_dir = root / "product" / "requirements" / req_slug
     req_dir.mkdir(parents=True, exist_ok=True)
-    (req_dir / "requirement.md").write_text(
-        f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n\n## 1. 背景与目标\n\nx\n",
-        encoding="utf-8")
+    doc = f"# {unit}\n\n**类型**：初始需求\n**状态**：已确认\n"
+    if not legacy_requirement:
+        doc += "**affected_domains**：\n**affects_global_fact**：否\n**fact_snapshot**：无\n"
+    doc += "\n## 1. 背景与目标\n\nx\n"
+    if not legacy_requirement:
+        doc += "\n## 按域变更 delta\n\n无\n"
+    (req_dir / "requirement.md").write_text(doc, encoding="utf-8")
     (req_dir / "items.md").write_text(
         "| ID | 页码 | 章节 | 原文 |\n|---|---|---|---|\n"
         "| R-01 | — | — | x |\n\n条目总数：1\n", encoding="utf-8")
@@ -538,6 +543,26 @@ def _freeze_p2_launchers(base: Path, repo_root: Path) -> tuple[Path, Path]:
     for f in (ro_git, wr_git, ro_sh, wr_sh):
         f.chmod(f.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return ro_sh, wr_sh
+
+
+def test_writeback_incomplete_returns_known_failure(tmp_path: Path) -> None:
+    """续跑入口也须报告缺字段，区分已执行的写回尝试与需求收口。"""
+    repo = tmp_path / "repo"
+    unit, run_id = "TASK-WB", "gc-incomplete"
+    card = _init_onboarded_repo(repo, unit, legacy_requirement=True)
+    cli = [sys.executable, "-B", str(repo / ".atlas/scripts/atlas_continue.py")]
+    args = ["--root", str(repo), "--unit", unit, "--run-dir", run_id]
+    with gc.WriteLock(repo, holder="test", unit=unit, run_id=run_id) as lock:
+        subprocess.run([*cli, "prepare", *args], capture_output=True, check=True)
+        p = subprocess.run([*cli, "write-fact-writeback", *args, "--action-index", "1",
+                            "--action-id", "wb"], input=json.dumps({"lock_token": lock.token}),
+                           capture_output=True, text=True, timeout=60)
+    result = json.loads(p.stdout)
+    assert p.returncode == 1 and result["known_failure"] and not result["ok"], result
+    assert result["paused_reason"] == "fact_writeback_conflict"
+    assert result["delivery"]["requirement"] == "blocked"
+    assert result["wal_commit_payload"]["meta"]["delivery"] == result["delivery"]
+    assert (card / "task.json").is_file()
 
 
 def test_p2_cli_full_write_chain_post_commit_and_archive_cert_M262(tmp_path: Path) -> None:
