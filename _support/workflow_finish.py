@@ -153,7 +153,7 @@ def _scope_trees(scope: dict) -> list[dict] | None:
 
 
 MODE_UNPROVEN_WHY = ("review_scope 缺 Git 文件模式锚（旧版审查产出），无法证明暂存候选的文件模式经审查："
-                     "须显式重审（fresh review）后重跑 verify")
+                     "须显式重审（fresh review）")
 
 
 def _scope_mode_unproven(scope: object) -> bool:
@@ -246,7 +246,7 @@ def _staleness_diagnosis(stale: dict, current: dict) -> tuple[str, str]:
                 "或恢复暂存后重跑 finish", "scope_stale")
     detail = ("：" + " ".join(changed)) if changed else ""
     return ("审查后工作树又发生变化（worktree_staleness 摘要不一致" + detail
-            + "）：请重新审查（fresh review）后重跑 verify，再 finish", "review_worktree_stale")
+            + "）：请重新审查（fresh review）", "review_worktree_stale")
 
 
 def _matches_post_write(root: Path, rel: str, entry: dict, recorded_item: object,
@@ -332,7 +332,7 @@ def _scope_matches(root: Path, data: dict, *,
     trees = _scope_trees(scope)
     staged = staged_files(root, trees)
     if staged is None:
-        return False, "无法读取暂存区，不能确认审查内容未被替换（请在 git 仓库内重跑 verify）"
+        return False, "无法读取暂存区，不能确认审查内容未被替换（请核对 Git 仓库及索引）"
     files = scope.get("files") or []
     recorded_items = {f.get("path"): f for f in files
                       if isinstance(f, dict) and f.get("path")}
@@ -344,7 +344,7 @@ def _scope_matches(root: Path, data: dict, *,
         for item in files:
             if (item.get("sha256") == scope_core.HASH_ABSENT and item["path"] in staged
                     and _head_blob_sha256(root, item["path"], trees) != item.get("base_sha256")):
-                return False, f"暂存删除的原文已变（{item['path']}）：须重新审查后重跑 verify"
+                return False, f"暂存删除的原文已变（{item['path']}）：须重新审查"
     try:
         manifest = _scope_rebuild(root, staged, scope)
     except Exception as exc:  # noqa: BLE001 —— 路径/状态异常一律视为不可封口
@@ -372,12 +372,12 @@ def _scope_matches(root: Path, data: dict, *,
             ]
             if mode_changed:
                 return False, ("实审文件模式已变（" + " ".join(mode_changed)
-                               + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
+                               + "）：文件模式是候选身份的一部分，须重新审查（fresh review）")
         return True, ""
     if not files:
         return False, ("审查后暂存区内容已变化（review_scope 摘要不一致；旧报告无逐文件锚，"
-                       "无法自动分类）：实审文件内容已变 ⇒ 须重新审查（fresh review）后重跑 "
-                       "verify；实审文件未变 ⇒ 通常是审查产物误入暂存面，unstage 后重跑 finish")
+                       "无法自动分类）：实审文件内容已变 ⇒ 须重新审查（fresh review）；"
+                       "实审文件未变 ⇒ 通常是审查产物误入暂存面，unstage 后重跑 finish")
     extra = sorted(set(staged) - set(recorded))
     missing = sorted(set(recorded) - set(staged))
     changed = []
@@ -439,13 +439,13 @@ def _scope_matches(root: Path, data: dict, *,
         parts.append("暂存面多出实审集之外的非审查产物路径：" + " ".join(extra_other)
                      + "（纳入实审需重新审查）")
     if missing:
-        parts.append("实审文件未暂存：" + " ".join(missing) + "；暂存后重跑 verify")
+        parts.append("实审文件未暂存：" + " ".join(missing) + "；请核对后重新暂存")
     if changed:
         parts.append("实审文件内容已变（" + " ".join(changed)
-                     + "）：须重新审查（fresh review）后重跑 verify")
+                     + "）：须重新审查（fresh review）")
     if mode_changed:
         parts.append("实审文件模式已变（" + " ".join(mode_changed)
-                     + "）：文件模式是候选身份的一部分，须重新审查（fresh review）后重跑 verify")
+                     + "）：文件模式是候选身份的一部分，须重新审查（fresh review）")
     if _scope_mode_unproven(scope):
         parts.append(MODE_UNPROVEN_WHY)
     if not parts and (extra_bug or extra_card or post_write_matched):
@@ -455,7 +455,7 @@ def _scope_matches(root: Path, data: dict, *,
         # 差额全部来自「tracked 且与 HEAD 无差异」的实审文件（不可能进暂存面）⇒ 放行
         return True, ""
     if not parts:
-        parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重跑 verify")
+        parts.append("暂存面与实审集内容均一致但整体摘要不一致（罕见）；请重新审查")
     return False, "；".join(parts)
 
 
@@ -706,7 +706,7 @@ def check_task_review_passed(root: Path, unit: str, *,
         if edited:
             return False, ("审查后工作树又发生变化（审后未暂存编辑：" + " ".join(edited)
                            + "）：先核对暂存面——需保留的编辑 git add 后重新审查（fresh review）"
-                           "并重跑 verify；不保留的 git restore 还原后再 finish"), \
+                           "；不保留的 git restore 还原后再 finish"), \
                 "review_worktree_stale"
         current = change_set.worktree_staleness(root, unit, trees=trees)
         if current.get("sha256") != stale.get("sha256") and not _staleness_post_write_only(
@@ -1458,17 +1458,24 @@ def read_delivery(task_dir: Path) -> dict:
 
 def delivery_summary(unit: str, e2e: dict, closeout: dict, gate: dict) -> dict:
     """归档、索引许可均不能证明本次用例实际跑过。只在输出层合成，不改历史卡。"""
+    from _support.fact_writeback import WRITEBACK_PRECHECK_BLOCKING
+
     skipped = gate.get("skipped_reason")
     domains = (gate.get("domains") or {}).values()
+    domain_skips = {d.get("skipped_reason") for d in domains if d.get("status") == "skipped"}
     cause = None
-    if (gate.get("status") == "error" or skipped in ("facts_layout_conflict", "requirement_root_unresolvable")
-            or any(d.get("skipped_reason") == "differential_env_unavailable" for d in domains)):
+    if (gate.get("status") == "error"
+            or skipped in ("facts_layout_conflict", "requirement_root_unresolvable", "writeback_stage_pending")
+            or domain_skips.intersection({"differential_env_unavailable", "domain_file_missing"})):
         cause = "environment"
-    elif (gate.get("status") == "conflict" or skipped in ("change_merge_precheck_failed", "delta_parse_failed")
+    elif (gate.get("status") == "conflict" or skipped in WRITEBACK_PRECHECK_BLOCKING
+          or skipped == "change_merge_precheck_failed" or "no_deltas" in domain_skips
           or any(d.get("status") in ("failed", "conflict") for d in domains)):
         cause = "fact_writeback_conflict"
+    elif skipped in ("archived_requirement", "state_not_ready"):
+        cause = "state_transition"
     if cause:
-        requirement, step = "blocked", f"核对写回失败原因，处理后重跑 atlas workflow finish --unit {unit}"
+        requirement, step = "blocked", f"需求未收口，请核对写回失败原因，处理后重跑 atlas workflow finish --unit {unit}"
     elif gate.get("status_advanced") or skipped == "already_closed":
         requirement, step = "closed", ""
     elif not closeout:
@@ -1476,8 +1483,14 @@ def delivery_summary(unit: str, e2e: dict, closeout: dict, gate: dict) -> dict:
     elif closeout.get("product_fact_writeback") == "pending" or skipped in (
             "children_pending", "increments_pending"):
         requirement, step = "pending", "核对关联任务、子需求和在途增量，完成后重试收口"
-    else:
+    elif skipped == "not_git":
+        requirement, step = "manual", "非 Git 仓无法暂存收口状态行，请人工核对需求状态"
+    elif (closeout.get("product_fact_writeback") == "conditional"
+          or (skipped is None and domain_skips == {"global_writeback_manual"})):
         requirement, step = "manual", "核对需求状态与人工回写义务，确认事实同步后再关闭需求"
+    else:
+        cause = "environment"
+        requirement, step = "blocked", f"需求未收口，请核对写回结果后重跑 atlas workflow finish --unit {unit}"
     warnings = list(gate.get("historical_sync_errors") or [])
     result = {"requirement": requirement, "writeback": gate.get("status", "not_requested"),
               "index_permission": e2e.get("status", "SKIP"), "e2e_execution": "unverified",
@@ -1813,12 +1826,10 @@ def finish_task(root: Path, task: dict, *, force: bool = False,
                 if preview_closeout.get("product_fact_writeback") == "required":
                     from _support.fact_writeback import precheck_change_merge, precheck_writeback
                     req_rel = str(task["requirement_root"])
-                    # 缺域键的存量稿走人工写回；只在末卡归档前拦截已声明变更包的形态错误。
-                    if preview_closeout["change_package"]["affected_domains"] is not None:
-                        error = precheck_writeback(root, req_rel, _lock_held=True)
-                        if error:
-                            raise FinishError(f"任务 {t_id} 未归档：{error}。修复后重新 verify、finish",
-                                              cause="fact_writeback_conflict")
+                    error = precheck_writeback(root, req_rel, _lock_held=True)
+                    if error:
+                        raise FinishError(f"任务 {t_id} 未归档：{error}。修复后重新 verify、finish",
+                                          cause="fact_writeback_conflict")
                     pre_err = precheck_change_merge(root, req_rel)
                     if pre_err is not None:
                         raise FinishError(

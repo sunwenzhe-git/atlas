@@ -257,7 +257,7 @@ def _scope_drift(root: Path, scope: dict | None, staged: list[str] | None,
     索引 / 指定提交的 blob 走 `git show <SPEC>`，工作树走文件读，不触发白名单外 git
     子进程。只读包装器未放行 `show` 时读不到 blob，相关文件退回路径级判断（探针不
     空转）；其余读不到内容的情况与封口门同样 fail-closed。返回 `(已漂移, 人读原因)`，
-    原因文案与封口门逐字一致。工作树源报告在 autocrlf 仓对未暂存实审文件偏保守
+    诊断按入口给出操作提示。工作树源报告在 autocrlf 仓对未暂存实审文件偏保守
     （按字节比 HEAD blob，不走 git 的换行归一），见门册 C-17 盲区列。
 
     探针读不到的两面写进 `notes`（给调用方标「未证实」，不扩大 git 权限）：索引条目的

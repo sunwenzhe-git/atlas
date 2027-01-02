@@ -101,9 +101,16 @@ def _make_bug_fixture(tmp_path: Path, *, delete_impl: bool = False,
     (root / "src").mkdir()
     (root / IMPL).write_text("print('before')\n", encoding="utf-8")
     node_items = ("R-03",) if "/" in slug else ("R-01",)
+    nested_change = kind == "需求变更" and "/changes/" in slug
     req_root = make_requirement_root(
-        root, slug=slug, item_ids=node_items, kind=kind,
-        related="demo-req#R-01")
+        root, slug=slug, item_ids=node_items, kind=kind, related="demo-req#R-01",
+        metadata={"affected_domains": "", "affects_global_fact": "否", "fact_snapshot": "无"}
+        if nested_change else None)
+    if nested_change:
+        from _support.fact_writeback import change_doc_sha256, merged_change_marker
+        marker = merged_change_marker(req_root.name, change_doc_sha256(req_root / "requirement.md"))
+        with (req_root.parents[1] / "requirement.md").open("a", encoding="utf-8") as doc:
+            doc.write(f"\n\n条目 R-03 纳入交付范围。\n\n{marker}\n")
     req_rel = req_root.relative_to(root).as_posix()
     record_rel = f"{req_rel}/{RECORD_FILE}"
     report_rel = "work/缺陷报告.md" if kind == "缺陷" else "work/变更请求.md"
@@ -839,6 +846,8 @@ def test_increment_finish_never_writes_base_status(tmp_path: Path) -> None:
     base_doc = fixture.root / "product" / "requirements" / "demo-req" / "requirement.md"
     result = _finish(fixture)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout)["delivery"]["requirement"] == "closed"
+    assert "**状态**：已收口" in (fixture.req_root / "requirement.md").read_text(encoding="utf-8")
     assert "**状态**：已确认" in base_doc.read_text(encoding="utf-8")
     from validators import validate_increment_lineage as lineage
     assert lineage.validate(fixture.root).status == "PASS"

@@ -446,14 +446,36 @@ def test_archived_blocked_card_guides_staged_review(tmp_path: Path) -> None:
     out = report_dir(root)
     (out / "cli.json").write_text(receipt, encoding="utf-8")
     assert run(root, *first).returncode == 0
-    stage(root, req, "**状态**：已确认\n## 按域变更 delta\n无\n")
-    verify = [sys.executable, str(SCRIPT.with_name("atlas_workflow.py")), "--root", str(root),
-              "verify", "--unit", "U", "--json"]
-    p = subprocess.run(verify, capture_output=True, text=True, timeout=60)
-    assert p.returncode == 2 and json.loads(p.stdout)["paused_reason"] == "no_task_card"
-    m = re.search(r"`atlas review ([^`]+)`", p.stderr)
-    assert m and "--round 2" in m[1] and "--staged" in m[1], p.stderr
-    args = shlex.split(m[1])
+    # M487：已归档的旧稿首次重试仍缺字段，不能误报成功；补稿后两条入口指向同一轮。
+    workflow = [sys.executable, str(SCRIPT.with_name("atlas_workflow.py")), "--root", str(root)]
+    verify = [*workflow, "verify", "--unit", "U", "--json"]
+    finish = [*workflow, "finish", "--unit", "U", "--json"]
+    failed = subprocess.run(finish, capture_output=True, text=True, timeout=60)
+    data = json.loads(failed.stdout)
+    assert failed.returncode == 1 and data["paused_reason"] == "fact_writeback_conflict", data
+    assert data["delivery"]["requirement"] == "blocked" and data["archived"]["status"] == "already"
+    stage(root, req, "**状态**：已确认\n**affected_domains**：\n**affects_global_fact**：否\n"
+                     "**fact_snapshot**：无\n\n## 按域变更 delta\n\n无\n")
+    command = "`atlas review --unit U --staged --round 2`"
+    for state in ("blocked", "manual", "pending", None):
+        delivery = card / "delivery.json"
+        if state is None:
+            delivery.unlink()
+        else:
+            delivery.write_text(json.dumps({"version": 1, "requirement": state}), encoding="utf-8")
+        p = subprocess.run(verify, capture_output=True, text=True, timeout=60)
+        assert p.returncode == 2 and json.loads(p.stdout)["paused_reason"] == "no_task_card"
+        assert command in p.stderr and "atlas change" not in p.stderr, (state, p.stderr)
+        if state == "pending":
+            assert "关联任务" in p.stderr
+    stale = subprocess.run(finish, capture_output=True, text=True, timeout=60)
+    assert stale.returncode == 1 and json.loads(stale.stdout)["paused_reason"] == "scope_stale"
+    assert req in stale.stderr and command in stale.stderr and "重跑 verify" not in stale.stderr, stale.stderr
+    assert not (root / ".atlas/tasks/U").exists()
+    assert json.loads((card / "attempts.jsonl").read_text(encoding="utf-8"))["cause"] == "scope_stale"
+    status = subprocess.run([*workflow, "status", "--all", "--json"], capture_output=True, text=True, timeout=60)
+    assert json.loads(status.stdout)["tasks"][0]["attempts"]["charged"] == 1
+    args = shlex.split(re.search(r"`atlas review ([^`]+)`", stale.stderr)[1])
     pending = run(root, *args)
     assert pending.returncode == 2 and "PENDING" in pending.stdout, pending.stdout + pending.stderr
     assert req in json.loads((out / "review-dispatch.json").read_bytes())["required_files"]
@@ -461,11 +483,28 @@ def test_archived_blocked_card_guides_staged_review(tmp_path: Path) -> None:
     assert run(root, *args).returncode == 0
     assert check_task_review_passed(root, "U")[0]
     assert not (root / ".atlas/tasks/U").exists()
+    reviewed = (out / "review.json").read_bytes()
     for n in [3, 4, None, "--bad"]:
         (out / "review.json").write_text(json.dumps({"status": "PASS", "round": n}), encoding="utf-8")
         p = subprocess.run(verify, capture_output=True, text=True, timeout=60)
         assert "--bad" not in p.stderr and "`atlas review " not in p.stderr
         assert ("升级复议" if n in (3, 4) else "核对") in p.stderr
+    (out / "review.json").write_bytes(reviewed)
+    done = subprocess.run(finish, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and json.loads(done.stdout)["delivery"]["requirement"] == "closed", done.stderr
+    assert "**状态**：已收口" in (root / req).read_text(encoding="utf-8")
+    assert "`atlas review " not in subprocess.run(verify, capture_output=True, text=True, timeout=60).stderr
+    stage(root, req, (root / req).read_text(encoding="utf-8") + "\n追加变更\n")
+    closed = subprocess.run(finish, capture_output=True, text=True, timeout=60)
+    assert closed.returncode == 1 and "写回受阻" not in closed.stderr and "`atlas review " not in closed.stderr
+    assert "atlas change" in closed.stderr
+    attempts = card / "attempts.jsonl"
+    original = attempts.rename(card / "saved-attempts.jsonl")
+    before = original.read_bytes()
+    attempts.symlink_to(original)
+    unsafe = subprocess.run(finish, capture_output=True, text=True, timeout=60)
+    assert unsafe.returncode == 1 and "WARN" in unsafe.stderr
+    assert original.read_bytes() == before and not (root / ".atlas/tasks/U").exists()
 
 
 def test_round2_incremental_review_inherits_unchanged_scope(tmp_path: Path) -> None:

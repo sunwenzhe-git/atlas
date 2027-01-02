@@ -2624,27 +2624,21 @@ def write_claim_items(task_dir: Path, task: dict,
                       entries: list[str] | None = None) -> Path:
     """落点模式卡条目领取表（RFC-20261122-03 / RFC-20261221-02）。
 
-    - `entries is None`：无法预填，空骨架只写一次；
-    - `entries` 为列表：按本卡拆分声明或本节点条目重写机器行，
-      保留人工追加行/豁免标记/表外文本；解析失败或表结构不符则不覆盖 + WARN。
+    首建按 entries 预填，None 为空骨架。已有表保留人工内容和格式告警，
+    仅显式拆分传入列表刷新机器行。
     """
     path = task_dir / REQUIREMENT_ITEMS_FILE
-    if entries is None:
-        if path.exists():
-            return path
-        path.write_text(render_claim_items_text(task, requirement_root_rel, None),
-                        encoding="utf-8")
+    if path.is_symlink():
+        print(f"WARN: 领取表是符号链接，不读写：{path}", file=sys.stderr)
+        return path
+    if not path.exists():
+        path.write_text(render_claim_items_text(task, requirement_root_rel, entries), encoding="utf-8")
         return path
 
     count_re = re.compile(r"^(\s*领取条目数\s*[：:]\s*)(?:待填|\d+)")
 
     def _count_line(n: int) -> str:
         return f"领取条目数：{n}"
-
-    if not path.exists():
-        path.write_text(render_claim_items_text(task, requirement_root_rel, list(entries)),
-                        encoding="utf-8")
-        return path
 
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
@@ -2666,6 +2660,8 @@ def write_claim_items(task_dir: Path, task: dict,
     if header_idx is None or header_idx + 1 >= len(lines):
         print(f"WARN: {path.name} 表结构不符（缺 | ID | 来源 | 表），保留原文件不重写",
               file=sys.stderr)
+        return path
+    if entries is None:
         return path
     row_idx = header_idx + 1
     sep_cells = _claim_table_cells(lines[row_idx]) or []
@@ -2735,7 +2731,7 @@ def write_coverage_matrix(task_dir: Path, task: dict) -> Path:
     verify 判据见 `_support/workflow_verify.py`。
     """
     path = task_dir / COVERAGE_MATRIX_FILE
-    if path.exists():
+    if path.is_symlink() or path.exists():
         return path
     items_path = task_dir / REQUIREMENT_ITEMS_FILE
     ids: list[str] = []
@@ -2839,7 +2835,8 @@ def write_task_card(task_dir: Path, task: dict, *,
     - `requirement_item_ids` = 非 split 单卡默认预填的本节点条目 ID（RFC-20270101-01 子案 A），
       由调用方从落点 `items.md` 解析；领取行 `entries` 三级回退、每级只认 `is None`：
       本卡 `split_entries` → 增量 merge 后保留在 meta 的 `split_entries` → `requirement_item_ids`
-      （`[]` 是显式空拆分，不按真值回退）。
+      （`[]` 是显式空拆分，不按真值回退）。第三级只在领取表尚不存在时首建（RFC-20270102-01 §2.4）：
+      已有表按 `entries=None` 原样保留。
     """
     if task.get("id") == ARCHIVE_DIR:
         raise PlanError(f"任务标识 {ARCHIVE_DIR!r} 与归档目录保留名冲突")
@@ -2933,11 +2930,13 @@ def write_task_card(task_dir: Path, task: dict, *,
     atomic_write_json(task_json_path, meta)
     # 领取行三级回退（每级只认 is None；RFC-20270101-01 子案 A）：本卡 split_entries →
     # 增量 merge 后保留在 meta 的 split_entries（存量卡曾有 split 归属而本轮无 split.md 时不扩写）
-    # → 调用方传入的本节点条目 ID（非 split 单卡默认全领）。
+    # → 调用方传入的本节点条目 ID（非 split 单卡默认全领，RFC-20270102-01 §2.4：仅领取表
+    # 尚不存在时首建；已有表按 entries=None 原样保留，人工收窄与去计数行不被重跑改写）。
     entries = task.get("split_entries")
     if entries is None:
         entries = meta.get("split_entries")
-    if entries is None and requirement_item_ids is not None:
+    if entries is None and requirement_item_ids is not None \
+            and not (task_dir / REQUIREMENT_ITEMS_FILE).exists():
         entries = list(requirement_item_ids)
     write_claim_items(task_dir, task, requirement_root_rel, entries=entries)
     write_coverage_matrix(task_dir, task)
